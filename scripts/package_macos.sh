@@ -277,17 +277,14 @@ info "Bundling dynamic libraries into Contents/Frameworks..."
 mkdir -p "$APP_DIR/Contents/Frameworks"
 # Engine + scripting libs (depth-safe, explicit first)
 for _dylib in "$BUILD_DIR/viomatrixc-prebuilt/lib/libngspice."*".dylib" \
-               "$BUILD_DIR/viospice_engine/lib/libngspice."*".dylib" \
-               "$BUILD_DIR/fluxscript-prebuilt/lib/libFluxScript."*".dylib" \
-               "$BUILD_DIR/_deps/fluxscript-build/libFluxScript."*".dylib" \
-               "$BUILD_DIR/FluxScript/libFluxScript."*".dylib"; do
+               "$BUILD_DIR/viospice_engine/lib/libngspice."*".dylib"; do
     for _f in $_dylib; do
         [ -f "$_f" ] && cp -f "$_f" "$APP_DIR/Contents/Frameworks/" 2>/dev/null || true
     done
 done
 find "$BUILD_DIR" -maxdepth 4 -name "*.dylib" -exec cp -f {} "$APP_DIR/Contents/Frameworks/" \; 2>/dev/null || true
 
-for brew_pkg in libomp zstd llvm; do
+for brew_pkg in libomp zstd; do
     if command -v brew >/dev/null 2>&1; then
         BREW_LIB="$(brew --prefix $brew_pkg 2>/dev/null)/lib"
         if [ -d "$BREW_LIB" ]; then
