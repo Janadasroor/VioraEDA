@@ -788,36 +788,9 @@ void SchematicEditor::addSchematicTab(const QString& name) {
 }
 
 void SchematicEditor::addScriptTab(const QString& filePath) {
-    // Check if already open
-    if (!filePath.isEmpty()) {
-        for (int i = 0; i < m_workspaceTabs->count(); ++i) {
-            if (m_workspaceTabs->widget(i)->property("filePath").toString() == filePath) {
-                m_workspaceTabs->setCurrentIndex(i);
-                return;
-            }
-        }
-    }
-
-    auto* scriptTab = new Flux::ScriptEditorTab(m_scene, m_netManager, m_api, this);
-    QString name = filePath.isEmpty() ? "New Script.flux" : QFileInfo(filePath).fileName();
-
-    int idx = m_workspaceTabs->addTab(scriptTab, getThemeIcon(":/icons/tool_run.svg"), name);    scriptTab->setProperty("filePath", filePath);
-    scriptTab->setProperty("tabType", "script");
-    
-    if (!filePath.isEmpty()) {
-        scriptTab->openFile(filePath);
-    }
-    
-    connect(scriptTab, &Flux::ScriptEditorTab::modificationChanged, this, [this, idx](bool mod) {
-        updateTabModifiedIndicator(idx, mod);
-    });
-
-    // When an extension is created, rescan and rebuild the extensions menu
-    connect(scriptTab, &Flux::ScriptEditorTab::extensionCreated, this, [this](const QString&) {
-        ExtensionManager::instance().reloadAll();
-    });
-
-    m_workspaceTabs->setCurrentIndex(idx);
+    Q_UNUSED(filePath);
+    QMessageBox::information(this, "FluxScript Removed",
+        "FluxScript editor tabs have been removed. Use Python scripts or native SPICE B-sources instead.");
 }
 
 void SchematicEditor::onTabChanged(int index) {
@@ -980,26 +953,6 @@ void SchematicEditor::closeTab(int index) {
         m_simulationRunning = false;
         m_simPaused = false;
         updateSimulationUiState(false, "Simulation stopped (owning tab closed).");
-    }
-
-    if (auto* scriptTab = qobject_cast<Flux::ScriptEditorTab*>(w)) {
-        if (scriptTab->isModified()) {
-            QMessageBox::StandardButton reply = QMessageBox::question(
-                this, "Unsaved Changes",
-                QString("The script '%1' has unsaved changes. Save them now?")
-                    .arg(QFileInfo(scriptTab->currentFilePath()).fileName()),
-                QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel
-            );
-
-            if (reply == QMessageBox::Yes) {
-                if (!scriptTab->saveFile()) return; // Cancel close if save fails
-            } else if (reply == QMessageBox::Cancel) {
-                return;
-            }
-        }
-        m_workspaceTabs->removeTab(index);
-        scriptTab->deleteLater();
-        return;
     }
 
     // LogicEditor guard: if we are closing the scene it's currently editing
