@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     This script bundles:
-      - Core executables: VioraEDA.exe, viora.exe, flux_runner.exe, vioavr.exe
+      - Core executables: VioraEDA.exe, viora.exe, vioavr.exe
       - SPICE engine and code models (analog.cm, digital.cm, etc.)
       - LLVM JIT runtime (libLLVM-22.dll)
       - Embedded Python 3.14 (python314.zip + python314._pth)
@@ -82,7 +82,6 @@ Write-Host "[3/8] Copying core executables..." -ForegroundColor Yellow
 $Exes = @(
     @{ Name = "VioraEDA.exe"; Path = "$RepoRoot\$BuildDir\VioraEDA.exe"; Required = $true },
     @{ Name = "viora.exe"; Path = "$RepoRoot\$BuildDir\viora.exe"; Required = $true },
-    @{ Name = "flux_runner.exe"; Path = "$RepoRoot\$BuildDir\flux_runner.exe"; Required = $true }
 )
 
 foreach ($item in $Exes) {

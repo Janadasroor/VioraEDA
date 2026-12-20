@@ -147,7 +147,6 @@ CMAKE_ARGS=(
     -S "$ROOT"
     -DCMAKE_BUILD_TYPE=Release
     -DVIOSPICE_BUILD_VIOMATRIXC=ON
-    -DVIOSPICE_BUILD_FLUXSCRIPT=ON
     -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER
 )
 
@@ -202,7 +201,7 @@ cmake "${CMAKE_ARGS[@]}"
 # ---------------------------------------------------------------------------
 # 4) Compilation
 # ---------------------------------------------------------------------------
-ok "Building VioraEDA.app, viora CLI, and flux_runner..."
+ok "Building VioraEDA.app and viora CLI..."
 if ! cmake --build "$ROOT/build" -j"$JOBS"; then
     warn "Compilation failed. Retrying with verbose output to identify cause..."
     cmake --build "$ROOT/build" -v -j1
@@ -213,10 +212,6 @@ if [ -f "$ROOT/build/_deps/viomatrixc-src/src/.libs/libngspice.dylib" ]; then
     mkdir -p "$ROOT/build/viospice_engine/lib" "$ROOT/build/viomatrixc-prebuilt/lib"
     cp -f "$ROOT/build/_deps/viomatrixc-src/src/.libs/libngspice"* "$ROOT/build/viospice_engine/lib/" 2>/dev/null || true
     cp -f "$ROOT/build/_deps/viomatrixc-src/src/.libs/libngspice"* "$ROOT/build/viomatrixc-prebuilt/lib/" 2>/dev/null || true
-fi
-if [ -f "$ROOT/build/_deps/fluxscript-build/libFluxScript.dylib" ]; then
-    mkdir -p "$ROOT/build/fluxscript-prebuilt/lib"
-    cp -f "$ROOT/build/_deps/fluxscript-build/libFluxScript.dylib" "$ROOT/build/fluxscript-prebuilt/lib/" 2>/dev/null || true
 fi
 
 # ---------------------------------------------------------------------------

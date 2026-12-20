@@ -120,7 +120,6 @@ chmod +x "$PREFIX/bin/"* 2>/dev/null || true
 echo -e "${CYAN}[3/5] Setting up PATH symlinks...${RESET}"
 ln -sf "$PREFIX/bin/VioraEDA" "$BIN_DIR/VioraEDA" 2>/dev/null || true
 ln -sf "$PREFIX/bin/viora" "$BIN_DIR/viora" 2>/dev/null || true
-[ -f "$PREFIX/bin/flux_runner" ] && ln -sf "$PREFIX/bin/flux_runner" "$BIN_DIR/flux_runner" 2>/dev/null || true
 [ -f "$PREFIX/bin/vioavr" ] && ln -sf "$PREFIX/bin/vioavr" "$BIN_DIR/vioavr" 2>/dev/null || true
 
 echo -e "${CYAN}[4/5] Installing icons and desktop integration...${RESET}"

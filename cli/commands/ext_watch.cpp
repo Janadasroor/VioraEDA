@@ -24,7 +24,6 @@
 #include <QTextStream>
 #include <QThread>
 
-#include "../core/flux/engine/flux_script_engine.h"
 #include "../core/flux/extensions/extension_manager.h"
 #include "../core/flux/extensions/extension_sandbox.h"
 #include "../core/flux/extensions/extension_config.h"
@@ -109,45 +108,9 @@ public:
                 mf2.close();
             }
 
-            // Re-initialize engine
-            FluxScriptEngine::instance().finalize();
-            FluxScriptEngine::instance().initialize();
-
-            // Read and compile
-            QFile sf(extDir + "/" + mainFile);
-            if (!sf.open(QIODevice::ReadOnly)) {
-                std::cerr << "Error: cannot read " << mainFile.toStdString() << "\n";
-                return;
-            }
-
-            QString source = QString::fromUtf8(sf.readAll());
-            QString error;
-            if (!FluxScriptEngine::instance().executeString(source, &error)) {
-                std::cerr << "Compile error: " << error.toStdString() << "\n";
-                return;
-            }
-
-            std::cout << "Compiled successfully\n";
-
-            // Run activation
-            QString activateHook = manifest["hooks"].toObject()["onActivate"].toString();
-            if (!activateHook.isEmpty()) {
-                QString hookError;
-                FluxScriptEngine::instance().callFunction(
-                    activateHook.toUtf8().constData(), {}, &hookError);
-                if (!hookError.isEmpty()) {
-                    std::cerr << "Hook error: " << hookError.toStdString() << "\n";
-                }
-            }
-
-            std::cout << "Extension reloaded\n";
-
-            // Re-watch files (in case manifest changed)
-            watcher.removePaths(watcher.files());
-            watchFiles.clear();
-            watchFiles << extDir + "/" + manifest["main"].toString("main.flux")
-                       << extDir + "/manifest.json";
-            watcher.addPaths(watchFiles);
+            std::cerr << "FluxScript extension watch has been removed; migrate "
+                      << mainFile.toStdString() << " to Python (main.py).\n";
+            return;
         });
 
         // Process events until interrupted

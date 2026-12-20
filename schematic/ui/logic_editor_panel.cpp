@@ -47,7 +47,6 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include "flux_completer.h"
-#include "../../core/flux/bridges/flux_workspace_bridge.h"
 #include "../../core/visuals/theme_manager.h"
 #include "../../schematic/editor/schematic_api.h"
 #include <QFileSystemWatcher>
@@ -862,7 +861,6 @@ void LogicEditorPanel::removeTestCase() {
 
 void LogicEditorPanel::runTests() {
     if (!m_targetBlock) return;
-    if (m_api) Flux::Core::set_active_schematic_api(m_api);
     
     m_console->append("<br><font color='#52525b'>[Tester] Starting Test Suite...</font>");
     QString code = m_editor->toPlainText();
@@ -1155,7 +1153,6 @@ void LogicEditorPanel::onPythonGenerated(const QString& code) {
 
 void LogicEditorPanel::onApplyClicked() {
     if (!m_targetBlock) return;
-    if (m_api) Flux::Core::set_active_schematic_api(m_api);
     
     saveCurrentToBlock();
     
@@ -1179,7 +1176,6 @@ void LogicEditorPanel::onApplyClicked() {
 
 void LogicEditorPanel::onBakeClicked() {
     if (!m_targetBlock) return;
-    if (m_api) Flux::Core::set_active_schematic_api(m_api);
     
     saveCurrentToBlock();
     m_statusLabel->setText("Baking to SPICE...");

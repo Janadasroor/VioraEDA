@@ -34,7 +34,6 @@
 #include "core/flux/extensions/native/plugin_manager.h"
 #include "symbols/models/symbol_definition.h"
 #include "symbols/symbol_library.h"
-#include "../flux_command.h"
 
 #include <QGraphicsScene>
 #include <QFileInfo>
@@ -1128,32 +1127,6 @@ public:
     }
 };
 
-class FluxCommandWrapper : public CLICommand {
-public:
-    QString name() const override { return "flux"; }
-    QString description() const override { return "Run FluxScript integration commands."; }
-    void setupParser(QCommandLineParser& parser) override {
-        parser.addOption(QCommandLineOption("time", "Time value for template execution", "value"));
-        parser.addOption(QCommandLineOption("inputs", "Input values for template (comma separated)", "values"));
-        parser.addOption(QCommandLineOption("out", "Output file path", "file"));
-        parser.addOption(QCommandLineOption("output", "Output file path", "file"));
-        parser.addOption(QCommandLineOption("netlist", "Generate netlist only"));
-        parser.addOption(QCommandLineOption("run", "Run simulation"));
-        parser.addOption(QCommandLineOption("tran", "Transient analysis stop time", "stop", "10m"));
-        parser.addOption(QCommandLineOption("gui", "Show GUI window"));
-    }
-    QJsonObject inputSchema() const override {
-        return QJsonObject{};
-    }
-    QJsonObject outputSchema() const override {
-        return QJsonObject{};
-    }
-    int execute(const QStringList& args, const QCommandLineParser& parser) override {
-        VioSpice::FluxCommand fluxCmd;
-        return fluxCmd.run(args, parser, g_quiet);
-    }
-};
-
 class ExtensionCommandWrapper : public CLICommand {
 public:
     QString name() const override { return "extension"; }
@@ -1295,7 +1268,6 @@ void registerMiscCommands() {
     reg.registerCommand(std::make_unique<PluginsSmokeCommand>());
     reg.registerCommand(std::make_unique<ScreenshotCommand>());
     reg.registerCommand(std::make_unique<GuiCommand>());
-    reg.registerCommand(std::make_unique<FluxCommandWrapper>());
     reg.registerCommand(std::make_unique<ExtensionCommandWrapper>());
     reg.registerCommand(std::make_unique<ItemRenderCommand>());
 }

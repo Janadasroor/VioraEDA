@@ -52,6 +52,11 @@ VioraEDA
 # Input fixtures for the production validation suite are committed
 # despite the *.cir ignore rule; generated .raw outputs stay ignored.
 !tests/production_validation/*.cir
+!python/templates/*.cir
+!examples/adevice_latch.cir
+!examples/jit_pwm_controller.cir
+!examples/simple_jit.cir
+!examples/smart_signal_template.cir
 *.png
 *.jpeg
 *.jpg

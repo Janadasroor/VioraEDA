@@ -2147,46 +2147,6 @@ void SchematicEditor::connectSimulationSignals() {
             m_activeRunTab.clear();
             m_expectNetlistResults = false;
         }
-        
-#ifdef HAVE_FLUXSCRIPT
-        if (m_scene) {
-            Flux::JITContextManager::instance().setSimulationResults(&results);
-            
-            for (auto* item : m_scene->items()) {
-                if (auto* probe = dynamic_cast<FluxMeasurementItem*>(item)) {
-                    QString expr = probe->expression();
-                    
-                    // Priority: External File > Embedded Expression
-                    if (!probe->scriptFile().isEmpty()) {
-                        QFile f(probe->scriptFile());
-                        if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                            expr = QTextStream(&f).readAll();
-                        }
-                    }
-
-                    if (!expr.contains("return")) {
-                        expr = "return " + expr + ";";
-                    }
-                    
-                    QMap<int, QString> errors;
-                    // Provide a unique ID per probe
-                    QString id = "probe_" + probe->id().toString().replace("-", "");
-                    if (Flux::JITContextManager::instance().compileAndLoad("standalone_" + id, expr, errors)) {
-                        void* addr = Flux::JITContextManager::instance().getFunctionAddress("standalone_" + id);
-                        if (addr) {
-                            typedef double (*RunFunc)();
-                            double val = reinterpret_cast<RunFunc>(addr)();
-                            probe->setResult(QString::number(val, 'g', 4));
-                        }
-                    } else {
-                        probe->setResult("ERR");
-                    }
-                }
-            }
-            
-            Flux::JITContextManager::instance().setSimulationResults(nullptr);
-        }
-#endif
     });
 
     connect(&sim, &SimManager::simulationStopped, this, [this]() {

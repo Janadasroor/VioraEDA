@@ -93,7 +93,7 @@ case "$OS" in
         fi
 
         # Install CLI Tools
-        for tool in viora flux_runner; do
+        for tool in viora; do
             if [ -f "$BUILD_DIR/$tool" ]; then
                 info "Installing $tool CLI to $CLI_BIN_DIR ..."
                 rm -f "$CLI_BIN_DIR/$tool"
@@ -121,7 +121,7 @@ case "$OS" in
         fi
 
         # Install CLI Tools
-        for tool in viora flux_runner; do
+        for tool in viora; do
             if [ -f "$BUILD_DIR/$tool" ]; then
                 info "Installing $tool CLI to $INSTALL_DIR ..."
                 rm -f "$INSTALL_DIR/$tool"
