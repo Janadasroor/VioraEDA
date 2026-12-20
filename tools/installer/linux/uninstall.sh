@@ -55,7 +55,6 @@ fi
 echo -e "${YELLOW}[1/4] Removing symlinks...${RESET}"
 rm -f "$BIN_DIR/VioraEDA"
 rm -f "$BIN_DIR/viora"
-rm -f "$BIN_DIR/flux_runner"
 rm -f "$BIN_DIR/vioavr"
 
 echo -e "${YELLOW}[2/4] Removing desktop & MIME associations...${RESET}"

@@ -21,7 +21,7 @@ export PATH="/mingw64/bin:$PATH"
 
 # 1. Clean & create staging
 rm -rf "$STAGING_DIR"
-mkdir -p "$STAGING_DIR/bin" "$STAGING_DIR/cm" "$STAGING_DIR/lib" "$STAGING_DIR/python/templates" "$STAGING_DIR/templates/flux"
+mkdir -p "$STAGING_DIR/bin" "$STAGING_DIR/cm" "$STAGING_DIR/lib" "$STAGING_DIR/python/templates"
 
 # 2. Copy templates
 if [ -d "$REPO_ROOT/templates" ]; then
@@ -29,7 +29,6 @@ if [ -d "$REPO_ROOT/templates" ]; then
 fi
 if [ -d "$REPO_ROOT/python/templates" ]; then
     cp -r "$REPO_ROOT/python/templates/"* "$STAGING_DIR/python/templates/" 2>/dev/null || true
-    cp "$REPO_ROOT/python/templates/"*.flux "$STAGING_DIR/templates/flux/" 2>/dev/null || true
 fi
 
 # 2.5 Copy / Fetch ViospiceLib
@@ -53,7 +52,6 @@ fi
 # 3. Copy Executables
 cp "$REPO_ROOT/$BUILD_DIR/VioraEDA.exe" "$STAGING_DIR/bin/"
 cp "$REPO_ROOT/$BUILD_DIR/viora.exe" "$STAGING_DIR/bin/" 2>/dev/null || true
-cp "$REPO_ROOT/$BUILD_DIR/flux_runner.exe" "$STAGING_DIR/bin/" 2>/dev/null || true
 find "$REPO_ROOT/$BUILD_DIR" -name "vioavr.exe" -exec cp {} "$STAGING_DIR/bin/" \; 2>/dev/null || echo "no vioavr.exe"
 
 # 4. Code Models & Engine Libraries
