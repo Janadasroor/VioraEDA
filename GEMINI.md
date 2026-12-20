@@ -13,10 +13,13 @@ To prevent errors in complex JSON schematic generation, AI agents MUST follow th
 5.  **Convert**: Once the circuit is verified to be working correctly, use the `viospice_netlist_to_schematic` tool to convert the working `.cir` into a visual `.flxsch` file.
 6.  **Visualize**: Provide the user with a visual confirmation using `viora_schematic_render`.
 
-## Smart Signal JIT Mandates
+## Behavioral & Smart Signal Mandates
 
-1.  **Mandatory Return**: FluxScript code inside a Smart Signal block is automatically wrapped in a function with braces (`{ ... }`). You MUST use the `return` keyword to output a value. Without `return`, the block will output 0V.
-2.  **Case Insensitivity**: JIT function lookups are now case-insensitive to handle ngspice's lowercase identifier conversion. You can use `UB1` or `ub1` interchangeably in parameters.
-3.  **No Nested Defs**: Do not include `def update(...)` blocks inside the Smart Signal editor; they will be treated as nested functions and will not return values to the simulation engine.
+FluxScript has been removed from VioraEDA. Use the native, zero-LLVM paths instead:
+
+1. **Analog / PWM / Control Expressions**: Use native SPICE `B`-sources (see `python/templates/*.cir` and `examples/jit_pwm_controller.cir`). They give analytic Jacobian derivatives and better Newton convergence.
+2. **Digital / RTL Blocks**: Use SystemVerilog (`.sv`) blocks via `SlangManager` + `TrampolineManager` (registered through `JITContextManager::registerInterpreterFunc()` into `VioMATRIXC`'s `viospice_jit`), or native XSPICE primitives (`d_dlatch`, etc.).
+3. **MCU Firmware Control Loops**: Use `VioAVR` co-simulation via `d_cosim`.
+4. **Automation & Extensions**: Use Python (`python/vspice` / `main.py`).
 
 **DO NOT attempt to write `.flxsch` JSON files manually unless specifically instructed by the user.** The automated conversion tool ensures the schematic is structurally sound and synchronized with the simulation logic.
