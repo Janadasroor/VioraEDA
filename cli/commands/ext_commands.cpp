@@ -36,13 +36,8 @@
 #include <QThread>
 #include <QCryptographicHash>
 
-#include "../core/flux/engine/flux_script_engine.h"
 #include "../core/flux/extensions/extension_manager.h"
 #include "../core/flux/extensions/extension_sandbox.h"
-// FluxScript's bundled headers are not self-contained (compiler_instance.h uses
-// std::unordered_set without including it); declare it before parsing flux headers.
-#include <unordered_set>
-#include <flux/jit_engine.h>
 
 namespace ExtCli {
     static void info(const QString& text) { std::cout << "  " << text.toStdString() << std::endl; }
@@ -420,45 +415,12 @@ public:
         }
         IDE::sandbox().setPermissions(id, perms);
 
-        // Initialize engine
-        FluxScriptEngine::instance().initialize();
-
-        // Read source
-        QFile sf(extDir + "/" + mainFile);
-        if (!sf.open(QIODevice::ReadOnly)) {
-            ExtCli::error("Cannot read " + mainFile);
+        if (mainFile.endsWith(".flux", Qt::CaseInsensitive)) {
+            ExtCli::error("FluxScript extensions have been removed; migrate " + mainFile + " to Python (main.py).");
             return 1;
         }
-        QString source = QString::fromUtf8(sf.readAll());
-
-        // Compile
-        ExtCli::info("Compiling...");
-        QString error;
-        if (!FluxScriptEngine::instance().executeString(source, &error)) {
-            ExtCli::error("Compile error:");
-            std::cerr << error.toStdString() << std::endl;
-            return 1;
-        }
-        ExtCli::success("Compiled successfully");
-
-        // Run top-level code
-        {
-            std::string anonErr;
-            Flux::JITEngine::instance().callFunction("__anon_expr", {}, &anonErr);
-        }
-
-        // Call activation hook
-        if (!activateHook.isEmpty()) {
-            ExtCli::info("Calling " + activateHook + "...");
-            QString hookError;
-            FluxScriptEngine::instance().callFunction(activateHook.toUtf8().constData(), {}, &hookError);
-            if (!hookError.isEmpty()) {
-                ExtCli::error("Hook error: " + hookError);
-                return 1;
-            }
-        }
-
-        ExtCli::success("Extension '" + id + "' ran successfully");
+        Q_UNUSED(activateHook);
+        ExtCli::info("Extension '" + id + "' entry point: " + mainFile);
         return 0;
     }
 };
@@ -525,17 +487,13 @@ public:
         QString mainFile = QJsonDocument::fromJson(QFile(extDir + "/manifest.json").readAll()).object().value("main").toString("main.flux");
         QFile sf(extDir + "/" + mainFile);
         if (sf.exists() && sf.open(QIODevice::ReadOnly)) {
-            FluxScriptEngine::instance().initialize();
-            QString source = QString::fromUtf8(sf.readAll());
             sf.close();
-            QString error;
-            if (!FluxScriptEngine::instance().executeString(source, &error)) {
-                ExtCli::error(mainFile + " compile error:");
-                std::cerr << "  " << error.toStdString() << std::endl;
-                result["main"] = "compile-error";
+            if (mainFile.endsWith(".flux", Qt::CaseInsensitive)) {
+                ExtCli::error(mainFile + " uses removed FluxScript format; migrate to main.py");
+                result["main"] = "deprecated-fluxscript";
                 valid = false;
             } else {
-                ExtCli::success(mainFile + " compiles OK");
+                ExtCli::success(mainFile + " exists");
                 result["main"] = "valid";
             }
         } else if (!QJsonDocument::fromJson(QFile(extDir + "/manifest.json").readAll()).object().value("main").toString().isEmpty() || mainFile == "main.flux") {

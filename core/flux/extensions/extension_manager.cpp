@@ -8,7 +8,6 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QJsonDocument>
-#include <flux/jit_engine.h>
 #include <QJsonArray>
 #include <QFile>
 #include <QFileInfo>

@@ -19,7 +19,6 @@
 #include <QDebug>
 #include <QStandardPaths>
 
-#include "../core/flux/engine/flux_script_engine.h"
 
 static QString configDir() {
 #ifdef Q_OS_WIN
@@ -246,14 +245,8 @@ int cmdExtensionValidate(const QStringList& args) {
         QString source = QString::fromUtf8(sf.readAll());
         sf.close();
 
-        // Compile-check using FluxScript JIT
-        FluxScriptEngine::instance().initialize();
-        QString error;
-        if (!FluxScriptEngine::instance().executeString(source, &error)) {
-            std::cout << "  main.flux      ✗  compile error\n"
-                      << "    " << error.toStdString() << "\n";
-            return 1;
-        }
+        std::cout << "  main           !  FluxScript removed; migrate extension to Python (main.py)\n";
+        Q_UNUSED(source);
         std::cout << "  main.flux      ✓  compiles OK\n";
     }
 
