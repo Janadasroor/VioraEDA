@@ -225,15 +225,6 @@ if [ -z "$(ls -A "$STAGE_DIR/cm" 2>/dev/null)" ] && [ -d "$BUILD_DIR/viomatrixc-
     done
 fi
 
-# Bundle FluxScript engine library
-if [ -f "$BUILD_DIR/FluxScript/libFluxScript.so" ]; then
-    info "Bundling FluxScript engine library..."
-    cp -P "$BUILD_DIR/FluxScript/libFluxScript.so"* "$STAGE_DIR/lib/" 2>/dev/null || true
-elif [ -f "$BUILD_DIR/fluxscript-prebuilt/lib/libFluxScript.so" ]; then
-    info "Bundling FluxScript prebuilt library..."
-    cp -P "$BUILD_DIR/fluxscript-prebuilt/lib/libFluxScript.so"* "$STAGE_DIR/lib/" 2>/dev/null || true
-fi
-
 # Bundle LLVM shared libraries if present in build tree
 if compgen -G "$BUILD_DIR/libLLVM*.so*" > /dev/null; then
     info "Bundling LLVM runtime libraries..."
