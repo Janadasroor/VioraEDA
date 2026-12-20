@@ -5,6 +5,10 @@
 
 #include "slang_manager.h"
 
+#include <array>
+#include <cstddef>
+#include <utility>
+
 #ifndef VIOSPICE_DISABLE_SLANG
 #include <slang/syntax/SyntaxTree.h>
 #include <slang/ast/Compilation.h>
@@ -866,9 +870,25 @@ SlangManager::CompiledModule SlangManager::compileToInterpreter(const QString&, 
 #endif
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Pre-generated trampoline functions (one per slot index)
+// Compile-time generated trampoline functions (one per slot index)
 // ═══════════════════════════════════════════════════════════════════════════
-#include "trampolines.inc"
+namespace {
+using TrampolineFn = double (*)(double, const double*);
+
+template <std::size_t N>
+double trampolineSlot(double t, const double* inputs) {
+    return trampolineDispatch(static_cast<uint64_t>(N), t, inputs);
+}
+
+template <std::size_t... Is>
+constexpr std::array<TrampolineFn, sizeof...(Is)>
+makeTrampolines(std::index_sequence<Is...>) {
+    return {{ &trampolineSlot<Is>... }};
+}
+
+constexpr auto g_trampolines =
+    makeTrampolines(std::make_index_sequence<TrampolineManager::kMaxNodes>{});
+} // namespace
 
 // Dispatch function — called by all trampolines.
 double trampolineDispatch(uint64_t slotIdx, double, const double* inputs) {
