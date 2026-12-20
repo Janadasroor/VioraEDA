@@ -123,8 +123,6 @@ jobs:
             mingw-w64-x86_64-qt6-shadertools
             mingw-w64-x86_64-qt6-svg
             mingw-w64-x86_64-qt6-declarative
-            mingw-w64-x86_64-llvm
-            mingw-w64-x86_64-eigen3
             flex
             bison
             autoconf

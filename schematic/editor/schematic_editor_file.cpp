@@ -857,15 +857,6 @@ void SchematicEditor::onSaveSchematic() {
     }
 
     QWidget* current = m_workspaceTabs->currentWidget();
-    if (auto* scriptTab = qobject_cast<Flux::ScriptEditorTab*>(current)) {
-        if (scriptTab->saveFile()) {
-            updateCurrentTabTitleFromFilePath(scriptTab->currentFilePath());
-            statusBar()->showMessage(QString("Saved: %1").arg(scriptTab->currentFilePath()), 3000);
-            m_isSaving = false;
-            return;
-        }
-    }
-
     if (auto* textEditor = qobject_cast<QPlainTextEdit*>(current)) {
         const QString textPath = textEditor->property("filePath").toString();
         if (!textPath.isEmpty() && isTextFile(textPath)) {
@@ -942,25 +933,6 @@ void SchematicEditor::onSaveSchematicAs() {
     }
 
     QWidget* current = m_workspaceTabs->currentWidget();
-    if (auto* scriptTab = qobject_cast<Flux::ScriptEditorTab*>(current)) {
-        QString defaultPath = scriptTab->currentFilePath();
-        if (defaultPath.isEmpty()) {
-            defaultPath = m_projectDir.isEmpty() ? QDir::homePath() : m_projectDir;
-        }
-        QString filePath = QFileDialog::getSaveFileName(
-            this, "Save FluxScript As",
-            defaultPath,
-            "FluxScript Files (*.flux);;All Files (*)"
-        );
-        if (filePath.isEmpty()) return;
-
-        if (scriptTab->saveFile(filePath)) {
-            updateCurrentTabTitleFromFilePath(filePath);
-            statusBar()->showMessage(QString("Saved: %1").arg(filePath), 3000);
-        }
-        return;
-    }
-
     if (auto* textEditor = qobject_cast<QPlainTextEdit*>(current)) {
         QString defaultPath = textEditor->property("filePath").toString();
         if (defaultPath.isEmpty()) {
