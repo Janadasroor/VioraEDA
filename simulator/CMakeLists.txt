@@ -31,9 +31,6 @@ add_library(VioSimulator STATIC
     bridge/model_library_manager.cpp
     bridge/spice_model_search.h
     bridge/spice_model_search.cpp
-    bridge/flux_sim_bridge.h
-    bridge/flux_sim_bridge.cpp
-    bridge/flux_script_marshaller.h
     synthesis/mos_synthesizer_interface.h
     synthesis/bv_mos_synthesizer.h
     synthesis/bv_mos_synthesizer.cpp
@@ -44,13 +41,6 @@ add_library(VioSimulator STATIC
     bridge/slang_manager.h
     bridge/slang_manager.cpp
 )
-
-if(NOT VIOSPICE_ENABLE_PYTHON)
-    set_source_files_properties(
-        bridge/flux_script_marshaller.h
-        PROPERTIES HEADER_FILE_ONLY TRUE
-    )
-endif()
 
 vioraeda_configure_module_target(VioSimulator)
 
