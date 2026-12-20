@@ -5,7 +5,7 @@
 
 #include "gemini_panel.h"
 #include "../dialogs/gemini_instructions_dialog.h"
-#include "../core/flux_script_manager.h"
+#include "../core/python_script_manager.h"
 #include "config_manager.h"
 #include "theme_manager.h"
 #include "gemini_bridge.h"
@@ -568,7 +568,7 @@ void GeminiPanel::askPrompt(const QString& text, bool includeContext, const QStr
         m_process = nullptr;
     }
     m_process = new QProcess(this);
-    m_process->setProcessEnvironment(FluxScriptManager::getConfiguredEnvironment());
+    m_process->setProcessEnvironment(PythonScriptManager::getConfiguredEnvironment());
 
     m_responseBuffer.clear();
     m_errorBuffer.clear();
@@ -588,8 +588,8 @@ void GeminiPanel::askPrompt(const QString& text, bool includeContext, const QStr
     });
     connect(m_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &GeminiPanel::onProcessFinished);
 
-    QString sPath = QDir(FluxScriptManager::getScriptsDir()).absoluteFilePath("gemini_query.py");
-    QString py = FluxScriptManager::getPythonExecutable();
+    QString sPath = QDir(PythonScriptManager::getScriptsDir()).absoluteFilePath("gemini_query.py");
+    QString py = PythonScriptManager::getPythonExecutable();
     
     qDebug() << "[GeminiPanel] Executing:" << py << sPath << args.join(" ");
     m_process->start(py, QStringList() << sPath << args);
@@ -605,7 +605,7 @@ void GeminiPanel::askSmartProbe(const QString& prompt,
 
     if (!m_probeProcess) {
         m_probeProcess = new QProcess(this);
-        m_probeProcess->setProcessEnvironment(FluxScriptManager::getConfiguredEnvironment());
+        m_probeProcess->setProcessEnvironment(PythonScriptManager::getConfiguredEnvironment());
     } else {
         m_probeProcess->disconnect(this);
     }
@@ -613,8 +613,8 @@ void GeminiPanel::askSmartProbe(const QString& prompt,
     QString key = ConfigManager::instance().geminiApiKey().trimmed();
     if (key.isEmpty()) return;
 
-    QString sPath = QDir(FluxScriptManager::getScriptsDir()).absoluteFilePath("gemini_query.py");
-    QString py = FluxScriptManager::getPythonExecutable();
+    QString sPath = QDir(PythonScriptManager::getScriptsDir()).absoluteFilePath("gemini_query.py");
+    QString py = PythonScriptManager::getPythonExecutable();
 
     QStringList args;
     QString overlayModel = ConfigManager::instance().geminiOverlayModel();
@@ -996,12 +996,12 @@ void GeminiPanel::refreshModelList() {
     if (m_modelFetchProcess && m_modelFetchProcess->state() != QProcess::NotRunning) return;
 
     m_modelFetchProcess = new QProcess(this);
-    m_modelFetchProcess->setProcessEnvironment(FluxScriptManager::getConfiguredEnvironment());
+    m_modelFetchProcess->setProcessEnvironment(PythonScriptManager::getConfiguredEnvironment());
 
     connect(m_modelFetchProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &GeminiPanel::onModelFetchFinished);
 
-    QString sPath = QDir(FluxScriptManager::getScriptsDir()).absoluteFilePath("gemini_query.py");
-    QString py = FluxScriptManager::getPythonExecutable();
+    QString sPath = QDir(PythonScriptManager::getScriptsDir()).absoluteFilePath("gemini_query.py");
+    QString py = PythonScriptManager::getPythonExecutable();
 
     qDebug() << "[GeminiPanel] Fetching models using:" << py;
     m_modelFetchProcess->start(py, QStringList() << sPath << "--list-models");
