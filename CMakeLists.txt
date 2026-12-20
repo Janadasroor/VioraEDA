@@ -322,20 +322,20 @@ endif()
 # --- VioAVR Co-Simulation Support ---
 option(VIOSPICE_ENABLE_VIOAVR "Enable AVR microcontroller co-simulation via VioAVR" ON)
 if(VIOSPICE_ENABLE_VIOAVR)
-    set(VIOAVR_DOWNLOAD_BASE "https://github.com/Janadasroor/VioAVR/releases/download/v0.2.5"
+    set(VIOAVR_DOWNLOAD_BASE "https://github.com/Janadasroor/VioAVR/releases/download/v0.2.7"
         CACHE STRING "URL prefix for prebuilt VioAVR archive")
 
     if(WIN32)
-        set(VIOAVR_ARCHIVE "vioavr-v0.2.5-windows-x64.zip")
-        set(VIOAVR_SHA256 "b370ad578466f6229663c55422728ed83799e2cb2e155db4ed9a6129f8256d43")
+        set(VIOAVR_ARCHIVE "vioavr-v0.2.7-windows-x64.zip")
+        set(VIOAVR_SHA256 "f4b6575e2e8a2b19c62b6b738b11dccd757b0857b178d2b677a1eca17dee4a5e")
         set(VIOAVR_COSIM_LIB_NAME "avr_cosim.dll")
     elseif(APPLE)
-        set(VIOAVR_ARCHIVE "vioavr-v0.2.5-macos-arm64.tar.gz")
-        set(VIOAVR_SHA256 "2f79a0afac03187553d25bf8508e4b27d514a1df5e87c14ef3d33f24b64b6d8c")
+        set(VIOAVR_ARCHIVE "vioavr-v0.2.7-macos-arm64.tar.gz")
+        set(VIOAVR_SHA256 "2a03db54ba3db79c3d61fbe561173b559916104823c37d480af059d4c28d1a66")
         set(VIOAVR_COSIM_LIB_NAME "libavr_cosim.dylib")
     else()
-        set(VIOAVR_ARCHIVE "vioavr-v0.2.5-linux-x86_64.tar.gz")
-        set(VIOAVR_SHA256 "a1c862b132035bedfba2d74f381f83078ed85ff7288e3a2cd0ecf1a8a3b5d400")
+        set(VIOAVR_ARCHIVE "vioavr-v0.2.7-linux-x86_64.tar.gz")
+        set(VIOAVR_SHA256 "2064fbe07bf23a1b92852423f30183474c9825429445777c10eb47f9f6c47d8e")
         set(VIOAVR_COSIM_LIB_NAME "libavr_cosim.so")
     endif()
     set(VIOAVR_DOWNLOAD_URL "${VIOAVR_DOWNLOAD_BASE}/${VIOAVR_ARCHIVE}")
@@ -354,7 +354,7 @@ if(VIOSPICE_ENABLE_VIOAVR)
             FetchContent_Declare(
                 vioavr
                 GIT_REPOSITORY https://github.com/Janadasroor/VioAVR.git
-                GIT_TAG        v0.2.5
+                GIT_TAG        v0.2.7
             )
             FetchContent_GetProperties(vioavr)
             if(NOT vioavr_POPULATED)
