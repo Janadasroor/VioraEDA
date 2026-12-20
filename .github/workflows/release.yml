@@ -29,7 +29,7 @@ jobs:
           - os: windows-2022
             qt_host: windows
             qt_arch: win64_mingw
-            qt_dir_suffix: mingw64
+            qt_dir_suffix: ucrt64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -64,28 +64,28 @@ jobs:
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
             git
             base-devel
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-make
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-ccache
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-curl
-            mingw-w64-x86_64-python
-            mingw-w64-x86_64-python-pip
-            mingw-w64-x86_64-pkg-config
-            mingw-w64-x86_64-qt6-base
-            mingw-w64-x86_64-qt6-charts
-            mingw-w64-x86_64-qt6-websockets
-            mingw-w64-x86_64-qt6-multimedia
-            mingw-w64-x86_64-qt6-5compat
-            mingw-w64-x86_64-qt6-shadertools
-            mingw-w64-x86_64-qt6-svg
-            mingw-w64-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-ccache
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-pkg-config
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-charts
+            mingw-w64-ucrt-x86_64-qt6-websockets
+            mingw-w64-ucrt-x86_64-qt6-multimedia
+            mingw-w64-ucrt-x86_64-qt6-5compat
+            mingw-w64-ucrt-x86_64-qt6-shadertools
+            mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-qt6-declarative
             flex
             bison
             autoconf
@@ -94,12 +94,12 @@ jobs:
             gettext
             gettext-devel
             zip
-            mingw-w64-x86_64-nsis
+            mingw-w64-ucrt-x86_64-nsis
 
       - name: Set Qt6_DIR (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: echo "Qt6_DIR=/mingw64/lib/cmake/Qt6" >> $GITHUB_ENV
+        run: echo "Qt6_DIR=/ucrt64/lib/cmake/Qt6" >> $GITHUB_ENV
 
       - name: Install system deps (Linux)
         if: runner.os == 'Linux'
@@ -167,9 +167,8 @@ jobs:
         run: |
           export WANT_AUTOCONF=2.71
           export WANT_AUTOMAKE=1.16
-          PYPATH=$(cygpath -w /mingw64/bin/python.exe)
-          EIGEN_PATH=$(cygpath -m /mingw64/include/eigen3)
-          cmake --preset msys2-mingw64 \
+          PYPATH=$(cygpath -w /ucrt64/bin/python.exe)
+          cmake --preset msys2-ucrt64 \
             -DPython3_EXECUTABLE="$PYPATH" -DPython_EXECUTABLE="$PYPATH" \
             -DEIGEN3_INCLUDE_DIR="$EIGEN_PATH" \
             -DVIOSPICE_BUNDLED_LIB="$HOME/viora-libs"
@@ -187,7 +186,7 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: cmake --build --preset msys2-mingw64 --parallel $(nproc)
+        run: cmake --build --preset msys2-ucrt64 --parallel $(nproc)
 
       - name: Smoke test VioraEDA (Linux)
         if: runner.os == 'Linux'
@@ -222,16 +221,16 @@ jobs:
           cp -v build/viomatrixc-prebuilt/bin/libngspice-0.dll build/ 2>&1 || true
           
           # Dynamically copy the actual libpython DLL and create any expected aliases
-          py_dll=$(find /mingw64/bin -maxdepth 1 -name "libpython3.*.dll" | head -n 1)
+          py_dll=$(find /ucrt64/bin -maxdepth 1 -name "libpython3.*.dll" | head -n 1)
           if [ -n "$py_dll" ]; then
             cp -v "$py_dll" build/ || true
             py_version=$(basename "$py_dll" | sed -E 's/libpython([0-9]+)\.([0-9]+)\.dll/\1\2/')
             cp -v "$py_dll" "build/python${py_version}.dll" 2>/dev/null || true
           fi
-          cp -v /mingw64/bin/python3.dll build/ 2>/dev/null || true
+          cp -v /ucrt64/bin/python3.dll build/ 2>/dev/null || true
 
           # Copy Qt Windows platform plugins (including minimal/offscreen for headless CTest)
-          for pdir in /mingw64/share/qt6/plugins /mingw64/plugins /mingw64/lib/qt6/plugins; do
+          for pdir in /ucrt64/share/qt6/plugins /ucrt64/plugins /ucrt64/lib/qt6/plugins; do
             if [ -d "$pdir/platforms" ]; then
               mkdir -p build/platforms
               cp -v "$pdir/platforms/"*.dll build/platforms/ 2>&1 || true
@@ -262,8 +261,8 @@ jobs:
                if [ -n "$local_dll" ] && [ -f "$local_dll" ] && [ ! -f "build/$dll" ]; then
                  cp -v "$local_dll" build/ && echo "  copied local $dll"
                  QUEUE+=("build/$dll")
-               elif [ -f "/mingw64/bin/$dll" ] && [ ! -f "build/$dll" ]; then
-                 cp "/mingw64/bin/$dll" build/ && echo "  copied $dll (transitive dep)"
+               elif [ -f "/ucrt64/bin/$dll" ] && [ ! -f "build/$dll" ]; then
+                 cp "/ucrt64/bin/$dll" build/ && echo "  copied $dll (transitive dep)"
                  QUEUE+=("build/$dll")
                fi
              done
@@ -313,16 +312,16 @@ jobs:
           cp -v build/viomatrixc-prebuilt/bin/libngspice-0.dll build/ 2>&1 || true
           
           # Dynamically copy the actual libpython DLL and create any expected aliases
-          py_dll=$(find /mingw64/bin -maxdepth 1 -name "libpython3.*.dll" | head -n 1)
+          py_dll=$(find /ucrt64/bin -maxdepth 1 -name "libpython3.*.dll" | head -n 1)
           if [ -n "$py_dll" ]; then
             cp -v "$py_dll" build/ || true
             py_version=$(basename "$py_dll" | sed -E 's/libpython([0-9]+)\.([0-9]+)\.dll/\1\2/')
             cp -v "$py_dll" "build/python${py_version}.dll" 2>/dev/null || true
           fi
-          cp -v /mingw64/bin/python3.dll build/ 2>/dev/null || true
+          cp -v /ucrt64/bin/python3.dll build/ 2>/dev/null || true
 
           # Copy Qt Windows platform plugins (including minimal/offscreen for headless CTest)
-          for pdir in /mingw64/share/qt6/plugins /mingw64/plugins /mingw64/lib/qt6/plugins; do
+          for pdir in /ucrt64/share/qt6/plugins /ucrt64/plugins /ucrt64/lib/qt6/plugins; do
             if [ -d "$pdir/platforms" ]; then
               mkdir -p build/platforms
               cp -v "$pdir/platforms/"*.dll build/platforms/ 2>&1 || true
@@ -353,8 +352,8 @@ jobs:
                if [ -n "$local_dll" ] && [ -f "$local_dll" ] && [ ! -f "build/$dll" ]; then
                  cp -v "$local_dll" build/ && echo "  copied local $dll"
                  QUEUE+=("build/$dll")
-               elif [ -f "/mingw64/bin/$dll" ] && [ ! -f "build/$dll" ]; then
-                 cp "/mingw64/bin/$dll" build/ && echo "  copied MinGW $dll (transitive dep)"
+               elif [ -f "/ucrt64/bin/$dll" ] && [ ! -f "build/$dll" ]; then
+                 cp "/ucrt64/bin/$dll" build/ && echo "  copied MinGW $dll (transitive dep)"
                  QUEUE+=("build/$dll")
                fi
              done
@@ -398,7 +397,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          export PATH="$PWD/build:/mingw64/bin:$PATH"
+          export PATH="$PWD/build:/ucrt64/bin:$PATH"
           export QT_PLUGIN_PATH="$PWD/build"
           export QT_QPA_PLATFORM=offscreen
           ctest --preset unit -R "^(schematic|core|simulator|rpi|unit_|regression|integration)\."
@@ -445,7 +444,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          export PATH="/mingw64/bin:$PATH"
+          export PATH="/ucrt64/bin:$PATH"
           mkdir -p staging/bin staging/cm staging/python
           # Copy smart block templates
           cp -r templates staging/
@@ -466,28 +465,28 @@ jobs:
           # VioMATRIXC / ngspice engine DLL — put next to exe (Windows has no RPATH)
           cp build/viomatrixc-prebuilt/bin/*.dll staging/bin/ 2>/dev/null || echo "no vmc dlls"
           # MinGW runtime DLLs
-          cp /mingw64/bin/libgcc_s_seh-1.dll staging/bin/ 2>/dev/null || echo "no libgcc"
-          cp /mingw64/bin/libstdc++-6.dll staging/bin/ 2>/dev/null || echo "no libstdc++"
-          cp /mingw64/bin/libwinpthread-1.dll staging/bin/ 2>/dev/null || echo "no libwinpthread"
-          cp /mingw64/bin/zlib1.dll staging/bin/ 2>/dev/null || echo "no zlib1"
-          cp /mingw64/bin/libzstd.dll staging/bin/ 2>/dev/null || echo "no libzstd"
+          cp /ucrt64/bin/libgcc_s_seh-1.dll staging/bin/ 2>/dev/null || echo "no libgcc"
+          cp /ucrt64/bin/libstdc++-6.dll staging/bin/ 2>/dev/null || echo "no libstdc++"
+          cp /ucrt64/bin/libwinpthread-1.dll staging/bin/ 2>/dev/null || echo "no libwinpthread"
+          cp /ucrt64/bin/zlib1.dll staging/bin/ 2>/dev/null || echo "no zlib1"
+          cp /ucrt64/bin/libzstd.dll staging/bin/ 2>/dev/null || echo "no libzstd"
 
           # Dynamically copy the actual libpython DLL and create any expected aliases
-          py_dll=$(find /mingw64/bin -maxdepth 1 -name "libpython3.*.dll" | head -n 1)
+          py_dll=$(find /ucrt64/bin -maxdepth 1 -name "libpython3.*.dll" | head -n 1)
           if [ -n "$py_dll" ]; then
             cp -v "$py_dll" staging/bin/ || true
             py_version=$(basename "$py_dll" | sed -E 's/libpython([0-9]+)\.([0-9]+)\.dll/\1\2/')
             cp -v "$py_dll" "staging/bin/python${py_version}.dll" 2>/dev/null || true
           fi
-          cp -v /mingw64/bin/python3.dll staging/bin/ 2>/dev/null || true
+          cp -v /ucrt64/bin/python3.dll staging/bin/ 2>/dev/null || true
 
           # Bundle Python standard library into python<ver>.zip
-          for py_lib in /mingw64/lib/python3.*; do
+          for py_lib in /ucrt64/lib/python3.*; do
             if [ -d "$py_lib" ]; then
               py_ver_short=$(basename "$py_lib" | tr -d 'python.')
               zip_name="$GITHUB_WORKSPACE/staging/bin/python${py_ver_short}.zip"
               echo "Packaging Python standard library into $zip_name..."
-              (cd "$py_lib" && /mingw64/bin/python3 -m zipfile -c "$zip_name" .) || true
+              (cd "$py_lib" && /ucrt64/bin/python3 -m zipfile -c "$zip_name" .) || true
               mkdir -p staging/lib
               cp -v "$zip_name" staging/lib/ || true
               printf "python%s.zip\n.\nimport site\n" "$py_ver_short" > "staging/bin/python${py_ver_short}._pth"
@@ -499,7 +498,7 @@ jobs:
           windeployqt --dir staging/bin staging/bin/VioraEDA.exe
           
           # Copy all Qt platform plugins (including qoffscreen.dll and qminimal.dll for headless CLI)
-          for pdir in /mingw64/share/qt6/plugins /mingw64/plugins /mingw64/lib/qt6/plugins; do
+          for pdir in /ucrt64/share/qt6/plugins /ucrt64/plugins /ucrt64/lib/qt6/plugins; do
             if [ -d "$pdir/platforms" ]; then
               mkdir -p staging/bin/platforms
               cp -v "$pdir/platforms/"*.dll staging/bin/platforms/ 2>&1 || true
@@ -530,8 +529,8 @@ jobs:
                if [ -n "$local_dll" ] && [ -f "$local_dll" ] && [ ! -f "staging/bin/$dll" ]; then
                  cp -v "$local_dll" staging/bin/ && echo "  copied local $dll"
                  QUEUE+=("staging/bin/$dll")
-               elif [ -f "/mingw64/bin/$dll" ] && [ ! -f "staging/bin/$dll" ]; then
-                 cp "/mingw64/bin/$dll" staging/bin/ && echo "  copied $dll (transitive dep)"
+               elif [ -f "/ucrt64/bin/$dll" ] && [ ! -f "staging/bin/$dll" ]; then
+                 cp "/ucrt64/bin/$dll" staging/bin/ && echo "  copied $dll (transitive dep)"
                  QUEUE+=("staging/bin/$dll")
                fi
              done
@@ -545,7 +544,7 @@ jobs:
         shell: msys2 {0}
         run: |
           set -e
-          export PATH="/mingw64/bin:$PATH"
+          export PATH="/ucrt64/bin:$PATH"
           makensis -DOUTFILE="${{ github.workspace }}/VioraEDA-${{ github.ref_name }}-windows-x86_64-Setup.exe" -DVERSION="${{ github.ref_name }}" tools/installer/installer.nsi
           ls -lh "${{ github.workspace }}"/*.exe
 
