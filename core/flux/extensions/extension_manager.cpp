@@ -16,7 +16,6 @@
 #include <QDebug>
 #include <QMenu>
 #include <QTimer>
-#include "../engine/flux_script_engine.h"
 #include "../../project/config_manager.h"
 
 bool ExtensionManifest::parse(const QJsonObject& json, QString* error) {
@@ -29,7 +28,7 @@ bool ExtensionManifest::parse(const QJsonObject& json, QString* error) {
     version = json["version"].toString("0.1.0");
     author = json["author"].toString();
     description = json["description"].toString();
-    mainFile = json["main"].toString("main.flux");
+    mainFile = json["main"].toString("main.py");
 
     QJsonObject hooks = json["hooks"].toObject();
     onActivate = hooks["onActivate"].toString();
@@ -273,35 +272,9 @@ void ExtensionManager::loadExtension(const QString& id) {
             return;
         }
 
-        QString source = QString::fromUtf8(f.readAll());
-        f.close();
-
-        // Each extension is compiled in its own executeString() call,
-        // so no name collision between extensions.
-        QString prefixedSource = "// Extension: " + ext.manifest.id + "\n" + source;
-
-        QString error;
-        if (!FluxScriptEngine::instance().executeString(prefixedSource, &error)) {
-            Q_EMIT extensionError(id, "compile error: " + error);
-            return;
-        }
-
-        // Run top-level code (anonymous expressions at global scope), if any.
-        {   std::string anonErr;
-            Flux::JITEngine::instance().callFunction("__anon_expr", {}, &anonErr);
-        }
-
-        ext.loaded = true;
-        Q_EMIT extensionLoaded(id);
-
-        // Set current extension in sandbox before calling hooks
-        IDE::sandbox().setCurrentExtension(id);
-
-        // Call onActivate hook
-        if (!ext.manifest.onActivate.isEmpty())
-            callExtensionFn(id, ext.manifest.onActivate);
-
-        break;
+        QString error = "FluxScript extensions have been removed; migrate extension to Python (main.py).";
+        Q_EMIT extensionError(id, error);
+        return;
     }
 }
 
@@ -327,15 +300,8 @@ void ExtensionManager::unloadExtension(const QString& id) {
 }
 
 bool ExtensionManager::callExtensionFn(const QString& extId, const QString& action) {
-    qDebug() << "[ExtMgr] callExtensionFn:" << extId << action;
-    QString error;
-    FluxScriptEngine::instance().callFunction(action.toUtf8().constData(), {}, &error);
-    if (!error.isEmpty()) {
-        qDebug() << "[ExtMgr] callFunction error:" << error;
-        Q_EMIT extensionError(extId, "error calling " + action + ": " + error);
-        return false;
-    }
-    return true;
+    Q_EMIT extensionError(extId, "FluxScript removed; cannot invoke '" + action + "' (migrate extension to Python).");
+    return false;
 }
 
 QVector<QAction*> ExtensionManager::createMenuActions(QWidget* parent) {
@@ -371,18 +337,13 @@ QVector<QAction*> ExtensionManager::createMenuActions(QWidget* parent) {
 }
 
 void ExtensionManager::dispatchComponentDoubleClick(const QString& componentType, double componentHandle) {
+    Q_UNUSED(componentHandle);
     for (const auto& ext : m_extensions) {
         if (!isExtensionEnabled(ext.manifest.id)) continue;
         for (const auto& ctx : ext.manifest.contexts) {
             if (ctx.componentType == componentType) {
-                // Lazy load extension if not loaded
-                const_cast<ExtensionManager*>(this)->loadExtension(ext.manifest.id);
-                // Pass the component handle as an argument
-                QString fname = fnName(ext.manifest.id, ctx.action);
-                QString error;
-                FluxScriptEngine::instance().callFunction(fname.toUtf8().constData(), {componentHandle}, &error);
-                if (!error.isEmpty())
-                    Q_EMIT extensionError(ext.manifest.id, "context error: " + error);
+                Q_EMIT extensionError(ext.manifest.id,
+                    "FluxScript removed; migrate context handler '" + ctx.action + "' to Python.");
             }
         }
     }

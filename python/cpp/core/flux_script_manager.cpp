@@ -37,17 +37,6 @@ QString FluxScriptManager::getScriptsDir() {
     return QDir(appDir).absoluteFilePath("python/scripts");
 }
 
-QString FluxScriptManager::getFluxExecutable() {
-    QString appDir = QCoreApplication::applicationDirPath();
-    QString bundledFlux = QDir(appDir).absoluteFilePath("flux");
-    if (QFile::exists(bundledFlux)) return bundledFlux;
-
-    QString buildFlux = QDir(appDir).absoluteFilePath("../../fluxscript_build/bin/flux");
-    if (QFile::exists(buildFlux)) return buildFlux;
-    
-    return "flux";
-}
-
 QString FluxScriptManager::getPythonExecutable() {
     const QString appDir = QCoreApplication::applicationDirPath();
     QStringList candidates;

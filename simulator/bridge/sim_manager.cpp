@@ -1801,22 +1801,7 @@ void SimManager::compileFluxScripts(QGraphicsScene* scene) {
                     target.pinToNetMap = m_pinToNetMap.value(ref);
                     targets.insert(ref, target);
                     Flux::JITContextManager::instance().setInputPinMapping(ref, smart->inputPins());
-
-                    QString rawCode = smart->fluxCode();
-                    if (!smart->scriptFile().isEmpty()) {
-                        QFile f(smart->scriptFile());
-                        if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                            rawCode = QTextStream(&f).readAll();
-                        }
-                    }
-
-                    QString fluxSource = normalizeFluxSmartBlockSource(rawCode, smart->inputPins());
-                    QMap<int, QString> errors;
-                    if (Flux::JITContextManager::instance().compileAndLoad(ref, fluxSource, errors)) {
-                        fluxCompiledCount++;
-                    } else {
-                        Q_EMIT logMessage(QString("[FluxScript] Compilation failed for %1: %2").arg(ref, errors.value(0)));
-                    }
+                    Q_EMIT logMessage(QString("[SmartSignal] FluxScript has been removed; convert %1 to a SPICE B-source or SystemVerilog (.sv) block.").arg(ref));
                 }
             } else {
                 // Check if this component is a SystemVerilog block based on properties
