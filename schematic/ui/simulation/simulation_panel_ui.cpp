@@ -11,7 +11,7 @@
 #include "../../items/schematic_page_item.h"
 #include "../../items/simulation_net_table_item.h"
 #include "../../items/wire_item.h"
-#include "../../../core/simulation/sim_value_parser.h"
+#include "../../../simulator/core/sim_value_parser.h"
 #include "simulator/core/raw_data_parser.h"
 #include "waveform_viewer.h"
 #include "simulation_log_dialog.h"
