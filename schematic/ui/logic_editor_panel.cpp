@@ -9,7 +9,7 @@
 #include "../items/smart_signal_item.h"
 #include "config_manager.h"
 #include "flux_python.h"
-#include "../../python/cpp/core/flux_script_manager.h"
+#include "../../python/cpp/core/python_script_manager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -588,13 +588,13 @@ void LogicEditorPanel::runLinter() {
 
     // Use a temporary connection for the linter result
     auto* conn = new QMetaObject::Connection();
-    *conn = connect(&FluxScriptManager::instance(), &FluxScriptManager::scriptOutput, this, [this, conn](const QString& output) {
+    *conn = connect(&PythonScriptManager::instance(), &PythonScriptManager::scriptOutput, this, [this, conn](const QString& output) {
         this->onLinterResult(output);
         disconnect(*conn);
         delete conn;
     });
 
-    FluxScriptManager::instance().runScript(scriptPath, {code});
+    PythonScriptManager::instance().runScript(scriptPath, {code});
 }
 
 void LogicEditorPanel::onLinterResult(const QString& output) {
@@ -1200,7 +1200,7 @@ void LogicEditorPanel::onBakeClicked() {
     args << code << blockName << inJson << outJson;
 
     auto* conn = new QMetaObject::Connection();
-    *conn = connect(&FluxScriptManager::instance(), &FluxScriptManager::scriptOutput, this, [this, conn, blockName](const QString& output) {
+    *conn = connect(&PythonScriptManager::instance(), &PythonScriptManager::scriptOutput, this, [this, conn, blockName](const QString& output) {
         disconnect(*conn);
         delete conn;
         
@@ -1220,6 +1220,6 @@ void LogicEditorPanel::onBakeClicked() {
         }
     });
 
-    FluxScriptManager::instance().runScript(scriptPath, args);
+    PythonScriptManager::instance().runScript(scriptPath, args);
 }
 void LogicEditorPanel::onAiPromptReturn() {}

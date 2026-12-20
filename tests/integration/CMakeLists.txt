@@ -16,7 +16,7 @@ target_link_libraries(test_integration_ngspice_shared PRIVATE
     VioSchematic
     VioUI
     VioSimulator
-    FluxScriptManager
+    VioPython
     ${VIOSPICE_LINKER_GROUP_END}
 )
 
@@ -87,7 +87,7 @@ target_link_libraries(test_error_popup_path PRIVATE
     VioSchematic
     VioUI
     VioSimulator
-    FluxScriptManager
+    VioPython
     ${VIOSPICE_LINKER_GROUP_END}
 )
 
@@ -100,7 +100,7 @@ target_link_libraries(test_rerun_error_staleness PRIVATE
     VioSchematic
     VioUI
     VioSimulator
-    FluxScriptManager
+    VioPython
     ${VIOSPICE_LINKER_GROUP_END}
 )
 
@@ -113,7 +113,7 @@ target_link_libraries(test_bridge_rerun PRIVATE
     VioSchematic
     VioUI
     VioSimulator
-    FluxScriptManager
+    VioPython
     ${VIOSPICE_LINKER_GROUP_END}
 )
 
@@ -136,7 +136,7 @@ target_link_libraries(test_shared_pause_resume PRIVATE
     VioSchematic
     VioUI
     VioSimulator
-    FluxScriptManager
+    VioPython
     ${VIOSPICE_LINKER_GROUP_END}
 )
 
@@ -149,7 +149,7 @@ target_link_libraries(test_bridge_stop_restart PRIVATE
     VioSchematic
     VioUI
     VioSimulator
-    FluxScriptManager
+    VioPython
     ${VIOSPICE_LINKER_GROUP_END}
 )
 
@@ -167,7 +167,7 @@ target_link_libraries(test_project_manager_launch PRIVATE
     VioSchematic
     VioUI
     VioSimulator
-    FluxScriptManager
+    VioPython
     ${VIOSPICE_LINKER_GROUP_END}
 )
 

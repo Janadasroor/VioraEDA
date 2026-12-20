@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef FLUX_SCRIPT_MANAGER_H
-#define FLUX_SCRIPT_MANAGER_H
+#ifndef PYTHON_SCRIPT_MANAGER_H
+#define PYTHON_SCRIPT_MANAGER_H
 
 #include <QObject>
 #include <QString>
@@ -14,11 +14,11 @@
 /**
  * @brief Manages Python script execution for the VioraEDA plugin system.
  */
-class FluxScriptManager : public QObject {
+class PythonScriptManager : public QObject {
     Q_OBJECT
 public:
-    explicit FluxScriptManager(QObject* parent = nullptr);
-    static FluxScriptManager& instance();
+    explicit PythonScriptManager(QObject* parent = nullptr);
+    static PythonScriptManager& instance();
 
     // New JSON-based signature
     Q_INVOKABLE void runScript(const QString& scriptName, const QVariantMap& args);
@@ -43,4 +43,4 @@ Q_SIGNALS:
     void scriptFinished(int exitCode);
 };
 
-#endif // FLUX_SCRIPT_MANAGER_H
+#endif // PYTHON_SCRIPT_MANAGER_H

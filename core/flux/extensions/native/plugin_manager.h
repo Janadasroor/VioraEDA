@@ -12,7 +12,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
-#include "pcb_plugin.h"
+#include "flux_plugin.h"
 
 class PluginManager : public QObject {
     Q_OBJECT
