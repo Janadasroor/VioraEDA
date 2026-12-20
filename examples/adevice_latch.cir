@@ -1,0 +1,4 @@
+* D-Latch Example using native XSPICE d_dlatch (replaces adevice_latch.flux)
+* Ports: data, enable, set, reset, q, nq
+A_latch d en 0 0 q nq latch_mod
+.model latch_mod d_dlatch(data_load=1p enable_load=1p rise_delay=1n fall_delay=1n)

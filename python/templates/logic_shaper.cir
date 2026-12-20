@@ -1,0 +1,4 @@
+* Logic Shaper Template (SPICE B-source)
+* INPUTS: IN1, IN2, IN3, IN4
+* OUTPUTS: SUM
+B_logic_shaper SUM 0 V = V(IN1) + V(IN2) + V(IN3) + V(IN4)

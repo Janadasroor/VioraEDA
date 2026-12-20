@@ -1,0 +1,4 @@
+* Logic Comparator Template (SPICE B-source)
+* INPUTS: sig, ref
+* OUTPUTS: out (0..1V)
+B_cmp out 0 V = (V(sig) > V(ref)) ? 1 : 0
