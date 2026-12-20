@@ -170,7 +170,6 @@ jobs:
           PYPATH=$(cygpath -w /ucrt64/bin/python.exe)
           cmake --preset msys2-ucrt64 \
             -DPython3_EXECUTABLE="$PYPATH" -DPython_EXECUTABLE="$PYPATH" \
-            -DEIGEN3_INCLUDE_DIR="$EIGEN_PATH" \
             -DVIOSPICE_BUNDLED_LIB="$HOME/viora-libs"
 
       - name: Build (Linux)
