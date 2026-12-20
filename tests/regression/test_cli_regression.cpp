@@ -267,7 +267,7 @@ int main(int argc, char* argv[]) {
         manifest["id"] = "test_ext";
         manifest["name"] = "Test Extension";
         manifest["version"] = "1.0.0";
-        manifest["main"] = "main.flux";
+        manifest["main"] = "main.py";
         QFile f(manifestPath);
         require(f.open(QIODevice::WriteOnly), "failed to write manifest");
         f.write(QJsonDocument(manifest).toJson());
@@ -276,11 +276,11 @@ int main(int argc, char* argv[]) {
         const QJsonObject out = runJsonCommand({"ext-schema-validate", tempDir.path(), "--json"});
         require(out.value("valid").toBool(), "ext-schema-validate failed on valid manifest");
 
-        // ext-validate should fail if main.flux is missing
+        // ext-validate should fail if main.py is missing
         QProcess proc;
         proc.start(QString::fromUtf8(VIO_CMD_PATH), {"ext-validate", tempDir.path()});
         require(proc.waitForFinished(30000), "ext-validate timed out");
-        require(proc.exitCode() != 0, "ext-validate should fail when declared main.flux is missing");
+        require(proc.exitCode() != 0, "ext-validate should fail when declared main.py is missing");
     }
 
     std::cout << "cli.regression: all tests passed\n";
