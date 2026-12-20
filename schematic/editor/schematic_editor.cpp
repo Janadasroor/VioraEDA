@@ -68,7 +68,6 @@ static SymbolLibrary* ensureDefaultUserSymbolLibrary() {
 #include "../ui/logic_editor_panel.h"
 #endif
 #include "../items/smart_signal_item.h"
-#include "../ui/flux_script_editor_tab.h"
 
 #include <QApplication>
 #include <QFileInfo>
@@ -93,7 +92,6 @@ static SymbolLibrary* ensureDefaultUserSymbolLibrary() {
 #include "../ui/virtual_terminal_window.h"
 #include "../dialogs/virtual_terminal_properties_dialog.h"
 #include "schematic_menu_registry.h"
-#include "../../core/flux/bridges/flux_workspace_bridge.h"
 #include "../items/generic_component_item.h"
 #include "../items/avr_microcontroller_item.h"
 #include "schematic_commands.h"
@@ -162,9 +160,6 @@ SchematicEditor::SchematicEditor(QWidget *parent)
       m_miniMap(nullptr),
       m_toggleMiniMapAction(nullptr)
 {
-    // Register with Flux Bridge
-    Flux::Core::set_active_schematic_api(m_api);
-
     setWindowTitle("VioraEDA - Schematic Editor");
     setMinimumSize(640, 480);
     resize(1024, 720);

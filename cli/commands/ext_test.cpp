@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Copyright 2026 Janada Sroor
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -25,7 +25,6 @@
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 
-#include "../core/flux/engine/flux_script_engine.h"
 #include "../core/flux/extensions/extension_manager.h"
 #include "../core/flux/extensions/extension_sandbox.h"
 #include "../core/flux/extensions/extension_config.h"
@@ -305,13 +304,10 @@ private:
             return {"compile_main", false, "Cannot read main file"};
         }
 
-        FluxScriptEngine::instance().initialize();
-        QString source = QString::fromUtf8(sf.readAll());
-        QString error;
-        if (!FluxScriptEngine::instance().executeString(source, &error)) {
-            return {"compile_main", false, "Compile error: " + error};
+        if (mainFile.endsWith(".flux", Qt::CaseInsensitive)) {
+            return {"compile_main", false, "FluxScript removed; migrate extension to Python (main.py)"};
         }
-        return {"compile_main", true, "Compiles successfully"};
+        return {"compile_main", true, "Main file present"};
     }
 
     TestResult testConfigInit(const QJsonObject& manifest) {
@@ -422,24 +418,8 @@ private:
         // Set config dir env
         qputenv("VIORA_EXTENSION_DIR", m_extDir.toUtf8());
 
-        // Execute the hook
-        FluxScriptEngine::instance().initialize();
-        QString hookError;
-        auto result = FluxScriptEngine::instance().callFunction(
-            activateHook.toUtf8().constData(), {}, &hookError);
-
-        if (!hookError.isEmpty()) {
-            return {"mock_execution", false, "Hook failed: " + hookError};
-        }
-
-        // Check what GUI calls were made
-        int widgetCalls = s_guiMock.callCount("create_window") +
-                         s_guiMock.callCount("create_button") +
-                         s_guiMock.callCount("create_label") +
-                         s_guiMock.callCount("create_spinbox");
-
-        return {"mock_execution", true,
-                QString("%1 widget(s) created in mock mode").arg(widgetCalls)};
+        Q_UNUSED(activateHook);
+        return {"mock_execution", false, "FluxScript removed; migrate extension hooks to Python"};
     }
 
     TestResult testConfigPersistence(const QJsonObject& manifest) {
