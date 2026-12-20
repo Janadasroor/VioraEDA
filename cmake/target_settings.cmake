@@ -32,9 +32,6 @@ set(VIORAEDA_COMMON_INCLUDE_DIRS
     ${CMAKE_SOURCE_DIR}/pcb/ui
     ${CMAKE_SOURCE_DIR}/pcb/dialogs
 )
-if(fluxscript_SOURCE_DIR)
-    list(APPEND VIORAEDA_COMMON_INCLUDE_DIRS ${fluxscript_SOURCE_DIR}/include)
-endif()
 list(REMOVE_DUPLICATES VIORAEDA_COMMON_INCLUDE_DIRS)
 
 set(VIORAEDA_QT_LINK_LIBS
@@ -59,7 +56,6 @@ set(VIORAEDA_APP_LINK_LIBS
     VioSchematicCore
     VioSchematicUI
     VioUI
-    FluxScript
     VioFootprints
     VioraPCBCore
     VioCore
@@ -71,7 +67,6 @@ set(VIORAEDA_CLI_LINK_LIBS
     VioSchematicCore
     VioSchematicUI
     VioUI
-    FluxScript
     VioFootprints
     VioraPCBCore
     VioCore
@@ -88,7 +83,7 @@ function(vioraeda_configure_module_target target)
         PRIVATE 
             ${VIORAEDA_COMMON_INCLUDE_DIRS}
     )
-    target_link_libraries(${target} PRIVATE ${VIORAEDA_QT_LINK_LIBS} FluxScript)
+    target_link_libraries(${target} PRIVATE ${VIORAEDA_QT_LINK_LIBS})
     if(VIORAEDA_ENABLE_PCH)
         target_precompile_headers(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${VIORAEDA_PCH_HEADER}>")
     endif()
@@ -138,17 +133,9 @@ function(vioraeda_setup_rpath target)
     else()
         set(_origin "\$ORIGIN")
     endif()
-    # Source-built FluxScript links the system LLVM; a stale
-    # build/fluxscript-prebuilt/lib (bundled libLLVM needing libxml2.so.2,
-    # absent on Ubuntu 26.04+) must never shadow it via RPATH.
-    if(VIOSPICE_DEV_MODE OR VIOSPICE_BUILD_FLUXSCRIPT)
-        set(_flux_dirs "${FLUXSCRIPT_LIB_DIR}")
-    else()
-        set(_flux_dirs "${CMAKE_BINARY_DIR}/fluxscript-prebuilt/lib;${FLUXSCRIPT_LIB_DIR}")
-    endif()
     # Keep the preferred VioMATRIXC engine dir before the generic fallbacks
     # so the matching native code models resolve first.
-    set(_rpath "${CMAKE_BINARY_DIR};${_flux_dirs};${VIOSPICE_PREFERRED_ENGINE_DIR};${CMAKE_BINARY_DIR}/_deps/fluxscript-build;${CMAKE_BINARY_DIR}/_deps/viomatrixc-src/src/.libs;${CMAKE_BINARY_DIR}/viomatrixc-prebuilt/lib;/usr/local/opt/llvm@15/lib")
+    set(_rpath "${CMAKE_BINARY_DIR};${VIOSPICE_PREFERRED_ENGINE_DIR};${CMAKE_BINARY_DIR}/_deps/viomatrixc-src/src/.libs;${CMAKE_BINARY_DIR}/viomatrixc-prebuilt/lib")
     set_target_properties(${target} PROPERTIES
         BUILD_RPATH "${_rpath}"
         INSTALL_RPATH "${_origin};${_rpath}"
