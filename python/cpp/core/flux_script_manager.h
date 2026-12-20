@@ -12,7 +12,7 @@
 #include <QVariantMap>
 
 /**
- * @brief Manages FluxScript execution for the viospice plugin system.
+ * @brief Manages Python script execution for the VioraEDA plugin system.
  */
 class FluxScriptManager : public QObject {
     Q_OBJECT
@@ -26,7 +26,6 @@ public:
     // Legacy/Convenience signature
     Q_INVOKABLE void runScript(const QString& scriptName, const QStringList& args = {});
 
-    static QString getFluxExecutable();
     static QString getPythonExecutable();
     static QString getPythonRoot();
     static QProcessEnvironment getConfiguredEnvironment();

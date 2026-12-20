@@ -30,14 +30,11 @@
 #include <QPainter>
 #include <QThread>
 
-#include "../core/flux/engine/flux_script_engine.h"
 #include "../core/flux/extensions/extension_manager.h"
 #include "../core/flux/extensions/extension_sandbox.h"
 #include "../core/flux/extensions/extension_config.h"
 // FluxScript's bundled headers are not self-contained (compiler_instance.h uses
 // std::unordered_set without including it); declare it before parsing flux headers.
-#include <unordered_set>
-#include <flux/jit_engine.h>
 
 class ExtPreviewCommand : public CLICommand {
 public:
@@ -101,47 +98,11 @@ public:
         // Set config dir env
         qputenv("VIORA_EXTENSION_DIR", extDir.toUtf8());
 
-        // Initialize engine
-        FluxScriptEngine::instance().initialize();
-
-        // Read and compile source
-        QFile sf(extDir + "/" + mainFile);
-        if (!sf.open(QIODevice::ReadOnly)) {
-            std::cerr << "Error: cannot read " << mainFile.toStdString() << "\n";
-            return 1;
-        }
-
-        QString source = QString::fromUtf8(sf.readAll());
-        QString error;
-        if (!FluxScriptEngine::instance().executeString(source, &error)) {
-            std::cerr << "Error: compile failed: " << error.toStdString() << "\n";
-            return 1;
-        }
-
-        // Execute top-level code (anonymous expressions)
-        {
-            std::string anonErr;
-            Flux::JITEngine::instance().callFunction("__anon_expr", {}, &anonErr);
-        }
-
-        if (!jsonOutput) std::cout << "Compiled successfully\n";
-
-        // Run activation hook and open_panel
-        if (!activateHook.isEmpty()) {
-            QString hookError;
-            FluxScriptEngine::instance().callFunction(
-                activateHook.toUtf8().constData(), {}, &hookError);
-            if (!hookError.isEmpty()) {
-                std::cerr << "Warning: hook error: " << hookError.toStdString() << "\n";
-            }
-        }
-
-        // Also call open_panel if it exists
-        {
-            QString panelError;
-            FluxScriptEngine::instance().callFunction("open_panel", {}, &panelError);
-            // Ignore error - open_panel might not exist
-        }
+        std::cerr << "Error: FluxScript extension preview has been removed; migrate "
+                  << mainFile.toStdString() << " to Python (main.py).\n";
+        Q_UNUSED(activateHook);
+        Q_UNUSED(jsonOutput);
+        return 1;
 
         // Wait for GUI to render
         for (int i = 0; i < 10; ++i) {

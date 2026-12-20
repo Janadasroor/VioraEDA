@@ -64,15 +64,6 @@ set(CORE_SOURCES
     core/design_rules/design_rule_engine.h
     core/simulation/jit_context_manager.cpp
     core/simulation/jit_context_manager.h
-    core/flux/bridges/flux_design_rule_bridge.cpp
-    core/flux/bridges/flux_design_rule_bridge.h
-    core/flux/bridges/flux_workspace_bridge.cpp
-    core/flux/bridges/flux_workspace_bridge.h
-    core/flux/bridges/flux_qt_bridge.cpp
-    core/flux/bridges/flux_qt_bridge.h
-    core/flux/bridges/flux_qt_widgets.cpp
-    core/flux/engine/flux_script_engine.cpp
-    core/flux/engine/flux_script_engine.h
     core/flux/extensions/extension_manager.cpp
     core/flux/extensions/extension_manager.h
     core/flux/extensions/extension_sandbox.cpp
@@ -498,10 +489,6 @@ set(SCHEMATIC_SOURCES
     schematic/ui/flux_code_editor.h
     schematic/ui/flux_completer.cpp
     schematic/ui/flux_completer.h
-    schematic/ui/flux_script_panel.cpp
-    schematic/ui/flux_script_panel.h
-    schematic/ui/flux_script_editor_tab.cpp
-    schematic/ui/flux_script_editor_tab.h
     schematic/ui/netlist_editor.cpp
     schematic/ui/netlist_editor.h
     schematic/ui/spice_highlighter.cpp

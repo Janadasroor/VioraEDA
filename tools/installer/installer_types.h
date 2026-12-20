@@ -20,14 +20,14 @@ struct ComponentSelection {
     bool coreSuite{true};        // VioraEDA.exe, DLLs, plugins, base assets
     bool simulators{true};       // ngspice, VioMATRIXC, avr_cosim, model parameters
     bool componentLibrary{true}; // ViospiceLib (symbols & footprints)
-    bool cliTools{true};         // viora.exe, flux_runner.exe, flux-lsp.exe
+    bool cliTools{true};         // viora.exe
     bool examplesAndTemplates{true}; // Circuit examples & templates
 };
 
 struct SystemIntegrationOptions {
     bool createDesktopShortcut{true};
     bool createStartMenuShortcuts{true};
-    bool addToPathEnvironment{true};            // Add Viora & CLI tools (viora, vioavr, flux_runner) to PATH
+    bool addToPathEnvironment{true};            // Add Viora & CLI tools (viora, vioavr) to PATH
     bool setupGlobalEnvironmentVariables{true};  // Set VIOSPICE_HOME, VIOAVR_HOME, FLUX_HOME system variables
     bool registerFileAssociations{true};
 };

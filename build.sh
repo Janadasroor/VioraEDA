@@ -253,7 +253,7 @@ cmake "${CMAKE_ARGS[@]}"
 # ---------------------------------------------------------------------------
 # 3) Build
 # ---------------------------------------------------------------------------
-ok "Building targets: VioraEDA, viora, flux_runner, and test targets ..."
+ok "Building targets: VioraEDA, viora, and test targets ..."
 cmake --build build --parallel "$JOBS"
 
 # Stage engine dylibs if in dev mode
@@ -261,10 +261,6 @@ if [ -f "build/_deps/viomatrixc-src/src/.libs/libngspice.dylib" ]; then
     mkdir -p build/viospice_engine/lib build/viomatrixc-prebuilt/lib
     cp -f build/_deps/viomatrixc-src/src/.libs/libngspice* build/viospice_engine/lib/ 2>/dev/null || true
     cp -f build/_deps/viomatrixc-src/src/.libs/libngspice* build/viomatrixc-prebuilt/lib/ 2>/dev/null || true
-fi
-if [ -f "build/_deps/fluxscript-build/libFluxScript.dylib" ]; then
-    mkdir -p build/fluxscript-prebuilt/lib
-    cp -f build/_deps/fluxscript-build/libFluxScript.dylib build/fluxscript-prebuilt/lib/ 2>/dev/null || true
 fi
 
 # ---------------------------------------------------------------------------
@@ -274,7 +270,7 @@ if [ "$SKIP_TESTS" = "0" ]; then
     info "Running CTest test suite ..."
     set +e
     if [ "$OS" = "macos" ]; then
-        DYLD_LIBRARY_PATH="$ROOT/build:$ROOT/build/_deps/viomatrixc-src/src/.libs:$ROOT/build/_deps/fluxscript-build:${LLVM_PREFIX_DIRS[0]:-}/lib" \
+        DYLD_LIBRARY_PATH="$ROOT/build:$ROOT/build/_deps/viomatrixc-src/src/.libs:${LLVM_PREFIX_DIRS[0]:-}/lib" \
         QT_QPA_PLATFORM="offscreen" \
         ctest --test-dir build --output-on-failure -E "daemon"
     else
@@ -315,7 +311,6 @@ if [ -n "$APP" ]; then
         echo "GUI Application : $APP"
     fi
     echo "CLI Tool        : $BIN_DIR/viora"
-    echo "Flux Runner     : $BIN_DIR/flux_runner"
     echo
     echo "To install system-wide, run: ./install.sh"
 else

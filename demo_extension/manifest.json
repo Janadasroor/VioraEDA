@@ -3,8 +3,8 @@
   "name": "Demo Extension",
   "version": "1.0.0",
   "author": "Gemini CLI",
-  "description": "A demo extension to test the FluxScript extension system.",
-  "main": "main.flux",
+  "description": "A demo extension for the VioraEDA Python extension system.",
+  "main": "main.py",
   "hooks": {
     "onActivate": "init_ext"
   },

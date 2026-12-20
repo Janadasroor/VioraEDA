@@ -122,9 +122,9 @@ fi
 info "Configuring (msys2-mingw64 preset) ..."
 Qt6_DIR="${Qt6_DIR:-$MINGW_PREFIX/lib/cmake/Qt6}" cmake --preset msys2-mingw64 "${CMAKE_EXTRA[@]}"
 
-info "Building VioraEDA, viora, flux_runner, flux-lsp ..."
+info "Building VioraEDA, viora, viospice-merge ..."
 cmake --build --preset msys2-mingw64 --parallel "$JOBS" \
-    --target VioraEDA viora flux_runner flux-lsp viospice-merge
+    --target VioraEDA viora viospice-merge
 
 # ---------------------------------------------------------------------------
 # 4) Package (NSIS + ZIP)

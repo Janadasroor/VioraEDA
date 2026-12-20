@@ -28,7 +28,6 @@
 #include "../ui/simulation/simulation_setup_dialog.h"
 #include "../ui/schematic_components_widget.h"
 #include "../ui/project_explorer_widget.h"
-#include "../ui/flux_script_panel.h"
 #include "../ui/image_preview_panel.h"
 #include "net_manager.h"
 #include "ws_server.h"

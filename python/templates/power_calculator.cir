@@ -1,0 +1,4 @@
+* Power Calculator Template (SPICE B-source)
+* INPUTS: voltage, current
+* OUTPUTS: power
+B_power power 0 V = V(voltage) * V(current)

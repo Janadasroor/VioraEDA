@@ -1,0 +1,2 @@
+* 1 kHz Sine Wave Behavioral Source (replaces simple_jit.flux)
+B_sine out 0 V = 5 * sin(2 * 3.14159265 * 1000 * time)

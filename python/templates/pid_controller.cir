@@ -1,0 +1,5 @@
+* Proportional Controller Template (SPICE B-source)
+* INPUTS: setpoint, feedback
+* OUTPUTS: out
+.param Kp=1.5
+B_pid out 0 V = {Kp} * (V(setpoint) - V(feedback))

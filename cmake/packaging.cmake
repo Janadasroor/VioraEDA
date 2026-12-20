@@ -3,7 +3,7 @@
 #   bin/           executables + Qt/MinGW/engine DLLs (windeployqt + install(CODE))
 #   cm/            ngspice code models
 #   python/        templates/automation/scripts
-#   examples/      example .flux/.flxsch files
+#   examples/      example .cir/.flxsch files
 #   templates/     smart-block circuit templates
 #   core/simulation/model_params/   BSIM3/4 model parameter JSON files
 #   ViospiceLib/   bundled symbol/model/footprint library (moved to user home on install)
@@ -11,14 +11,10 @@
 # ---------------------------------------------------------------------------
 # Executables
 # ---------------------------------------------------------------------------
-install(TARGETS VioraEDA VioraEDA_Setup viora flux_runner viospice-merge
+install(TARGETS VioraEDA VioraEDA_Setup viora viospice-merge
     RUNTIME DESTINATION bin
     BUNDLE DESTINATION .
 )
-
-if(TARGET flux-lsp)
-    install(TARGETS flux-lsp RUNTIME DESTINATION bin)
-endif()
 
 
 # ---------------------------------------------------------------------------
@@ -28,10 +24,10 @@ install(DIRECTORY "${CMAKE_BINARY_DIR}/cm" DESTINATION "." FILES_MATCHING PATTER
 
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/python/templates"
     DESTINATION python
-    FILES_MATCHING PATTERN "*.flux")
+    FILES_MATCHING PATTERN "*.cir")
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/python/automation"
     DESTINATION python
-    FILES_MATCHING PATTERN "*.flux")
+    FILES_MATCHING PATTERN "*.py")
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/python/scripts"
     DESTINATION python
     FILES_MATCHING PATTERN "*.py")
@@ -75,9 +71,6 @@ if(WIN32)
     find_program(WINDEPLOYQT_EXECUTABLE windeployqt)
     if(WINDEPLOYQT_EXECUTABLE)
         set(VIO_DEPLOY_TARGETS "VioraEDA.exe viora.exe")
-        if(EXISTS "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/flux_runner.exe")
-            string(APPEND VIO_DEPLOY_TARGETS " flux_runner.exe")
-        endif()
         string(REPLACE " " ";" VIO_DEPLOY_TARGET_LIST "${VIO_DEPLOY_TARGETS}")
         foreach(_tgt IN LISTS VIO_DEPLOY_TARGET_LIST)
             install(CODE "
@@ -158,15 +151,11 @@ if(WIN32)
     ")
     set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "
         WriteRegStr HKCR '.flxsch' '' 'VioraEDA.Schematic.1'
-        WriteRegStr HKCR '.flux' '' 'VioraEDA.FluxScript.1'
         WriteRegStr HKCR '.flxpcb' '' 'VioraEDA.PCB.1'
         WriteRegStr HKCR '.cir' '' 'VioraEDA.Netlist.1'
         WriteRegStr HKCR 'VioraEDA.Schematic.1' '' 'VioraEDA Schematic Document'
         WriteRegStr HKCR 'VioraEDA.Schematic.1\\\\DefaultIcon' '' '$INSTDIR\\\\bin\\\\VioraEDA.exe,0'
         WriteRegStr HKCR 'VioraEDA.Schematic.1\\\\shell\\\\open\\\\command' '' '\"$INSTDIR\\\\bin\\\\VioraEDA.exe\" \"%1\"'
-        WriteRegStr HKCR 'VioraEDA.FluxScript.1' '' 'FluxScript Document'
-        WriteRegStr HKCR 'VioraEDA.FluxScript.1\\\\DefaultIcon' '' '$INSTDIR\\\\bin\\\\VioraEDA.exe,0'
-        WriteRegStr HKCR 'VioraEDA.FluxScript.1\\\\shell\\\\open\\\\command' '' '\"$INSTDIR\\\\bin\\\\VioraEDA.exe\" \"%1\"'
         WriteRegStr HKCR 'VioraEDA.PCB.1' '' 'VioraEDA PCB Document'
         WriteRegStr HKCR 'VioraEDA.PCB.1\\\\DefaultIcon' '' '$INSTDIR\\\\bin\\\\VioraEDA.exe,0'
         WriteRegStr HKCR 'VioraEDA.PCB.1\\\\shell\\\\open\\\\command' '' '\"$INSTDIR\\\\bin\\\\VioraEDA.exe\" \"%1\"'
@@ -177,11 +166,9 @@ if(WIN32)
     ")
     set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "
         DeleteRegKey HKCR '.flxsch'
-        DeleteRegKey HKCR '.flux'
         DeleteRegKey HKCR '.flxpcb'
         DeleteRegKey HKCR '.cir'
         DeleteRegKey HKCR 'VioraEDA.Schematic.1'
-        DeleteRegKey HKCR 'VioraEDA.FluxScript.1'
         DeleteRegKey HKCR 'VioraEDA.PCB.1'
         DeleteRegKey HKCR 'VioraEDA.Netlist.1'
         System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'

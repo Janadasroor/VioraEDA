@@ -1,0 +1,4 @@
+* Signal Differencer Template (SPICE B-source)
+* INPUTS: sig_a, sig_b
+* OUTPUTS: diff
+B_diff diff 0 V = V(sig_a) - V(sig_b)

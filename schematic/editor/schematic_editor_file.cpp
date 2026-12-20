@@ -37,7 +37,6 @@ class MainWindow;
 #include "../ui/simulation/simulation_panel.h"
 #include "../../ui/source_control_manager.h"
 #include "config_manager.h"
-#include "../ui/flux_script_editor_tab.h"
 #include <QMessageBox>
 #include <QRegularExpression>
 #include "theme_manager.h"

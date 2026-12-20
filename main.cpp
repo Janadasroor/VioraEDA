@@ -18,8 +18,6 @@
 #include "schematic/tools/schematic_tool_registry_builtin.h"
 #include "symbols/symbol_library.h"
 #include "simulator/bridge/model_library_manager.h"
-#include "simulator/bridge/flux_sim_bridge.h"
-#include "core/flux/engine/flux_script_engine.h"
 #include "pcb/editor/mainwindow.h"
 #include "viora_ide/viora_ide_window.h"
 #include "pcb/factories/pcb_item_registry.h"
@@ -101,7 +99,6 @@ static void ensureWindowsFileAssociations(bool force = false) {
     const FileTypeAssoc assocs[] = {
         { ".flxsch",    "VioraEDA.Schematic.1",  "VioraEDA Schematic Document", "application/x-viora-schematic" },
         { ".fluxsch",   "VioraEDA.Schematic.1",  "VioraEDA Schematic Document", "application/x-viora-schematic" },
-        { ".flux",      "VioraEDA.FluxScript.1", "FluxScript Source Document",   "text/plain" },
         { ".flxpcb",    "VioraEDA.PCB.1",        "VioraEDA PCB Layout Document", "application/x-viora-pcb" },
         { ".cir",       "VioraEDA.Netlist.1",    "SPICE Netlist Document",       "text/plain" },
         { ".sp",        "VioraEDA.Netlist.1",    "SPICE Netlist Document",       "text/plain" },
@@ -343,14 +340,6 @@ int main(int argc, char *argv[])
     QCoreApplication::processEvents();
 
     initEmbeddedPython();
-
-    splash->setStatus("Initializing Flux Simulation Bridge...");
-    splash->setProgress(7, 100);
-    initializeFluxSimBridge();
-
-    splash->setStatus("Initializing FluxScript JIT Compiler...");
-    splash->setProgress(10, 100);
-    FluxScriptEngine::instance().initialize();
 
     QString serverName = "VioraEDA_instance_server";
     QString fileToOpen;

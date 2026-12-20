@@ -124,7 +124,6 @@ verify_bundle() {
     }
     _check "$APP_DIR/Contents/MacOS/VioraEDA" "bin/VioraEDA"
     _check "$APP_DIR/Contents/MacOS/viora" "bin/viora"
-    _check "$APP_DIR/Contents/MacOS/flux_runner" "bin/flux_runner"
     _check "$APP_DIR/Contents/MacOS/vioavr" "bin/vioavr"
     _check "$APP_DIR/Contents/MacOS/flux-lsp" "bin/flux-lsp (optional)"
     _check "$APP_DIR/Contents/Resources/cm/analog.cm" "cm/analog.cm"
@@ -166,7 +165,7 @@ fi
 # ---------------------------------------------------------------------------
 if [ "$SKIP_BUILD" -eq 0 ]; then
     info "Building VioraEDA, CLI, and toolchain utilities..."
-    for tgt in VioraEDA viora flux_runner VioraEDA_Setup; do
+    for tgt in VioraEDA viora VioraEDA_Setup; do
         cmake --build "$BUILD_DIR" -j"$JOBS" --target "$tgt" || true
     done
     cmake --build "$BUILD_DIR" -j"$JOBS" --target flux-lsp 2>/dev/null || true
@@ -185,7 +184,6 @@ else
 fi
 
 [ -f "$BUILD_DIR/viora" ] && cp -f "$BUILD_DIR/viora" "$APP_DIR/Contents/MacOS/" || true
-[ -f "$BUILD_DIR/flux_runner" ] && cp -f "$BUILD_DIR/flux_runner" "$APP_DIR/Contents/MacOS/" || true
 if [ -f "$BUILD_DIR/flux-lsp" ]; then
     cp -f "$BUILD_DIR/flux-lsp" "$APP_DIR/Contents/MacOS/" || true
 else
@@ -223,7 +221,6 @@ if [ -d "$ROOT_DIR/python" ]; then
 fi
 if [ -d "$ROOT_DIR/python/templates" ]; then
     mkdir -p "$APP_DIR/Contents/Resources/templates/flux"
-    cp -rf "$ROOT_DIR/python/templates/"*.flux "$APP_DIR/Contents/Resources/templates/flux/" 2>/dev/null || true
 fi
 
 # Code models (.cm)
@@ -280,17 +277,14 @@ info "Bundling dynamic libraries into Contents/Frameworks..."
 mkdir -p "$APP_DIR/Contents/Frameworks"
 # Engine + scripting libs (depth-safe, explicit first)
 for _dylib in "$BUILD_DIR/viomatrixc-prebuilt/lib/libngspice."*".dylib" \
-               "$BUILD_DIR/viospice_engine/lib/libngspice."*".dylib" \
-               "$BUILD_DIR/fluxscript-prebuilt/lib/libFluxScript."*".dylib" \
-               "$BUILD_DIR/_deps/fluxscript-build/libFluxScript."*".dylib" \
-               "$BUILD_DIR/FluxScript/libFluxScript."*".dylib"; do
+               "$BUILD_DIR/viospice_engine/lib/libngspice."*".dylib"; do
     for _f in $_dylib; do
         [ -f "$_f" ] && cp -f "$_f" "$APP_DIR/Contents/Frameworks/" 2>/dev/null || true
     done
 done
 find "$BUILD_DIR" -maxdepth 4 -name "*.dylib" -exec cp -f {} "$APP_DIR/Contents/Frameworks/" \; 2>/dev/null || true
 
-for brew_pkg in libomp zstd llvm; do
+for brew_pkg in libomp zstd; do
     if command -v brew >/dev/null 2>&1; then
         BREW_LIB="$(brew --prefix $brew_pkg 2>/dev/null)/lib"
         if [ -d "$BREW_LIB" ]; then
@@ -464,7 +458,7 @@ set -e
 APP="/Applications/VioraEDA.app"
 CLI_DIR="/usr/local/bin"
 mkdir -p "$CLI_DIR"
-for b in viora flux_runner flux-lsp vioavr; do
+for b in viora vioavr; do
     if [ -f "$APP/Contents/MacOS/$b" ]; then
         ln -sf "$APP/Contents/MacOS/$b" "$CLI_DIR/$b" || true
     fi

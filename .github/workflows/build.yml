@@ -141,7 +141,7 @@ jobs:
 
       - name: Configure (Linux)
         if: runner.os == 'Linux'
-        run: cmake --preset release -DVIOSPICE_BUILD_VIOMATRIXC=ON -DVIOSPICE_BUILD_FLUXSCRIPT=ON
+        run: cmake --preset release -DVIOSPICE_BUILD_VIOMATRIXC=ON
 
       - name: Configure (Windows)
         if: runner.os == 'Windows'
@@ -181,7 +181,7 @@ jobs:
       - name: Smoke test VioraEDA (macOS)
         if: runner.os == 'macOS'
         env:
-          DYLD_LIBRARY_PATH: ${{ github.workspace }}/build/viomatrixc-prebuilt/lib:${{ github.workspace }}/build/fluxscript-prebuilt/lib
+          DYLD_LIBRARY_PATH: ${{ github.workspace }}/build/viomatrixc-prebuilt/lib
         run: |
           echo "=== viora --version ==="
           ./build/viora --version
@@ -255,8 +255,8 @@ jobs:
         if: runner.os != 'Windows'
         env:
           QT_QPA_PLATFORM: offscreen
-          DYLD_LIBRARY_PATH: ${{ github.workspace }}/build/viomatrixc-prebuilt/lib:${{ github.workspace }}/build/fluxscript-prebuilt/lib
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build/viomatrixc-prebuilt/lib:${{ github.workspace }}/build/fluxscript-prebuilt/lib
+          DYLD_LIBRARY_PATH: ${{ github.workspace }}/build/viomatrixc-prebuilt/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/viomatrixc-prebuilt/lib
         run: bash scripts/ci_ctest.sh --output-on-failure --preset unit -R "^(schematic|core|simulator|rpi|unit_|regression|integration)\."
 
       - name: Unit tests (Windows)
@@ -333,7 +333,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           ASAN_OPTIONS: detect_leaks=0
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build-asan/viomatrixc-prebuilt/lib:${{ github.workspace }}/build-asan/fluxscript-prebuilt/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build-asan/viomatrixc-prebuilt/lib
         run: |
           sudo ldconfig
           bash scripts/ci_ctest.sh --preset asan -R "^(schematic|core|simulator|rpi|unit_|regression|integration)\."
@@ -406,7 +406,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           LLVM_PROFILE_FILE: "coverage-%p.profraw"
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build/viomatrixc-prebuilt/lib:${{ github.workspace }}/build/fluxscript-prebuilt/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/viomatrixc-prebuilt/lib
         run: |
           sudo ldconfig
           bash scripts/ci_ctest.sh --preset unit -R "^(schematic|core|simulator|rpi|unit_|regression|integration)\."

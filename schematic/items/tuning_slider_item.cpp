@@ -4,7 +4,6 @@
  */
 
 #include "tuning_slider_item.h"
-#include "../../core/flux/bridges/flux_workspace_bridge.h"
 #include "../core/simulation/jit_context_manager.h"
 #include <QPainter>
 #include <QGraphicsSceneMouseEvent>
@@ -126,7 +125,6 @@ void TuningSliderItem::updateTargetValue() {
     
     // Update Flux Variable if set
     if (!m_fluxVarName.isEmpty()) {
-        Flux::Core::FluxWorkspaceBridge::setVariable(m_fluxVarName, m_currentValue);
         
         // Execute reactive script if linked
         if (!m_scriptPath.isEmpty()) {
