@@ -368,7 +368,7 @@ QWidget* InstallerWindow::createComponentsPage() {
     m_chkLibrary = new QCheckBox("VioSpiceLib Component Library (49,550+ Symbols & Footprints)", treeBox);
     m_chkLibrary->setChecked(true);
 
-    m_chkCliTools = new QCheckBox("Viora CLI & FluxScript Tools (viora.exe, flux_runner.exe)", treeBox);
+    m_chkCliTools = new QCheckBox("Viora CLI Tools (viora.exe)", treeBox);
     m_chkCliTools->setChecked(true);
 
     m_chkExamples = new QCheckBox("Sample Circuits, Reference Projects & Templates", treeBox);
@@ -464,7 +464,7 @@ QWidget* InstallerWindow::createDirectoryPage() {
     m_startMenuShortcutCheckBox = new QCheckBox("Create Start Menu Shortcuts (VioraEDA, Viora CLI, VioAVR, Uninstaller)", this);
     m_startMenuShortcutCheckBox->setChecked(true);
 
-    m_addToPathCheckBox = new QCheckBox("Add VioraEDA and CLI binaries (viora, vioavr, flux_runner) to PATH", this);
+    m_addToPathCheckBox = new QCheckBox("Add VioraEDA and CLI binaries (viora, vioavr) to PATH", this);
     m_addToPathCheckBox->setChecked(true);
 
     m_setupGlobalEnvVarsCheckBox = new QCheckBox("Set global environment variables (VIOSPICE_HOME, VIOAVR_HOME, FLUX_HOME)", this);

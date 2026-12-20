@@ -180,8 +180,6 @@ void InstallerWorker::discoverFilesToInstall() {
         for (const QString& root : searchRoots) {
             addSingleFile(root + "/viora.exe", "bin/viora.exe");
             addSingleFile(root + "/bin/viora.exe", "bin/viora.exe");
-            addSingleFile(root + "/flux_runner.exe", "bin/flux_runner.exe");
-            addSingleFile(root + "/bin/flux_runner.exe", "bin/flux_runner.exe");
             addSingleFile(root + "/flux-lsp.exe", "bin/flux-lsp.exe");
             addSingleFile(root + "/bin/flux-lsp.exe", "bin/flux-lsp.exe");
             addSingleFile(root + "/vioavr.exe", "bin/vioavr.exe");
@@ -880,7 +878,7 @@ bool InstallerWorker::updateLinuxPathEnvironment() {
     QDir().mkpath(binDir);
 
     QString installBin = m_config.installDir + "/bin";
-    const QStringList tools = {"VioraEDA", "viora", "flux_runner", "vioavr", "flux-lsp"};
+    const QStringList tools = {"VioraEDA", "viora", "vioavr"};
     for (const auto& t : tools) {
         QString src = installBin + "/" + t;
         QString dst = binDir + "/" + t;
@@ -896,7 +894,7 @@ bool InstallerWorker::removeLinuxPathEnvironment() {
     bool isRoot = (geteuid() == 0);
     QString binDir = isRoot ? "/usr/local/bin" : (QDir::homePath() + "/.local/bin");
 
-    const QStringList tools = {"VioraEDA", "viora", "flux_runner", "vioavr", "flux-lsp"};
+    const QStringList tools = {"VioraEDA", "viora", "vioavr"};
     for (const auto& t : tools) {
         QFile::remove(binDir + "/" + t);
     }

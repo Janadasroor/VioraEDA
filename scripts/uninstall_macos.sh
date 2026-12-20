@@ -35,7 +35,7 @@ fi
 
 info "[1/3] Removing CLI symlinks..."
 for d in "${CLI_DIRS[@]}"; do
-    for b in VioraEDA viora flux_runner flux-lsp vioavr; do
+    for b in VioraEDA viora vioavr; do
         rm -f "$d/$b" 2>/dev/null || true
     done
 done

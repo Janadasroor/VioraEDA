@@ -67,7 +67,7 @@ info "Build jobs   : $JOBS"
 # 1) Build binaries
 # ---------------------------------------------------------------------------
 info "Building VioraEDA, CLI, setup installer, and utilities..."
-for tgt in VioraEDA viora flux_runner VioraEDA_Setup; do
+for tgt in VioraEDA viora VioraEDA_Setup; do
     cmake --build "$BUILD_DIR" -j"$JOBS" --target "$tgt"
 done
 cmake --build "$BUILD_DIR" -j"$JOBS" --target flux-lsp 2>/dev/null || true
@@ -92,7 +92,6 @@ info "Staging package assets..."
 # Binaries
 cp -f "$BUILD_DIR/VioraEDA" "$STAGE_DIR/bin/" 2>/dev/null || true
 cp -f "$BUILD_DIR/viora" "$STAGE_DIR/bin/" 2>/dev/null || true
-cp -f "$BUILD_DIR/flux_runner" "$STAGE_DIR/bin/" 2>/dev/null || true
 cp -f "$BUILD_DIR/flux-lsp" "$STAGE_DIR/bin/" 2>/dev/null || true
 cp -f "$BUILD_DIR/VioraEDA_Setup" "$STAGE_DIR/bin/" 2>/dev/null || true
 find "$BUILD_DIR" -name "vioavr" -type f -exec cp -f {} "$STAGE_DIR/bin/" \; 2>/dev/null || true
@@ -111,7 +110,6 @@ if [ -d "$ROOT/templates" ]; then
 fi
 if [ -d "$ROOT/python/templates" ]; then
     mkdir -p "$STAGE_DIR/templates/flux"
-    cp -rf "$ROOT/python/templates/"*.flux "$STAGE_DIR/templates/flux/" 2>/dev/null || true
 fi
 if [ -n "$LIB_SRC" ] && [ -d "$LIB_SRC" ]; then
     info "Bundling ViospiceLib from custom source ($LIB_SRC)..."
@@ -194,7 +192,7 @@ fi
 
 # Bundle all dynamic dependencies discovered via ldd (except glibc base libc/libm/libpthread/libdl)
 info "Bundling complete standalone shared library closure..."
-for b in "$STAGE_DIR/bin/"*.bin "$BUILD_DIR/VioraEDA" "$BUILD_DIR/viora" "$BUILD_DIR/VioraEDA_Setup" "$BUILD_DIR/flux_runner"; do
+for b in "$STAGE_DIR/bin/"*.bin "$BUILD_DIR/VioraEDA" "$BUILD_DIR/viora" "$BUILD_DIR/VioraEDA_Setup"; do
     if [ -f "$b" ]; then
         for dep in $(ldd "$b" 2>/dev/null | awk '{print $3}' | grep '^/' || true); do
             dep_base="$(basename "$dep")"
@@ -266,7 +264,7 @@ EOF
 chmod +x "$STAGE_DIR/bin/viora_env_wrapper.sh"
 
 # Wrap entrypoints
-for b in VioraEDA viora flux_runner VioraEDA_Setup vioavr; do
+for b in VioraEDA viora VioraEDA_Setup vioavr; do
     if [ -f "$STAGE_DIR/bin/$b" ]; then
         mv "$STAGE_DIR/bin/$b" "$STAGE_DIR/bin/${b}.bin"
         cat <<EOF > "$STAGE_DIR/bin/$b"
@@ -322,7 +320,6 @@ if [ "$TAR_ONLY" = "0" ] && command -v dpkg-deb >/dev/null 2>&1; then
     # Symlink binaries in /usr/bin
     ln -sf "/opt/VioraEDA/bin/VioraEDA" "$DEB_STAGE/usr/bin/VioraEDA"
     ln -sf "/opt/VioraEDA/bin/viora" "$DEB_STAGE/usr/bin/viora"
-    ln -sf "/opt/VioraEDA/bin/flux_runner" "$DEB_STAGE/usr/bin/flux_runner"
     ln -sf "/opt/VioraEDA/bin/VioraEDA_Setup" "$DEB_STAGE/usr/bin/VioraEDA_Setup"
     [ -f "$STAGE_DIR/bin/vioavr" ] && ln -sf "/opt/VioraEDA/bin/vioavr" "$DEB_STAGE/usr/bin/vioavr" || true
 
@@ -372,7 +369,7 @@ EOF
     cat <<'EOF' > "$DEB_STAGE/DEBIAN/prerm"
 #!/bin/sh
 set -e
-rm -f /usr/bin/VioraEDA /usr/bin/viora /usr/bin/flux_runner /usr/bin/VioraEDA_Setup /usr/bin/vioavr
+rm -f /usr/bin/VioraEDA /usr/bin/viora /usr/bin/VioraEDA_Setup /usr/bin/vioavr
 exit 0
 EOF
     chmod 755 "$DEB_STAGE/DEBIAN/prerm"

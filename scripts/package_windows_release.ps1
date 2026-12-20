@@ -14,9 +14,6 @@ Copy-Item "C:\VioraEDA\build\VioraEDA.exe" "$staging\bin\"
 Copy-Item "C:\VioraEDA\build\viora.exe" "$staging\bin\"
 Copy-Item "C:\VioraEDA\build\VioraEDA_Setup.exe" "$staging\bin\"
 Copy-Item "C:\VioraEDA\build\VioraEDA_Setup.exe" "$staging\VioraEDA_Setup.exe"
-if (Test-Path "C:\VioraEDA\build\flux_runner.exe") {
-    Copy-Item "C:\VioraEDA\build\flux_runner.exe" "$staging\bin\"
-}
 
 $vioavr = Get-ChildItem -Path "C:\VioraEDA\build" -Filter "vioavr.exe" -Recurse | Select-Object -First 1
 if ($vioavr) {

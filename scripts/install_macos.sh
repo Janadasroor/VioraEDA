@@ -89,7 +89,7 @@ if [ ! -w "$CLI_DIR" ]; then
 fi
 
 info "Installing CLI binaries to $CLI_DIR..."
-for bin_name in viora flux_runner flux-lsp vioavr; do
+for bin_name in viora vioavr; do
     if [ -f "$TARGET_APP_DIR/VioraEDA.app/Contents/MacOS/$bin_name" ]; then
         ln -sf "$TARGET_APP_DIR/VioraEDA.app/Contents/MacOS/$bin_name" "$CLI_DIR/$bin_name"
         ok "Linked $CLI_DIR/$bin_name -> $TARGET_APP_DIR/VioraEDA.app/Contents/MacOS/$bin_name"
