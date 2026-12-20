@@ -1,0 +1,6 @@
+* 100 kHz Digital PWM Controller (replaces jit_pwm_controller.flux)
+* Input: ctrl (0..5V mapped to 5%..95% duty cycle)
+* Output: pwm (0..5V)
+.param fsw=100k
+.param period={1/fsw}
+B_pwm pwm 0 V = ((time/{period} - floor(time/{period})) < min(max(V(ctrl)/5, 0.05), 0.95)) ? 5 : 0

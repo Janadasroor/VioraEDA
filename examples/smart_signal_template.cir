@@ -1,0 +1,2 @@
+* 50 Hz Sine Wave Behavioral Source (replaces smart_signal_template.flux)
+B_smart out 0 V = 5 * sin(2 * 3.14159 * 50 * time)

@@ -1,0 +1,5 @@
+* PWM Generator Template (SPICE B-source)
+* INPUTS: duty_v (0..1V -> 0..100% duty cycle)
+* OUTPUTS: out (0..5V)
+.param freq=1000
+B_pwm out 0 V = (time - floor(time*{freq})/{freq} < min(max(V(duty_v), 0), 1)/{freq}) ? 5 : 0
