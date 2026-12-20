@@ -11,12 +11,12 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QSignalSpy>
 #include <QTimer>
-#include <QElapsedTimer>
 
 #include "simulation_manager.h"
 
@@ -26,22 +26,22 @@ static bool waitState(SimulationManager& sim, SimulationState want, int timeoutM
     while (t.elapsed() < timeoutMs) {
         if (sim.state() == want) return true;
         QEventLoop tick;
-        QTimer::singleShot(50, &tick, &QEventLoop::quit);
+        QTimer::singleShot(25, &tick, &QEventLoop::quit);
         tick.exec();
     }
     return sim.state() == want;
 }
 
-static int waitFinish(SimulationManager& sim, int timeoutMs) {
-    QEventLoop loop;
-    QTimer timer;
-    timer.setSingleShot(true);
-    int finished = 0;
-    QObject::connect(&sim, qOverload<>(&SimulationManager::simulationFinished), &loop, [&]() { ++finished; loop.quit(); });
-    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-    timer.start(timeoutMs);
-    loop.exec();
-    return finished;
+static bool waitFinishSpy(QSignalSpy& spy, int beforeCount, int timeoutMs) {
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < timeoutMs) {
+        if (spy.count() > beforeCount) return true;
+        QEventLoop tick;
+        QTimer::singleShot(50, &tick, &QEventLoop::quit);
+        tick.exec();
+    }
+    return spy.count() > beforeCount;
 }
 
 int main(int argc, char** argv) {
@@ -58,7 +58,9 @@ int main(int argc, char** argv) {
     {
         QFile f(deckPath);
         if (f.open(QIODevice::WriteOnly)) {
-            f.write("Pause resume test\nV1 1 0 10\nR1 1 2 1k\nC1 2 0 1u\n.tran 1u 20m\n.end\n");
+            // Long enough that bg_halt/stop always hit mid-run on fast CI runners,
+            // while still completing well inside the 150s finish timeout.
+            f.write("Pause resume test\nV1 1 0 SIN(0 10 1k)\nR1 1 2 1k\nC1 2 0 1u\n.tran 1u 200m\n.end\n");
             f.close();
         }
     }
@@ -67,19 +69,21 @@ int main(int argc, char** argv) {
 
     QSignalSpy errorSpy(&sim, &SimulationManager::errorOccurred);
     QSignalSpy rawSpy(&sim, &SimulationManager::rawResultsReady);
+    QSignalSpy finishSpy(&sim, qOverload<>(&SimulationManager::simulationFinished));
 
     bool ok = true;
 
     // Phase A: run -> halt -> resume -> finish with raw, no errors.
+    const int finishBeforeA = finishSpy.count();
     sim.runSimulation(deckPath, nullptr);
     if (!waitState(sim, SimulationState::Running, 15000)) {
         fprintf(stderr, "PHASE-A: never reached Running (state=%d)\n", static_cast<int>(sim.state()));
         ok = false;
     } else {
-        // Let the ngspice bg thread spin up and produce points first: a
-        // bg_halt issued before bg_run is dispatched is silently lost.
+        // Give the ngspice bg thread a brief window to dispatch bg_run,
+        // without sleeping long enough for the transient to finish.
         QEventLoop spin;
-        QTimer::singleShot(3000, &spin, &QEventLoop::quit);
+        QTimer::singleShot(250, &spin, &QEventLoop::quit);
         spin.exec();
         sim.sendInternalCommand("bg_halt");
         if (!waitState(sim, SimulationState::Halted, 10000)) {
@@ -93,7 +97,7 @@ int main(int argc, char** argv) {
             }
         }
     }
-    const int finishedA = waitFinish(sim, 150000);
+    const int finishedA = waitFinishSpy(finishSpy, finishBeforeA, 150000) ? 1 : 0;
     const int rawsA = rawSpy.count();
     const qint64 sizeA = QFileInfo(rawPath).exists() ? QFileInfo(rawPath).size() : 0;
     fprintf(stderr, "PHASE-A: finished=%d rawResults=%d rawBytes=%lld errors=%d\n",
@@ -103,6 +107,7 @@ int main(int argc, char** argv) {
     // Phase B: run -> stop mid-run -> partial raw still written, no errors.
     const int errsBefore = errorSpy.count();
     const int rawsBefore = rawSpy.count();
+    const int finishBeforeB = finishSpy.count();
     QFile::remove(rawPath);
     sim.runSimulation(deckPath, nullptr);
     if (!waitState(sim, SimulationState::Running, 15000)) {
@@ -110,11 +115,11 @@ int main(int argc, char** argv) {
         ok = false;
     } else {
         QEventLoop tick;
-        QTimer::singleShot(3000, &tick, &QEventLoop::quit);
+        QTimer::singleShot(250, &tick, &QEventLoop::quit);
         tick.exec();
         sim.stopSimulation();
     }
-    waitFinish(sim, 60000);
+    waitFinishSpy(finishSpy, finishBeforeB, 60000);
     const int rawsB = rawSpy.count() - rawsBefore;
     const qint64 sizeB = QFileInfo(rawPath).exists() ? QFileInfo(rawPath).size() : 0;
     fprintf(stderr, "PHASE-B: rawResults=%d rawBytes=%lld errors=%d\n",
