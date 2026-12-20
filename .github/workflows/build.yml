@@ -54,7 +54,7 @@ jobs:
       - name: Install system deps (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install cmake curl ccache libedit zstd llvm libomp qt@6 eigen autoconf automake libtool bison flex pkg-config || true
+          brew install cmake curl ccache libedit zstd libomp qt@6 autoconf automake libtool bison flex pkg-config || true
           QT_PREFIX="$(brew --prefix qt@6 2>/dev/null || brew --prefix qt)"
           echo "Qt6_DIR=$QT_PREFIX/lib/cmake/Qt6" >> $GITHUB_ENV
 
@@ -63,8 +63,6 @@ jobs:
         run: |
           sudo apt update
           sudo apt install -y software-properties-common ccache
-          wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add -
-          sudo add-apt-repository "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main"
           sudo apt update
           sudo apt install -y \
             build-essential cmake \
@@ -73,9 +71,7 @@ jobs:
             libcurl4-openssl-dev \
             libgl1-mesa-dev \
             libpulse-dev \
-            llvm-21-dev \
             python3 python3-dev \
-            libeigen3-dev \
             ngspice
           # Prebuilt ngspice deps (compiled on older Ubuntu): libssl1.1, libldap-2.4
           for pkg in \
@@ -102,27 +98,27 @@ jobs:
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
             base-devel
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-make
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-ccache
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-curl
-            mingw-w64-x86_64-python
-            mingw-w64-x86_64-python-pip
-            mingw-w64-x86_64-pkg-config
-            mingw-w64-x86_64-qt6-base
-            mingw-w64-x86_64-qt6-charts
-            mingw-w64-x86_64-qt6-websockets
-            mingw-w64-x86_64-qt6-multimedia
-            mingw-w64-x86_64-qt6-5compat
-            mingw-w64-x86_64-qt6-shadertools
-            mingw-w64-x86_64-qt6-svg
-            mingw-w64-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-ccache
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-pkg-config
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-charts
+            mingw-w64-ucrt-x86_64-qt6-websockets
+            mingw-w64-ucrt-x86_64-qt6-multimedia
+            mingw-w64-ucrt-x86_64-qt6-5compat
+            mingw-w64-ucrt-x86_64-qt6-shadertools
+            mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-qt6-declarative
             flex
             bison
             autoconf
@@ -135,7 +131,7 @@ jobs:
       - name: Set Qt6_DIR (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: echo "Qt6_DIR=/mingw64/lib/cmake/Qt6" >> $GITHUB_ENV
+        run: echo "Qt6_DIR=/ucrt64/lib/cmake/Qt6" >> $GITHUB_ENV
 
       - name: Configure (Linux)
         if: runner.os == 'Linux'
@@ -148,8 +144,7 @@ jobs:
           # Pin the MSYS2 wrapper to the known-good combo (Ubuntu 24.04).
           export WANT_AUTOCONF=2.71
           export WANT_AUTOMAKE=1.16
-          EIGEN_PATH="$(cygpath -m /mingw64/include/eigen3)"
-          cmake --preset msys2-mingw64 -DEIGEN3_INCLUDE_DIR="$EIGEN_PATH"
+          cmake --preset msys2-ucrt64
 
       - name: Build (Linux)
         if: runner.os == 'Linux'
@@ -164,7 +159,7 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: cmake --build --preset msys2-mingw64 --parallel $(nproc)
+        run: cmake --build --preset msys2-ucrt64 --parallel $(nproc)
 
       - name: Smoke test VioraEDA (Linux)
         if: runner.os == 'Linux'
@@ -195,16 +190,16 @@ jobs:
           cp -v build/viomatrixc-prebuilt/bin/libngspice-0.dll build/ 2>&1 || true
           
           # Dynamically copy the actual libpython DLL and create any expected aliases
-          py_dll=$(find /mingw64/bin -maxdepth 1 -name "libpython3.*.dll" | head -n 1)
+          py_dll=$(find /ucrt64/bin -maxdepth 1 -name "libpython3.*.dll" | head -n 1)
           if [ -n "$py_dll" ]; then
             cp -v "$py_dll" build/ || true
             py_version=$(basename "$py_dll" | sed -E 's/libpython([0-9]+)\.([0-9]+)\.dll/\1\2/')
             cp -v "$py_dll" "build/python${py_version}.dll" 2>/dev/null || true
           fi
-          cp -v /mingw64/bin/python3.dll build/ 2>/dev/null || true
+          cp -v /ucrt64/bin/python3.dll build/ 2>/dev/null || true
 
           # Copy Qt Windows platform plugins (including minimal/offscreen for headless CTest)
-          for pdir in /mingw64/share/qt6/plugins /mingw64/plugins /mingw64/lib/qt6/plugins; do
+          for pdir in /ucrt64/share/qt6/plugins /ucrt64/plugins /ucrt64/lib/qt6/plugins; do
             if [ -d "$pdir/platforms" ]; then
               mkdir -p build/platforms
               cp -v "$pdir/platforms/"*.dll build/platforms/ 2>&1 || true
@@ -235,8 +230,8 @@ jobs:
                if [ -n "$local_dll" ] && [ -f "$local_dll" ] && [ ! -f "build/$dll" ]; then
                  cp -v "$local_dll" build/ && echo "  copied local $dll"
                  QUEUE+=("build/$dll")
-               elif [ -f "/mingw64/bin/$dll" ] && [ ! -f "build/$dll" ]; then
-                 cp "/mingw64/bin/$dll" build/ && echo "  copied MinGW $dll (transitive dep)"
+               elif [ -f "/ucrt64/bin/$dll" ] && [ ! -f "build/$dll" ]; then
+                 cp "/ucrt64/bin/$dll" build/ && echo "  copied MinGW $dll (transitive dep)"
                  QUEUE+=("build/$dll")
                fi
              done
@@ -261,14 +256,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          export PATH="/mingw64/bin:$PWD/build:$PATH"
+          export PATH="/ucrt64/bin:$PWD/build:$PATH"
           echo "=== PATH ==="
           echo "$PATH"
           echo "=== ldd check on test exe ==="
           ldd build/test_sim_rf_math.exe 2>&1 | grep -i "not found" || echo "(no unresolved deps)"
           echo "=== launching ctest ==="
           export QT_QPA_PLATFORM=offscreen
-          bash scripts/ci_ctest.sh --output-on-failure --preset msys2-mingw64 -R "^(schematic|core|simulator|rpi|unit_|regression|integration)\."
+          bash scripts/ci_ctest.sh --output-on-failure --preset msys2-ucrt64 -R "^(schematic|core|simulator|rpi|unit_|regression|integration)\."
 
   sanitizer:
     runs-on: ubuntu-24.04
@@ -288,8 +283,6 @@ jobs:
         run: |
           sudo apt update
           sudo apt install -y software-properties-common ccache
-          wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add -
-          sudo add-apt-repository "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main"
           sudo apt update
           sudo apt install -y \
             build-essential cmake \
@@ -298,9 +291,7 @@ jobs:
             libcurl4-openssl-dev \
             libgl1-mesa-dev \
             libpulse-dev \
-            llvm-21-dev \
             python3 python3-dev \
-            libeigen3-dev \
             ngspice
           for pkg in \
             http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb \
@@ -367,7 +358,6 @@ jobs:
             libpulse-dev \
             llvm-21-dev \
             python3 python3-dev \
-            libeigen3-dev \
             ngspice
           for pkg in \
             http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb \
