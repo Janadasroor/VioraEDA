@@ -24,6 +24,7 @@
 #include "pcb/tools/pcb_tool_registry_builtin.h"
 #include "footprints/footprint_library.h"
 #include "simulator/bridge/sim_manager.h"
+#include "schematic/analysis/sim_schematic_bridge.h"
 
 #include "core/update_checker.h"
 
@@ -383,6 +384,7 @@ int main(int argc, char *argv[])
 
     SchematicItemRegistry::registerBuiltInItems();
     SchematicToolRegistryBuiltIn::registerBuiltInTools();
+    SimSchematicBridge::registerWithSimManager();
     PCBItemRegistry::registerBuiltInItems();
     PCBToolRegistryBuiltIn::registerBuiltInTools();
 
