@@ -548,7 +548,7 @@ endif()
 option(BUILD_VIOSPICE_CLI "Build the CLI tool" ON)
 if(BUILD_VIOSPICE_CLI)
     # CLI tool
-    qt_add_executable(viora
+    qt_add_executable(viora MANUAL_FINALIZATION
         cli/main.cpp
         cli/cli_daemon.cpp
         cli/extension_command.cpp
@@ -612,7 +612,7 @@ endif()
 option(BUILD_VIOSPICE_APP "Build the desktop application" ON)
 if(BUILD_VIOSPICE_APP)
     # Main executable
-    qt_add_executable(VioraEDA
+    qt_add_executable(VioraEDA MANUAL_FINALIZATION
         main.cpp
         core/python/python_embed.cpp
         resources/resources.qrc
