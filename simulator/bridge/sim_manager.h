@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QStringList>
 #include <QMap>
+#include <functional>
 #include "../core/sim_results.h"
 #include "../core/sim_netlist.h"
 
@@ -58,9 +59,17 @@ public:
     void stopRealTime();
     void updateParameterLive(const QString& name, double value);
 
-    // FluxScript JIT Integration
+    struct SchematicCallbacks {
+        std::function<QString(QGraphicsScene*, NetManager*, const SimAnalysisConfig&, const QString&,
+                              QMap<QString, QMap<QString, QString>>&)> generateNetlist;
+        std::function<QStringList(QGraphicsScene*, NetManager*, SimNetlist&, const QString&)> preflightCheck;
+        std::function<void(QGraphicsScene*, const QMap<QString, QMap<QString, QString>>&)> compileBehavioralBlocks;
+    };
+    static void setSchematicCallbacks(SchematicCallbacks callbacks);
+    static bool hasSchematicCallbacks();
+
+    // Behavioral / SystemVerilog block registration (delegates to registered schematic bridge)
     void compileFluxScripts(QGraphicsScene* scene);
-    QMap<QString, class SmartSignalItem*> m_fluxScriptTargets;
     QMap<QString, QMap<QString, QString>> m_pinToNetMap;
     
     void stopAll();

@@ -16,6 +16,7 @@
 #include <QTextEdit>
 #include <QLineEdit>
 #include <QPushButton>
+#include <functional>
 #include "ui/color_button.h"
 
 class SettingsDialog : public QDialog {
@@ -24,6 +25,8 @@ class SettingsDialog : public QDialog {
 public:
     explicit SettingsDialog(QWidget* parent = nullptr);
     ~SettingsDialog();
+
+    static void setLibraryReloadCallback(std::function<void()> callback);
 
 private Q_SLOTS:
     void onAccept();

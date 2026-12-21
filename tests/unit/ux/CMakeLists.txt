@@ -14,11 +14,15 @@ add_executable(test_switch_click_routing
 vioraeda_configure_cli_target(test_ux_logic)
 target_link_libraries(test_ux_logic PRIVATE
     Qt${QT_VERSION_MAJOR}::Test
-    VioSchematic
-    VioUI
-    VioCore
-    VioSymbols
     VioVioraIDE
+    VioSchematic
+    VioraPCBCore
+    VioFootprints
+    VioSymbols
+    VioUI
+    VioSimulator
+    VioPython
+    VioCore
 )
 
 add_test(NAME unit_ux_logic COMMAND test_ux_logic)
@@ -28,11 +32,15 @@ vioraeda_configure_cli_target(test_panel_tab_preserve)
 target_link_libraries(test_panel_tab_preserve PRIVATE
     Qt${QT_VERSION_MAJOR}::Test
     Qt${QT_VERSION_MAJOR}::Widgets
-    VioSchematic
-    VioUI
-    VioCore
-    VioSymbols
     VioVioraIDE
+    VioSchematic
+    VioraPCBCore
+    VioFootprints
+    VioSymbols
+    VioUI
+    VioSimulator
+    VioPython
+    VioCore
 )
 
 add_test(NAME unit_panel_tab_preserve COMMAND test_panel_tab_preserve)
@@ -42,11 +50,15 @@ vioraeda_configure_cli_target(test_switch_click_routing)
 target_link_libraries(test_switch_click_routing PRIVATE
     Qt${QT_VERSION_MAJOR}::Test
     Qt${QT_VERSION_MAJOR}::Widgets
-    VioSchematic
-    VioUI
-    VioCore
-    VioSymbols
     VioVioraIDE
+    VioSchematic
+    VioraPCBCore
+    VioFootprints
+    VioSymbols
+    VioUI
+    VioSimulator
+    VioPython
+    VioCore
 )
 
 add_test(NAME unit_switch_click_routing COMMAND test_switch_click_routing)

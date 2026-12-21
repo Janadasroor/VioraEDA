@@ -23,7 +23,7 @@
 #include "../../items/schematic_item.h"
 #include "../../analysis/spice_netlist_generator.h"
 #include "../../io/schematic_file_io.h"
-#include "../../../simulator/bridge/sim_schematic_bridge.h"
+#include "../../analysis/sim_schematic_bridge.h"
 #include "../../analysis/net_manager.h"
 #include "../../editor/schematic_editor.h"
 #include "../../dialogs/spice_step_dialog.h"

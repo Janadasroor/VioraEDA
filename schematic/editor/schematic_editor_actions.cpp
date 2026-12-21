@@ -109,7 +109,7 @@
 #include "../dialogs/erc_rules_dialog.h"
 #include "../ui/simulation/simulation_panel.h"
 #include "../dialogs/find_replace_dialog.h"
-#include "assignment_validator.h"
+#include "../../symbols/models/assignment_validator.h"
 #include "ui/command_palette.h"
 #include "sync_manager.h"
 #include "config_manager.h"

@@ -52,23 +52,29 @@ if(TARGET Qt${QT_VERSION_MAJOR}::WebSockets)
 endif()
 
 set(VIORAEDA_APP_LINK_LIBS
-    VioSymbols
-    VioSchematicCore
-    VioSchematicUI
-    VioUI
-    VioFootprints
+    VioAppShell
+    VioVioraIDE
+    VioSchematic
     VioraPCBCore
+    VioFootprints
+    VioSymbols
+    VioUI
+    VioSimulator
+    VioPython
     VioCore
     ${VIORAEDA_QT_LINK_LIBS}
 )
 
 set(VIORAEDA_CLI_LINK_LIBS
-    VioSymbols
-    VioSchematicCore
-    VioSchematicUI
-    VioUI
-    VioFootprints
+    VioAppShell
+    VioVioraIDE
+    VioSchematic
     VioraPCBCore
+    VioFootprints
+    VioSymbols
+    VioUI
+    VioSimulator
+    VioPython
     VioCore
     ${VIORAEDA_QT_LINK_LIBS}
 )

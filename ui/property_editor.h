@@ -11,7 +11,6 @@
 #include <QVariant>
 #include <QMap>
 
-class SchematicItem;
 
 class PropertyEditor : public QWidget {
     Q_OBJECT
@@ -20,11 +19,7 @@ public:
     explicit PropertyEditor(QWidget *parent = nullptr);
     ~PropertyEditor();
 
-    // Setup for SchematicItem
-    void setSchematicItems(const QList<SchematicItem*>& items);
     
-    // Compatibility helpers
-    void setSchematicItem(SchematicItem* item) { setSchematicItems(item ? QList<SchematicItem*>{item} : QList<SchematicItem*>()); }
 
     // Clear the editor
     void clear();
@@ -56,7 +51,6 @@ private:
     void addFileProperty(int row, const QString& value, const QString& filter);
 
     QTableWidget* m_table;
-    QList<SchematicItem*> m_schematicItems;
     bool m_blockSignals = false;
 };
 

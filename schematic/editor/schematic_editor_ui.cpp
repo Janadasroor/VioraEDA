@@ -54,7 +54,7 @@ using Flux::Model::SymbolPrimitive;
 #include "../ui/logic_editor_panel.h"
 #endif
 #include "../items/schematic_waveform_marker.h"
-#include "../../simulator/bridge/sim_schematic_bridge.h"
+#include "../analysis/sim_schematic_bridge.h"
 #include "../../ui/source_control_panel.h"
 
 #include "../../ui/mos_circuit_architect.h"

@@ -9,7 +9,6 @@
 #include "config_manager.h"
 #include "theme_manager.h"
 #include "gemini_bridge.h"
-#include "../schematic/analysis/net_manager.h"
 
 #include <QDebug>
 
@@ -18,12 +17,10 @@
 #include <QtQml/QQmlEngine>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
-#include "../schematic/analysis/spice_netlist_generator.h"
 #include <QTimer>
 #include <QDateTime>
 #include <QGraphicsItem>
 #include <QGraphicsView>
-#include "../schematic/items/smart_signal_item.h"
 #include <QRegularExpression>
 #include <QDir>
 #include <QFile>
@@ -1100,40 +1097,18 @@ QString GeminiPanel::gatherInstructions() const {
     return combined;
 }
 
+namespace {
+GeminiPanel::SchematicContextCallbacks g_schematicContextCallbacks;
+}
+
+void GeminiPanel::setSchematicContextCallbacks(SchematicContextCallbacks callbacks) {
+    g_schematicContextCallbacks = std::move(callbacks);
+}
+
 QString GeminiPanel::gatherSchematicContext() const {
-    if (!m_scene || !m_netManager) return QString();
-    
-    SpiceNetlistGenerator::SimulationParams params;
-    params.type = SpiceNetlistGenerator::OP;
-    
+    if (!m_scene || !m_netManager || !g_schematicContextCallbacks.buildContext) return QString();
     QString projectDir = m_projectFilePath.isEmpty() ? QDir::currentPath() : QFileInfo(m_projectFilePath).absolutePath();
-    auto result = SpiceNetlistGenerator::generate(m_scene, projectDir, m_netManager, params);
-    QString netlist = result.netlist;
-    
-    if (netlist.trimmed().isEmpty()) return QString();
-    
-    QString context = "CURRENT SCHEMATIC CONTEXT:\n";
-    context += "This is a netlist representation of the user's active schematic tab.\n";
-    context += netlist;
-
-    // Collect all FluxScript smart signal block code
-    QStringList fluxBlocks;
-    for (auto* item : m_scene->items()) {
-        auto* ss = dynamic_cast<SmartSignalItem*>(item);
-        if (ss) {
-            QString code = ss->fluxCode().trimmed();
-            if (!code.isEmpty()) {
-                fluxBlocks << QString("--- Smart Signal Block '%1' (Ref: %2) ---\n%3")
-                              .arg(ss->itemTypeName(), ss->reference(), code);
-            }
-        }
-    }
-    if (!fluxBlocks.isEmpty()) {
-        context += "\n\nSMART SIGNAL BLOCKS (FluxScript):\n";
-        context += fluxBlocks.join("\n\n");
-    }
-
-    return context;
+    return g_schematicContextCallbacks.buildContext(m_scene, m_netManager, projectDir);
 }
 
 QString GeminiPanel::gatherFileMentionsContext(const QString& text) const {
@@ -1335,7 +1310,7 @@ void GeminiPanel::parseAndExecuteCommandModeInput(const QString& in) {
             appendSystemNote("<b>Error:</b> NetManager is not currently linked to the AI panel.");
             return;
         }
-        QStringList nets = m_netManager->netNames();
+        QStringList nets = g_schematicContextCallbacks.listNetNames ? g_schematicContextCallbacks.listNetNames(m_netManager) : QStringList();
         if (nets.isEmpty()) {
             appendSystemNote("<b>Result:</b> Schematic has no named nets yet.");
         } else {

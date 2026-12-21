@@ -23,7 +23,16 @@
 #include "pcb/factories/pcb_item_registry.h"
 #include "pcb/tools/pcb_tool_registry_builtin.h"
 #include "footprints/footprint_library.h"
+#include "core/settings_dialog.h"
+#include "core/pcb_sync_dialog.h"
 #include "simulator/bridge/sim_manager.h"
+#include "schematic/analysis/sim_schematic_bridge.h"
+#include "schematic/dialogs/spice_subcircuit_import_dialog.h"
+#include "schematic/dialogs/subcircuit_picker_dialog.h"
+#include "schematic/items/avr_microcontroller_item.h"
+#include "footprints/footprint_editor.h"
+#include "pcb/ui/pcb_3d_window.h"
+#include "pcb/items/component_item.h"
 
 #include "core/update_checker.h"
 
@@ -383,6 +392,145 @@ int main(int argc, char *argv[])
 
     SchematicItemRegistry::registerBuiltInItems();
     SchematicToolRegistryBuiltIn::registerBuiltInTools();
+    SimSchematicBridge::registerWithSimManager();
+
+    {
+        SymbolEditor::HostCallbacks symCallbacks;
+        symCallbacks.findSubcircuitPins = [](const QString& modelName) -> QStringList {
+            QStringList pins;
+            const SimSubcircuit* sub = ModelLibraryManager::instance().findSubcircuit(modelName);
+            if (!sub) return pins;
+            for (const std::string& pin : sub->pinNames) {
+                pins << QString::fromStdString(pin);
+            }
+            return pins;
+        };
+        symCallbacks.findLibraryPath = [](const QString& modelName) -> QString {
+            return ModelLibraryManager::instance().findLibraryPath(modelName);
+        };
+        symCallbacks.pickSubcircuit = [](const QString& currentModel, const QStringList& symbolPins,
+                                         QWidget* parent, SymbolEditor::PickedSubcircuit& out) -> bool {
+            SubcircuitPickerDialog dlg(currentModel, symbolPins, parent);
+            if (dlg.exec() != QDialog::Accepted) return false;
+            out.modelName = dlg.selectedModel();
+            out.subcktPins = dlg.selectedSubcktPins();
+            out.suggestedMapping = dlg.selectedSuggestedMapping();
+            out.applySmartMap = dlg.applySmartMapRequested();
+            out.applyByOrder = dlg.applyByOrderRequested();
+            return true;
+        };
+        symCallbacks.importSubcircuit = [](const QString& projectKey, QWidget* parent,
+                                           SymbolEditor::ImportedSubcircuit& out) -> bool {
+            SpiceSubcircuitImportDialog dlg(projectKey, QString(), parent);
+            if (dlg.exec() != QDialog::Accepted) return false;
+            const auto res = dlg.result();
+            out.subcktName = res.subcktName;
+            out.relativeIncludePath = res.relativeIncludePath;
+            out.pins = res.pins;
+            out.pinMappings.clear();
+            for (const auto& m : res.pinMappings) {
+                SymbolEditor::ImportedSubcircuit::PinMapping pm;
+                pm.subcktPin = m.subcktPin;
+                pm.symbolPinName = m.symbolPinName;
+                pm.symbolPinNumber = m.symbolPinNumber;
+                out.pinMappings.append(pm);
+            }
+            return true;
+        };
+        symCallbacks.placeInSchematic = [](const SymbolDefinition& def) -> bool {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                if (auto* sch = qobject_cast<SchematicEditor*>(widget)) {
+                    sch->onPlaceSymbolInSchematic(def);
+                    sch->show();
+                    sch->raise();
+                    sch->activateWindow();
+                    return true;
+                }
+            }
+            return false;
+        };
+        symCallbacks.avrMcuPreviewPins = [](const QString& mcuModel) -> QList<SymbolEditor::HostCallbacks::AvrPreviewPin> {
+            using AvrPinKind = SymbolEditor::HostCallbacks::AvrPreviewPin::Kind;
+            QList<SymbolEditor::HostCallbacks::AvrPreviewPin> out;
+            const auto& mcuDb = AvrMicrocontrollerItem::mcuDatabase();
+            if (!mcuDb.contains(mcuModel)) return out;
+            for (const auto& pin : mcuDb[mcuModel].pins) {
+                SymbolEditor::HostCallbacks::AvrPreviewPin pp;
+                pp.name = pin.name;
+                if (pin.dir == AvrPinDef::Power) pp.kind = AvrPinKind::Power;
+                else if (pin.dir == AvrPinDef::Ground) pp.kind = AvrPinKind::Ground;
+                else if (pin.dir == AvrPinDef::AnalogInOut) pp.kind = AvrPinKind::Analog;
+                else pp.kind = AvrPinKind::Digital;
+                out.append(pp);
+            }
+            return out;
+        };
+        SymbolEditor::setHostCallbacks(std::move(symCallbacks));
+    }
+
+    {
+        FootprintEditor::Preview3DCallbacks fp3dCallbacks;
+        fp3dCallbacks.openOrRefresh = [](FootprintEditor* editor, const QString& previewName,
+                                         const QString& displayName, bool showBottomCopper) {
+            if (!editor) return;
+            QGraphicsScene* scene = editor->preview3DScene();
+            if (!scene) {
+                scene = new QGraphicsScene(editor);
+                editor->setPreview3DScene(scene);
+            } else {
+                scene->clear();
+            }
+
+            auto* comp = new ComponentItem(QPointF(0, 0), previewName);
+            comp->setName(previewName);
+            comp->setModelPath(QString());
+            comp->setModelOffset(QVector3D(0.0f, 0.0f, 0.0f));
+            comp->setModelRotation(QVector3D(0.0f, 0.0f, 0.0f));
+            comp->setModelScale3D(QVector3D(1.0f, 1.0f, 1.0f));
+            comp->setModelScale(1.0);
+            scene->addItem(comp);
+
+            auto* win = qobject_cast<PCB3DWindow*>(editor->preview3DWindow().data());
+            if (!win) {
+                win = new PCB3DWindow(scene, editor);
+                win->setAttribute(Qt::WA_DeleteOnClose, false);
+                editor->setPreview3DWindow(win);
+            }
+            win->setWindowTitle(QString("Footprint 3D Preview - %1").arg(displayName));
+            win->setSubstrateAlpha(1.0f);
+            win->setComponentAlpha(1.0f);
+            win->setShowCopper(true);
+            win->setShowBottomCopper(showBottomCopper);
+            win->updateView();
+            win->show();
+            win->raise();
+            win->activateWindow();
+        };
+        fp3dCallbacks.setShowBottomCopper = [](FootprintEditor* editor, bool showBottomCopper) {
+            if (!editor) return;
+            if (auto* win = qobject_cast<PCB3DWindow*>(editor->preview3DWindow().data())) {
+                win->setShowBottomCopper(showBottomCopper);
+            }
+        };
+        FootprintEditor::setPreview3DCallbacks(std::move(fp3dCallbacks));
+    }
+
+    SettingsDialog::setLibraryReloadCallback([]() {
+        SymbolLibraryManager::instance().reloadUserLibraries();
+        ModelLibraryManager::instance().reload();
+    });
+    PCBSyncDialog::setFootprintPadCountCallback([](const QString& name) -> int {
+        auto& lib = FootprintLibraryManager::instance();
+        if (!lib.hasFootprint(name)) return -1;
+        const auto fp = lib.findFootprint(name);
+        int padCount = 0;
+        for (const auto& prim : fp.primitives()) {
+            if (prim.type == Flux::Model::FootprintPrimitive::Pad) {
+                ++padCount;
+            }
+        }
+        return padCount;
+    });
     PCBItemRegistry::registerBuiltInItems();
     PCBToolRegistryBuiltIn::registerBuiltInTools();
 

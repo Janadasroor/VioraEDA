@@ -30,7 +30,15 @@ list(APPEND VIOUI_SOURCES
 add_library(VioUI STATIC ${VIOUI_SOURCES})
 set_target_properties(VioUI PROPERTIES AUTOMOC ON)
 vioraeda_configure_module_target(VioUI)
-target_link_libraries(VioUI PUBLIC VioCore VioSymbols VioSchematic VioFootprints VioraPCBCore VioVioraIDE)
+target_link_libraries(VioUI PUBLIC VioCore VioSimulator VioPython)
+
+# Top-level desktop application shell (project_manager) — owns cross-module composition.
+set(VIOAPPSHELL_SOURCES ${APP_SHELL_SOURCES})
+list(TRANSFORM VIOAPPSHELL_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/../")
+add_library(VioAppShell STATIC ${VIOAPPSHELL_SOURCES})
+set_target_properties(VioAppShell PROPERTIES AUTOMOC ON)
+vioraeda_configure_module_target(VioAppShell)
+target_link_libraries(VioAppShell PUBLIC VioVioraIDE VioSchematic VioraPCBCore VioFootprints VioSymbols VioUI VioSimulator VioPython VioCore)
 if(TARGET Qt${QT_VERSION_MAJOR}::WebSockets)
     target_link_libraries(VioUI PRIVATE Qt${QT_VERSION_MAJOR}::WebSockets)
 endif()

@@ -26,7 +26,7 @@
 #include "../../items/voltage_source_item.h"
 #include "../../analysis/spice_netlist_generator.h"
 #include "../../io/schematic_file_io.h"
-#include "../../../simulator/bridge/sim_schematic_bridge.h"
+#include "../../analysis/sim_schematic_bridge.h"
 #include "../../analysis/net_manager.h"
 #include "../../editor/schematic_editor.h"
 #include "../../dialogs/spice_step_dialog.h"
@@ -85,7 +85,7 @@
 #include "si_formatter.h"
 #include "../../../simulator/core/sim_math.h"
 #include "../../../simulator/core/sim_value_parser.h"
-#include "../../../simulator/bridge/sim_schematic_bridge.h"
+#include "../../analysis/sim_schematic_bridge.h"
 
 namespace {
 struct SimBuildResult {

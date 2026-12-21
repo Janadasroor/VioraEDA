@@ -16,8 +16,8 @@
 #include <QSemaphore>
 #include <QElapsedTimer>
 #include <QThreadPool>
-#include "design_rule.h"
-#include "../schematic/analysis/schematic_erc_rules.h"
+#include "../../core/design_rules/design_rule.h"
+#include "schematic_erc_rules.h"
 
 class QGraphicsScene;
 class NetManager;

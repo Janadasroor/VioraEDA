@@ -9,7 +9,7 @@
 #include "../io/schematic_file_io.h"
 #include "../analysis/schematic_erc.h"
 #include "../analysis/schematic_annotator.h"
-#include "../../simulator/bridge/sim_schematic_bridge.h"
+#include "../analysis/sim_schematic_bridge.h"
 #include "../items/wire_item.h"
 #include <QDebug>
 #include <QFileInfo>
