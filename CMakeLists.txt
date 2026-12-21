@@ -1,11 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
 
-# CMP0111: don't require IMPORTED_IMPLIB for IMPORTED SHARED targets on Windows
-# (MinGW can link .dll directly; MSVC uses the .lib specified per-target)
-if(POLICY CMP0111)
-    cmake_policy(SET CMP0111 OLD)
-endif()
-
 project(viospice VERSION 0.2.0 LANGUAGES C CXX)
 
 # Disable third-party (Eigen) unit testing & Fortran BLAS/LAPACK generation globally
