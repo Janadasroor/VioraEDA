@@ -18,4 +18,4 @@ list(APPEND VIOSYMBOLS_SOURCES
 
 add_library(VioSymbols STATIC ${VIOSYMBOLS_SOURCES})
 vioraeda_configure_module_target(VioSymbols)
-target_link_libraries(VioSymbols PUBLIC VioCore)
+target_link_libraries(VioSymbols PUBLIC VioCore VioUI VioPython)

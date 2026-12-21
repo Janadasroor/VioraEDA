@@ -12,9 +12,9 @@ target_link_libraries(test_integration_ngspice_shared PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -84,9 +84,9 @@ target_link_libraries(test_error_popup_path PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -99,9 +99,9 @@ target_link_libraries(test_rerun_error_staleness PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -114,9 +114,9 @@ target_link_libraries(test_bridge_rerun PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -139,9 +139,9 @@ target_link_libraries(test_shared_pause_resume PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -154,9 +154,9 @@ target_link_libraries(test_bridge_stop_restart PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -174,9 +174,9 @@ target_link_libraries(test_project_manager_launch PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore

@@ -579,9 +579,9 @@ if(BUILD_VIOSPICE_CLI)
         VioVioraIDE
         VioSchematic
         VioraPCBCore
-        VioUI
         VioFootprints
         VioSymbols
+        VioUI
         VioSimulator
         VioPython
         VioCore
@@ -626,9 +626,9 @@ if(BUILD_VIOSPICE_APP)
         VioVioraIDE
         VioSchematic
         VioraPCBCore
-        VioUI
         VioFootprints
         VioSymbols
+        VioUI
         VioSimulator
         VioPython
         VioCore
