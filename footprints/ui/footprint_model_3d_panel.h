@@ -16,7 +16,6 @@
 
 class FootprintEditor;
 class QGraphicsScene;
-class PCB3DWindow;
 
 class FootprintModel3DPanel : public QWidget {
     Q_OBJECT

@@ -21,11 +21,7 @@
 #include "pin_table_dialog.h"
 #include "pin_modes_dialog.h"
 #include "ui/ai_datasheet_import_dialog.h"
-#include "../schematic/dialogs/spice_subcircuit_import_dialog.h"
-#include "../schematic/dialogs/subcircuit_picker_dialog.h"
-#include "../schematic/editor/schematic_editor.h"
 #include "../core/visuals/text_resolver.h"
-#include "../simulator/bridge/model_library_manager.h"
 #include "ui/text_properties_dialog.h"
 
 #include <QGraphicsDropShadowEffect>
@@ -75,7 +71,7 @@ QString runThemedSaveFileDialog(QWidget* parent, const QString& title, const QSt
     if (dlg.exec() != QDialog::Accepted) return QString();
     return dlg.selectedFiles().value(0);
 }
-static SymbolDefinition buildImportedSubcktSymbolForEditor(const SpiceSubcircuitImportDialog::Result& res) {
+static SymbolDefinition buildImportedSubcktSymbolForEditor(const SymbolEditor::ImportedSubcircuit& res) {
     SymbolDefinition def(res.subcktName);
     def.setDescription(QString("Auto-generated symbol for .subckt %1").arg(res.subcktName));
     def.setCategory("Integrated Circuits");
@@ -87,10 +83,10 @@ static SymbolDefinition buildImportedSubcktSymbolForEditor(const SpiceSubcircuit
     def.setSpiceModelName(res.subcktName);
 
     QMap<int, QString> mapping;
-    QList<SpiceSubcircuitImportDialog::Result::PinMapping> pinMappings = res.pinMappings;
+    QList<SymbolEditor::ImportedSubcircuit::PinMapping> pinMappings = res.pinMappings;
     if (pinMappings.isEmpty()) {
         for (int i = 0; i < res.pins.size(); ++i) {
-            SpiceSubcircuitImportDialog::Result::PinMapping mappingEntry;
+            SymbolEditor::ImportedSubcircuit::PinMapping mappingEntry;
             mappingEntry.subcktPin = res.pins.at(i);
             mappingEntry.symbolPinName = res.pins.at(i);
             mappingEntry.symbolPinNumber = i + 1;
@@ -374,6 +370,18 @@ void translatePrimitive(SymbolPrimitive& prim, qreal dx, qreal dy) {
         break;
     }
 }
+}
+
+namespace {
+SymbolEditor::HostCallbacks g_symbolEditorHostCallbacks;
+}
+
+void SymbolEditor::setHostCallbacks(HostCallbacks callbacks) {
+    g_symbolEditorHostCallbacks = std::move(callbacks);
+}
+
+const SymbolEditor::HostCallbacks& SymbolEditor::hostCallbacks() {
+    return g_symbolEditorHostCallbacks;
 }
 
 SymbolEditor::SymbolEditor(QWidget* parent)
@@ -796,12 +804,8 @@ QStringList SymbolEditor::currentSubcktPinNames() const {
     const QString modelName = m_modelNameEdit ? m_modelNameEdit->text().trimmed() : QString();
     if (modelName.isEmpty()) return pins;
 
-    const SimSubcircuit* sub = ModelLibraryManager::instance().findSubcircuit(modelName);
-    if (!sub) return pins;
-    for (const std::string& pin : sub->pinNames) {
-        pins << QString::fromStdString(pin);
-    }
-    return pins;
+    if (!g_symbolEditorHostCallbacks.findSubcircuitPins) return pins;
+    return g_symbolEditorHostCallbacks.findSubcircuitPins(modelName);
 }
 
 QStringList SymbolEditor::buildSmartSubcktMapping(const QStringList& subcktPins) const {
@@ -863,16 +867,22 @@ void SymbolEditor::applySubcktMappingList(const QStringList& mappedPins) {
 }
 
 void SymbolEditor::openSubcircuitPicker() {
+    if (!g_symbolEditorHostCallbacks.pickSubcircuit) {
+        QMessageBox::information(this, "Subcircuit Picker", "Subcircuit picker host is not registered.");
+        return;
+    }
     const QString currentModel = m_modelNameEdit ? m_modelNameEdit->text().trimmed() : QString();
-    SubcircuitPickerDialog dlg(currentModel, currentSymbolPinNames(), this);
-    if (dlg.exec() != QDialog::Accepted) return;
+    PickedSubcircuit picked;
+    if (!g_symbolEditorHostCallbacks.pickSubcircuit(currentModel, currentSymbolPinNames(), this, picked)) {
+        return;
+    }
 
-    const QString selected = dlg.selectedModel().trimmed();
+    const QString selected = picked.modelName.trimmed();
     if (selected.isEmpty()) return;
 
     if (m_modelNameEdit) m_modelNameEdit->setText(selected);
-    if (m_modelSourceCombo && m_modelPathEdit) {
-        const QString libraryPath = ModelLibraryManager::instance().findLibraryPath(selected).trimmed();
+    if (m_modelSourceCombo && m_modelPathEdit && g_symbolEditorHostCallbacks.findLibraryPath) {
+        const QString libraryPath = g_symbolEditorHostCallbacks.findLibraryPath(selected).trimmed();
         if (!libraryPath.isEmpty()) {
             const auto binding = classifyModelBindingPath(libraryPath, m_projectKey);
             const int sourceIndex = m_modelSourceCombo->findData(binding.first);
@@ -881,10 +891,10 @@ void SymbolEditor::openSubcircuitPicker() {
         }
     }
 
-    if (dlg.applySmartMapRequested() || dlg.applyByOrderRequested()) {
-        const QStringList subcktPins = dlg.applySmartMapRequested()
-            ? dlg.selectedSuggestedMapping()
-            : dlg.selectedSubcktPins();
+    if (picked.applySmartMap || picked.applyByOrder) {
+        const QStringList subcktPins = picked.applySmartMap
+            ? picked.suggestedMapping
+            : picked.subcktPins;
         applySubcktMappingList(subcktPins);
     }
 
@@ -946,10 +956,12 @@ void SymbolEditor::onAIDatasheetImport() {
 }
 
 void SymbolEditor::onImportSpiceSubcircuit() {
-    SpiceSubcircuitImportDialog dlg(m_projectKey, QString(), this);
-    if (dlg.exec() != QDialog::Accepted) return;
-
-    const auto res = dlg.result();
+    if (!g_symbolEditorHostCallbacks.importSubcircuit) {
+        QMessageBox::information(this, "Import SPICE Subcircuit", "Subcircuit import host is not registered.");
+        return;
+    }
+    ImportedSubcircuit res;
+    if (!g_symbolEditorHostCallbacks.importSubcircuit(m_projectKey, this, res)) return;
     SymbolDefinition imported = buildImportedSubcktSymbolForEditor(res);
     const SymbolDefinition oldDef = m_symbol;
     applySymbolDefinition(imported);
@@ -1186,15 +1198,9 @@ void SymbolEditor::onPlaceInSchematic() {
     }
     Q_EMIT placeInSchematicRequested(def);
 
-    // Find SchematicEditor, call place method directly
-    for (QWidget* widget : QApplication::topLevelWidgets()) {
-        if (auto* sch = qobject_cast<SchematicEditor*>(widget)) {
-            sch->onPlaceSymbolInSchematic(def);
-            sch->show();
-            sch->raise();
-            sch->activateWindow();
-            return;
-        }
+    if (g_symbolEditorHostCallbacks.placeInSchematic &&
+        g_symbolEditorHostCallbacks.placeInSchematic(def)) {
+        return;
     }
     QMessageBox::information(this, "Place in Schematic",
         "Open a schematic editor first, then use this button to place the symbol.");
@@ -2752,15 +2758,14 @@ void SymbolEditor::refreshSubcktMappingStatus() {
     const bool mappingOutOfSync = !m_subcktMappingPinSignature.isEmpty() && currentPinSignature != m_subcktMappingPinSignature;
     QStringList subcktPins;
     QMap<QString, int> subcktIndexByNormalized;
-    if (!modelName.isEmpty()) {
-        if (const SimSubcircuit* sub = ModelLibraryManager::instance().findSubcircuit(modelName)) {
-            for (size_t i = 0; i < sub->pinNames.size(); ++i) {
-                const QString pin = QString::fromStdString(sub->pinNames[i]);
-                subcktPins << pin;
-                const QString normalized = normalizePinNameForStatus(pin);
-                if (!normalized.isEmpty() && !subcktIndexByNormalized.contains(normalized)) {
-                    subcktIndexByNormalized.insert(normalized, static_cast<int>(i));
-                }
+    if (!modelName.isEmpty() && g_symbolEditorHostCallbacks.findSubcircuitPins) {
+        const QStringList foundPins = g_symbolEditorHostCallbacks.findSubcircuitPins(modelName);
+        for (int i = 0; i < foundPins.size(); ++i) {
+            const QString pin = foundPins.at(i);
+            subcktPins << pin;
+            const QString normalized = normalizePinNameForStatus(pin);
+            if (!normalized.isEmpty() && !subcktIndexByNormalized.contains(normalized)) {
+                subcktIndexByNormalized.insert(normalized, i);
             }
         }
     }
@@ -2910,13 +2915,15 @@ bool SymbolEditor::validateCurrentSymbolForSave(QStringList* errors, QStringList
         }
     }
 
-    const SimSubcircuit* sub = modelName.isEmpty() ? nullptr : ModelLibraryManager::instance().findSubcircuit(modelName);
-    if (!sub) return errors ? errors->isEmpty() : true;
+    const QStringList foundPins = (!modelName.isEmpty() && g_symbolEditorHostCallbacks.findSubcircuitPins)
+        ? g_symbolEditorHostCallbacks.findSubcircuitPins(modelName)
+        : QStringList();
+    if (foundPins.isEmpty()) return errors ? errors->isEmpty() : true;
 
     QStringList subcktPins;
     QSet<QString> expectedPins;
-    for (const std::string& pin : sub->pinNames) {
-        const QString name = QString::fromStdString(pin).trimmed();
+    for (const QString& rawPin : foundPins) {
+        const QString name = rawPin.trimmed();
         subcktPins << name;
         expectedPins.insert(name.toUpper());
     }
