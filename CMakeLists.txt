@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.18)
 
-project(viospice VERSION 0.2.0 LANGUAGES C CXX)
+project(viospice VERSION 0.3.0 LANGUAGES C CXX)
 
 # Disable third-party (Eigen) unit testing & Fortran BLAS/LAPACK generation globally
 set(EIGEN_BUILD_TESTING OFF CACHE BOOL "" FORCE)
@@ -98,19 +98,16 @@ option(VIOSPICE_DEV_MODE "Enable local development mode (use local repos / build
 # code model carries the vio_cosim_abi_tag; the v0.1.0 prebuilt predates it).
 option(VIOSPICE_BUILD_VIOMATRIXC "Build the VioMATRIXC ngspice engine from source" OFF)
 
-# v0.2.0 (latest tag) ships no prebuilt binary assets, so the download base must
-# stay at v0.1.0 for fresh users. Source builds below pin GIT_TAG v0.2.3, the
-# GPL-free line: v0.2.1 drops the GPL A-device codemodels (modulator/
-# samplehold/varistor) and fixes analog/modpath.lst so analog/cmextrn.h
-# generates cleanly; v0.2.3 adds the Windows JIT symbol export fix so smart
-# signals resolve ngSpice_RegisterJitLogic*/viospice_jit_lookup* from the DLL
-# (bare visibility attrs are not PE exports).
-set(VIOMATRIXC_DOWNLOAD_BASE "https://github.com/Janadasroor/VioMATRIXC/releases/download/v0.1.0"
+# Both prebuilt archives and source builds pin v1.0.1, which exports the
+# self-contained d_cosim ABI headers (cosim.h, cmtypes.h, miftypes.h) and
+# ships complete prebuilt archives (including linux-x86_64) for all desktop
+# platforms.
+set(VIOMATRIXC_DOWNLOAD_BASE "https://github.com/Janadasroor/VioMATRIXC/releases/download/v1.0.1"
     CACHE STRING "URL prefix for prebuilt VioMATRIXC archive")
 
 if(WIN32)
     set(VIOMATRIXC_ARCHIVE "viomatrixc-windows-x86_64.zip")
-    set(VIOMATRIXC_SHA256 "b5fe544d92cad0c7d700585232760f0929346034586648a34aa0262b230880bc")
+    set(VIOMATRIXC_SHA256 "2f93e65cfc2376362a34621c7ec1af0d24d88b24d8222e066574662c226c9083")
     if(MINGW)
         set(VIOMATRIXC_LIB_DIR "bin")
         set(VIOMATRIXC_LIB_NAME "libngspice-0.dll")
@@ -119,11 +116,11 @@ if(WIN32)
     endif()
 elseif(APPLE)
     set(VIOMATRIXC_ARCHIVE "viomatrixc-macos-arm64.tar.gz")
-    set(VIOMATRIXC_SHA256 "9ba34d19a9975b8182a49d5115ae3a98ed2f8d905a2464bdca00b5d7587b1799")
+    set(VIOMATRIXC_SHA256 "908aff584c38197239576cf3fff0046ba8f675c6d80f5a19a4bea12c0d874848")
     set(VIOMATRIXC_LIB_NAME "libngspice.dylib")
 else()
     set(VIOMATRIXC_ARCHIVE "viomatrixc-linux-x86_64.tar.gz")
-    set(VIOMATRIXC_SHA256 "7313accda47cc6cda4cbfbd0f4fba24cd291cc59f6f037e87b5e1f11524dfc86")
+    set(VIOMATRIXC_SHA256 "318d11942cf51344600e0575ee7c47b31b7c1b6a6601bf40738a6f0bc8d74e90")
     set(VIOMATRIXC_LIB_NAME "libngspice.so")
 endif()
 set(VIOMATRIXC_DOWNLOAD_URL "${VIOMATRIXC_DOWNLOAD_BASE}/${VIOMATRIXC_ARCHIVE}")
@@ -145,7 +142,7 @@ if(VIOSPICE_DEV_MODE OR VIOSPICE_BUILD_VIOMATRIXC)
         FetchContent_Declare(
             viomatrixc
             GIT_REPOSITORY https://github.com/Janadasroor/VioMATRIXC.git
-            GIT_TAG        v0.2.3
+            GIT_TAG        v1.0.1
         )
         FetchContent_GetProperties(viomatrixc)
         if(NOT viomatrixc_POPULATED)
