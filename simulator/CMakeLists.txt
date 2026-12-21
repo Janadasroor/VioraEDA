@@ -23,8 +23,6 @@ add_library(VioSimulator STATIC
     core/raw_data_parser.cpp
     core/sim_rf_math.h
     core/sim_rf_math.cpp
-    bridge/sim_schematic_bridge.h
-    bridge/sim_schematic_bridge.cpp
     bridge/sim_manager.h
     bridge/sim_manager.cpp
     bridge/model_library_manager.h
@@ -56,7 +54,7 @@ else()
     message(STATUS "Vio Simulator: KLU not found, using professional dense fallback.")
 endif()
 
-target_link_libraries(VioSimulator PUBLIC VioCore VioSchematicCore Qt${QT_VERSION_MAJOR}::Multimedia Qt${QT_VERSION_MAJOR}::Concurrent)
+target_link_libraries(VioSimulator PUBLIC VioCore Qt${QT_VERSION_MAJOR}::Multimedia Qt${QT_VERSION_MAJOR}::Concurrent)
 
 if(VIOSPICE_ENABLE_SLANG)
     target_link_libraries(VioSimulator PRIVATE slang::slang)

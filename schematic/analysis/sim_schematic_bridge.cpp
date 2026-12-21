@@ -4,14 +4,18 @@
  */
 
 #include "sim_schematic_bridge.h"
-#include "model_library_manager.h"
-#include "slang_manager.h"
-#include "../../schematic/io/netlist_generator.h"
-#include "../../schematic/analysis/schematic_connectivity.h"
-#include "../../schematic/items/schematic_item.h"
-#include "../../schematic/items/smart_signal_item.h"
-#include "../core/sim_model_parser.h"
-#include "../core/sim_value_parser.h"
+#include "sim_manager.h"
+#include "../../simulator/bridge/model_library_manager.h"
+#include "../../simulator/bridge/slang_manager.h"
+#include "../io/netlist_generator.h"
+#include "schematic_connectivity.h"
+#include "spice_netlist_generator.h"
+#include "../items/schematic_item.h"
+#include "../items/smart_signal_item.h"
+#include "../../simulator/core/sim_model_parser.h"
+#include "../../simulator/core/sim_value_parser.h"
+#include "../../core/simulation/simulation_manager.h"
+#include "../../core/simulation/jit_context_manager.h"
 #include "config_manager.h"
 #include <QDebug>
 #include <QDir>
@@ -1781,4 +1785,161 @@ SimSchematicBridge::DiagnosticTarget SimSchematicBridge::extractDiagnosticTarget
     }
 
     return target;
+}
+
+void SimSchematicBridge::registerWithSimManager() {
+    SimManager::SchematicCallbacks callbacks;
+
+    callbacks.generateNetlist = [](QGraphicsScene* scene, NetManager* netMgr,
+                                   const SimAnalysisConfig& config, const QString& projectDir,
+                                   QMap<QString, QMap<QString, QString>>& outPinToNetMap) -> QString {
+        if (!scene) return "* Error: No scene provided for netlist generation\n";
+
+        SpiceNetlistGenerator::SimulationParams params;
+        switch (config.type) {
+            case SimAnalysisType::Transient:
+            case SimAnalysisType::RealTime:
+                params.type = SpiceNetlistGenerator::Transient;
+                params.start = QString::number(config.tStart > 0.0 ? config.tStart : 0.0, 'g', 12);
+                params.stop = QString::number(config.tStop);
+                params.step = QString::number(config.tStep);
+                if (config.type == SimAnalysisType::RealTime && config.transientMaxStep > 0.0)
+                    params.transientMaxStep = QString::number(config.transientMaxStep, 'g', 12);
+                params.transientSteady = config.transientStopAtSteadyState;
+                if (config.transientSteadyStateTol > 0.0) {
+                    params.steadyStateTol = QString::number(config.transientSteadyStateTol, 'g', 12);
+                }
+                if (config.transientSteadyStateDelay > 0.0) {
+                    params.steadyStateDelay = QString::number(config.transientSteadyStateDelay, 'g', 12);
+                }
+                break;
+            case SimAnalysisType::AC:
+                params.type = SpiceNetlistGenerator::AC;
+                params.start = QString::number(config.fStart > 0.0 ? config.fStart : 10.0, 'g', 12);
+                params.stop = QString::number(config.fStop > 0.0 ? config.fStop : 1e6, 'g', 12);
+                params.step = QString::number(config.fPoints > 0 ? config.fPoints : 10);
+                break;
+            case SimAnalysisType::SParameter:
+                params.type = SpiceNetlistGenerator::SParameter;
+                params.start = QString::number(config.fStart > 0.0 ? config.fStart : 10.0, 'g', 12);
+                params.stop = QString::number(config.fStop > 0.0 ? config.fStop : 1e6, 'g', 12);
+                params.step = QString::number(config.fPoints > 0 ? config.fPoints : 10);
+                params.rfPort1Source = QString::fromStdString(config.rfPort1Source);
+                params.rfPort2Node = QString::fromStdString(config.rfPort2Node);
+                params.rfZ0 = QString::number(config.rfZ0, 'g', 6);
+                break;
+            case SimAnalysisType::OP:
+            default:
+                params.type = SpiceNetlistGenerator::OP;
+                break;
+        }
+
+        auto result = SpiceNetlistGenerator::generate(scene, projectDir, netMgr, params);
+        outPinToNetMap = result.componentPins;
+        return result.netlist;
+    };
+
+    callbacks.preflightCheck = [](QGraphicsScene* scene, NetManager* netMgr,
+                                  SimNetlist& outNetlist, const QString& projectDir) -> QStringList {
+        outNetlist = SimSchematicBridge::buildNetlist(scene, netMgr, projectDir);
+        outNetlist.flatten();
+
+        QStringList diag;
+        for (const auto& d : outNetlist.diagnostics()) {
+            QString qd = QString::fromStdString(d);
+            if (!qd.trimmed().isEmpty()) diag << qd;
+        }
+        return diag;
+    };
+
+    callbacks.compileBehavioralBlocks = [](QGraphicsScene* scene,
+                                           const QMap<QString, QMap<QString, QString>>& pinToNetMap) {
+        if (!scene) return;
+
+        auto& mgr = SimManager::instance();
+        Flux::JITContextManager::instance().reset();
+
+        QMap<QString, Flux::FluxScriptTarget> targets;
+        int svCompiledCount = 0;
+
+        for (QGraphicsItem* item : scene->items()) {
+            if (auto* si = dynamic_cast<SchematicItem*>(item)) {
+                QString ref = si->reference().trimmed().toUpper();
+                if (ref.isEmpty()) continue;
+
+                if (si->itemType() == SchematicItem::SmartSignalType) {
+                    if (auto* smart = dynamic_cast<SmartSignalItem*>(si)) {
+                        Flux::FluxScriptTarget target;
+                        if (!SimulationManager::instance().isNativeSmartSignalMode()) {
+                            for (const QString& outPin : smart->outputPins()) {
+                                target.outputVoltageSources << QString("V%1_%2").arg(ref, outPin.toUpper());
+                            }
+                        }
+                        target.pinToNetMap = pinToNetMap.value(ref);
+                        targets.insert(ref, target);
+                        Flux::JITContextManager::instance().setInputPinMapping(ref, smart->inputPins());
+                        Q_EMIT mgr.logMessage(QString("[SmartSignal] FluxScript has been removed; convert %1 to a SPICE B-source or SystemVerilog (.sv) block.").arg(ref));
+                    }
+                } else {
+                    QString svPath = si->property("systemVerilogFile").toString();
+                    if (svPath.isEmpty() && si->value().endsWith(".sv", Qt::CaseInsensitive)) {
+                        svPath = si->value();
+                    }
+
+                    if (!svPath.isEmpty()) {
+                        QFile f(svPath);
+                        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                            f.setFileName(QDir::current().absoluteFilePath(svPath));
+                            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                                Q_EMIT mgr.logMessage(QString("[SystemVerilog] Failed to open source file: %1").arg(svPath));
+                                continue;
+                            }
+                        }
+
+                        if (f.isOpen()) {
+                            QString source = QString::fromUtf8(f.readAll());
+                            QString moduleName = si->property("systemVerilogModule").toString();
+                            if (moduleName.isEmpty()) moduleName = QFileInfo(svPath).baseName();
+
+                            QString svErr;
+                            auto ports = SlangManager::instance().extractPorts(source, moduleName, &svErr);
+                            if (!svErr.isEmpty()) {
+                                Q_EMIT mgr.logMessage(QString("[SystemVerilog] Port extraction failed for %1: %2").arg(ref, svErr));
+                            } else {
+                                auto compiled = SlangManager::instance().compileToInterpreter(source, moduleName, &svErr);
+                                if (compiled.outputs.empty()) {
+                                    Q_EMIT mgr.logMessage(QString("[SystemVerilog] Translation failed for %1: %2").arg(ref, svErr));
+                                } else {
+                                    for (auto& co : compiled.outputs) {
+                                        const QString& outPin = co.outputPin;
+                                        QString outId = ref + "_" + outPin.toUpper();
+
+                                        double (*func)(double, const double*) =
+                                            TrampolineManager::instance().allocate(std::move(co.expr));
+                                        if (func) {
+                                            svCompiledCount++;
+                                            Flux::FluxScriptTarget target;
+                                            target.pinToNetMap = pinToNetMap.value(ref);
+                                            targets.insert(outId, target);
+                                            Flux::JITContextManager::instance().registerInterpreterFunc(outId,
+                                                reinterpret_cast<void*>(func));
+                                        } else {
+                                            Q_EMIT mgr.logMessage(QString("[SystemVerilog] Trampoline allocation failed for %1/%2").arg(ref, outPin));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (svCompiledCount > 0) {
+            Q_EMIT mgr.logMessage(QString("[SystemVerilog] Registered %1 interpreter-based RTL output(s).").arg(svCompiledCount));
+        }
+        SimulationManager::instance().setFluxScriptTargets(targets);
+    };
+
+    SimManager::setSchematicCallbacks(std::move(callbacks));
 }

@@ -75,6 +75,8 @@ target_sources(VioSchematic PRIVATE
     analysis/passes/netlist_formatter.h
     analysis/passes/spice_compat_rewriter.cpp
     analysis/passes/spice_compat_rewriter.h
+    analysis/sim_schematic_bridge.cpp
+    analysis/sim_schematic_bridge.h
     models/schematic_schema.h
 )
 

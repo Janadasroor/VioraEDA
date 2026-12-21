@@ -16,7 +16,7 @@
 #include "schematic/analysis/spice_netlist_generator.h"
 #include "schematic/io/netlist_generator.h"
 #include "schematic/io/netlist_to_schematic.h"
-#include "simulator/bridge/sim_schematic_bridge.h"
+#include "schematic/analysis/sim_schematic_bridge.h"
 #include "simulator/bridge/sim_manager.h"
 #include "simulator/bridge/model_library_manager.h"
 #include "symbols/symbol_library.h"
