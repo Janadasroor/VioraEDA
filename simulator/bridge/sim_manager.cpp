@@ -826,31 +826,44 @@ SimManager::SimManager(QObject* parent) : QObject(parent) {
         Q_EMIT errorOccurred(error);
     });
 
-    auto& liveSim = SimulationManager::instance();
-    qDebug() << "[SimManagerWrapper] Connecting to Core at:" << &liveSim;
-    connect(&liveSim, &SimulationManager::outputReceived, this, [this](const QString& text) {
+    m_resultsPending = false;
+    connectEngineSignals(engine());
+}
+
+SimulationManager* SimManager::engine() const {
+    return m_engine ? m_engine : &SimulationManager::instance();
+}
+
+void SimManager::setEngine(SimulationManager* newEngine) {
+    SimulationManager* oldEng = engine();
+    SimulationManager* target = newEngine ? newEngine : &SimulationManager::instance();
+    if (oldEng == target && m_engine == newEngine) return;
+    if (oldEng) {
+        disconnect(oldEng, nullptr, this, nullptr);
+    }
+    m_engine = newEngine;
+    connectEngineSignals(target);
+}
+
+void SimManager::connectEngineSignals(SimulationManager* liveSim) {
+    if (!liveSim) return;
+    qDebug() << "[SimManagerWrapper] Connecting to Core at:" << liveSim;
+    connect(liveSim, &SimulationManager::outputReceived, this, [this](const QString& text) {
         Q_EMIT logMessage(text);
     });
-    connect(&liveSim, &SimulationManager::errorOccurred, this, [this](const QString& error) {
+    connect(liveSim, &SimulationManager::errorOccurred, this, [this](const QString& error) {
         Q_EMIT logMessage(error);
         Q_EMIT errorOccurred(error);
     });
-    connect(&liveSim, &SimulationManager::realTimeDataBatchReceived, this, [this](const std::vector<double>& times,
+    connect(liveSim, &SimulationManager::realTimeDataBatchReceived, this, [this](const std::vector<double>& times,
                                                                                    const std::vector<std::vector<double>>& values,
                                                                                    const QStringList& names) {
-        // PERMISSIVE FIX:
-        // During shared library simulations, m_lastConfig.type might be desynced or 
-        // initialized to AC (1) while a Transient run is actually active.
-        // If we are getting data batches with time-points, we should stream them.
-        const bool isLiveCapable = (m_lastConfig.type == SimAnalysisType::RealTime || 
+        const bool isLiveCapable = (m_lastConfig.type == SimAnalysisType::RealTime ||
                                     m_lastConfig.type == SimAnalysisType::Transient ||
                                     m_control != nullptr);
-                                    
         if (isLiveCapable) {
             Q_EMIT realTimeDataBatchReceived(times, values, names);
         }
-
-        // Auto-pause when max simulation time is reached
         if (m_lastConfig.type == SimAnalysisType::RealTime && m_lastConfig.rtMaxTime > 0.0 && !times.empty()) {
             m_rtCurrentTime = times.back();
             if (m_rtCurrentTime >= m_lastConfig.rtMaxTime) {
@@ -861,22 +874,19 @@ SimManager::SimManager(QObject* parent) : QObject(parent) {
             }
         }
     });
-    connect(&liveSim, &SimulationManager::rawResultsReady, this, [this](const QString& rawPath) {
+    connect(liveSim, &SimulationManager::rawResultsReady, this, [this](const QString& rawPath) {
         // Stale core completion: a newer core run started after this bridge run
         // captured its generation. Parsing it with this run's netlist text
         // would mix two different circuits.
-        if (SimulationManager::instance().currentGeneration() != m_activeCoreGen) return;
+        if (engine()->currentGeneration() != m_activeCoreGen) return;
         if (!m_ngspiceProcess && (!m_sharedNetlistPath.isEmpty() || m_control || m_stopRequested || !m_activeStepLabel.isEmpty() || !m_pendingStepRuns.isEmpty())) {
             parseRawResultsFile(rawPath, m_activeNetlistText, m_lastConfig.type);
         }
     });
-    
-    m_resultsPending = false;
-
-    connect(&liveSim, &SimulationManager::simulationFinished, this, [this]() {
+    connect(liveSim, &SimulationManager::simulationFinished, this, [this]() {
         // Same staleness rule as rawResultsReady above: a superseded core run
         // must not drive this bridge run's teardown.
-        if (SimulationManager::instance().currentGeneration() != m_activeCoreGen) return;
+        if (engine()->currentGeneration() != m_activeCoreGen) return;
         if (!m_resultsPending) {
             cleanupSimulation();
             emitStoppedOnce();
@@ -1128,7 +1138,7 @@ void SimManager::startNgspiceWithNetlist(const QString& netlistContent) {
             ngspiceExec = localNgspice;
         }
     }
-    if (ngspiceExec.isEmpty() && SimulationManager::instance().isAvailable()) {
+    if (ngspiceExec.isEmpty() && engine()->isAvailable()) {
         m_activeNetlistText = netlistContent;
         startSharedSimulation(netlistContent, "Starting simulation (shared engine)...");
         return;
@@ -1312,7 +1322,7 @@ void SimManager::cleanupSimulation() {
         proc->deleteLater();
     }
     if (m_control) {
-        SimulationManager::instance().stopSimulation();
+        engine()->stopSimulation();
         SimControl* ctrl = m_control;
         m_control = nullptr;
         // Delay deletion to ensure any pending signals/threads are done
@@ -1328,7 +1338,7 @@ void SimManager::cleanupSimulation() {
         m_sharedNetlistPath.clear();
     }
     
-    SimulationManager::instance().clearFluxScriptTargets();
+    engine()->clearFluxScriptTargets();
 }
 
 void SimManager::runRealTime(QGraphicsScene* scene, NetManager* netMgr, double maxStep, double maxTime, int maxPts) {
@@ -1437,7 +1447,7 @@ void SimManager::stopRealTime() {
         m_control->stopRequested = true;
         m_control->pauseRequested = false;
     }
-    SimulationManager::instance().stopSimulation();
+    engine()->stopSimulation();
     if (m_rtTimer) {
         m_rtTimer->stop();
     }
@@ -1448,7 +1458,7 @@ void SimManager::stopRealTime() {
     } else {
         // Same parked-engine leak as stopAll(): no Finished callback follows
         // a redundant halt, so clean up synchronously when not Running.
-        const auto st = SimulationManager::instance().state();
+        const auto st = engine()->state();
         if (st != SimulationState::Running && st != SimulationState::Loading) {
             cleanupSimulation();
         }
@@ -1463,7 +1473,7 @@ void SimManager::updateParameterLive(const QString& name, double value) {
         return;
     }
     qDebug() << "[SimManager] updateParameterLive target:" << name << "value:" << value;
-    SimulationManager::instance().queueParameterUpdate(name, value);
+    engine()->queueParameterUpdate(name, value);
 }
 
 void SimManager::onInteractiveStateChanged() {
@@ -1475,7 +1485,7 @@ void SimManager::onRealTimeTick() {
 
     // Use current simulation time and latest known vector values to drive JIT logic
     // during real-time runs where cbSendData might not be firing as expected.
-    auto& sim = SimulationManager::instance();
+    auto& sim = (*engine());
     if (sim.isNativeSmartSignalMode()) return;
     if (sim.m_fluxScriptTargets.isEmpty()) return;
 
@@ -1564,10 +1574,10 @@ bool SimManager::startSharedSimulation(const QString& netlistContent, const QStr
     tempFile->deleteLater();
 
     Q_EMIT logMessage(startMessage);
-    SimulationManager::instance().runSimulation(m_sharedNetlistPath, m_control);
+    engine()->runSimulation(m_sharedNetlistPath, m_control);
     // runSimulation bumped the core generation: capture it so the completion
     // handlers above can recognise (and drop) completions from older runs.
-    m_activeCoreGen = SimulationManager::instance().currentGeneration();
+    m_activeCoreGen = engine()->currentGeneration();
     return true;
 }
 
@@ -1634,7 +1644,7 @@ bool SimManager::isRunning() const {
     if (m_stopRequested) return false;
     
     // Final check: Ask the core shared library engine directly
-    return SimulationManager::instance().isRunning();
+    return engine()->isRunning();
 }
 
 void SimManager::emitStoppedOnce() {
@@ -1654,7 +1664,7 @@ void SimManager::stopAll() {
     if (m_ngspiceProcess && m_ngspiceProcess->state() != QProcess::NotRunning) {
         m_ngspiceProcess->kill();
     } else {
-        SimulationManager::instance().stopSimulation();
+        engine()->stopSimulation();
     }
     if (m_rtTimer) {
         m_rtTimer->stop();
@@ -1670,7 +1680,7 @@ void SimManager::stopAll() {
         // (Halted) — a redundant bg_halt produces no state change. Without
         // this, m_control leaks and every later Run reports "already running"
         // until the app restarts.
-        const auto st = SimulationManager::instance().state();
+        const auto st = engine()->state();
         if (st != SimulationState::Running && st != SimulationState::Loading) {
             cleanupSimulation();
         }
@@ -1689,7 +1699,7 @@ void SimManager::stopAll() {
 }
 
 static void sendPauseCommand(bool pause) {
-    SimulationManager::instance().sendInternalCommand(pause ? "bg_halt" : "bg_resume");
+    SimManager::instance().engine()->sendInternalCommand(pause ? "bg_halt" : "bg_resume");
 }
 
 void SimManager::pauseSimulation(bool pause) {
@@ -1711,7 +1721,7 @@ void SimManager::pauseSimulation(bool pause) {
     // disagrees AND can accept the command (e.g. a stop left it halted while
     // the flag says paused); otherwise no-op so Resume can never get stuck.
     {
-        const auto st = SimulationManager::instance().state();
+        const auto st = engine()->state();
         if (pause && st != SimulationState::Running) {
             if (m_paused != pause) Q_EMIT logMessage("Engine is not running; pause ignored.");
             return;

@@ -948,7 +948,7 @@ void SchematicEditor::closeTab(int index) {
     // (SimManager::m_rtScene) and resuming into a deleted scene would crash.
     // Stop works globally, so this is safe from any tab.
     if (m_activeRunTab && w == m_activeRunTab
-        && (SimManager::instance().isRunning() || SimulationManager::instance().isRunning())) {
+        && SimManager::instance().isRunning()) {
         SimManager::instance().stopAll();
         m_activeRunTab.clear();
         m_activeRunSource.clear();
