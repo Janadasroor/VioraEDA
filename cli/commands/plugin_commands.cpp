@@ -37,6 +37,7 @@ public:
     QJsonObject outputSchema() const override {
         return QJsonObject{{"ok", "bool"}};
     }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.size() < 3) {
             std::cerr << "Usage: viora plugin-pack <manifest.json> <artifact-file> <output.fluxplugin>" << std::endl;
@@ -124,6 +125,7 @@ public:
     QJsonObject outputSchema() const override {
         return QJsonObject{{"ok", "bool"}};
     }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
             std::cerr << "Usage: viora plugin-inspect <package.fluxplugin>" << std::endl;
@@ -194,6 +196,7 @@ public:
     QJsonObject outputSchema() const override {
         return QJsonObject{{"file", "string"}, {"module", "string"}, {"ports", "array[port]"}};
     }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
             std::cerr << "Usage: viora verilog-inspect <file.v> [options]" << std::endl;

@@ -23,6 +23,9 @@ public:
     virtual void setupParser(QCommandLineParser& parser) = 0;
     virtual QJsonObject inputSchema() const = 0;
     virtual QJsonObject outputSchema() const = 0;
+
+    // Return false for purely headless commands that do not require QtGui/QtWidgets.
+    virtual bool requiresGuiApp() const { return true; }
     
     // Executed when subcommand is triggered
     virtual int execute(const QStringList& args, const QCommandLineParser& parser) = 0;
