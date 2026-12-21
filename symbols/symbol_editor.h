@@ -53,6 +53,45 @@ public:
     bool importKicadSymbol(const QString& path, const QString& symbolName = QString());
     bool importLtspiceSymbol(const QString& path);
     bool loadLibrary(const QString& path);
+
+    struct ImportedSubcircuit {
+        struct PinMapping {
+            QString subcktPin;
+            QString symbolPinName;
+            int symbolPinNumber = 0;
+        };
+        QString subcktName;
+        QString relativeIncludePath;
+        QStringList pins;
+        QList<PinMapping> pinMappings;
+    };
+
+    struct PickedSubcircuit {
+        QString modelName;
+        QStringList subcktPins;
+        QStringList suggestedMapping;
+        bool applySmartMap = false;
+        bool applyByOrder = false;
+    };
+
+    struct HostCallbacks {
+        std::function<QStringList(const QString& modelName)> findSubcircuitPins;
+        std::function<QString(const QString& modelName)> findLibraryPath;
+        std::function<bool(const QString& currentModel, const QStringList& symbolPins,
+                           QWidget* parent, PickedSubcircuit& out)> pickSubcircuit;
+        std::function<bool(const QString& projectKey, QWidget* parent,
+                           ImportedSubcircuit& out)> importSubcircuit;
+        std::function<bool(const SymbolDefinition& def)> placeInSchematic;
+        struct AvrPreviewPin {
+            enum class Kind { Power, Ground, Analog, Digital };
+            QString name;
+            Kind kind = Kind::Digital;
+        };
+        std::function<QList<AvrPreviewPin>(const QString& mcuModel)> avrMcuPreviewPins;
+    };
+
+    static void setHostCallbacks(HostCallbacks callbacks);
+    static const HostCallbacks& hostCallbacks();
     
 Q_SIGNALS:
     void symbolSaved(const SymbolDefinition& symbol);

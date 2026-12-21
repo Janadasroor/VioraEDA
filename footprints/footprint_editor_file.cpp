@@ -13,8 +13,6 @@
 #include "ui/footprint_model_3d_panel.h"
 #include "../core/visuals/theme_manager.h"
 #include "../core/project/config_manager.h"
-#include "../pcb/ui/pcb_3d_window.h"
-#include "../pcb/items/component_item.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QUndoStack>
