@@ -1,8 +1,8 @@
 find_package(Qt6 6.2.0 REQUIRED COMPONENTS Core Widgets Quick QuickWidgets)
 
-add_library(FluxScriptManager STATIC
-    cpp/core/flux_script_manager.cpp
-    cpp/core/flux_script_manager.h
+add_library(VioPython STATIC
+    cpp/core/python_script_manager.cpp
+    cpp/core/python_script_manager.h
     cpp/dialogs/gemini_dialog.cpp
     cpp/dialogs/gemini_dialog.h
     cpp/gemini/gemini_bridge.cpp
@@ -13,9 +13,9 @@ add_library(FluxScriptManager STATIC
     cpp/dialogs/gemini_instructions_dialog.h
 )
 
-vioraeda_configure_module_target(FluxScriptManager)
+vioraeda_configure_module_target(VioPython)
 
-target_include_directories(FluxScriptManager PRIVATE 
+target_include_directories(VioPython PRIVATE 
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp/core
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp/gemini
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp/dialogs
@@ -23,7 +23,7 @@ target_include_directories(FluxScriptManager PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../schematic/items
 )
 
-target_link_libraries(FluxScriptManager PRIVATE 
+target_link_libraries(VioPython PRIVATE 
     Qt6::Core
     Qt6::Widgets
     Qt6::Quick

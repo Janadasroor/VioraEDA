@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef PCB_PLUGIN_H
-#define PCB_PLUGIN_H
+#ifndef FLUX_PLUGIN_H
+#define FLUX_PLUGIN_H
 
 #include <QString>
 #include <QVariantMap>
@@ -37,4 +37,4 @@ public:
 #define FluxPlugin_IID "com.viora_eda.Plugin.1.0"
 Q_DECLARE_INTERFACE(FluxPlugin, FluxPlugin_IID)
 
-#endif // PCB_PLUGIN_H
+#endif // FLUX_PLUGIN_H

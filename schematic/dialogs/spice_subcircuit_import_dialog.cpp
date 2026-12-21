@@ -34,7 +34,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QProgressBar>
-#include "../../python/cpp/core/flux_script_manager.h"
+#include "../../python/cpp/core/python_script_manager.h"
 
 namespace {
 
@@ -576,7 +576,7 @@ void SpiceSubcircuitImportDialog::onAiGenerateClicked() {
     }
 
     m_aiProcess = new QProcess(this);
-    m_aiProcess->setProcessEnvironment(FluxScriptManager::getConfiguredEnvironment());
+    m_aiProcess->setProcessEnvironment(PythonScriptManager::getConfiguredEnvironment());
 
     connect(m_aiProcess, &QProcess::readyReadStandardOutput, this, &SpiceSubcircuitImportDialog::onAiProcessReadyRead);
     connect(m_aiProcess, &QProcess::readyReadStandardError, this, [this]() {
@@ -584,8 +584,8 @@ void SpiceSubcircuitImportDialog::onAiGenerateClicked() {
     });
     connect(m_aiProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &SpiceSubcircuitImportDialog::onAiProcessFinished);
 
-    QString scriptPath = QDir(FluxScriptManager::getScriptsDir()).absoluteFilePath("gemini_query.py");
-    QString pythonExec = FluxScriptManager::getPythonExecutable();
+    QString scriptPath = QDir(PythonScriptManager::getScriptsDir()).absoluteFilePath("gemini_query.py");
+    QString pythonExec = PythonScriptManager::getPythonExecutable();
 
     QStringList args;
     args << scriptPath << prompt.trimmed() << "--mode" << "subcircuit";

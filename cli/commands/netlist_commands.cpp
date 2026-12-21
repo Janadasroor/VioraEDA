@@ -13,7 +13,7 @@
 #include <QPainter>
 #include <QDir>
 #include <QFile>
-#include "python/cpp/core/flux_script_manager.h"
+#include "python/cpp/core/python_script_manager.h"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -1711,7 +1711,7 @@ public:
             );
             procArgs << "-c" << script << temp.fileName() << outPath;
             
-            QString pythonExe = FluxScriptManager::getPythonExecutable();
+            QString pythonExe = PythonScriptManager::getPythonExecutable();
             proc.start(pythonExe, procArgs);
             if (!proc.waitForFinished(60000)) {
                 std::cerr << "Error: parquet export timed out." << std::endl;

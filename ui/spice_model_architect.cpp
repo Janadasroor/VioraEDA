@@ -4,7 +4,7 @@
  */
 
 #include "spice_model_architect.h"
-#include "python/cpp/core/flux_script_manager.h"
+#include "python/cpp/core/python_script_manager.h"
 #include "../core/visuals/theme_manager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -194,7 +194,7 @@ void SpiceModelArchitect::runAutoArchitect(const QString& pdfPath) {
     progress.show();
 
     // Use the bundled python from venv if available, fallback safely
-    QString pythonPath = FluxScriptManager::getPythonExecutable();
+    QString pythonPath = PythonScriptManager::getPythonExecutable();
     
     // Attempt to locate script relative to app or project root
     QString scriptPath = QApplication::applicationDirPath() + "/../python/scripts/run_spice_model_agent.py";
