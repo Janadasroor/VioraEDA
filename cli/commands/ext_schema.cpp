@@ -32,6 +32,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         QJsonObject schema;
         schema["$schema"] = "http://json-schema.org/draft-07/schema#";
@@ -193,6 +194,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
             std::cerr << "Usage: viora ext-schema-validate <extension-dir> [--fix] [--json]\n";

@@ -15,6 +15,7 @@
 
 class QGraphicsScene;
 class NetManager;
+class SimulationManager;
 
 // Normalize SmartSignal FluxScript source: replace user-facing pin references
 // (e.g. V("In1"), inputs["In1"], inputs[0]) with FluxScript ABI tokens (inputs[inN]).
@@ -77,6 +78,10 @@ public:
     bool isPaused() const { return m_paused; }
     bool isRunning() const;
 
+    // Injectable core ngspice engine backend (defaults to SimulationManager::instance()).
+    SimulationManager* engine() const;
+    void setEngine(SimulationManager* engine);
+
 Q_SIGNALS:
     void simulationStarted();
     void simulationFinished(const SimResults& results);
@@ -95,12 +100,14 @@ private Q_SLOTS:
 
 private:
     explicit SimManager(QObject* parent = nullptr);
+    void connectEngineSignals(SimulationManager* eng);
     void parseRawResultsFile(const QString& path, const QString& netlistText, SimAnalysisType analysisType);
     bool startSharedSimulation(const QString& netlistContent, const QString& logMessage);
     void startNgspiceWithNetlist(const QString& netlistContent);
     void startNextStepSweepRun();
     void mergeStepSweepResults(const SimResults& runResults, const QString& stepLabel, int runIndex);
 
+    SimulationManager* m_engine = nullptr;
     SimControl* m_control = nullptr;
     bool m_paused = false;
     bool m_resultsPending = false;
