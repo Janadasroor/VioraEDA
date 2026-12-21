@@ -97,6 +97,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
             ExtCli::error("Usage: viora ext-create <id> [--name NAME] [--author AUTHOR] [--template TYPE]");
@@ -307,6 +308,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         QDir dir(extensionsDir());
         if (!dir.exists()) {
@@ -380,6 +382,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
             ExtCli::error("Usage: viora ext-run <extension-dir> [--debug]");
@@ -437,6 +440,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
             ExtCli::error("Usage: viora ext-validate <extension-dir>");
@@ -543,6 +547,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
             ExtCli::error("Usage: viora ext-package <extension-dir> [--output PATH]");
@@ -618,6 +623,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         QDir dir(extensionsDir());
         if (!dir.exists()) {
@@ -691,6 +697,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.size() < 1) {
             ExtCli::error("Usage: viora ext-config <extension-id> [key] [value]");
@@ -791,6 +798,7 @@ public:
     }
     QJsonObject inputSchema() const override { return {}; }
     QJsonObject outputSchema() const override { return {}; }
+    bool requiresGuiApp() const override { return false; }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         QString logFile = logDir() + "/vioraide.log";
         if (!QFile::exists(logFile)) {

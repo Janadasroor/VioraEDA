@@ -22,10 +22,6 @@ bool isForwardable(const QString& command, const QStringList& args) {
         command == "ext-watch" || command == "ext-preview") {
         return false;
     }
-    // The flux REPL needs interactive stdin.
-    if (command == "flux" && args.size() > 2 && args.at(2) == "repl") {
-        return false;
-    }
     return true;
 }
 
@@ -50,7 +46,9 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    // 2. Decide if 'view' is requested
+    // 2. Inspect subcommand before creating Qt application so pure headless
+    //    commands (help, stop, ext-*, plugin-*, verilog-inspect, ...) use a
+    //    lightweight QCoreApplication without loading QtWidgets or any QPA plugin.
     bool isView = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "view") {
@@ -59,26 +57,37 @@ int main(int argc, char *argv[]) {
         }
     }
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling, true);
-    QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps, true);
-#endif
-
-    if (!isView) {
-        qputenv("QT_QPA_PLATFORM", "offscreen");
+    bool needsGuiApp = true;
+    if (argc >= 2) {
+        const QString preCmd = QString::fromLocal8Bit(argv[1]);
+        if (preCmd == "help" || preCmd == "stop") {
+            needsGuiApp = false;
+        } else if (preCmd != "serve" && preCmd != "__worker" && !isView) {
+            if (auto* preRegistered = CommandRegistry::instance().getCommand(preCmd)) {
+                needsGuiApp = preRegistered->requiresGuiApp();
+            }
+        }
     }
 
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    if (needsGuiApp) {
+        QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling, true);
+        QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps, true);
+    }
+#endif
 
-    // 3. Initialize Qt Application
-    Q_UNUSED(isView)
-    // Many CLI commands (erc, schematic-query, netlist-from-schematic, ...)
-    // build QGraphicsScene/QGraphicsViews, which require a full QApplication
-    // (QGraphicsScene's internals touch QGuiApplication/QApplication data).
-    // Create QApplication unconditionally; the non-view path above already
-    // selects the offscreen QPA platform to keep headless runs cheap.
-    QScopedPointer<QApplication> app;
-    app.reset(new QApplication(argc, argv));
-    app->setQuitOnLastWindowClosed(false);
+    // 3. Initialize Qt Application (QCoreApplication when headless, QApplication otherwise)
+    QScopedPointer<QCoreApplication> app;
+    if (needsGuiApp) {
+        if (!isView) {
+            qputenv("QT_QPA_PLATFORM", "offscreen");
+        }
+        auto* guiApp = new QApplication(argc, argv);
+        guiApp->setQuitOnLastWindowClosed(false);
+        app.reset(guiApp);
+    } else {
+        app.reset(new QCoreApplication(argc, argv));
+    }
     QCoreApplication::setApplicationName("viora");
     QCoreApplication::setApplicationVersion("1.0");
     SimSchematicBridge::registerWithSimManager();
