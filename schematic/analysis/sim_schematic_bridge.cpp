@@ -17,6 +17,7 @@
 #include "../../core/simulation/simulation_manager.h"
 #include "../../core/simulation/jit_context_manager.h"
 #include "config_manager.h"
+#include "../../python/cpp/gemini/gemini_panel.h"
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -1942,4 +1943,40 @@ void SimSchematicBridge::registerWithSimManager() {
     };
 
     SimManager::setSchematicCallbacks(std::move(callbacks));
+
+    GeminiPanel::SchematicContextCallbacks gemCallbacks;
+    gemCallbacks.buildContext = [](QGraphicsScene* scene, NetManager* netManager,
+                                   const QString& projectDir) -> QString {
+        if (!scene || !netManager) return QString();
+        SpiceNetlistGenerator::SimulationParams params;
+        params.type = SpiceNetlistGenerator::OP;
+        auto result = SpiceNetlistGenerator::generate(scene, projectDir, netManager, params);
+        QString netlist = result.netlist;
+        if (netlist.trimmed().isEmpty()) return QString();
+
+        QString context = "CURRENT SCHEMATIC CONTEXT:\n";
+        context += "This is a netlist representation of the user's active schematic tab.\n";
+        context += netlist;
+
+        QStringList fluxBlocks;
+        for (auto* item : scene->items()) {
+            auto* ss = dynamic_cast<SmartSignalItem*>(item);
+            if (ss) {
+                QString code = ss->fluxCode().trimmed();
+                if (!code.isEmpty()) {
+                    fluxBlocks << QString("--- Smart Signal Block '%1' (Ref: %2) ---\n%3")
+                                  .arg(ss->itemTypeName(), ss->reference(), code);
+                }
+            }
+        }
+        if (!fluxBlocks.isEmpty()) {
+            context += "\n\nSMART SIGNAL BLOCKS (FluxScript):\n";
+            context += fluxBlocks.join("\n\n");
+        }
+        return context;
+    };
+    gemCallbacks.listNetNames = [](NetManager* netManager) -> QStringList {
+        return netManager ? netManager->netNames() : QStringList();
+    };
+    GeminiPanel::setSchematicContextCallbacks(std::move(gemCallbacks));
 }

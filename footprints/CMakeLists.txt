@@ -52,6 +52,8 @@ set_target_properties(VioFootprints PROPERTIES AUTOMOC ON)
 vioraeda_configure_module_target(VioFootprints)
 
 target_link_libraries(VioFootprints PUBLIC
+    VioCore
+    VioUI
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Gui
     Qt${QT_VERSION_MAJOR}::Core

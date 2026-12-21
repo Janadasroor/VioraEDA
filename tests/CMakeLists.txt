@@ -14,9 +14,9 @@ if(VIOSPICE_ENABLE_TESTS)
         VioVioraIDE
         VioSchematic
         VioraPCBCore
-        VioUI
         VioFootprints
         VioSymbols
+        VioUI
         VioSimulator
         VioPython
         VioCore

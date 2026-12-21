@@ -52,6 +52,9 @@ set(CORE_SOURCES
     core/flux/extensions/native/plugin_package_installer.cpp
     core/flux/extensions/native/plugin_package_installer.h
     core/flux/extensions/native/flux_plugin.h
+    core/ui/project_audit_dialog.cpp
+    core/ui/text_properties_dialog.cpp
+    core/ui/text_properties_dialog.h
     core/ui/color_button.cpp
     core/ui/color_button.h
     core/ui/selection_filter_widget.cpp
@@ -589,7 +592,6 @@ set(UI_SOURCES
     ui/shortcuts_dialog.cpp
     ui/shortcuts_dialog.h
 
-    core/ui/project_audit_dialog.cpp
     ui/calculator_dialog.cpp
     ui/calculator_dialog.h
     ui/spice_model_manager_dialog.cpp
@@ -602,8 +604,6 @@ set(UI_SOURCES
     ui/spice_model_list_model.h
     ui/splash_screen.cpp
     ui/splash_screen.h
-    core/ui/text_properties_dialog.cpp
-    core/ui/text_properties_dialog.h
 
     ui/screenshot_manager.cpp
     ui/screenshot_manager.h

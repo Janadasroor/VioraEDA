@@ -17,9 +17,9 @@ target_link_libraries(test_ux_logic PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -35,9 +35,9 @@ target_link_libraries(test_panel_tab_preserve PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -53,9 +53,9 @@ target_link_libraries(test_switch_click_routing PRIVATE
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore

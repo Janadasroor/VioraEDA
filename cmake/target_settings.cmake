@@ -56,9 +56,9 @@ set(VIORAEDA_APP_LINK_LIBS
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
@@ -70,9 +70,9 @@ set(VIORAEDA_CLI_LINK_LIBS
     VioVioraIDE
     VioSchematic
     VioraPCBCore
-    VioUI
     VioFootprints
     VioSymbols
+    VioUI
     VioSimulator
     VioPython
     VioCore
