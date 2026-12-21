@@ -121,6 +121,16 @@ set(SYMBOLS_SOURCES
 # SCHEMATIC MODULE - Schematic editor, items, tools
 # =============================================================================
 set(SCHEMATIC_SOURCES
+    ui/mos_circuit_architect.cpp
+    ui/mos_circuit_architect.h
+    ui/project_explorer_widget.cpp
+    ui/project_explorer_widget.h
+    ui/source_control_panel.cpp
+    ui/source_control_panel.h
+    ui/schematic_timeline_view.cpp
+    ui/schematic_timeline_view.h
+    ui/symbol_list_model.cpp
+    ui/symbol_list_model.h
     schematic/analysis/design_rule_engine.cpp
     schematic/analysis/design_rule_engine.h
     # Editor (split across multiple files for maintainability)
@@ -553,8 +563,6 @@ list(APPEND SCHEMATIC_SOURCES
 # UI MODULE - Project manager and shared UI
 # =============================================================================
 set(UI_SOURCES
-    ui/project_manager.cpp
-    ui/project_manager.h
     ui/template_gallery_widget.cpp
     ui/template_gallery_widget.h
     ui/csv_viewer.cpp
@@ -564,24 +572,16 @@ set(UI_SOURCES
     ui/developer_help_window.cpp
     ui/spice_model_architect.cpp
     ui/spice_model_architect.h
-    ui/mos_circuit_architect.cpp
-    ui/mos_circuit_architect.h
-    ui/project_explorer_widget.cpp
-    ui/project_explorer_widget.h
     ui/image_preview_panel.cpp
     ui/image_preview_panel.h
     ui/git_backend.cpp
     ui/git_backend.h
     ui/source_control_manager.cpp
     ui/source_control_manager.h
-    ui/source_control_panel.cpp
-    ui/source_control_panel.h
     ui/diff_viewer_dialog.cpp
     ui/diff_viewer_dialog.h
     ui/branch_dialog.cpp
     ui/branch_dialog.h
-    ui/schematic_timeline_view.cpp
-    ui/schematic_timeline_view.h
     ui/branch_comparison_dialog.cpp
     ui/branch_comparison_dialog.h
     ui/shortcuts_dialog.cpp
@@ -598,8 +598,6 @@ set(UI_SOURCES
     ui/property_editor.h
     ui/spice_model_list_model.cpp
     ui/spice_model_list_model.h
-    ui/symbol_list_model.cpp
-    ui/symbol_list_model.h
     ui/splash_screen.cpp
     ui/splash_screen.h
     core/ui/color_button.cpp
@@ -614,3 +612,8 @@ set(UI_SOURCES
 )
 
 # =============================================================================
+
+set(APP_SHELL_SOURCES
+    ui/project_manager.cpp
+    ui/project_manager.h
+)

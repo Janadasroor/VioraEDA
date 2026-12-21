@@ -7,17 +7,17 @@ add_executable(test_integration_ngspice_shared
 
 target_link_libraries(test_integration_ngspice_shared PRIVATE Qt${QT_VERSION_MAJOR}::Test)
 vioraeda_configure_cli_target(test_integration_ngspice_shared)
-# Ensure circular static lib deps resolve (Gemini/Python symbols).
-# --start-group/--end-group is GNU ld only; Apple ld64/MSVC resolve circular deps differently.
 target_link_libraries(test_integration_ngspice_shared PRIVATE
-    ${VIOSPICE_LINKER_GROUP_BEGIN}
-    VioCore
-    VioSymbols
+    VioAppShell
+    VioVioraIDE
     VioSchematic
+    VioraPCBCore
     VioUI
+    VioFootprints
+    VioSymbols
     VioSimulator
     VioPython
-    ${VIOSPICE_LINKER_GROUP_END}
+    VioCore
 )
 
 add_test(
@@ -79,42 +79,47 @@ add_executable(test_bridge_rerun
 
 target_link_libraries(test_error_popup_path PRIVATE Qt${QT_VERSION_MAJOR}::Test)
 vioraeda_configure_cli_target(test_error_popup_path)
-# Ensure circular static lib deps resolve (Gemini/Python symbols).
 target_link_libraries(test_error_popup_path PRIVATE
-    ${VIOSPICE_LINKER_GROUP_BEGIN}
-    VioCore
-    VioSymbols
+    VioAppShell
+    VioVioraIDE
     VioSchematic
+    VioraPCBCore
     VioUI
+    VioFootprints
+    VioSymbols
     VioSimulator
     VioPython
-    ${VIOSPICE_LINKER_GROUP_END}
+    VioCore
 )
 
 target_link_libraries(test_rerun_error_staleness PRIVATE Qt${QT_VERSION_MAJOR}::Test)
 vioraeda_configure_cli_target(test_rerun_error_staleness)
 target_link_libraries(test_rerun_error_staleness PRIVATE
-    ${VIOSPICE_LINKER_GROUP_BEGIN}
-    VioCore
-    VioSymbols
+    VioAppShell
+    VioVioraIDE
     VioSchematic
+    VioraPCBCore
     VioUI
+    VioFootprints
+    VioSymbols
     VioSimulator
     VioPython
-    ${VIOSPICE_LINKER_GROUP_END}
+    VioCore
 )
 
 target_link_libraries(test_bridge_rerun PRIVATE Qt${QT_VERSION_MAJOR}::Test)
 vioraeda_configure_cli_target(test_bridge_rerun)
 target_link_libraries(test_bridge_rerun PRIVATE
-    ${VIOSPICE_LINKER_GROUP_BEGIN}
-    VioCore
-    VioSymbols
+    VioAppShell
+    VioVioraIDE
     VioSchematic
+    VioraPCBCore
     VioUI
+    VioFootprints
+    VioSymbols
     VioSimulator
     VioPython
-    ${VIOSPICE_LINKER_GROUP_END}
+    VioCore
 )
 
 add_executable(test_bridge_stop_restart
@@ -130,27 +135,31 @@ add_executable(test_shared_pause_resume
 target_link_libraries(test_shared_pause_resume PRIVATE Qt${QT_VERSION_MAJOR}::Test)
 vioraeda_configure_cli_target(test_shared_pause_resume)
 target_link_libraries(test_shared_pause_resume PRIVATE
-    ${VIOSPICE_LINKER_GROUP_BEGIN}
-    VioCore
-    VioSymbols
+    VioAppShell
+    VioVioraIDE
     VioSchematic
+    VioraPCBCore
     VioUI
+    VioFootprints
+    VioSymbols
     VioSimulator
     VioPython
-    ${VIOSPICE_LINKER_GROUP_END}
+    VioCore
 )
 
 target_link_libraries(test_bridge_stop_restart PRIVATE Qt${QT_VERSION_MAJOR}::Test)
 vioraeda_configure_cli_target(test_bridge_stop_restart)
 target_link_libraries(test_bridge_stop_restart PRIVATE
-    ${VIOSPICE_LINKER_GROUP_BEGIN}
-    VioCore
-    VioSymbols
+    VioAppShell
+    VioVioraIDE
     VioSchematic
+    VioraPCBCore
     VioUI
+    VioFootprints
+    VioSymbols
     VioSimulator
     VioPython
-    ${VIOSPICE_LINKER_GROUP_END}
+    VioCore
 )
 
 add_executable(test_project_manager_launch
@@ -161,14 +170,16 @@ add_executable(test_project_manager_launch
 target_link_libraries(test_project_manager_launch PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
 vioraeda_configure_cli_target(test_project_manager_launch)
 target_link_libraries(test_project_manager_launch PRIVATE
-    ${VIOSPICE_LINKER_GROUP_BEGIN}
-    VioCore
-    VioSymbols
+    VioAppShell
+    VioVioraIDE
     VioSchematic
+    VioraPCBCore
     VioUI
+    VioFootprints
+    VioSymbols
     VioSimulator
     VioPython
-    ${VIOSPICE_LINKER_GROUP_END}
+    VioCore
 )
 
 

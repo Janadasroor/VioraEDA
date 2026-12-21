@@ -57,17 +57,6 @@ else()
     add_compile_options(-Werror=return-type)
 endif()
 
-# Linker group flags for circular static library dependencies.
-# Only GNU ld (Linux) supports --start-group/--end-group.
-# Apple ld64 and MSVC resolve circular deps differently.
-if(MSVC OR APPLE)
-    set(VIOSPICE_LINKER_GROUP_BEGIN "")
-    set(VIOSPICE_LINKER_GROUP_END "")
-else()
-    set(VIOSPICE_LINKER_GROUP_BEGIN "-Wl,--start-group")
-    set(VIOSPICE_LINKER_GROUP_END "-Wl,--end-group")
-endif()
-
 # --- External Dependencies ---
 include(FetchContent)
 
@@ -585,25 +574,17 @@ if(BUILD_VIOSPICE_CLI)
     )
 
 
-    # Guardrail:
-    # These static module libraries reference each other cyclically (for example
-    # VioSimulator -> VioSchematic and app/UI code -> simulator/core helpers).
-    # Use raw linker group flags here rather than CMake LINK_GROUP because the
-    # Qt target graph also brings in VioHeadless and CMake rejects that cycle
-    # during generation.
     target_link_libraries(viora PRIVATE "${VIOSPICE_PREFERRED_ENGINE_LIB}"
-        ${VIOSPICE_LINKER_GROUP_BEGIN}
-        VioSchematicUI
-        VioSchematicCore
+        VioAppShell
+        VioVioraIDE
+        VioSchematic
+        VioraPCBCore
+        VioUI
+        VioFootprints
         VioSymbols
-        VioCore
         VioSimulator
         VioPython
-        VioUI
-        VioVioraIDE
-        VioFootprints
-        VioraPCBCore
-        ${VIOSPICE_LINKER_GROUP_END}
+        VioCore
     )
 
     if(VIOSPICE_ENGINE_FOUND)
@@ -640,22 +621,17 @@ if(BUILD_VIOSPICE_APP)
         target_sources(VioraEDA PRIVATE resources/vioraeda.rc)
     endif()
 
-    # Guardrail:
-    # Keep the static module set inside a raw linker group. Plain left-to-right
-    # archive resolution breaks this repo because the schematic/simulator/core/UI
-    # layers have intentional cross-module references.
     target_link_libraries(VioraEDA PRIVATE "${VIOSPICE_PREFERRED_ENGINE_LIB}"
-        ${VIOSPICE_LINKER_GROUP_BEGIN}
-        VioUI
-        VioSchematic
-        VioSimulator
-        VioSymbols
-        VioCore
+        VioAppShell
         VioVioraIDE
-        VioPython
-        VioFootprints
+        VioSchematic
         VioraPCBCore
-        ${VIOSPICE_LINKER_GROUP_END}
+        VioUI
+        VioFootprints
+        VioSymbols
+        VioSimulator
+        VioPython
+        VioCore
     )
 
     # Link embedded Python runtime (Phase 4)

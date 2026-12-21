@@ -67,6 +67,8 @@ target_include_directories(VioVioraIDE PUBLIC
 
 target_link_libraries(VioVioraIDE PUBLIC
     VioCore
+    VioUI
+    VioSchematic
     Qt6::Widgets
     Qt6::Svg
 )
