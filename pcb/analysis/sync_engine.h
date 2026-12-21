@@ -6,10 +6,10 @@
 #ifndef SYNC_ENGINE_H
 #define SYNC_ENGINE_H
 
-#include "eco_types.h"
-#include "../schematic/models/schematic_page_model.h"
-#include "../schematic/analysis/netlist_engine.h"
-#include "../pcb/models/board_model.h"
+#include "../../core/sync/eco_types.h"
+#include "../../schematic/models/schematic_page_model.h"
+#include "../../schematic/analysis/netlist_engine.h"
+#include "../models/board_model.h"
 
 namespace Flux {
 namespace Analysis {

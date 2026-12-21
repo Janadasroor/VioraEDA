@@ -14,9 +14,9 @@
 #include <QThread>
 #include <QElapsedTimer>
 #include <QCryptographicHash>
-#include "../schematic/items/schematic_item.h"
-#include "../schematic/analysis/net_manager.h"
-#include "../schematic/analysis/schematic_erc_advanced.h"
+#include "../items/schematic_item.h"
+#include "net_manager.h"
+#include "schematic_erc_advanced.h"
 
 namespace Flux {
 namespace Core {
