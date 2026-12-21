@@ -4,7 +4,6 @@
  */
 
 #include "pcb_sync_dialog.h"
-#include "../../footprints/footprint_library.h"
 #include "theme_manager.h"
 #include <QHeaderView>
 #include <QIcon>
@@ -13,15 +12,11 @@
 #include <QSettings>
 
 namespace {
-int countFootprintPads(const FootprintDefinition& def) {
-    int padCount = 0;
-    for (const auto& prim : def.primitives()) {
-        if (prim.type == FootprintPrimitive::Pad) {
-            ++padCount;
-        }
-    }
-    return padCount;
+std::function<int(const QString&)> g_footprintPadCountCallback;
 }
+
+void PCBSyncDialog::setFootprintPadCountCallback(std::function<int(const QString&)> callback) {
+    g_footprintPadCountCallback = std::move(callback);
 }
 
 PCBSyncDialog::PCBSyncDialog(const ECOPackage& pkg, QWidget* parent)
@@ -159,7 +154,6 @@ void PCBSyncDialog::populateTable() {
 void PCBSyncDialog::validatePackage() {
     int errors = 0;
     int warnings = 0;
-    auto& lib = FootprintLibraryManager::instance();
 
     for (int i = 0; i < m_package.components.size(); ++i) {
         const auto& comp = m_package.components[i];
@@ -177,14 +171,13 @@ void PCBSyncDialog::validatePackage() {
             statusItem->setText("❌ Error: Missing Footprint");
             statusItem->setForeground(QColor("#ef4444"));
             errors++;
-        } else if (!lib.hasFootprint(comp.footprint)) {
-            statusItem->setText("⚠️ Warning: Not found in library");
-            statusItem->setForeground(QColor("#f59e0b"));
-            warnings++;
-        } else if (comp.symbolPinCount > 0) {
-            const FootprintDefinition fp = lib.findFootprint(comp.footprint);
-            const int padCount = countFootprintPads(fp);
-            if (padCount != comp.symbolPinCount) {
+        } else {
+            const int padCount = g_footprintPadCountCallback ? g_footprintPadCountCallback(comp.footprint) : -1;
+            if (g_footprintPadCountCallback && padCount < 0) {
+                statusItem->setText("⚠️ Warning: Not found in library");
+                statusItem->setForeground(QColor("#f59e0b"));
+                warnings++;
+            } else if (comp.symbolPinCount > 0 && padCount >= 0 && padCount != comp.symbolPinCount) {
                 statusItem->setText(
                     QString("❌ Error: Pin/Pad mismatch (%1 pins vs %2 pads)")
                         .arg(comp.symbolPinCount)
@@ -196,9 +189,6 @@ void PCBSyncDialog::validatePackage() {
                 statusItem->setText("✅ OK");
                 statusItem->setForeground(QColor("#10b981"));
             }
-        } else {
-            statusItem->setText("✅ OK");
-            statusItem->setForeground(QColor("#10b981"));
         }
     }
 

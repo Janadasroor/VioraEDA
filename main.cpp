@@ -23,6 +23,8 @@
 #include "pcb/factories/pcb_item_registry.h"
 #include "pcb/tools/pcb_tool_registry_builtin.h"
 #include "footprints/footprint_library.h"
+#include "core/settings_dialog.h"
+#include "core/pcb_sync_dialog.h"
 #include "simulator/bridge/sim_manager.h"
 #include "schematic/analysis/sim_schematic_bridge.h"
 #include "schematic/dialogs/spice_subcircuit_import_dialog.h"
@@ -512,6 +514,23 @@ int main(int argc, char *argv[])
         };
         FootprintEditor::setPreview3DCallbacks(std::move(fp3dCallbacks));
     }
+
+    SettingsDialog::setLibraryReloadCallback([]() {
+        SymbolLibraryManager::instance().reloadUserLibraries();
+        ModelLibraryManager::instance().reload();
+    });
+    PCBSyncDialog::setFootprintPadCountCallback([](const QString& name) -> int {
+        auto& lib = FootprintLibraryManager::instance();
+        if (!lib.hasFootprint(name)) return -1;
+        const auto fp = lib.findFootprint(name);
+        int padCount = 0;
+        for (const auto& prim : fp.primitives()) {
+            if (prim.type == Flux::Model::FootprintPrimitive::Pad) {
+                ++padCount;
+            }
+        }
+        return padCount;
+    });
     PCBItemRegistry::registerBuiltInItems();
     PCBToolRegistryBuiltIn::registerBuiltInTools();
 

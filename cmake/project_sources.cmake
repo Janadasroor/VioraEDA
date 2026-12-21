@@ -28,8 +28,6 @@ set(CORE_SOURCES
     core/sync/eco_types.h
     core/project/library_index.cpp
     core/project/library_index.h
-    core/design_rules/assignment_validator.cpp
-    core/design_rules/assignment_validator.h
     core/design_rules/net_class.cpp
     core/design_rules/net_class.h
     core/simulation/simulation_manager.cpp
@@ -60,8 +58,6 @@ set(CORE_SOURCES
     core/ui/command_palette.h
     core/design_rules/design_rule.cpp
     core/design_rules/design_rule.h
-    core/design_rules/design_rule_engine.cpp
-    core/design_rules/design_rule_engine.h
     core/simulation/jit_context_manager.cpp
     core/simulation/jit_context_manager.h
     core/flux/extensions/extension_manager.cpp
@@ -89,6 +85,8 @@ endif()
 # SYMBOLS MODULE - Symbol definition and library
 # =============================================================================
 set(SYMBOLS_SOURCES
+    symbols/models/assignment_validator.cpp
+    symbols/models/assignment_validator.h
     symbols/models/symbol_primitive.cpp
     symbols/models/symbol_primitive.h
     symbols/models/symbol_definition.cpp
@@ -123,6 +121,8 @@ set(SYMBOLS_SOURCES
 # SCHEMATIC MODULE - Schematic editor, items, tools
 # =============================================================================
 set(SCHEMATIC_SOURCES
+    schematic/analysis/design_rule_engine.cpp
+    schematic/analysis/design_rule_engine.h
     # Editor (split across multiple files for maintainability)
     schematic/editor/schematic_editor.cpp
     schematic/editor/schematic_editor_ui.cpp

@@ -6,8 +6,6 @@
 #include "settings_dialog.h"
 #include "config_manager.h"
 #include "theme_manager.h"
-#include "../symbols/symbol_library.h"
-#include "../simulator/bridge/model_library_manager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -17,6 +15,14 @@
 #include <QLabel>
 #include <QFrame>
 #include <QIcon>
+
+namespace {
+std::function<void()> g_libraryReloadCallback;
+}
+
+void SettingsDialog::setLibraryReloadCallback(std::function<void()> callback) {
+    g_libraryReloadCallback = std::move(callback);
+}
 
 SettingsDialog::SettingsDialog(QWidget* parent)
     : QDialog(parent) {
@@ -479,8 +485,9 @@ void SettingsDialog::onAccept() {
     config.save();
     
     // Trigger library reload to reflect KiCad disable/enable toggle
-    SymbolLibraryManager::instance().reloadUserLibraries();
-    ModelLibraryManager::instance().reload();
+    if (g_libraryReloadCallback) {
+        g_libraryReloadCallback();
+    }
     
     accept();
 }

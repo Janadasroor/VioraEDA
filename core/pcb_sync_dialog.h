@@ -12,6 +12,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <functional>
 #include "eco_types.h"
 
 /**
@@ -25,6 +26,9 @@ public:
     ~PCBSyncDialog();
 
     ECOPackage package() const { return m_package; }
+
+    // Returns pad count >= 0 if footprint exists, or -1 if not found.
+    static void setFootprintPadCountCallback(std::function<int(const QString&)> callback);
 
 protected:
     void accept() override;
