@@ -12,7 +12,7 @@
 #include <QBuffer>
 #include <QTextDocument>
 #include "theme_manager.h"
-#include "../schematic/items/avr_microcontroller_item.h"
+#include "../symbol_editor.h"
 
 using namespace Flux::Model;
 
@@ -39,12 +39,13 @@ void SymbolPreviewWidget::setAvrPreview(const QString& mcuModel, const QString& 
 }
 
 void SymbolPreviewWidget::drawMiniAvrBlock(QPainter* painter, const QRectF& rect) {
-    // Query actual dimensions from MCU database (matches schematic item logic)
-    const auto& mcuDb = AvrMicrocontrollerItem::mcuDatabase();
-    int totalPins = 28; // default
-    if (mcuDb.contains(m_avrModel)) {
-        totalPins = mcuDb[m_avrModel].pins.size();
+    // Query actual dimensions and pins from host MCU database callback if registered
+    using AvrPinKind = SymbolEditor::HostCallbacks::AvrPreviewPin::Kind;
+    QList<SymbolEditor::HostCallbacks::AvrPreviewPin> previewPins;
+    if (const auto& fn = SymbolEditor::hostCallbacks().avrMcuPreviewPins) {
+        previewPins = fn(m_avrModel);
     }
+    int totalPins = previewPins.isEmpty() ? 28 : previewPins.size();
     int halfPins = (totalPins + 1) / 2;
     int blockW = 140;
     int blockH = qMax(80, halfPins * 16 + 40);
@@ -96,13 +97,9 @@ void SymbolPreviewWidget::drawMiniAvrBlock(QPainter* painter, const QRectF& rect
     qreal pinTail = 20 * scale;
     int leftCount = 0, rightCount = 0;
 
-    if (mcuDb.contains(m_avrModel)) {
-        const auto& mcu = mcuDb[m_avrModel];
-        // Count power/ground vs GPIO pins
-        for (const auto& pin : mcu.pins) {
-            if (pin.dir == AvrPinDef::Power || pin.dir == AvrPinDef::Ground) leftCount++;
-            else rightCount++;
-        }
+    for (const auto& pin : previewPins) {
+        if (pin.kind == AvrPinKind::Power || pin.kind == AvrPinKind::Ground) leftCount++;
+        else rightCount++;
     }
     if (leftCount == 0) leftCount = 3;
     if (rightCount == 0) rightCount = 7;
@@ -115,13 +112,12 @@ void SymbolPreviewWidget::drawMiniAvrBlock(QPainter* painter, const QRectF& rect
 
     // Left pins (power/ground)
     int li = 0;
-    if (mcuDb.contains(m_avrModel)) {
-        const auto& mcu = mcuDb[m_avrModel];
-        for (const auto& pin : mcu.pins) {
-            if (li >= leftCount) break;
-            if (pin.dir == AvrPinDef::Power || pin.dir == AvrPinDef::Ground) {
+    for (const auto& pin : previewPins) {
+        if (li >= leftCount) break;
+        if (pin.kind == AvrPinKind::Power || pin.kind == AvrPinKind::Ground) {
+            {
                 qreal y = startY + li * leftSpacing;
-                QColor pinColor = (pin.dir == AvrPinDef::Power) ? QColor(255, 80, 80) : QColor(100, 100, 105);
+                QColor pinColor = (pin.kind == AvrPinKind::Power) ? QColor(255, 80, 80) : QColor(100, 100, 105);
                 painter->setPen(QPen(pinColor, 1));
                 painter->drawLine(QPointF(blockRect.left() - pinTail, y), QPointF(blockRect.left(), y));
                 // Pin label
@@ -137,13 +133,12 @@ void SymbolPreviewWidget::drawMiniAvrBlock(QPainter* painter, const QRectF& rect
 
     // Right pins (GPIO/analog)
     int ri = 0;
-    if (mcuDb.contains(m_avrModel)) {
-        const auto& mcu = mcuDb[m_avrModel];
-        for (const auto& pin : mcu.pins) {
-            if (ri >= rightCount) break;
-            if (pin.dir != AvrPinDef::Power && pin.dir != AvrPinDef::Ground) {
+    for (const auto& pin : previewPins) {
+        if (ri >= rightCount) break;
+        if (pin.kind != AvrPinKind::Power && pin.kind != AvrPinKind::Ground) {
+            {
                 qreal y = startY + ri * rightSpacing;
-                QColor pinColor = (pin.dir == AvrPinDef::AnalogInOut) ? QColor(100, 180, 255) : QColor(100, 100, 105);
+                QColor pinColor = (pin.kind == AvrPinKind::Analog) ? QColor(100, 180, 255) : QColor(100, 100, 105);
                 painter->setPen(QPen(pinColor, 1));
                 painter->drawLine(QPointF(blockRect.right(), y), QPointF(blockRect.right() + pinTail, y));
                 // Pin label

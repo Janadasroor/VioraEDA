@@ -8,7 +8,7 @@
 
 #include <QString>
 #include <QList>
-#include "../symbols/models/symbol_definition.h"
+#include "symbol_definition.h"
 
 namespace Flux {
 namespace Core {

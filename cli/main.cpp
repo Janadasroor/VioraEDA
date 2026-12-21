@@ -11,6 +11,7 @@
 
 #include "command_registry.h"
 #include "cli_daemon.h"
+#include "schematic/analysis/sim_schematic_bridge.h"
 
 namespace {
 
@@ -80,6 +81,7 @@ int main(int argc, char *argv[]) {
     app->setQuitOnLastWindowClosed(false);
     QCoreApplication::setApplicationName("viora");
     QCoreApplication::setApplicationVersion("1.0");
+    SimSchematicBridge::registerWithSimManager();
 
     // 4. Resolve subcommand
     QStringList args = QCoreApplication::arguments();

@@ -44,7 +44,6 @@ using Flux::Model::Footprint3DModel;
 class FootprintEditorView;
 class QDragEnterEvent;
 class QDropEvent;
-class PCB3DWindow;
 
 /**
  * @brief Dialog for creating and editing PCB footprints
@@ -62,6 +61,18 @@ public:
     
     FootprintDefinition footprintDefinition() const;
     void setFootprintDefinition(const FootprintDefinition& def);
+
+    struct Preview3DCallbacks {
+        std::function<void(FootprintEditor* editor, const QString& previewName,
+                           const QString& displayName, bool showBottomCopper)> openOrRefresh;
+        std::function<void(FootprintEditor* editor, bool showBottomCopper)> setShowBottomCopper;
+    };
+    static void setPreview3DCallbacks(Preview3DCallbacks callbacks);
+    static const Preview3DCallbacks& preview3DCallbacks();
+    QPointer<QWidget> preview3DWindow() const { return m_footprint3DWindow; }
+    void setPreview3DWindow(QWidget* window) { m_footprint3DWindow = window; }
+    QGraphicsScene* preview3DScene() const { return m_footprint3DScene; }
+    void setPreview3DScene(QGraphicsScene* scene) { m_footprint3DScene = scene; }
     
     enum Tool { 
         Select, 
@@ -248,7 +259,7 @@ private:
 
     QLabel* m_statusLabel; // Status information
 
-    QPointer<PCB3DWindow> m_footprint3DWindow;
+    QPointer<QWidget> m_footprint3DWindow;
     QGraphicsScene* m_footprint3DScene = nullptr;
     QString m_lastImportBaseDir;
     QList<Footprint3DModel> m_models3D;

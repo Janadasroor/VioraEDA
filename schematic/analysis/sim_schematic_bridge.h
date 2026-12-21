@@ -6,7 +6,7 @@
 #ifndef SIM_SCHEMATIC_BRIDGE_H
 #define SIM_SCHEMATIC_BRIDGE_H
 
-#include "../core/sim_netlist.h"
+#include "../../simulator/core/sim_netlist.h"
 #include <QGraphicsScene>
 #include "net_manager.h"
 
@@ -28,6 +28,7 @@ public:
     static SimNetlist buildNetlist(QGraphicsScene* scene, NetManager* netManager,
                                    const QString& projectDir = QString());
     static DiagnosticTarget extractDiagnosticTarget(const QString& message);
+    static void registerWithSimManager();
 
 private:
     static double parseValue(const QString& val);

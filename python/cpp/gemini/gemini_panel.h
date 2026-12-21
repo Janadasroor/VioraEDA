@@ -34,6 +34,13 @@ public:
 
     void setScene(QGraphicsScene* scene) { m_scene = scene; }
     void setNetManager(class NetManager* netManager) { m_netManager = netManager; }
+
+    struct SchematicContextCallbacks {
+        std::function<QString(QGraphicsScene* scene, class NetManager* netManager,
+                              const QString& projectDir)> buildContext;
+        std::function<QStringList(class NetManager* netManager)> listNetNames;
+    };
+    static void setSchematicContextCallbacks(SchematicContextCallbacks callbacks);
     void setMode(const QString& mode);
     void setProjectFilePath(const QString& path);
     void setUndoStack(class QUndoStack* stack);

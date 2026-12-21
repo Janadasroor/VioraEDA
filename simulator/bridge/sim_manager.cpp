@@ -5,14 +5,10 @@
 
 #include "sim_manager.h"
 #include "slang_manager.h"
-#include "sim_schematic_bridge.h"
 #include "../core/sim_net_evaluator.h"
 #include "../core/raw_data_parser.h"
-#include "../../schematic/items/schematic_item.h"
-#include "../../schematic/items/smart_signal_item.h"
 #include "simulation_manager.h"
 #include "../../core/simulation/jit_context_manager.h"
-#include "../../schematic/analysis/spice_netlist_generator.h"
 #include "../core/sim_value_parser.h"
 #include <QDebug>
 #include <QFile>
@@ -991,52 +987,26 @@ void SimManager::runNetlistText(const QString& netlistContent) {
     startNgspiceWithNetlist(netlistContent);
 }
 
+namespace {
+SimManager::SchematicCallbacks g_schematicCallbacks;
+}
+
+void SimManager::setSchematicCallbacks(SchematicCallbacks callbacks) {
+    g_schematicCallbacks = std::move(callbacks);
+}
+
+bool SimManager::hasSchematicCallbacks() {
+    return static_cast<bool>(g_schematicCallbacks.generateNetlist) &&
+           static_cast<bool>(g_schematicCallbacks.preflightCheck) &&
+           static_cast<bool>(g_schematicCallbacks.compileBehavioralBlocks);
+}
+
 QString SimManager::generateNetlist(QGraphicsScene* scene, NetManager* netMgr, const SimAnalysisConfig& config, const QString& projectDir) {
     if (!scene) return "* Error: No scene provided for netlist generation\n";
-
-    // Map SimAnalysisConfig to SpiceNetlistGenerator::SimulationParams
-    SpiceNetlistGenerator::SimulationParams params;
-    switch (config.type) {
-        case SimAnalysisType::Transient:
-        case SimAnalysisType::RealTime:
-            params.type = SpiceNetlistGenerator::Transient;
-            params.start = QString::number(config.tStart > 0.0 ? config.tStart : 0.0, 'g', 12);
-            params.stop = QString::number(config.tStop);
-            params.step = QString::number(config.tStep);
-            if (config.type == SimAnalysisType::RealTime && config.transientMaxStep > 0.0)
-                params.transientMaxStep = QString::number(config.transientMaxStep, 'g', 12);
-            params.transientSteady = config.transientStopAtSteadyState;
-            if (config.transientSteadyStateTol > 0.0) {
-                params.steadyStateTol = QString::number(config.transientSteadyStateTol, 'g', 12);
-            }
-            if (config.transientSteadyStateDelay > 0.0) {
-                params.steadyStateDelay = QString::number(config.transientSteadyStateDelay, 'g', 12);
-            }
-            break;
-        case SimAnalysisType::AC:
-            params.type = SpiceNetlistGenerator::AC;
-            params.start = QString::number(config.fStart > 0.0 ? config.fStart : 10.0, 'g', 12);
-            params.stop = QString::number(config.fStop > 0.0 ? config.fStop : 1e6, 'g', 12);
-            params.step = QString::number(config.fPoints > 0 ? config.fPoints : 10);
-            break;
-        case SimAnalysisType::SParameter:
-            params.type = SpiceNetlistGenerator::SParameter;
-            params.start = QString::number(config.fStart > 0.0 ? config.fStart : 10.0, 'g', 12);
-            params.stop = QString::number(config.fStop > 0.0 ? config.fStop : 1e6, 'g', 12);
-            params.step = QString::number(config.fPoints > 0 ? config.fPoints : 10);
-            params.rfPort1Source = QString::fromStdString(config.rfPort1Source);
-            params.rfPort2Node = QString::fromStdString(config.rfPort2Node);
-            params.rfZ0 = QString::number(config.rfZ0, 'g', 6);
-            break;
-        case SimAnalysisType::OP:
-        default:
-            params.type = SpiceNetlistGenerator::OP;
-            break;
+    if (!g_schematicCallbacks.generateNetlist) {
+        return "* Error: Schematic simulation bridge is not registered\n";
     }
-
-    auto result = SpiceNetlistGenerator::generate(scene, projectDir, netMgr, params);
-    instance().m_pinToNetMap = result.componentPins;
-    return result.netlist;
+    return g_schematicCallbacks.generateNetlist(scene, netMgr, config, projectDir, instance().m_pinToNetMap);
 }
 
 void SimManager::runNgspiceSimulation(const QString& netlist, const SimAnalysisConfig& config) {
@@ -1648,16 +1618,10 @@ void SimManager::parseRawResultsFile(const QString& path, const QString& netlist
 }
 
 QStringList SimManager::preflightCheck(QGraphicsScene* scene, NetManager* netMgr, SimNetlist& outNetlist, const QString& projectDir) {
-    // Generate netlist via bridge just to check structure/connectivity
-    outNetlist = SimSchematicBridge::buildNetlist(scene, netMgr, projectDir);
-    outNetlist.flatten();
-    
-    QStringList diag;
-    for (const auto& d : outNetlist.diagnostics()) {
-        QString qd = QString::fromStdString(d);
-        if (!qd.trimmed().isEmpty()) diag << qd;
+    if (!g_schematicCallbacks.preflightCheck) {
+        return { "[fatal] Schematic simulation bridge is not registered." };
     }
-    return diag;
+    return g_schematicCallbacks.preflightCheck(scene, netMgr, outNetlist, projectDir);
 }
 
 void SimManager::runWithNetlist(const SimNetlist& netlist) {
@@ -1773,102 +1737,9 @@ void SimManager::pauseSimulation(bool pause) {
 
 void SimManager::compileFluxScripts(QGraphicsScene* scene) {
     if (!scene) return;
-
-    // Reset JIT state to clear any old modules/functions
-    Flux::JITContextManager::instance().reset();
-
-    m_fluxScriptTargets.clear();
-    QMap<QString, Flux::FluxScriptTarget> targets;
-    int fluxCompiledCount = 0;
-    int svCompiledCount = 0;
-
-    for (QGraphicsItem* item : scene->items()) {
-        if (auto* si = dynamic_cast<SchematicItem*>(item)) {
-            QString ref = si->reference().trimmed().toUpper();
-            if (ref.isEmpty()) continue;
-
-            if (si->itemType() == SchematicItem::SmartSignalType) {
-                if (auto* smart = dynamic_cast<SmartSignalItem*>(si)) {
-                    m_fluxScriptTargets[ref] = smart;
-                    Flux::FluxScriptTarget target;
-
-                    if (!SimulationManager::instance().isNativeSmartSignalMode()) {
-                        for (const QString& outPin : smart->outputPins()) {
-                            target.outputVoltageSources << QString("V%1_%2").arg(ref, outPin.toUpper());
-                        }
-                    }
-
-                    target.pinToNetMap = m_pinToNetMap.value(ref);
-                    targets.insert(ref, target);
-                    Flux::JITContextManager::instance().setInputPinMapping(ref, smart->inputPins());
-                    Q_EMIT logMessage(QString("[SmartSignal] FluxScript has been removed; convert %1 to a SPICE B-source or SystemVerilog (.sv) block.").arg(ref));
-                }
-            } else {
-                // Check if this component is a SystemVerilog block based on properties
-                // or if it was marked during buildNetlist.
-                // For simplicity, we check if it has Verilog source attached in our map.
-                // We'll use the extraProperties to find the SV path.
-                QString svPath = si->property("systemVerilogFile").toString();
-                if (svPath.isEmpty() && si->value().endsWith(".sv", Qt::CaseInsensitive)) {
-                    svPath = si->value();
-                }
-
-                if (!svPath.isEmpty()) {
-                    QFile f(svPath);
-                    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                        f.setFileName(QDir::current().absoluteFilePath(svPath));
-                        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                            Q_EMIT logMessage(QString("[SystemVerilog] Failed to open source file: %1").arg(svPath));
-                            continue;
-                        }
-                    }
-
-                    if (f.isOpen()) {
-                        QString source = QString::fromUtf8(f.readAll());
-                        QString moduleName = si->property("systemVerilogModule").toString();
-                        if (moduleName.isEmpty()) moduleName = QFileInfo(svPath).baseName();
-
-                        QString svErr;
-                        auto ports = SlangManager::instance().extractPorts(source, moduleName, &svErr);
-                        if (!svErr.isEmpty()) {
-                            Q_EMIT logMessage(QString("[SystemVerilog] Port extraction failed for %1: %2").arg(ref, svErr));
-                        } else {
-                            // Build ordered input pin list for setInputPinMapping
-                            QStringList inPins;
-                            for (const auto& p : ports)
-                                if (p.isInput) inPins << p.name;
-
-                            auto compiled = SlangManager::instance().compileToInterpreter(source, moduleName, &svErr);
-                            if (compiled.outputs.empty()) {
-                                Q_EMIT logMessage(QString("[SystemVerilog] Translation failed for %1: %2").arg(ref, svErr));
-                            } else {
-                                for (auto& co : compiled.outputs) {
-                                    const QString& outPin = co.outputPin;
-                                    QString outId = ref + "_" + outPin.toUpper();
-
-                                    double (*func)(double, const double*) =
-                                        TrampolineManager::instance().allocate(std::move(co.expr));
-                                    if (func) {
-                                        svCompiledCount++;
-                                        Flux::FluxScriptTarget target;
-                                        target.pinToNetMap = m_pinToNetMap.value(ref);
-                                        targets.insert(outId, target);
-                                        Flux::JITContextManager::instance().registerInterpreterFunc(outId,
-                                            reinterpret_cast<void*>(func));
-                                    } else {
-                                        Q_EMIT logMessage(QString("[SystemVerilog] Trampoline allocation failed for %1/%2").arg(ref, outPin));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    if (!g_schematicCallbacks.compileBehavioralBlocks) {
+        Q_EMIT logMessage("[SystemVerilog] Schematic simulation bridge is not registered.");
+        return;
     }
-
-    if (fluxCompiledCount > 0) Q_EMIT logMessage(QString("[FluxScript] Successfully JIT-compiled %1 smart blocks.").arg(fluxCompiledCount));
-    if (svCompiledCount > 0) Q_EMIT logMessage(QString("[SystemVerilog] Registered %1 interpreter-based RTL output(s).").arg(svCompiledCount));
-
-    SimulationManager::instance().setFluxScriptTargets(targets);
+    g_schematicCallbacks.compileBehavioralBlocks(scene, m_pinToNetMap);
 }

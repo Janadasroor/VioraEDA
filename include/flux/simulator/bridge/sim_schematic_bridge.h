@@ -4,4 +4,4 @@
  */
 
 #pragma once
-#include "simulator/bridge/sim_schematic_bridge.h"
+#include "schematic/analysis/sim_schematic_bridge.h"

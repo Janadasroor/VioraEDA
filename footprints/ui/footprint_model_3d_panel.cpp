@@ -7,8 +7,6 @@
 #include "../footprint_editor.h"
 #include "../footprint_library.h"
 #include "../../core/visuals/theme_manager.h"
-#include "../../pcb/ui/pcb_3d_window.h"
-#include "../../pcb/items/component_item.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -241,7 +239,9 @@ void FootprintModel3DPanel::setupUI() {
     m_previewBottomCopperCheck = new QCheckBox("Show Bottom Copper in 3D");
     m_previewBottomCopperCheck->setChecked(false); // KiCad-like top view by default for footprint preview
     connect(m_previewBottomCopperCheck, &QCheckBox::toggled, this, [this](bool on) {
-        if (m_editor->m_footprint3DWindow) m_editor->m_footprint3DWindow->setShowBottomCopper(on);
+        if (const auto& fn = FootprintEditor::preview3DCallbacks().setShowBottomCopper) {
+            fn(m_editor, on);
+        }
     });
     modelForm->addRow(m_previewBottomCopperCheck);
 
@@ -352,13 +352,7 @@ void FootprintModel3DPanel::onOpen3DPreview() {
     }
 
     // Keep a persistent preview scene/window while dialog is open.
-    if (!m_editor->m_footprint3DScene) {
-        m_editor->m_footprint3DScene = new QGraphicsScene(m_editor);
-    } else {
-        m_editor->m_footprint3DScene->clear();
-    }
-
-    // Inject current footprint into a private preview library (in-memory), then render one component.
+    // Inject current footprint into a private preview library (in-memory), then delegate rendering.
     static const QString kPreviewLibraryName = "__FootprintPreview__";
     FootprintLibraryManager& fpMgr = FootprintLibraryManager::instance();
     FootprintLibrary* previewLib = fpMgr.findLibrary(kPreviewLibraryName);
@@ -373,30 +367,23 @@ void FootprintModel3DPanel::onOpen3DPreview() {
     def.setName(previewName);
     previewLib->addFootprint(def);
 
-    auto* comp = new ComponentItem(QPointF(0, 0), previewName);
-    comp->setName(previewName);
-    // Keep component override empty so renderer uses footprint-level multi-model list.
-    comp->setModelPath(QString());
-    comp->setModelOffset(QVector3D(0.0f, 0.0f, 0.0f));
-    comp->setModelRotation(QVector3D(0.0f, 0.0f, 0.0f));
-    comp->setModelScale3D(QVector3D(1.0f, 1.0f, 1.0f));
-    comp->setModelScale(1.0);
-
-    m_editor->m_footprint3DScene->addItem(comp);
-
-    if (!m_editor->m_footprint3DWindow) {
-        m_editor->m_footprint3DWindow = new PCB3DWindow(m_editor->m_footprint3DScene, m_editor);
-        m_editor->m_footprint3DWindow->setAttribute(Qt::WA_DeleteOnClose, false);
+    const auto& fn = FootprintEditor::preview3DCallbacks().openOrRefresh;
+    if (!fn) {
+        QMessageBox::information(this, "3D Preview", "3D preview host is not registered.");
+        return;
     }
-
-    m_editor->m_footprint3DWindow->setWindowTitle(QString("Footprint 3D Preview - %1").arg(m_editor->m_footprint.name()));
-    m_editor->m_footprint3DWindow->setSubstrateAlpha(1.0f);
-    m_editor->m_footprint3DWindow->setComponentAlpha(1.0f);
-    m_editor->m_footprint3DWindow->setShowCopper(true);
     const bool showBottom = m_previewBottomCopperCheck ? m_previewBottomCopperCheck->isChecked() : false;
-    m_editor->m_footprint3DWindow->setShowBottomCopper(showBottom);
-    m_editor->m_footprint3DWindow->updateView();
-    m_editor->m_footprint3DWindow->show();
-    m_editor->m_footprint3DWindow->raise();
-    m_editor->m_footprint3DWindow->activateWindow();
+    fn(m_editor, previewName, m_editor->m_footprint.name(), showBottom);
+}
+
+namespace {
+FootprintEditor::Preview3DCallbacks g_footprintPreview3DCallbacks;
+}
+
+void FootprintEditor::setPreview3DCallbacks(Preview3DCallbacks callbacks) {
+    g_footprintPreview3DCallbacks = std::move(callbacks);
+}
+
+const FootprintEditor::Preview3DCallbacks& FootprintEditor::preview3DCallbacks() {
+    return g_footprintPreview3DCallbacks;
 }

@@ -23,6 +23,7 @@
 #include "schematic_commands.h"
 #include "schematic_tool_registry_builtin.h"
 #include "schematic_item_registry.h"
+#include "../analysis/sim_schematic_bridge.h"
 #include "../tools/schematic_component_tool.h"
 #include "../items/schematic_spice_directive_item.h"
 #include "../ui/simulation/simulation_setup_dialog.h"
@@ -169,6 +170,7 @@ SchematicEditor::SchematicEditor(QWidget *parent)
     // Register all built-in schematic tools and items
     SchematicToolRegistryBuiltIn::registerBuiltInTools();
     SchematicItemRegistry::registerBuiltInItems();
+    SimSchematicBridge::registerWithSimManager();
     
     // Initialize context menu actions
     SchematicMenuRegistry::instance().initializeDefaultActions();

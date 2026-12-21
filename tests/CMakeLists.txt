@@ -9,29 +9,41 @@ if(VIOSPICE_ENABLE_TESTS)
         file(COPY ${_test_cm_files} DESTINATION "${CMAKE_BINARY_DIR}/tests/cm")
     endif()
     unset(_test_cm_files)
+    set(_VIO_TEST_DAG_LIBS
+        VioAppShell
+        VioVioraIDE
+        VioSchematic
+        VioraPCBCore
+        VioFootprints
+        VioSymbols
+        VioUI
+        VioSimulator
+        VioPython
+        VioCore
+    )
     vioraeda_add_test(test_design_rule
         SOURCES test_design_rule.cpp test_design_rule.h
-        LINK_LIBS VioCore VioSymbols VioSimulator VioPython VioUI
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
     vioraeda_add_test(test_serialization_and_cloning
         SOURCES test_serialization_and_cloning.cpp test_serialization_and_cloning.h
-        LINK_LIBS VioUI VioVioraIDE VioSchematic VioraPCBCore VioFootprints VioCore VioSymbols VioSimulator VioPython
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
     vioraeda_add_test(test_library_performance
         SOURCES test_library_performance.cpp
-        LINK_LIBS VioVioraIDE VioSchematic VioUI VioraPCBCore VioFootprints VioCore VioSymbols VioSimulator VioPython
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
     vioraeda_add_test(test_symbol_stub_resolution
         SOURCES test_symbol_stub_resolution.cpp
-        LINK_LIBS ${VIOSPICE_LINKER_GROUP_BEGIN} VioVioraIDE VioSchematic VioUI VioraPCBCore VioFootprints VioCore VioSymbols VioSimulator VioPython ${VIOSPICE_LINKER_GROUP_END}
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
     vioraeda_add_test(test_pcb_system
         SOURCES test_pcb_system.cpp test_pcb_system.h
-        LINK_LIBS VioraPCBCore VioFootprints VioCore VioUI VioVioraIDE VioSchematic VioSymbols VioSimulator VioPython
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
     vioraeda_add_test(test_viora_libs_simulation
         SOURCES test_viora_libs_simulation.cpp test_viora_libs_simulation.h
-        LINK_LIBS VioSimulator VioSymbols VioFootprints VioCore VioSchematic VioVioraIDE VioUI VioPython
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
 endif()
 
