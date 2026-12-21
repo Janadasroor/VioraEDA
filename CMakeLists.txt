@@ -1,11 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
 
-# CMP0111: don't require IMPORTED_IMPLIB for IMPORTED SHARED targets on Windows
-# (MinGW can link .dll directly; MSVC uses the .lib specified per-target)
-if(POLICY CMP0111)
-    cmake_policy(SET CMP0111 OLD)
-endif()
-
 project(viospice VERSION 0.2.0 LANGUAGES C CXX)
 
 # Disable third-party (Eigen) unit testing & Fortran BLAS/LAPACK generation globally
@@ -548,7 +542,7 @@ endif()
 option(BUILD_VIOSPICE_CLI "Build the CLI tool" ON)
 if(BUILD_VIOSPICE_CLI)
     # CLI tool
-    qt_add_executable(viora
+    qt_add_executable(viora MANUAL_FINALIZATION
         cli/main.cpp
         cli/cli_daemon.cpp
         cli/extension_command.cpp
@@ -612,7 +606,7 @@ endif()
 option(BUILD_VIOSPICE_APP "Build the desktop application" ON)
 if(BUILD_VIOSPICE_APP)
     # Main executable
-    qt_add_executable(VioraEDA
+    qt_add_executable(VioraEDA MANUAL_FINALIZATION
         main.cpp
         core/python/python_embed.cpp
         resources/resources.qrc
