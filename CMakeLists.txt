@@ -598,7 +598,7 @@ if(BUILD_VIOSPICE_CLI)
         VioSymbols
         VioCore
         VioSimulator
-        FluxScriptManager
+        VioPython
         VioUI
         VioVioraIDE
         VioFootprints
@@ -652,7 +652,7 @@ if(BUILD_VIOSPICE_APP)
         VioSymbols
         VioCore
         VioVioraIDE
-        FluxScriptManager
+        VioPython
         VioFootprints
         VioraPCBCore
         ${VIOSPICE_LINKER_GROUP_END}

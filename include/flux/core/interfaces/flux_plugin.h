@@ -4,4 +4,4 @@
  */
 
 #pragma once
-#include "core/flux/extensions/native/pcb_plugin.h"
+#include "core/flux/extensions/native/flux_plugin.h"

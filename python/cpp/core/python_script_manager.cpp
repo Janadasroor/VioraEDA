@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "flux_script_manager.h"
+#include "python_script_manager.h"
 #include <QCoreApplication>
 #include <QDir>
 #include "../../../core/project/config_manager.h"
@@ -14,14 +14,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
-FluxScriptManager::FluxScriptManager(QObject *parent) : QObject(parent) {}
+PythonScriptManager::PythonScriptManager(QObject *parent) : QObject(parent) {}
 
-FluxScriptManager& FluxScriptManager::instance() {
-    static FluxScriptManager inst;
+PythonScriptManager& PythonScriptManager::instance() {
+    static PythonScriptManager inst;
     return inst;
 }
 
-QString FluxScriptManager::getScriptsDir() {
+QString PythonScriptManager::getScriptsDir() {
     QString appDir = QCoreApplication::applicationDirPath();
     QStringList candidates = {
         QDir(appDir).absoluteFilePath("../python/scripts"),
@@ -37,7 +37,7 @@ QString FluxScriptManager::getScriptsDir() {
     return QDir(appDir).absoluteFilePath("python/scripts");
 }
 
-QString FluxScriptManager::getPythonExecutable() {
+QString PythonScriptManager::getPythonExecutable() {
     const QString appDir = QCoreApplication::applicationDirPath();
     QStringList candidates;
     
@@ -69,11 +69,11 @@ QString FluxScriptManager::getPythonExecutable() {
 #endif
 }
 
-QString FluxScriptManager::getPythonRoot() {
+QString PythonScriptManager::getPythonRoot() {
     return QDir(getScriptsDir()).absoluteFilePath("..");
 }
 
-QProcessEnvironment FluxScriptManager::getConfiguredEnvironment() {
+QProcessEnvironment PythonScriptManager::getConfiguredEnvironment() {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     QString pyRoot = getPythonRoot();
     QString currentPath = env.value("PYTHONPATH");
@@ -96,7 +96,7 @@ QProcessEnvironment FluxScriptManager::getConfiguredEnvironment() {
     return env;
 }
 
-void FluxScriptManager::runScript(const QString &scriptName, const QVariantMap &args) {
+void PythonScriptManager::runScript(const QString &scriptName, const QVariantMap &args) {
     QString scriptPath = QDir(getScriptsDir()).absoluteFilePath(scriptName);
     if (!QFile::exists(scriptPath)) {
         emit errorOccurred(QString("Script not found: %1").arg(scriptPath));
@@ -141,7 +141,7 @@ void FluxScriptManager::runScript(const QString &scriptName, const QVariantMap &
     process->start(getPythonExecutable(), processArgs);
 }
 
-void FluxScriptManager::runScript(const QString &scriptName, const QStringList &args) {
+void PythonScriptManager::runScript(const QString &scriptName, const QStringList &args) {
     QString scriptPath = QDir(getScriptsDir()).absoluteFilePath(scriptName);
     if (!QFile::exists(scriptPath)) {
         emit errorOccurred(QString("Script not found: %1").arg(scriptPath));

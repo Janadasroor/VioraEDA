@@ -53,7 +53,7 @@ set(CORE_SOURCES
     core/flux/extensions/native/plugin_catalog_client.h
     core/flux/extensions/native/plugin_package_installer.cpp
     core/flux/extensions/native/plugin_package_installer.h
-    core/flux/extensions/native/pcb_plugin.h
+    core/flux/extensions/native/flux_plugin.h
     core/ui/selection_filter_widget.cpp
     core/ui/selection_filter_widget.h
     core/ui/command_palette.cpp

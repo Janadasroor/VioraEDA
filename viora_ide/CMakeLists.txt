@@ -1,5 +1,5 @@
 # =============================================================================
-# VioraIDE - Full IDE for FluxScript, VHDL, SystemVerilog development
+# VioraIDE - Full IDE for Python extensions, VHDL, SystemVerilog development
 # =============================================================================
 
 set(VIORAIDE_SOURCES
