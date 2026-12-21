@@ -4,12 +4,6 @@
  */
 
 #include "property_editor.h"
-#include "schematic_item.h"
-#include "power_item.h"
-#include "voltage_source_item.h"
-#include "schematic_shape_item.h"
-#include "schematic_text_item.h"
-#include "net_label_item.h"
 #include "net_class.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -65,7 +59,6 @@ void PropertyEditor::clear() {
     m_blockSignals = true;
     m_table->blockSignals(true);
     m_table->setRowCount(0);
-    m_schematicItems.clear();
     m_table->blockSignals(wasBlocked);
     m_blockSignals = wasBlocked;
 }
@@ -77,130 +70,6 @@ void PropertyEditor::beginUpdate() {
 
 void PropertyEditor::endUpdate() {
     m_table->blockSignals(false);
-    m_blockSignals = false;
-}
-
-void PropertyEditor::setSchematicItems(const QList<SchematicItem*>& items) {
-    m_schematicItems = items;
-    m_blockSignals = true;
-    m_table->blockSignals(true);
-    m_table->setRowCount(0);
-    m_table->blockSignals(false);
-
-    if (items.isEmpty()) {
-        m_blockSignals = false;
-        return;
-    }
-    
-    SchematicItem* item = items.first();
-    
-    auto getCommonValue = [&](auto getter) -> QVariant {
-        if (items.size() == 1) return getter(items.first());
-        QString val = getter(items.first());
-        for (int i = 1; i < items.size(); ++i) {
-            if (getter(items[i]) != val) return QVariant("<multiple>");
-        }
-        return val;
-    };
-
-    auto getCommonBool = [&](auto getter) -> QVariant {
-        if (items.size() == 1) return getter(items.first());
-        bool val = getter(items.first());
-        for (int i = 1; i < items.size(); ++i) {
-            if (getter(items[i]) != val) return QVariant("<multiple>");
-        }
-        return val;
-    };
-
-    auto getCommonDouble = [&](auto getter) -> QVariant {
-        if (items.size() == 1) return getter(items.first());
-        double val = getter(items.first());
-        for (int i = 1; i < items.size(); ++i) {
-            if (qAbs(getter(items[i]) - val) > 0.001) return QVariant("<multiple>");
-        }
-        return val;
-    };
-
-    // Identification
-    addSectionHeader("Identification");
-    addProperty("Name", getCommonValue([](SchematicItem* it){ return it->name(); }));
-    addProperty("Reference", getCommonValue([](SchematicItem* it){ return it->reference(); }));
-    addProperty("Value", getCommonValue([](SchematicItem* it){ return it->value(); }));
-    addProperty("Exclude from Simulation", getCommonBool([](SchematicItem* it){ return it->excludeFromSimulation(); }));
-
-    // Appearance
-    addSectionHeader("Appearance");
-    addProperty("Rotation", getCommonDouble([](SchematicItem* it){ return it->rotation(); }));
-    
-    // Placement
-    addSectionHeader("Placement");
-    addProperty("Position X", getCommonDouble([](SchematicItem* it){ return it->pos().x(); }));
-    addProperty("Position Y", getCommonDouble([](SchematicItem* it){ return it->pos().y(); }));
-    addProperty("Locked", getCommonBool([](SchematicItem* it){ return it->isLocked(); }));
-    addProperty("Mirrored", getCommonBool([](SchematicItem* it){ return it->isMirroredX(); }));
-
-    if (items.size() == 1) {
-        if (auto* vsrc = dynamic_cast<VoltageSourceItem*>(item)) {
-            addSectionHeader("Voltage Source");
-            addProperty("Source Type", vsrc->sourceType() == VoltageSourceItem::DC ? "DC" : "AC", "enum|DC,AC");
-            if (vsrc->sourceType() == VoltageSourceItem::DC) {
-                addProperty("DC Voltage", vsrc->dcVoltage());
-            } else {
-                addProperty("AC Amplitude", vsrc->acAmplitude());
-                addProperty("AC Frequency", vsrc->sineFrequency());
-                addProperty("AC Phase", vsrc->acPhase());
-                addProperty("AC Offset", vsrc->sineOffset());
-            }
-        } else if (auto* pwr = dynamic_cast<PowerItem*>(item)) {
-            addSectionHeader("Power Settings");
-            addProperty("Power Name", pwr->netName());
-        } else if (auto* shape = dynamic_cast<SchematicShapeItem*>(item)) {
-            addSectionHeader("Shape Geometry");
-            if (shape->shapeType() == SchematicShapeItem::Bezier && shape->points().size() == 4) {
-                QList<QPointF> pts = shape->points();
-                addProperty("Start X", pts[0].x()); addProperty("Start Y", pts[0].y());
-                addProperty("Ctrl1 X", pts[1].x()); addProperty("Ctrl1 Y", pts[1].y());
-                addProperty("Ctrl2 X", pts[2].x()); addProperty("Ctrl2 Y", pts[2].y());
-                addProperty("End X",   pts[3].x()); addProperty("End Y",   pts[3].y());
-            } else {
-                addProperty("Start X", QString::number(shape->startPoint().x(), 'f', 2));
-                addProperty("Start Y", QString::number(shape->startPoint().y(), 'f', 2));
-                addProperty("End X", QString::number(shape->endPoint().x(), 'f', 2));
-                addProperty("End Y", QString::number(shape->endPoint().y(), 'f', 2));
-            }
-            addSectionHeader("Visual Style");
-            addProperty("Width", QString::number(shape->pen().widthF(), 'f', 1));
-            addProperty("Color", shape->pen().color().name());
-            addProperty("Fill Color", shape->brush().color().name());
-            QString currentStyle = "Solid";
-            if (shape->pen().style() == Qt::DashLine) currentStyle = "Dash";
-            else if (shape->pen().style() == Qt::DotLine) currentStyle = "Dot";
-            addProperty("Line Style", currentStyle, "enum|Solid,Dash,Dot");
-        } else if (auto* textItem = dynamic_cast<SchematicTextItem*>(item)) {
-            addSectionHeader("Text Content");
-            addProperty("Text", textItem->text());
-            addSectionHeader("Text Style");
-            addProperty("Font Size", QString::number(textItem->font().pointSize()));
-            addProperty("Color", textItem->color().name());
-            addProperty("Bold", textItem->font().bold() ? "True" : "False");
-            addProperty("Italic", textItem->font().italic() ? "True" : "False");
-            QString alignStr = "Left";
-            if (textItem->alignment() == Qt::AlignCenter) alignStr = "Center";
-            else if (textItem->alignment() == Qt::AlignRight) alignStr = "Right";
-            addProperty("Alignment", alignStr, "enum|Left,Center,Right");
-        } else if (auto* netLabel = dynamic_cast<NetLabelItem*>(item)) {
-            addSectionHeader("Net Class");
-            QStringList classes;
-            for (const NetClass& nc : NetClassManager::instance().classes()) classes << nc.name;
-            if (classes.isEmpty()) classes << "Default";
-            classes.removeDuplicates();
-            QString current = netLabel->netClassName().trimmed();
-            if (current.isEmpty()) current = "Default";
-            if (!classes.contains(current)) classes.prepend(current);
-            addProperty("Net Class", current, "enum|" + classes.join(","));
-        }
-    }
-    
     m_blockSignals = false;
 }
 

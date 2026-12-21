@@ -23,7 +23,7 @@ if(VIOSPICE_ENABLE_TESTS)
     )
     vioraeda_add_test(test_symbol_stub_resolution
         SOURCES test_symbol_stub_resolution.cpp
-        LINK_LIBS ${VIOSPICE_LINKER_GROUP_BEGIN} VioVioraIDE VioSchematic VioUI VioraPCBCore VioFootprints VioCore VioSymbols VioSimulator VioPython ${VIOSPICE_LINKER_GROUP_END}
+        LINK_LIBS VioVioraIDE VioSchematic VioUI VioraPCBCore VioFootprints VioCore VioSymbols VioSimulator VioPython
     )
     vioraeda_add_test(test_pcb_system
         SOURCES test_pcb_system.cpp test_pcb_system.h
