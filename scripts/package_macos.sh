@@ -41,7 +41,7 @@ ROOT_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
 
 BUILD_DIR="$ROOT_DIR/build"
 OUT_DIR="$BUILD_DIR/installer"
-VERSION="${VERSION:-0.2.0-beta}"
+VERSION="${VERSION:-0.3.0-beta}"
 LIB_SRC=""
 DMG_ONLY=0
 PKG_ONLY=0
@@ -125,7 +125,6 @@ verify_bundle() {
     _check "$APP_DIR/Contents/MacOS/VioraEDA" "bin/VioraEDA"
     _check "$APP_DIR/Contents/MacOS/viora" "bin/viora"
     _check "$APP_DIR/Contents/MacOS/vioavr" "bin/vioavr"
-    _check "$APP_DIR/Contents/MacOS/flux-lsp" "bin/flux-lsp (optional)"
     _check "$APP_DIR/Contents/Resources/cm/analog.cm" "cm/analog.cm"
     _check "$APP_DIR/Contents/Resources/cm/digital.cm" "cm/digital.cm"
     _check "$APP_DIR/Contents/Resources/templates" "templates/"
@@ -168,7 +167,6 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
     for tgt in VioraEDA viora VioraEDA_Setup; do
         cmake --build "$BUILD_DIR" -j"$JOBS" --target "$tgt" || true
     done
-    cmake --build "$BUILD_DIR" -j"$JOBS" --target flux-lsp 2>/dev/null || true
 fi
 
 # ---------------------------------------------------------------------------
@@ -184,11 +182,6 @@ else
 fi
 
 [ -f "$BUILD_DIR/viora" ] && cp -f "$BUILD_DIR/viora" "$APP_DIR/Contents/MacOS/" || true
-if [ -f "$BUILD_DIR/flux-lsp" ]; then
-    cp -f "$BUILD_DIR/flux-lsp" "$APP_DIR/Contents/MacOS/" || true
-else
-    find "$BUILD_DIR/_deps/fluxscript-build" "$BUILD_DIR/FluxScript" -maxdepth 1 -name "flux-lsp" -type f -exec cp -f {} "$APP_DIR/Contents/MacOS/" \; 2>/dev/null || true
-fi
 [ -f "$BUILD_DIR/VioraEDA_Setup" ] && cp -f "$BUILD_DIR/VioraEDA_Setup" "$APP_DIR/Contents/MacOS/" || true
 find "$BUILD_DIR" -name "vioavr" -type f -exec cp -f {} "$APP_DIR/Contents/MacOS/" \; 2>/dev/null || true
 

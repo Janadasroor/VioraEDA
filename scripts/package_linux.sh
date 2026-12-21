@@ -70,9 +70,7 @@ info "Building VioraEDA, CLI, setup installer, and utilities..."
 for tgt in VioraEDA viora VioraEDA_Setup; do
     cmake --build "$BUILD_DIR" -j"$JOBS" --target "$tgt"
 done
-cmake --build "$BUILD_DIR" -j"$JOBS" --target flux-lsp 2>/dev/null || true
-
-VERSION="${VERSION:-0.2.0-beta}"
+VERSION="${VERSION:-0.3.0-beta}"
 VERSION="${VERSION#v}"
 PKG_NAME="VioraEDA-${VERSION}-linux-x86_64"
 STAGE_DIR="$BUILD_DIR/stage/$PKG_NAME"
