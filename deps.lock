@@ -15,11 +15,11 @@
 VioMATRIXC v1.0.1 linux   viomatrixc-linux-x86_64.tar.gz   318d11942cf51344600e0575ee7c47b31b7c1b6a6601bf40738a6f0bc8d74e90 https://github.com/Janadasroor/VioMATRIXC/releases/download/v1.0.1/viomatrixc-linux-x86_64.tar.gz
 VioMATRIXC v1.0.1 windows viomatrixc-windows-x86_64.zip    2f93e65cfc2376362a34621c7ec1af0d24d88b24d8222e066574662c226c9083 https://github.com/Janadasroor/VioMATRIXC/releases/download/v1.0.1/viomatrixc-windows-x86_64.zip
 VioMATRIXC v1.0.1 macos   viomatrixc-macos-arm64.tar.gz    908aff584c38197239576cf3fff0046ba8f675c6d80f5a19a4bea12c0d874848 https://github.com/Janadasroor/VioMATRIXC/releases/download/v1.0.1/viomatrixc-macos-arm64.tar.gz
-VioAVR     v0.3.0 linux   vioavr-v0.3.0-linux-x86_64.tar.gz   a9b85e288b2940a73fdc0bc1f9b428baac14a5c308c842435dad2a1b0872ddcb https://github.com/Janadasroor/VioAVR/releases/download/v0.3.0/vioavr-v0.3.0-linux-x86_64.tar.gz
-VioAVR     v0.3.0 windows vioavr-v0.3.0-windows-x64.zip     847a035b47040fcb05967dfaa9564d432b28de89d2fa9e341ff82ec3db8a31bd https://github.com/Janadasroor/VioAVR/releases/download/v0.3.0/vioavr-v0.3.0-windows-x64.zip
-VioAVR     v0.3.0 macos   vioavr-v0.3.0-macos-arm64.tar.gz   ce6ba4919c2f669e31f26b0f1cc302573d8b427af75d17885aaf356e0fe83cc6 https://github.com/Janadasroor/VioAVR/releases/download/v0.3.0/vioavr-v0.3.0-macos-arm64.tar.gz
+VioAVR     v0.3.1 linux   vioavr-v0.3.1-linux-x86_64.tar.gz   027fbf2dc15f625f72f4975b711868092fc44aa92a6df1012da439419bfb5e24 https://github.com/Janadasroor/VioAVR/releases/download/v0.3.1/vioavr-v0.3.1-linux-x86_64.tar.gz
+VioAVR     v0.3.1 windows vioavr-v0.3.1-windows-x64.zip     9be668252b8580551344e82a7dab98d2f7e7663dfa67c9f66d5eb03ba28fccf3 https://github.com/Janadasroor/VioAVR/releases/download/v0.3.1/vioavr-v0.3.1-windows-x64.zip
+VioAVR     v0.3.1 macos   vioavr-v0.3.1-macos-arm64.tar.gz   25a1c15b9316d53e3322e184b0b437e32ea0207f5b0eecb7642384f7036c5953 https://github.com/Janadasroor/VioAVR/releases/download/v0.3.1/vioavr-v0.3.1-macos-arm64.tar.gz
 
 [git]
 VioMATRIXC v1.0.1 https://github.com/Janadasroor/VioMATRIXC.git
-VioAVR     v0.3.0 https://github.com/Janadasroor/VioAVR.git
+VioAVR     v0.3.1 https://github.com/Janadasroor/VioAVR.git
 slang      d9c9603ca6908d5b2e55e9b535fcdf28099789ad https://github.com/MikePopoloski/slang.git
