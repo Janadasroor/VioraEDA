@@ -93,7 +93,7 @@ QJsonArray buildMcpToolsList() {
             {"file", propStr("Path to .flxsch file")},
             {"from", propStr("Source pin endpoint 'REF.PIN' (e.g. V1.1)")},
             {"to", propStr("Target pin endpoint 'REF.PIN' (e.g. R1.1)")},
-            {"style", propStr("Routing style: ortho-h, ortho-v, or direct")},
+            {"style", propStr("Routing style: auto (A* obstacle-avoiding, default), ortho-h, ortho-v, or direct")},
             {"net", propStr("Optional net name to label the wire")}
         },
         {"file", "from", "to"}));
@@ -135,10 +135,12 @@ QJsonArray buildMcpToolsList() {
 
     tools.append(makeTool(
         "schematic_build",
-        "Build a complete schematic from a declarative JSON circuit-as-code spec object, with optional ERC, PNG render, SPICE netlist, and simulation.",
+        "Build a complete schematic from a declarative JSON circuit-as-code spec object with A* obstacle-avoiding wiring, MST multi-pin net wiring, signal-flow auto-layout, and optional ERC, PNG render, SPICE netlist, and simulation.",
         QJsonObject{
-            {"spec", propObj("Circuit spec object with title, components[], wires[], nets{}, directives[]")},
+            {"spec", propObj("Circuit spec object with title, components[], wires[], nets{}, directives[], optional wireNets/autoLayout")},
             {"out", propStr("Output .flxsch file path")},
+            {"wire_nets", propBool("Route real A* orthogonal wires + junction dots across all pins in each non-power net")},
+            {"auto_layout", propBool("Auto-place components left-to-right by signal flow with routing channels")},
             {"erc", propBool("Run ERC after building")},
             {"render", propStr("Optional output PNG path (returned as base64 image)")},
             {"netlist", propStr("Optional output SPICE .cir path")},
@@ -367,6 +369,8 @@ QJsonObject handleToolCall(const QString& toolName, const QJsonObject& args) {
         cliArgs << "schematic-rm" << args.value("file").toString() << args.value("ref").toString() << "--json";
     } else if (toolName == "schematic_build") {
         cliArgs << "schematic-build" << "-" << "-o" << args.value("out").toString();
+        addOptBool("--wire-nets", "wire_nets");
+        addOptBool("--auto-layout", "auto_layout");
         addOptBool("--erc", "erc");
         if (args.contains("render") && !args.value("render").toString().isEmpty()) {
             imagePath = args.value("render").toString();
