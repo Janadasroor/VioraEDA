@@ -219,7 +219,7 @@ bool XSpiceBlockTranslator::translate(const ECOComponent& comp,
             const QString dacModel = QString("dac_%1").arg(ref);
             netlist += QString("A_dac_%1 [%2] [%3] %4\n")
                 .arg(ref, digNets.join(" "), anaNets.join(" "), dacModel);
-            netlist += QString(".model %1 dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12)\n")
+            netlist += QString(".model %1 dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=50n t_fall=50n)\n")
                 .arg(dacModel);
         }
 

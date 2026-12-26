@@ -1800,14 +1800,20 @@ public:
             return 1;
         }
 
+        const bool isOpSinglePoint = (data.analysisType == SimAnalysisType::OP || data.x.size() == 1) &&
+                                     !data.varNames.empty();
+
         QStringList signalNames = parser.values("signal");
         if (signalNames.isEmpty()) {
-            for (int i = 1; i < (int)data.varNames.size(); ++i) {
+            const int startIdx = isOpSinglePoint ? 0 : 1;
+            for (int i = startIdx; i < (int)data.varNames.size(); ++i) {
                 signalNames << QString::fromStdString(data.varNames[i]);
             }
         }
 
-        QVector<int> indices;
+        QJsonArray statArr;
+        QStringList ySignalNames;
+        QVector<int> yIndices;
         for (const auto& sig : signalNames) {
             int idx = -1;
             for (int i = 0; i < (int)data.varNames.size(); ++i) {
@@ -1816,28 +1822,41 @@ public:
                     break;
                 }
             }
+            if (idx == 0 && isOpSinglePoint && !data.x.empty()) {
+                const double val = data.x[0];
+                QJsonObject st;
+                st["name"] = sig;
+                st["min"] = val;
+                st["max"] = val;
+                st["avg"] = val;
+                st["rms"] = std::abs(val);
+                statArr.append(st);
+                continue;
+            }
             if (idx < 1) {
                 std::cerr << "Error: Signal not found: " << sig.toStdString() << std::endl;
                 return 1;
             }
-            indices << (idx - 1);
+            ySignalNames << sig;
+            yIndices << (idx - 1);
         }
 
-        const QVector<int> rangeIndices = filteredIndices(data, tStart, tEnd);
-        const auto stats = computeSignalStats(data, signalNames, indices, rangeIndices);
+        if (!yIndices.isEmpty()) {
+            const QVector<int> rangeIndices = filteredIndices(data, tStart, tEnd);
+            const auto stats = computeSignalStats(data, ySignalNames, yIndices, rangeIndices);
+            for (const auto& s : stats) {
+                QJsonObject st;
+                st["name"] = s.name;
+                st["min"] = s.min;
+                st["max"] = s.max;
+                st["avg"] = s.avg;
+                st["rms"] = s.rms;
+                statArr.append(st);
+            }
+        }
 
         QJsonObject out;
         out["file"] = filePath;
-        QJsonArray statArr;
-        for (const auto& s : stats) {
-            QJsonObject st;
-            st["name"] = s.name;
-            st["min"] = s.min;
-            st["max"] = s.max;
-            st["avg"] = s.avg;
-            st["rms"] = s.rms;
-            statArr.append(st);
-        }
         out["stats"] = statArr;
         printJsonValue(out);
         return 0;

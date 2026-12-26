@@ -798,16 +798,19 @@ static void ensureSpiceinitCodemodels() {
     if (!f.open(QIODevice::ReadWrite | QIODevice::Append))
         return;
     QString content = QString::fromUtf8(f.readAll());
-    if (content.contains("digital.cm"))
-        return;
-    f.write(QString("\n* Auto-added by viospice\n").toUtf8());
     QString cm_dir = QString(VIOSPICE_CM_DIR);
     QStringList exts = { "analog", "digital", "spice2poly", "tlines", "xtradev", "xtraevt", "viospice" };
+    QStringList toAppend;
     for (const auto& e : exts) {
-        QString cm_path = cm_dir + "/" + e + ".cm";
-        if (QFile::exists(cm_path))
-            f.write(QString("codemodel %1\n").arg(cm_path).toUtf8());
+        const QString fileName = e + ".cm";
+        const QString cm_path = cm_dir + "/" + fileName;
+        if (QFile::exists(cm_path) && !content.contains(fileName)) {
+            toAppend << QString("codemodel %1").arg(cm_path);
+        }
     }
+    if (toAppend.isEmpty())
+        return;
+    f.write(QString("\n* Auto-added by viospice\n%1\n").arg(toAppend.join("\n")).toUtf8());
 }
 
 SimManager::SimManager(QObject* parent) : QObject(parent) {
