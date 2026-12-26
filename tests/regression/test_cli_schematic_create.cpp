@@ -1,0 +1,215 @@
+/*
+ * Copyright 2026 Janada Sroor
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QTemporaryDir>
+#include <cmath>
+#include <iostream>
+
+namespace {
+
+struct CmdResult {
+    int exitCode = -1;
+    QString stdOut;
+    QString stdErr;
+};
+
+CmdResult runViora(const QStringList& args, const QByteArray& stdIn = QByteArray()) {
+    QProcess proc;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("VIORA_NO_DAEMON", "1");
+    env.insert("QT_QPA_PLATFORM", "offscreen");
+    proc.setProcessEnvironment(env);
+    proc.start(QStringLiteral(VIO_CMD_PATH), args);
+    if (!proc.waitForStarted(10000)) {
+        return {-1, QString(), "Failed to start viora"};
+    }
+    if (!stdIn.isEmpty()) {
+        proc.write(stdIn);
+    }
+    proc.closeWriteChannel();
+    if (!proc.waitForFinished(30000)) {
+        proc.kill();
+        return {-1, QString(), "Timed out waiting for viora"};
+    }
+    return {
+        proc.exitCode(),
+        QString::fromUtf8(proc.readAllStandardOutput()),
+        QString::fromUtf8(proc.readAllStandardError())
+    };
+}
+
+QJsonObject parseLastJsonObject(const QString& text) {
+    const QStringList lines = text.split('\n', Qt::SkipEmptyParts);
+    for (int i = lines.size() - 1; i >= 0; --i) {
+        const QString trimmed = lines[i].trimmed();
+        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+            QJsonParseError err;
+            const QJsonDocument doc = QJsonDocument::fromJson(trimmed.toUtf8(), &err);
+            if (err.error == QJsonParseError::NoError && doc.isObject()) {
+                return doc.object();
+            }
+        }
+    }
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &err);
+    return (err.error == QJsonParseError::NoError && doc.isObject()) ? doc.object() : QJsonObject();
+}
+
+bool findStatAvg(const QJsonObject& rawStatsObj, const QString& signalName, double& avgOut) {
+    const QJsonArray stats = rawStatsObj.value("stats").toArray();
+    for (const QJsonValue& v : stats) {
+        const QJsonObject o = v.toObject();
+        if (o.value("name").toString().compare(signalName, Qt::CaseInsensitive) == 0) {
+            avgOut = o.value("avg").toDouble();
+            return true;
+        }
+    }
+    return false;
+}
+
+#define CHECK(cond, msg)                                                                           \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::cerr << "FAIL: " << (msg) << std::endl;                                           \
+            return 1;                                                                              \
+        }                                                                                          \
+    } while (0)
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    QCoreApplication app(argc, argv);
+    QTemporaryDir tmpDir;
+    CHECK(tmpDir.isValid(), "Failed to create temporary directory");
+
+    // 1. schematic-parts
+    {
+        auto r = runViora({"schematic-parts", "resistor", "--json"});
+        CHECK(r.exitCode == 0, "schematic-parts failed: " + r.stdErr.toStdString());
+        const QJsonObject obj = parseLastJsonObject(r.stdOut);
+        CHECK(obj.value("count").toInt() >= 1, "schematic-parts resistor returned 0 parts");
+    }
+
+    // 2. schematic-template --list
+    {
+        auto r = runViora({"schematic-template", "--list", "--json"});
+        CHECK(r.exitCode == 0, "schematic-template --list failed: " + r.stdErr.toStdString());
+        const QJsonObject obj = parseLastJsonObject(r.stdOut);
+        CHECK(obj.value("templates").toArray().size() >= 6, "Expected >= 6 schematic templates");
+    }
+
+    // 3. Dry-run must not write file
+    {
+        const QString dryPath = tmpDir.filePath("dry.flxsch");
+        auto r = runViora({"schematic-new", dryPath, "--dry-run", "--json"});
+        CHECK(r.exitCode == 0, "schematic-new --dry-run failed");
+        CHECK(!QFileInfo::exists(dryPath), "dry-run unexpectedly created file");
+    }
+
+    // 4. Imperative workflow: 10V -> 1k/1k divider -> 5.0V
+    {
+        const QString sch = tmpDir.filePath("imperative.flxsch");
+        CHECK(runViora({"schematic-new", sch, "--title", "ImpTest", "--author", "CI"}).exitCode == 0, "schematic-new failed");
+        CHECK(runViora({"schematic-add", sch, "vdc", "--ref", "V1", "--value", "10V", "--at", "100,200"}).exitCode == 0, "add V1 failed");
+        CHECK(runViora({"schematic-add", sch, "resistor", "--ref", "R1", "--value", "1k", "--at", "240,140", "--rot", "90"}).exitCode == 0, "add R1 failed");
+        CHECK(runViora({"schematic-add", sch, "resistor", "--ref", "R2", "--value", "99k", "--at", "240,260", "--rot", "90"}).exitCode == 0, "add R2 failed");
+        CHECK(runViora({"schematic-add", sch, "resistor", "--ref", "RTMP", "--value", "1k", "--auto-place"}).exitCode == 0, "add RTMP failed");
+        CHECK(runViora({"schematic-edit", sch, "R2", "--value", "1k"}).exitCode == 0, "edit R2 failed");
+        CHECK(runViora({"schematic-rm", sch, "RTMP"}).exitCode == 0, "rm RTMP failed");
+        CHECK(runViora({"schematic-connect", sch, "V1.1", "R1.1", "--net", "VIN"}).exitCode == 0, "connect V1-R1 failed");
+        CHECK(runViora({"schematic-connect", sch, "R1.2", "R2.1", "--net", "VOUT"}).exitCode == 0, "connect R1-R2 failed");
+        CHECK(runViora({"schematic-label", sch, "V1.2", "GND"}).exitCode == 0, "label V1.2 GND failed");
+        CHECK(runViora({"schematic-label", sch, "R2.2", "GND"}).exitCode == 0, "label R2.2 GND failed");
+
+        auto sim = runViora({"netlist-run", sch, "-a", "op", "--json"});
+        CHECK(sim.exitCode == 0, "imperative netlist-run failed: " + sim.stdErr.toStdString());
+        const QString rawPath = parseLastJsonObject(sim.stdOut).value("rawPath").toString();
+        CHECK(!rawPath.isEmpty(), "imperative simulation produced no rawPath");
+
+        auto stats = runViora({"raw-stats", rawPath, "--json"});
+        CHECK(stats.exitCode == 0, "raw-stats failed: " + stats.stdErr.toStdString());
+        const QJsonObject statsObj = parseLastJsonObject(stats.stdOut);
+        double iR1 = 0.0;
+        CHECK(findStatAvg(statsObj, "I(@R1[I])", iR1), "I(@R1[I]) missing in imperative sim");
+        CHECK(std::abs(iR1 - 0.005) < 1e-5, "Expected I(R1)=5mA, got " + std::to_string(iR1));
+        double vout = 0.0;
+        if (findStatAvg(statsObj, "V(VOUT)", vout)) {
+            CHECK(std::abs(vout - 5.0) < 1e-3, "Expected V(VOUT)=5.0V, got " + std::to_string(vout));
+        }
+    }
+
+    // 5. Declarative schematic-build from stdin + --render + --netlist + --erc
+    {
+        const QString sch = tmpDir.filePath("stdin_rc.flxsch");
+        const QString png = tmpDir.filePath("stdin_rc.png");
+        const QString cir = tmpDir.filePath("stdin_rc.cir");
+        const QByteArray spec = R"({
+            "title": "Stdin RC",
+            "components": [
+                {"ref": "V1", "type": "vdc", "value": "5V", "x": 100, "y": 200},
+                {"ref": "R1", "type": "resistor", "value": "10k", "x": 240, "y": 140},
+                {"ref": "C1", "type": "capacitor", "value": "100nF", "x": 360, "y": 220, "rot": 90}
+            ],
+            "wires": [["V1.1", "R1.1"], ["R1.2", "C1.1"]],
+            "nets": {"VIN": ["V1.1"], "VOUT": ["R1.2"], "GND": ["V1.2", "C1.2"]},
+            "directives": [".op"]
+        })";
+        auto r = runViora({"schematic-build", "-", "-o", sch, "--erc", "--render", png, "--netlist", cir, "--json"}, spec);
+        CHECK(r.exitCode == 0, "schematic-build from stdin failed: " + r.stdErr.toStdString());
+        CHECK(QFileInfo(sch).size() > 100, "built schematic is empty");
+        CHECK(QFileInfo(png).size() > 1000, "rendered PNG is empty");
+        CHECK(QFileInfo(cir).size() > 50, "exported netlist is empty");
+    }
+
+    // 6. Parametric template: voltage-divider (12V -> 3.3V, R1=10k -> I=0.87mA)
+    {
+        const QString sch = tmpDir.filePath("tmpl_div.flxsch");
+        auto r = runViora({"schematic-template", "voltage-divider", "--param", "vin=12", "--param", "vout=3.3", "--param", "r1=10k", "-o", sch, "--json"});
+        CHECK(r.exitCode == 0, "voltage-divider template failed: " + r.stdErr.toStdString());
+        auto sim = runViora({"netlist-run", sch, "-a", "op", "--json"});
+        CHECK(sim.exitCode == 0, "voltage-divider sim failed");
+        const QString rawPath = parseLastJsonObject(sim.stdOut).value("rawPath").toString();
+        auto stats = runViora({"raw-stats", rawPath, "--json"});
+        const QJsonObject statsObj = parseLastJsonObject(stats.stdOut);
+        double iR1 = 0.0;
+        CHECK(findStatAvg(statsObj, "I(@R1[I])", iR1), "I(@R1[I]) missing in divider sim");
+        CHECK(std::abs(iR1 - 0.00087) < 1e-5, "Expected I(R1)=0.87mA, got " + std::to_string(iR1));
+        double vout = 0.0;
+        if (findStatAvg(statsObj, "V(VOUT)", vout)) {
+            CHECK(std::abs(vout - 3.3) < 1e-2, "Expected V(VOUT)=3.3V, got " + std::to_string(vout));
+        }
+    }
+
+    // 7. Parametric template: opamp-inv (gain=-10, Rin=10k, vin=0.1V -> I=10uA, Vout=-1.0V)
+    {
+        const QString sch = tmpDir.filePath("tmpl_opamp.flxsch");
+        auto r = runViora({"schematic-template", "opamp-inv", "--param", "gain=10", "--param", "rin=10k", "--param", "vin=0.1", "-o", sch, "--json"});
+        CHECK(r.exitCode == 0, "opamp-inv template failed: " + r.stdErr.toStdString());
+        auto sim = runViora({"netlist-run", sch, "-a", "op", "--json"});
+        CHECK(sim.exitCode == 0, "opamp-inv sim failed");
+        const QString rawPath = parseLastJsonObject(sim.stdOut).value("rawPath").toString();
+        auto stats = runViora({"raw-stats", rawPath, "--json"});
+        const QJsonObject statsObj = parseLastJsonObject(stats.stdOut);
+        double iR2 = 0.0;
+        CHECK(findStatAvg(statsObj, "I(@R2[I])", iR2), "I(@R2[I]) missing in opamp sim");
+        CHECK(std::abs(iR2 - 1e-5) < 1e-7, "Expected I(R2)=10uA, got " + std::to_string(iR2));
+        double vout = 0.0;
+        if (findStatAvg(statsObj, "V(VOUT)", vout)) {
+            CHECK(std::abs(vout - (-1.0)) < 1e-2, "Expected V(VOUT)=-1.0V, got " + std::to_string(vout));
+        }
+    }
+
+    std::cout << "ALL 7 CLI SCHEMATIC CREATE E2E CHECKS PASSED!" << std::endl;
+    return 0;
+}

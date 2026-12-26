@@ -13,6 +13,7 @@
 #include "../items/wire_item.h"
 #include <QDebug>
 #include <QFileInfo>
+#include <optional>
 
 SchematicAPI::SchematicAPI(QGraphicsScene* scene, QUndoStack* undoStack, QObject* parent)
     : QObject(parent), m_scene(scene), m_undoStack(undoStack) {
@@ -135,37 +136,42 @@ bool SchematicAPI::connect(const QString& ref1, const QString& pin1, const QStri
     
     if (!item1 || !item2) return false;
     
-    auto findPinPos = [](SchematicItem* item, const QString& pinSpec) -> QPointF {
+    auto findPinPos = [](SchematicItem* item, const QString& pinSpec) -> std::optional<QPointF> {
         QList<QPointF> cpts = item->connectionPoints();
-        bool isNumber;
+        bool isNumber = false;
         int idx = pinSpec.toInt(&isNumber) - 1; // 1-based to 0-based
         
         if (isNumber && idx >= 0 && idx < cpts.size()) {
             return item->mapToScene(cpts[idx]);
         }
         
-        // Try to match by name
+        // Try to match by name (exact, then case-insensitive)
         for (int i = 0; i < cpts.size(); ++i) {
             if (item->pinName(i) == pinSpec) {
                 return item->mapToScene(cpts[i]);
             }
         }
+        for (int i = 0; i < cpts.size(); ++i) {
+            if (item->pinName(i).compare(pinSpec, Qt::CaseInsensitive) == 0) {
+                return item->mapToScene(cpts[i]);
+            }
+        }
         
-        return QPointF();
+        return std::nullopt;
     };
     
-    QPointF p1 = findPinPos(item1, pin1);
-    QPointF p2 = findPinPos(item2, pin2);
+    std::optional<QPointF> p1 = findPinPos(item1, pin1);
+    std::optional<QPointF> p2 = findPinPos(item2, pin2);
     
-    if (p1.isNull() || p2.isNull()) return false;
+    if (!p1.has_value() || !p2.has_value()) return false;
     
     // Simplest routing: L-shape
     QList<QPointF> points;
-    points << p1;
-    if (p1.x() != p2.x() && p1.y() != p2.y()) {
-        points << QPointF(p2.x(), p1.y());
+    points << *p1;
+    if (p1->x() != p2->x() && p1->y() != p2->y()) {
+        points << QPointF(p2->x(), p1->y());
     }
-    points << p2;
+    points << *p2;
     
     return addWire(points);
 }

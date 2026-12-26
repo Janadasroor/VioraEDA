@@ -546,6 +546,7 @@ if(BUILD_VIOSPICE_CLI)
         cli/command_registry.cpp
         cli/commands/common.cpp
         cli/commands/schematic_commands.cpp
+        cli/commands/schematic_create_commands.cpp
         cli/commands/netlist_commands.cpp
         cli/commands/symbol_commands.cpp
         cli/commands/footprint_commands.cpp

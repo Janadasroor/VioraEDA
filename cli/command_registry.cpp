@@ -33,6 +33,7 @@ QList<CLICommand*> CommandRegistry::allCommands() const {
 }
 
 void registerSchematicCommands();
+void registerSchematicCreateCommands();
 void registerNetlistCommands();
 void registerSymbolCommands();
 void registerFootprintCommands();
@@ -48,6 +49,7 @@ void registerMiscCommands();
 
 void registerAllCommands() {
     registerSchematicCommands();
+    registerSchematicCreateCommands();
     registerNetlistCommands();
     registerSymbolCommands();
     registerFootprintCommands();

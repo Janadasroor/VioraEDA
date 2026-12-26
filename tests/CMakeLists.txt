@@ -57,6 +57,14 @@ if(VIOSPICE_ENABLE_TESTS AND BUILD_VIOSPICE_CLI)
     add_test(NAME regression.sim_golden COMMAND test_sim_golden ${CMAKE_SOURCE_DIR}/tests/circuits)
     set_tests_properties(regression.sim_golden PROPERTIES LABELS "fast;regression;simulator")
 
+    add_executable(test_cli_schematic_create
+        regression/test_cli_schematic_create.cpp
+    )
+    target_compile_definitions(test_cli_schematic_create PRIVATE VIO_CMD_PATH=\"$<TARGET_FILE:viora>\")
+    target_link_libraries(test_cli_schematic_create PRIVATE Qt${QT_VERSION_MAJOR}::Core)
+    add_test(NAME regression.cli_schematic_create COMMAND test_cli_schematic_create)
+    set_tests_properties(regression.cli_schematic_create PROPERTIES LABELS "fast;regression;cli")
+
     # Production validation suite — auto-discovers 200 test circuits
     add_executable(test_production_validation
         regression/test_production_validation.cpp
