@@ -210,6 +210,90 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    std::cout << "ALL 7 CLI SCHEMATIC CREATE E2E CHECKS PASSED!" << std::endl;
+    // 8. --simulate inline flag + power/mixed-signal templates
+    {
+        const QString sch = tmpDir.filePath("tmpl_div_sim.flxsch");
+        auto r = runViora({"schematic-template", "voltage-divider", "--param", "vin=12", "--param", "vout=3.3",
+                           "-o", sch, "--simulate", "--json"});
+        CHECK(r.exitCode == 0, "schematic-template --simulate failed: " + r.stdErr.toStdString());
+        const QJsonObject obj = parseLastJsonObject(r.stdOut);
+        CHECK(obj.value("simulation").toObject().value("ok").toBool(false), "inline --simulate ok=false");
+
+        CHECK(runViora({"schematic-template", "buck-converter", "-o", tmpDir.filePath("buck.flxsch"), "--json"}).exitCode == 0,
+              "buck-converter template failed");
+        CHECK(runViora({"schematic-template", "hbridge-spwm", "-o", tmpDir.filePath("hbridge.flxsch"), "--json"}).exitCode == 0,
+              "hbridge-spwm template failed");
+        CHECK(runViora({"schematic-template", "classd-amp", "-o", tmpDir.filePath("classd.flxsch"), "--json"}).exitCode == 0,
+              "classd-amp template failed");
+    }
+
+    // 9. End-to-end viora flow (Schematic -> Render -> BOM -> ERC -> SPICE -> PCB -> Autoroute -> DRC -> Gerber)
+    {
+        const QString flowDir = tmpDir.filePath("flow_div");
+        auto r = runViora({"flow", "--template", "voltage-divider", "--param", "vin=12", "--param", "vout=3.3",
+                           "-o", flowDir, "--json"});
+        CHECK(r.exitCode == 0, "viora flow failed: " + r.stdErr.toStdString());
+        const QJsonObject obj = parseLastJsonObject(r.stdOut);
+        CHECK(obj.value("ok").toBool(false), "viora flow reported ok=false");
+        CHECK(QFileInfo(QDir(flowDir).filePath("voltage-divider.flxsch")).size() > 100, "flow .flxsch missing");
+        CHECK(QFileInfo(QDir(flowDir).filePath("voltage-divider.pcb")).size() > 100, "flow .pcb missing");
+        CHECK(QFileInfo(QDir(flowDir).filePath("voltage-divider_schematic.png")).size() > 1000, "flow schematic PNG missing");
+        CHECK(QFileInfo(QDir(flowDir).filePath("voltage-divider_pcb.png")).size() > 500, "flow pcb PNG missing");
+        CHECK(QFileInfo(QDir(flowDir).filePath("export_gerber/f.cu.gbr")).size() > 10, "flow gerber f.cu.gbr missing");
+    }
+
+    // 10. Live viora mcp JSON-RPC 2.0 stdio session
+    {
+        const QString mcpSch = tmpDir.filePath("mcp_opamp.flxsch");
+        const QString mcpPng = tmpDir.filePath("mcp_opamp.png");
+        QByteArray rpcInput;
+        rpcInput += R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}})" "\n";
+        rpcInput += R"({"jsonrpc":"2.0","method":"notifications/initialized"})" "\n";
+        rpcInput += R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})" "\n";
+        const QJsonObject callReq{
+            {"jsonrpc", "2.0"},
+            {"id", 3},
+            {"method", "tools/call"},
+            {"params", QJsonObject{
+                {"name", "schematic_template"},
+                {"arguments", QJsonObject{
+                    {"template", "opamp-inv"},
+                    {"out", mcpSch},
+                    {"params", QJsonObject{{"gain", "10"}, {"rin", "10k"}, {"vin", "0.1"}}},
+                    {"render", mcpPng},
+                    {"simulate", true},
+                    {"analysis", "op"}
+                }}
+            }}
+        };
+        rpcInput += QJsonDocument(callReq).toJson(QJsonDocument::Compact) + "\n";
+
+        auto r = runViora({"mcp"}, rpcInput);
+        CHECK(r.exitCode == 0, "viora mcp exited non-zero: " + r.stdErr.toStdString());
+        const QStringList lines = r.stdOut.split('\n', Qt::SkipEmptyParts);
+        CHECK(lines.size() == 3, "Expected 3 JSON-RPC responses from mcp, got " + std::to_string(lines.size()));
+
+        const QJsonObject resp1 = QJsonDocument::fromJson(lines[0].toUtf8()).object();
+        CHECK(resp1.value("result").toObject().value("serverInfo").toObject().value("name").toString() == "viora-eda",
+              "mcp initialize serverInfo mismatch");
+
+        const QJsonObject resp2 = QJsonDocument::fromJson(lines[1].toUtf8()).object();
+        CHECK(resp2.value("result").toObject().value("tools").toArray().size() == 18,
+              "mcp tools/list did not return 18 tools");
+
+        const QJsonObject resp3 = QJsonDocument::fromJson(lines[2].toUtf8()).object();
+        const QJsonObject res3 = resp3.value("result").toObject();
+        CHECK(!res3.value("isError").toBool(true), "mcp tools/call returned isError=true");
+        const QJsonArray content = res3.value("content").toArray();
+        bool hasText = false, hasImage = false;
+        for (const QJsonValue& cv : content) {
+            const QString t = cv.toObject().value("type").toString();
+            if (t == "text") hasText = true;
+            if (t == "image" && cv.toObject().value("data").toString().size() > 1000) hasImage = true;
+        }
+        CHECK(hasText && hasImage, "mcp tools/call missing text or base64 PNG image content");
+    }
+
+    std::cout << "ALL 10 CLI SCHEMATIC, FLOW & MCP E2E CHECKS PASSED!" << std::endl;
     return 0;
 }

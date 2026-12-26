@@ -46,6 +46,8 @@ void registerExtSchemaCommand();
 void registerExtWatchCommand();
 void registerExtComposeCommand();
 void registerMiscCommands();
+void registerFlowCommands();
+void registerMcpCommand();
 
 void registerAllCommands() {
     registerSchematicCommands();
@@ -62,5 +64,7 @@ void registerAllCommands() {
     registerExtWatchCommand();
     registerExtComposeCommand();
     registerMiscCommands();
+    registerFlowCommands();
+    registerMcpCommand();
 }
 
