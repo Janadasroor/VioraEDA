@@ -144,9 +144,8 @@ int main(int argc, char* argv[]) {
         CHECK(findStatAvg(statsObj, "I(@R1[I])", iR1), "I(@R1[I]) missing in imperative sim");
         CHECK(std::abs(iR1 - 0.005) < 1e-5, "Expected I(R1)=5mA, got " + std::to_string(iR1));
         double vout = 0.0;
-        if (findStatAvg(statsObj, "V(VOUT)", vout)) {
-            CHECK(std::abs(vout - 5.0) < 1e-3, "Expected V(VOUT)=5.0V, got " + std::to_string(vout));
-        }
+        CHECK(findStatAvg(statsObj, "V(VOUT)", vout), "V(VOUT) missing in imperative sim");
+        CHECK(std::abs(vout - 5.0) < 1e-3, "Expected V(VOUT)=5.0V, got " + std::to_string(vout));
     }
 
     // 5. Declarative schematic-build from stdin + --render + --netlist + --erc
@@ -186,9 +185,8 @@ int main(int argc, char* argv[]) {
         CHECK(findStatAvg(statsObj, "I(@R1[I])", iR1), "I(@R1[I]) missing in divider sim");
         CHECK(std::abs(iR1 - 0.00087) < 1e-5, "Expected I(R1)=0.87mA, got " + std::to_string(iR1));
         double vout = 0.0;
-        if (findStatAvg(statsObj, "V(VOUT)", vout)) {
-            CHECK(std::abs(vout - 3.3) < 1e-2, "Expected V(VOUT)=3.3V, got " + std::to_string(vout));
-        }
+        CHECK(findStatAvg(statsObj, "V(VOUT)", vout), "V(VOUT) missing in divider sim");
+        CHECK(std::abs(vout - 3.3) < 1e-2, "Expected V(VOUT)=3.3V, got " + std::to_string(vout));
     }
 
     // 7. Parametric template: opamp-inv (gain=-10, Rin=10k, vin=0.1V -> I=10uA, Vout=-1.0V)
@@ -205,9 +203,8 @@ int main(int argc, char* argv[]) {
         CHECK(findStatAvg(statsObj, "I(@R2[I])", iR2), "I(@R2[I]) missing in opamp sim");
         CHECK(std::abs(iR2 - 1e-5) < 1e-7, "Expected I(R2)=10uA, got " + std::to_string(iR2));
         double vout = 0.0;
-        if (findStatAvg(statsObj, "V(VOUT)", vout)) {
-            CHECK(std::abs(vout - (-1.0)) < 1e-2, "Expected V(VOUT)=-1.0V, got " + std::to_string(vout));
-        }
+        CHECK(findStatAvg(statsObj, "V(VOUT)", vout), "V(VOUT) missing in opamp sim");
+        CHECK(std::abs(vout - (-1.0)) < 1e-2, "Expected V(VOUT)=-1.0V, got " + std::to_string(vout));
     }
 
     // 8. --simulate inline flag + power/mixed-signal templates
