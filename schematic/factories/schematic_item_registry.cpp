@@ -151,6 +151,10 @@ void SchematicItemRegistry::registerBuiltInItems() {
     // Register Transistor item (Generic NPN Default)
     factory.registerItemType("Transistor", [makeGenericFromLibrary](QPointF pos, const QJsonObject& properties, QGraphicsItem* parent) -> SchematicItem* {
         const QString value = properties.value("value").toString("2N2222");
+        if (properties.contains("transistorType")) {
+            const auto t = static_cast<TransistorItem::TransistorType>(properties.value("transistorType").toInt(0));
+            return new TransistorItem(pos, value, t, parent);
+        }
         if (auto* item = makeGenericFromLibrary("NPN Transistor", pos, value, parent)) return item;
         if (auto* item = makeGenericFromLibrary("Transistor", pos, value, parent)) return item;
         return new TransistorItem(pos, value, TransistorItem::NPN, parent);
