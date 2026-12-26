@@ -294,6 +294,50 @@ int main(int argc, char* argv[]) {
         CHECK(hasText && hasImage, "mcp tools/call missing text or base64 PNG image content");
     }
 
-    std::cout << "ALL 10 CLI SCHEMATIC, FLOW & MCP E2E CHECKS PASSED!" << std::endl;
+    // 11. Complex 10-component 2-stage inverting amp + RC filter with ZERO manual coords,
+    //     signal-flow --auto-layout, and A* MST --wire-nets
+    {
+        const QString sch = tmpDir.filePath("twostage_amp.flxsch");
+        const QString png = tmpDir.filePath("twostage_amp.png");
+        const QByteArray spec = R"({
+            "title": "AI 2-Stage Inverting Amp + RC Filter",
+            "page": "A3",
+            "components": [
+                {"ref": "V1",    "type": "vdc",       "value": "0.1V"},
+                {"ref": "R1",    "type": "resistor",  "value": "10k"},
+                {"ref": "R2",    "type": "resistor",  "value": "100k"},
+                {"ref": "E1",    "type": "vcvs",      "value": "1e5"},
+                {"ref": "R3",    "type": "resistor",  "value": "1k"},
+                {"ref": "C1",    "type": "capacitor", "value": "100nF"},
+                {"ref": "R4",    "type": "resistor",  "value": "10k"},
+                {"ref": "R5",    "type": "resistor",  "value": "20k"},
+                {"ref": "E2",    "type": "vcvs",      "value": "1e5"},
+                {"ref": "RLOAD", "type": "resistor",  "value": "10k"}
+            ],
+            "nets": {
+                "VIN":      ["V1.1", "R1.1"],
+                "V_INV1":   ["R1.2", "R2.1", "E1.4"],
+                "V_STAGE1": ["E1.1", "R2.2", "R3.1"],
+                "V_FILT":   ["R3.2", "C1.1", "R4.1"],
+                "V_INV2":   ["R4.2", "R5.1", "E2.4"],
+                "VOUT":     ["E2.1", "R5.2", "RLOAD.1"],
+                "GND":      ["V1.2", "E1.2", "E1.3", "C1.2", "E2.2", "E2.3", "RLOAD.2"]
+            },
+            "directives": [".op"]
+        })";
+        auto r = runViora({"schematic-build", "-", "-o", sch, "--wire-nets", "--auto-layout",
+                           "--render", png, "--simulate", "-a", "op", "--json"}, spec);
+        CHECK(r.exitCode == 0, "2-stage auto-routed schematic-build failed: " + r.stdErr.toStdString());
+        const QJsonObject obj = parseLastJsonObject(r.stdOut);
+        CHECK(obj.value("wires").toInt() >= 10, "Expected >= 10 real MST wires");
+        CHECK(QFileInfo(png).size() > 5000, "2-stage rendered PNG too small");
+        const QJsonObject sim = obj.value("simulation").toObject();
+        CHECK(sim.value("ok").toBool(false), "2-stage simulation failed");
+        double iLoad = 0.0;
+        CHECK(findStatAvg(sim, "I(@RLOAD[I])", iLoad), "I(@RLOAD[I]) missing in 2-stage sim");
+        CHECK(std::abs(iLoad - 0.0001818) < 2e-6, "Expected I(RLOAD)=181.8uA, got " + std::to_string(iLoad));
+    }
+
+    std::cout << "ALL 11 CLI SCHEMATIC, AUTO-ROUTE, FLOW & MCP E2E CHECKS PASSED!" << std::endl;
     return 0;
 }
