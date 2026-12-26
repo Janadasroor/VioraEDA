@@ -19,6 +19,7 @@
 #include "schematic/analysis/spice_netlist_generator.h"
 #include "schematic/io/netlist_generator.h"
 
+#include <QCoreApplication>
 #include <QDate>
 #include <QDir>
 #include <QFile>
@@ -29,6 +30,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
@@ -1355,6 +1358,63 @@ public:
 // ---------------------------------------------------------------------------
 // 8. schematic-build (Declarative Circuit-as-Code)
 // ---------------------------------------------------------------------------
+QJsonObject extractLastJsonFromText(const QString& text) {
+    const QStringList lines = text.split('\n', Qt::SkipEmptyParts);
+    for (int i = lines.size() - 1; i >= 0; --i) {
+        const QString t = lines[i].trimmed();
+        if (t.startsWith('{') && t.endsWith('}')) {
+            QJsonParseError err;
+            const QJsonDocument doc = QJsonDocument::fromJson(t.toUtf8(), &err);
+            if (err.error == QJsonParseError::NoError && doc.isObject()) {
+                return doc.object();
+            }
+        }
+    }
+    return QJsonObject();
+}
+
+QJsonObject runInlineSimulation(const QString& schPath, const QString& analysis,
+                                const QString& step, const QString& stop) {
+    auto execSelf = [](const QStringList& args) -> std::pair<int, QString> {
+        QProcess proc;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("VIORA_NO_DAEMON", "1");
+        env.insert("QT_QPA_PLATFORM", "offscreen");
+        proc.setProcessEnvironment(env);
+        proc.start(QCoreApplication::applicationFilePath(), args);
+        if (!proc.waitForStarted(10000)) return {-1, QString()};
+        proc.closeWriteChannel();
+        if (!proc.waitForFinished(60000)) {
+            proc.kill();
+            proc.waitForFinished(3000);
+            return {-1, QString()};
+        }
+        return {proc.exitCode(), QString::fromUtf8(proc.readAllStandardOutput())};
+    };
+
+    const QString an = analysis.trimmed().isEmpty() ? QString("op") : analysis.trimmed().toLower();
+    QStringList simArgs = {"netlist-run", schPath, "-a", an, "--json"};
+    if (an == "tran") {
+        if (!step.isEmpty()) simArgs << "-s" << step;
+        if (!stop.isEmpty()) simArgs << "-t" << stop;
+    }
+    const auto [simRc, simOut] = execSelf(simArgs);
+    const QJsonObject simObj = extractLastJsonFromText(simOut);
+    QJsonObject res;
+    res["analysis"] = an;
+    res["ok"] = (simRc == 0) && simObj.value("ok").toBool(false);
+    const QString rawPath = simObj.value("rawPath").toString();
+    if (!rawPath.isEmpty()) res["rawPath"] = rawPath;
+    if (simObj.contains("error")) res["error"] = simObj.value("error");
+    if (res["ok"].toBool() && !rawPath.isEmpty()) {
+        const auto [stRc, stOut] = execSelf({"raw-stats", rawPath, "--json"});
+        if (stRc == 0) {
+            res["stats"] = extractLastJsonFromText(stOut).value("stats").toArray();
+        }
+    }
+    return res;
+}
+
 class SchematicBuildCommand : public CLICommand {
 public:
     QString name() const override { return "schematic-build"; }
@@ -1367,6 +1427,10 @@ public:
         parser.addOption(QCommandLineOption("erc", "Run ERC after building and include results"));
         parser.addOption(QCommandLineOption("render", "Also render schematic to PNG", "png"));
         parser.addOption(QCommandLineOption("netlist", "Also export SPICE netlist to file", "cir"));
+        parser.addOption(QCommandLineOption("simulate", "Also run SPICE simulation and include waveform stats"));
+        parser.addOption(QCommandLineOption({"a", "analysis"}, "Analysis for --simulate (op|tran|ac)", "type", "op"));
+        parser.addOption(QCommandLineOption("step", "Transient step for --simulate", "time", "100u"));
+        parser.addOption(QCommandLineOption("stop", "Transient stop time for --simulate", "time", "10m"));
         parser.addOption(QCommandLineOption("dry-run", "Validate spec without writing output files"));
     }
     QJsonObject inputSchema() const override {
@@ -1374,7 +1438,9 @@ public:
             {"args", QJsonArray{"spec.json|-"}},
             {"options", QJsonObject{
                 {"out", "file.flxsch"}, {"annotate", "bool"}, {"erc", "bool"},
-                {"render", "out.png"}, {"netlist", "out.cir"}, {"dry-run", "bool"}, {"json", "bool"}
+                {"render", "out.png"}, {"netlist", "out.cir"},
+                {"simulate", "bool"}, {"analysis", "op|tran|ac"}, {"step", "string"}, {"stop", "string"},
+                {"dry-run", "bool"}, {"json", "bool"}
             }}
         };
     }
@@ -1382,12 +1448,12 @@ public:
         return QJsonObject{
             {"file", "string"}, {"components", "int"}, {"wires", "int"}, {"labels", "int"},
             {"directives", "int"}, {"erc", "array[violation]"}, {"renderedPng", "string"},
-            {"exportedNetlist", "string"}, {"dryRun", "bool"}
+            {"exportedNetlist", "string"}, {"simulation", "object"}, {"dryRun", "bool"}
         };
     }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
-            std::cerr << "Usage: viora schematic-build <spec.json|-> -o <out.flxsch> [--erc] [--render out.png] [--netlist out.cir]" << std::endl;
+            std::cerr << "Usage: viora schematic-build <spec.json|-> -o <out.flxsch> [--erc] [--render out.png] [--netlist out.cir] [--simulate]" << std::endl;
             return 1;
         }
         const QString specPath = args.at(0);
@@ -1431,6 +1497,14 @@ public:
             return 1;
         }
 
+        QJsonObject simObj;
+        bool simOk = true;
+        if (!dryRun && parser.isSet("simulate")) {
+            simObj = runInlineSimulation(outPath, parser.value("analysis"),
+                                         parser.value("step"), parser.value("stop"));
+            simOk = simObj.value("ok").toBool(false);
+        }
+
         if (parser.isSet("json")) {
             QJsonObject out;
             out["file"] = outPath;
@@ -1441,6 +1515,7 @@ public:
             if (parser.isSet("erc")) out["erc"] = report.ercViolations;
             if (!report.renderedPng.isEmpty()) out["renderedPng"] = report.renderedPng;
             if (!report.exportedNetlist.isEmpty()) out["exportedNetlist"] = report.exportedNetlist;
+            if (!simObj.isEmpty()) out["simulation"] = simObj;
             out["dryRun"] = dryRun;
             printJsonValue(out);
         } else {
@@ -1450,7 +1525,7 @@ public:
                          std::to_string(report.wiresAdded) + " wires, " +
                          std::to_string(report.labelsAdded) + " labels");
         }
-        return 0;
+        return simOk ? 0 : 1;
     }
 };
 
@@ -1476,7 +1551,13 @@ QList<TemplateInfo> availableTemplates() {
         {"opamp-inv", "Inverting amplifier using ideal VCVS op-amp (computes Rf = gain * Rin)",
          {{"gain", "10"}, {"rin", "10k"}, {"vin", "0.1"}}},
         {"avr-minimal", "Minimal AVR microcontroller board with decoupling cap and LED",
-         {{"mcu", "ATmega328P"}, {"vcc", "5"}, {"r_led", "330"}}}
+         {{"mcu", "ATmega328P"}, {"vcc", "5"}, {"r_led", "330"}}},
+        {"buck-converter", "Asynchronous buck DC-DC converter (computes PWM duty cycle D = Vout/Vin)",
+         {{"vin", "12"}, {"vout", "5"}, {"fsw", "100k"}, {"rload", "10"}, {"l", "100u"}, {"c", "47u"}}},
+        {"hbridge-spwm", "Full 4-MOSFET H-bridge inverter with LC output filter and complementary PWM",
+         {{"vbus", "24"}, {"fsw", "20k"}, {"rload", "8"}, {"l", "1m"}, {"c", "2.2u"}}},
+        {"classd-amp", "Mixed-signal AVR Class-D audio amplifier with half-bridge power stage and LC filter",
+         {{"mcu", "ATmega328P"}, {"vcc", "5"}, {"vbus", "12"}, {"rload", "8"}, {"l", "22u"}, {"c", "1u"}, {"hex", ""}}}
     };
 }
 
@@ -1742,6 +1823,173 @@ bool generateTemplateSpec(const QString& tmplName, const QMap<QString, QString>&
         return true;
     }
 
+    if (name == "buck-converter") {
+        double vin = 0, vout = 0, fsw = 0, rload = 0, l = 0, c = 0;
+        if (!paramVal("vin", "12", vin) || !paramVal("vout", "5", vout) || !paramVal("fsw", "100k", fsw) ||
+            !paramVal("rload", "10", rload) || !paramVal("l", "100u", l) || !paramVal("c", "47u", c)) return false;
+        if (vin <= 0.0 || vout <= 0.0 || vout >= vin || fsw <= 0.0) {
+            errOut = "buck-converter requires 0 < vout < vin and fsw > 0";
+            return false;
+        }
+        const double duty = vout / vin;
+        const double period = 1.0 / fsw;
+        const double ton = duty * period;
+        const QString pwmStr = QString("PULSE(0 %1 0 50n 50n %2 %3)")
+            .arg(QString::number(vin + 10.0, 'g', 4), formatEngValue(ton), formatEngValue(period));
+
+        computedOut["vin_V"] = vin;
+        computedOut["vout_target_V"] = vout;
+        computedOut["duty_cycle"] = duty;
+        computedOut["fsw_Hz"] = fsw;
+        computedOut["ton_s"] = ton;
+
+        specOut = QJsonObject{
+            {"title", QString("Buck Converter (%1V -> %2V @ %3Hz)")
+                .arg(QString::number(vin, 'g', 3), QString::number(vout, 'g', 3), formatEngValue(fsw))},
+            {"page", "A4"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "V1"}, {"type", "Voltage_Source_DC"}, {"value", formatEngValue(vin, "V")}, {"x", 80}, {"y", 220}},
+                QJsonObject{{"ref", "VDRV"}, {"type", "Voltage_Source_Pulse"}, {"value", pwmStr}, {"x", 80}, {"y", 360}},
+                QJsonObject{{"ref", "M1"}, {"type", "Transistor_NMOS"}, {"value", "NMOS_PWR"}, {"x", 220}, {"y", 180}},
+                QJsonObject{{"ref", "D1"}, {"type", "Diode"}, {"value", "SCHOTTKY"}, {"x", 320}, {"y", 280}, {"rot", 270}},
+                QJsonObject{{"ref", "L1"}, {"type", "Inductor"}, {"value", formatEngValue(l, "H")}, {"x", 420}, {"y", 180}},
+                QJsonObject{{"ref", "C1"}, {"type", "Capacitor"}, {"value", formatEngValue(c, "F")}, {"x", 540}, {"y", 260}, {"rot", 90}},
+                QJsonObject{{"ref", "RLOAD"}, {"type", "Resistor"}, {"value", formatEngValue(rload)}, {"x", 640}, {"y", 260}, {"rot", 90}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"V1.1", "M1.1"},
+                QJsonArray{"VDRV.1", "M1.2"},
+                QJsonArray{"M1.3", "L1.1"},
+                QJsonArray{"L1.1", "D1.2"},
+                QJsonArray{"L1.2", "C1.1"},
+                QJsonArray{"C1.1", "RLOAD.1"}
+            }},
+            {"nets", QJsonObject{
+                {"VIN", QJsonArray{"V1.1"}},
+                {"SW", QJsonArray{"L1.1"}},
+                {"VOUT", QJsonArray{"RLOAD.1"}},
+                {"GND", QJsonArray{"V1.2", "VDRV.2", "D1.1", "C1.2", "RLOAD.2"}}
+            }},
+            {"directives", QJsonArray{
+                ".model NMOS_PWR NMOS(Vto=2.5 Kp=20 Rd=0.05 Rs=0.05)",
+                ".model SCHOTTKY D(Is=1e-6 N=1.05 Rs=0.05)",
+                QString(".tran %1 %2").arg(formatEngValue(period / 20.0), formatEngValue(period * 100.0))
+            }}
+        };
+        return true;
+    }
+
+    if (name == "hbridge-spwm") {
+        double vbus = 0, fsw = 0, rload = 0, l = 0, c = 0;
+        if (!paramVal("vbus", "24", vbus) || !paramVal("fsw", "20k", fsw) ||
+            !paramVal("rload", "8", rload) || !paramVal("l", "1m", l) || !paramVal("c", "2.2u", c)) return false;
+        if (vbus <= 0.0 || fsw <= 0.0) {
+            errOut = "hbridge-spwm requires vbus > 0 and fsw > 0";
+            return false;
+        }
+        const double period = 1.0 / fsw;
+        const QString pwmA = QString("PULSE(0 %1 0 100n 100n %2 %3)")
+            .arg(QString::number(vbus + 10.0, 'g', 4), formatEngValue(period * 0.48), formatEngValue(period));
+        const QString pwmB = QString("PULSE(0 %1 %2 100n 100n %3 %4)")
+            .arg(QString::number(vbus + 10.0, 'g', 4), formatEngValue(period * 0.5),
+                 formatEngValue(period * 0.48), formatEngValue(period));
+
+        computedOut["vbus_V"] = vbus;
+        computedOut["fsw_Hz"] = fsw;
+        computedOut["rload_ohm"] = rload;
+        computedOut["l_H"] = l;
+        computedOut["c_F"] = c;
+
+        specOut = QJsonObject{
+            {"title", QString("H-Bridge SPWM Inverter (%1V @ %2Hz)").arg(QString::number(vbus, 'g', 3), formatEngValue(fsw))},
+            {"page", "A3"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "VBUS"}, {"type", "Voltage_Source_DC"}, {"value", formatEngValue(vbus, "V")}, {"x", 80}, {"y", 240}},
+                QJsonObject{{"ref", "VDRV_A"}, {"type", "Voltage_Source_Pulse"}, {"value", pwmA}, {"x", 80}, {"y", 400}},
+                QJsonObject{{"ref", "VDRV_B"}, {"type", "Voltage_Source_Pulse"}, {"value", pwmB}, {"x", 80}, {"y", 520}},
+                QJsonObject{{"ref", "M1"}, {"type", "Transistor_NMOS"}, {"value", "IRFZ44N"}, {"x", 260}, {"y", 160}},
+                QJsonObject{{"ref", "M2"}, {"type", "Transistor_NMOS"}, {"value", "IRFZ44N"}, {"x", 260}, {"y", 340}},
+                QJsonObject{{"ref", "M3"}, {"type", "Transistor_NMOS"}, {"value", "IRFZ44N"}, {"x", 560}, {"y", 160}},
+                QJsonObject{{"ref", "M4"}, {"type", "Transistor_NMOS"}, {"value", "IRFZ44N"}, {"x", 560}, {"y", 340}},
+                QJsonObject{{"ref", "L1"}, {"type", "Inductor"}, {"value", formatEngValue(l, "H")}, {"x", 380}, {"y", 240}},
+                QJsonObject{{"ref", "C1"}, {"type", "Capacitor"}, {"value", formatEngValue(c, "F")}, {"x", 480}, {"y", 240}, {"rot", 90}},
+                QJsonObject{{"ref", "RLOAD"}, {"type", "Resistor"}, {"value", formatEngValue(rload)}, {"x", 440}, {"y", 320}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"M1.3", "M2.1"},
+                QJsonArray{"M3.3", "M4.1"},
+                QJsonArray{"M1.3", "L1.1"},
+                QJsonArray{"L1.2", "C1.1"},
+                QJsonArray{"L1.2", "RLOAD.1"},
+                QJsonArray{"RLOAD.2", "M3.3"}
+            }},
+            {"nets", QJsonObject{
+                {"VBUS", QJsonArray{"VBUS.1", "M1.1", "M3.1"}},
+                {"DRV_A", QJsonArray{"VDRV_A.1", "M1.2", "M4.2"}},
+                {"DRV_B", QJsonArray{"VDRV_B.1", "M2.2", "M3.2"}},
+                {"SW_A", QJsonArray{"L1.1"}},
+                {"VOUT", QJsonArray{"L1.2"}},
+                {"GND", QJsonArray{"VBUS.2", "VDRV_A.2", "VDRV_B.2", "M2.3", "M4.3", "C1.2"}}
+            }},
+            {"directives", QJsonArray{
+                ".model IRFZ44N NMOS(Vto=3.0 Kp=30 Rd=0.02 Rs=0.02)",
+                QString(".tran %1 %2").arg(formatEngValue(period / 20.0), formatEngValue(period * 40.0))
+            }}
+        };
+        return true;
+    }
+
+    if (name == "classd-amp") {
+        const QString mcu = paramStr("mcu", "ATmega328P");
+        const QString hexPath = paramStr("hex", "");
+        double vcc = 0, vbus = 0, rload = 0, l = 0, c = 0;
+        if (!paramVal("vcc", "5", vcc) || !paramVal("vbus", "12", vbus) ||
+            !paramVal("rload", "8", rload) || !paramVal("l", "22u", l) || !paramVal("c", "1u", c)) return false;
+
+        computedOut["mcu"] = mcu;
+        computedOut["vcc_V"] = vcc;
+        computedOut["vbus_V"] = vbus;
+        computedOut["rload_ohm"] = rload;
+        computedOut["fc_Hz"] = 1.0 / (2.0 * kPi * std::sqrt(l * c));
+        if (!hexPath.isEmpty()) computedOut["firmware_hex"] = hexPath;
+
+        QJsonObject mcuProps;
+        if (!hexPath.isEmpty()) mcuProps["firmwarePath"] = hexPath;
+
+        specOut = QJsonObject{
+            {"title", QString("Mixed-Signal %1 Class-D Audio Amp (%2V)").arg(mcu, QString::number(vbus, 'g', 3))},
+            {"page", "A3"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "U1"}, {"type", "AvrMicrocontroller"}, {"value", mcu}, {"x", 220}, {"y", 260}, {"props", mcuProps}},
+                QJsonObject{{"ref", "V1"}, {"type", "Voltage_Source_DC"}, {"value", formatEngValue(vcc, "V")}, {"x", 80}, {"y", 180}},
+                QJsonObject{{"ref", "VBUS"}, {"type", "Voltage_Source_DC"}, {"value", formatEngValue(vbus, "V")}, {"x", 80}, {"y", 340}},
+                QJsonObject{{"ref", "M1"}, {"type", "Transistor_NMOS"}, {"value", "IRFZ44N"}, {"x", 440}, {"y", 180}},
+                QJsonObject{{"ref", "M2"}, {"type", "Transistor_NMOS"}, {"value", "IRFZ44N"}, {"x", 440}, {"y", 340}},
+                QJsonObject{{"ref", "L1"}, {"type", "Inductor"}, {"value", formatEngValue(l, "H")}, {"x", 560}, {"y", 240}},
+                QJsonObject{{"ref", "C1"}, {"type", "Capacitor"}, {"value", formatEngValue(c, "F")}, {"x", 680}, {"y", 300}, {"rot", 90}},
+                QJsonObject{{"ref", "RLOAD"}, {"type", "Resistor"}, {"value", formatEngValue(rload)}, {"x", 780}, {"y", 300}, {"rot", 90}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"M1.3", "M2.1"},
+                QJsonArray{"M1.3", "L1.1"},
+                QJsonArray{"L1.2", "C1.1"},
+                QJsonArray{"C1.1", "RLOAD.1"}
+            }},
+            {"nets", QJsonObject{
+                {"VCC", QJsonArray{"V1.1"}},
+                {"VBUS", QJsonArray{"VBUS.1", "M1.1"}},
+                {"SW", QJsonArray{"L1.1"}},
+                {"VOUT", QJsonArray{"RLOAD.1"}},
+                {"GND", QJsonArray{"V1.2", "VBUS.2", "M2.3", "C1.2", "RLOAD.2"}}
+            }},
+            {"directives", QJsonArray{
+                ".model IRFZ44N NMOS(Vto=3.0 Kp=30 Rd=0.02 Rs=0.02)",
+                ".tran 1u 5m"
+            }}
+        };
+        return true;
+    }
+
     errOut = QString("Unknown template '%1'. Run 'viora schematic-template --list' to see available templates.").arg(tmplName);
     return false;
 }
@@ -1759,6 +2007,10 @@ public:
         parser.addOption(QCommandLineOption("erc", "Run ERC after generating"));
         parser.addOption(QCommandLineOption("render", "Also render schematic to PNG", "png"));
         parser.addOption(QCommandLineOption("netlist", "Also export SPICE netlist to file", "cir"));
+        parser.addOption(QCommandLineOption("simulate", "Also run SPICE simulation and include waveform stats"));
+        parser.addOption(QCommandLineOption({"a", "analysis"}, "Analysis for --simulate (op|tran|ac)", "type", "op"));
+        parser.addOption(QCommandLineOption("step", "Transient step for --simulate", "time", "100u"));
+        parser.addOption(QCommandLineOption("stop", "Transient stop time for --simulate", "time", "10m"));
         parser.addOption(QCommandLineOption("dry-run", "Compute values and validate without writing files"));
     }
     QJsonObject inputSchema() const override {
@@ -1767,6 +2019,7 @@ public:
             {"options", QJsonObject{
                 {"list", "bool"}, {"out", "file.flxsch"}, {"param", "array[key=val]"},
                 {"erc", "bool"}, {"render", "out.png"}, {"netlist", "out.cir"},
+                {"simulate", "bool"}, {"analysis", "op|tran|ac"}, {"step", "string"}, {"stop", "string"},
                 {"dry-run", "bool"}, {"json", "bool"}
             }}
         };
@@ -1774,7 +2027,8 @@ public:
     QJsonObject outputSchema() const override {
         return QJsonObject{
             {"template", "string"}, {"file", "string"}, {"computed", "object"},
-            {"components", "int"}, {"wires", "int"}, {"labels", "int"}, {"dryRun", "bool"}
+            {"components", "int"}, {"wires", "int"}, {"labels", "int"},
+            {"simulation", "object"}, {"dryRun", "bool"}
         };
     }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
@@ -1844,6 +2098,14 @@ public:
             return 1;
         }
 
+        QJsonObject simObj;
+        bool simOk = true;
+        if (!dryRun && parser.isSet("simulate")) {
+            simObj = runInlineSimulation(outPath, parser.value("analysis"),
+                                         parser.value("step"), parser.value("stop"));
+            simOk = simObj.value("ok").toBool(false);
+        }
+
         if (parser.isSet("json")) {
             QJsonObject out;
             out["template"] = tmplName;
@@ -1856,13 +2118,14 @@ public:
             if (parser.isSet("erc")) out["erc"] = report.ercViolations;
             if (!report.renderedPng.isEmpty()) out["renderedPng"] = report.renderedPng;
             if (!report.exportedNetlist.isEmpty()) out["exportedNetlist"] = report.exportedNetlist;
+            if (!simObj.isEmpty()) out["simulation"] = simObj;
             out["dryRun"] = dryRun;
             printJsonValue(out);
         } else {
             printInfoStd(std::string(dryRun ? "[dry-run] Generated template " : "Generated ") +
                          tmplName.toStdString() + " -> " + outPath.toStdString());
         }
-        return 0;
+        return simOk ? 0 : 1;
     }
 };
 

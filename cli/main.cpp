@@ -19,7 +19,8 @@ namespace {
 // interactive/indefinite loop that cannot live inside the headless daemon.
 bool isForwardable(const QString& command, const QStringList& args) {
     if (command == "view" || command == "simulate" || command == "dialog-render" ||
-        command == "ext-watch" || command == "ext-preview") {
+        command == "ext-watch" || command == "ext-preview" ||
+        command == "mcp" || command == "flow") {
         return false;
     }
     return true;
