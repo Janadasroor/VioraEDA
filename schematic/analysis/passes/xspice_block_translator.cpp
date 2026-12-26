@@ -190,6 +190,11 @@ bool XSpiceBlockTranslator::translate(const ECOComponent& comp,
                     hasRealConnection = false;
                 }
 
+                // Skip analog ADC input pins (PC0-PC5) — handled by avr_adc_bridge below.
+                if (port == 2 && bit <= 5) {
+                    hasRealConnection = false;
+                }
+
                 if (hasRealConnection) {
                     QString digNet = QString("%1_%2_dig").arg(ref.toLower()).arg(pinKey.toLower());
                     dOutNets << digNet;
@@ -209,7 +214,7 @@ bool XSpiceBlockTranslator::translate(const ECOComponent& comp,
             QStringList digNets, anaNets;
             for (const auto& p : outputPins) {
                 digNets << p.digNet;
-                anaNets << p.anaNet + " 0";
+                anaNets << p.anaNet;
             }
             const QString dacModel = QString("dac_%1").arg(ref);
             netlist += QString("A_dac_%1 [%2] [%3] %4\n")
