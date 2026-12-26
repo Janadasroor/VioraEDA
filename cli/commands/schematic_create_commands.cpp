@@ -1014,10 +1014,23 @@ void resolveLabelAndPowerCollisions(QGraphicsScene* scene) {
         const auto cpts = pwr->connectionPoints();
         const QPointF origPin = cpts.isEmpty() ? pwr->scenePos() : pwr->mapToScene(cpts.first());
 
+        // Ignore the owning component whose pin directly contacts this power symbol
+        // (allow up to 12px so grid-snapped GND stubs from attachPinNetItem still match).
+        QSet<int> ownerComps;
+        for (int ci = 0; ci < comps.size(); ++ci) {
+            for (const QPointF& lp : comps[ci]->connectionPoints()) {
+                if (QLineF(comps[ci]->mapToScene(lp), origPin).length() <= 12.0) {
+                    ownerComps.insert(ci);
+                    break;
+                }
+            }
+        }
+
         auto scorePowerRect = [&](const QRectF& r) -> qreal {
             qreal s = 0.0;
-            for (const QRectF& cb : compBodyRects) {
-                const qreal a = rectOverlapArea(r, cb);
+            for (int ci = 0; ci < comps.size(); ++ci) {
+                if (ownerComps.contains(ci)) continue;
+                const qreal a = rectOverlapArea(r, compBodyRects[ci]);
                 if (a > 0.5) s += 500.0 + a;
             }
             for (const QRectF& pr : placedPowerRects) {
@@ -1027,7 +1040,9 @@ void resolveLabelAndPowerCollisions(QGraphicsScene* scene) {
             return s;
         };
 
-        if (pwr->powerType() == PowerItem::GND && scorePowerRect(curRect) > 1.0) {
+        const bool isOffGridPin = (std::abs(origPin.x() - std::round(origPin.x() / 5.0) * 5.0) > 0.25) ||
+                                  (std::abs(origPin.y() - std::round(origPin.y() / 5.0) * 5.0) > 0.25);
+        if (pwr->powerType() == PowerItem::GND && !isOffGridPin && scorePowerRect(curRect) > 1.0) {
             static const QList<QPointF> kGndOffsets = {
                 {0, 10}, {0, 20}, {0, 30}, {20, 10}, {-20, 10},
                 {20, 20}, {-20, 20}, {30, 0}, {-30, 0}, {0, 40}
@@ -1186,6 +1201,243 @@ void resolveLabelAndPowerCollisions(QGraphicsScene* scene) {
     }
 }
 
+
+// Stage 3: Pin-side orientation / mirroring optimizer for auto-placed components.
+// Flips 2-pin passives/diodes (0/180 or 90/270 keeping GND down) and horizontally
+// mirrors transistors/MOSFETs strictly when it lowers Manhattan pin-to-neighbor
+// distance and backtracking without creating body overlaps or unreadable text.
+void optimizePinSideOrientations(QGraphicsScene* scene, const QJsonObject& spec,
+                                 const QSet<QString>& explicitTransformRefs) {
+    if (!scene) return;
+
+    struct PinRef {
+        QString ref;
+        QString pin;
+    };
+    auto parsePinRef = [](const QString& s) -> std::optional<PinRef> {
+        const int dot = s.indexOf('.');
+        if (dot <= 0) return std::nullopt;
+        return PinRef{s.left(dot).trimmed(), s.mid(dot + 1).trimmed()};
+    };
+
+    // Map component ref -> list of (pinIndex -> list of neighbor PinRefs)
+    QMap<QString, QMap<QString, QList<PinRef>>> pinNeighbors;
+    QMap<QString, QSet<QString>> gndPinsOf;
+
+    auto linkPair = [&](const PinRef& a, const PinRef& b) {
+        if (a.ref == b.ref) return;
+        pinNeighbors[a.ref][a.pin].append(b);
+        pinNeighbors[b.ref][b.pin].append(a);
+    };
+
+    const QJsonArray wires = spec.value("wires").toArray();
+    for (const QJsonValue& wv : wires) {
+        QString fromStr, toStr;
+        if (wv.isArray() && wv.toArray().size() >= 2) {
+            fromStr = wv.toArray()[0].toString();
+            toStr = wv.toArray()[1].toString();
+        } else if (wv.isObject()) {
+            fromStr = wv.toObject().value("from").toString();
+            toStr = wv.toObject().value("to").toString();
+        }
+        auto a = parsePinRef(fromStr);
+        auto b = parsePinRef(toStr);
+        if (a && b) linkPair(*a, *b);
+    }
+
+    const QJsonObject nets = spec.value("nets").toObject();
+    for (auto it = nets.begin(); it != nets.end(); ++it) {
+        const QString netName = it.key().trimmed();
+        const auto powerOpt = parsePowerNetType(netName);
+        const bool isGnd = powerOpt.has_value() && *powerOpt == PowerItem::GND;
+        const bool isPower = powerOpt.has_value();
+
+        QList<PinRef> members;
+        for (const QJsonValue& pv : it.value().toArray()) {
+            if (auto pr = parsePinRef(pv.toString())) {
+                members.append(*pr);
+                if (isGnd) gndPinsOf[pr->ref].insert(pr->pin);
+            }
+        }
+        if (isPower) continue; // Keep signal nets driving orientation
+        for (int i = 0; i < members.size(); ++i) {
+            for (int j = i + 1; j < members.size(); ++j) {
+                linkPair(members[i], members[j]);
+            }
+        }
+    }
+
+    QList<SchematicItem*> comps;
+    QMap<QString, SchematicItem*> byRef;
+    for (QGraphicsItem* gi : scene->items()) {
+        auto* si = dynamic_cast<SchematicItem*>(gi);
+        if (!si || si->isSubItem()) continue;
+        const auto t = si->itemType();
+        if (t == SchematicItem::WireType || t == SchematicItem::JunctionType ||
+            t == SchematicItem::LabelType || t == SchematicItem::NetLabelType ||
+            t == SchematicItem::PowerType || t == SchematicItem::SpiceDirectiveType) {
+            continue;
+        }
+        comps.append(si);
+        if (!si->reference().isEmpty()) {
+            byRef[si->reference()] = si;
+        }
+    }
+
+    auto resolvePinPos = [&](const PinRef& pr) -> std::optional<QPointF> {
+        SchematicItem* item = byRef.value(pr.ref, nullptr);
+        if (!item) return std::nullopt;
+        const auto pts = item->connectionPoints();
+        bool ok = false;
+        const int idx1 = pr.pin.toInt(&ok);
+        if (ok && idx1 >= 1 && idx1 <= pts.size()) {
+            return item->mapToScene(pts[idx1 - 1]);
+        }
+        for (int i = 0; i < pts.size(); ++i) {
+            if (item->pinName(i).compare(pr.pin, Qt::CaseInsensitive) == 0) {
+                return item->mapToScene(pts[i]);
+            }
+        }
+        return std::nullopt;
+    };
+
+    struct TransformCand {
+        double rot;
+        bool mirrorX;
+    };
+
+    auto syncLabels = [](SchematicItem* item) {
+        if (auto* rl = item->referenceLabelItem()) rl->syncUprightTransform();
+        if (auto* vl = item->valueLabelItem()) vl->syncUprightTransform();
+    };
+
+    for (SchematicItem* item : comps) {
+        const QString ref = item->reference();
+        if (ref.isEmpty() || explicitTransformRefs.contains(ref)) continue;
+        if (!pinNeighbors.contains(ref)) continue;
+
+        const QString tname = item->itemTypeName().toLower();
+        const int pinCount = item->connectionPoints().size();
+        const double origRot = item->rotation();
+        const bool origMirrorX = item->isMirroredX();
+        const int normRot = ((static_cast<int>(std::round(origRot)) % 360) + 360) % 360;
+
+        // Never rotate or mirror voltage/current sources upside-down.
+        if (tname.contains("source") || tname.contains("voltage") ||
+            tname.contains("current") || tname.contains("battery") ||
+            item->itemType() == SchematicItem::VoltageSourceType ||
+            item->itemType() == SchematicItem::CurrentSourceType) {
+            continue;
+        }
+
+        QList<TransformCand> cands;
+        const bool isTransistor = (tname.contains("transistor") || tname.contains("mos") ||
+                                   tname.contains("npn") || tname.contains("pnp") || tname.contains("bjt"));
+        if (isTransistor) {
+            // Keep transistors/MOSFETs unmirrored so pin coordinates stay exact on save/reload.
+            continue;
+        } else if (pinCount == 2) {
+            if (normRot == 0 || normRot == 180) {
+                cands.append({0.0, false});
+                cands.append({180.0, false});
+            } else if (normRot == 90 || normRot == 270) {
+                cands.append({90.0, false});
+                cands.append({270.0, false});
+            }
+        }
+        if (cands.size() < 2) continue;
+
+        auto hasForeignBodyOverlap = [&](SchematicItem* self) -> bool {
+            const QRectF selfRect = self->mapRectToScene(self->boundingRect()).adjusted(-2.0, -2.0, 2.0, 2.0);
+            for (SchematicItem* other : comps) {
+                if (other == self) continue;
+                const QRectF otherRect = other->mapRectToScene(other->boundingRect()).adjusted(-2.0, -2.0, 2.0, 2.0);
+                if (selfRect.intersects(otherRect)) return true;
+            }
+            return false;
+        };
+
+        auto scoreCurrentTransform = [&]() -> double {
+            const QPointF center = item->mapRectToScene(item->boundingRect()).center();
+            const auto pts = item->connectionPoints();
+            const QSet<QString>& gndSet = gndPinsOf.value(ref);
+
+            // Never orient a grounded vertical 2-pin passive with its GND pin pointing up.
+            if (pinCount == 2 && !gndSet.isEmpty() && (normRot == 90 || normRot == 270)) {
+                for (int i = 0; i < pts.size(); ++i) {
+                    const QString pnum = QString::number(i + 1);
+                    if (gndSet.contains(pnum) || gndSet.contains(item->pinName(i))) {
+                        const qreal gndY = item->mapToScene(pts[i]).y();
+                        const qreal otherY = item->mapToScene(pts[1 - i]).y();
+                        if (gndY + 1.0 < otherY) return 1e12;
+                    }
+                }
+            }
+
+            double cost = 0.0;
+            const auto& pmap = pinNeighbors.value(ref);
+            for (int i = 0; i < pts.size(); ++i) {
+                const QString pnum = QString::number(i + 1);
+                const QString pname = item->pinName(i);
+                QList<PinRef> nbs = pmap.value(pnum);
+                if (nbs.isEmpty() && !pname.isEmpty()) nbs = pmap.value(pname);
+                if (nbs.isEmpty()) continue;
+
+                const QPointF pinScene = item->mapToScene(pts[i]);
+                double sumX = 0.0, sumY = 0.0;
+                int count = 0;
+                for (const PinRef& nb : nbs) {
+                    if (auto npos = resolvePinPos(nb)) {
+                        cost += std::abs(pinScene.x() - npos->x()) + std::abs(pinScene.y() - npos->y());
+                        sumX += npos->x();
+                        sumY += npos->y();
+                        count++;
+                    }
+                }
+                if (count > 0) {
+                    const double avgX = sumX / count;
+                    const double avgY = sumY / count;
+                    // Gentle backtracking penalty when a pin exits away from its neighbor centroid.
+                    const double dxPin = pinScene.x() - center.x();
+                    const double dxNb  = avgX - center.x();
+                    if (std::abs(dxPin) > 8.0 && std::abs(dxNb) > 20.0 && (dxPin * dxNb < 0.0)) {
+                        cost += 35.0;
+                    }
+                    const double dyPin = pinScene.y() - center.y();
+                    const double dyNb  = avgY - center.y();
+                    if (std::abs(dyPin) > 8.0 && std::abs(dyNb) > 20.0 && (dyPin * dyNb < 0.0)) {
+                        cost += 35.0;
+                    }
+                }
+            }
+            return cost;
+        };
+
+        const bool origOverlap = hasForeignBodyOverlap(item);
+        const double origScore = scoreCurrentTransform();
+        double bestScore = origScore;
+        TransformCand bestCand{origRot, origMirrorX};
+
+        for (const TransformCand& cand : cands) {
+            if (std::abs(cand.rot - origRot) < 0.5) continue;
+            item->setRotation(cand.rot);
+            if (!origOverlap && hasForeignBodyOverlap(item)) continue;
+            const double s = scoreCurrentTransform();
+            if (s + 15.0 < bestScore) {
+                bestScore = s;
+                bestCand = cand;
+            }
+        }
+
+        if (std::abs(bestCand.rot - origRot) >= 0.5) {
+            item->setRotation(bestCand.rot);
+            syncLabels(item);
+        } else {
+            item->setRotation(origRot);
+        }
+    }
+}
+
 bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, LoadedSchematic& meta,
                             bool runAnnotate, bool runErc, const QString& renderPath,
                             const QString& netlistPath, const QString& outPath, bool dryRun,
@@ -1215,6 +1467,7 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
     const bool useAutoLayout = cliAutoLayout || spec.value("autoLayout").toBool(false) || !anyExplicitPos;
     const QMap<QString, AutoPlacement> layoutMap = useAutoLayout ? computeSignalFlowLayout(spec)
                                                                  : QMap<QString, AutoPlacement>();
+    QSet<QString> explicitTransformRefs;
 
     for (const QJsonValue& cv : comps) {
         const QJsonObject c = cv.toObject();
@@ -1258,6 +1511,9 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         if (c.contains("value")) {
             item->setValue(c.value("value").toString());
         }
+        if (c.contains("rot") || c.contains("mirrorX") || c.contains("mirrorY")) {
+            explicitTransformRefs.insert(item->reference());
+        }
         if (c.contains("rot")) {
             item->setRotation(c.value("rot").toDouble());
         } else if (defaultRot != 0.0) {
@@ -1275,6 +1531,10 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
 
         scene->addItem(item);
         report.componentsAdded++;
+    }
+
+    if (useAutoLayout) {
+        optimizePinSideOrientations(scene, spec, explicitTransformRefs);
     }
 
     struct RoutedWireRecord {
