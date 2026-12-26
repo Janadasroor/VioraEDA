@@ -802,7 +802,7 @@ static void ensureSpiceinitCodemodels() {
         return;
     f.write(QString("\n* Auto-added by viospice\n").toUtf8());
     QString cm_dir = QString(VIOSPICE_CM_DIR);
-    QStringList exts = { "analog", "digital", "spice2poly", "tlines", "xtradev", "xtraevt" };
+    QStringList exts = { "analog", "digital", "spice2poly", "tlines", "xtradev", "xtraevt", "viospice" };
     for (const auto& e : exts) {
         QString cm_path = cm_dir + "/" + e + ".cm";
         if (QFile::exists(cm_path))

@@ -600,7 +600,16 @@ void ComponentFormatter::format(const ECOComponent& comp,
                  baseRef.startsWith("D", Qt::CaseInsensitive)) {
             line = ensurePrefix(ref, "D");
         }
-        else if (type == SchematicItem::TransistorType) line = ensurePrefix(ref, "Q");
+        else if (type == SchematicItem::TransistorType) {
+            const bool isMosfet = comp.typeName.contains("MOS", Qt::CaseInsensitive) ||
+                                  baseRef.startsWith("M", Qt::CaseInsensitive);
+            const bool isJfet = comp.typeName.compare("njf", Qt::CaseInsensitive) == 0 ||
+                                comp.typeName.compare("pjf", Qt::CaseInsensitive) == 0 ||
+                                baseRef.startsWith("J", Qt::CaseInsensitive);
+            if (isMosfet) line = ensurePrefix(ref, "M");
+            else if (isJfet) line = ensurePrefix(ref, "J");
+            else line = ensurePrefix(ref, "Q");
+        }
         else if (type == SchematicItem::VoltageSourceType) {
             if (comp.value.trimmed().startsWith("V=", Qt::CaseInsensitive)) line = ensurePrefix(ref, "B");
             else line = ensurePrefix(ref, "V");
