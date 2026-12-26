@@ -1,0 +1,1882 @@
+/*
+ * Copyright 2026 Janada Sroor
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "schematic_create_commands.h"
+#include "common.h"
+#include "../command_registry.h"
+
+#include "flux/schematic/io/schematic_file_io.h"
+#include "flux/schematic/factories/schematic_item_registry.h"
+#include "flux/schematic/items/wire_item.h"
+#include "flux/schematic/analysis/schematic_annotator.h"
+#include "flux/schematic/analysis/schematic_erc.h"
+#include "schematic/items/schematic_item.h"
+#include "schematic/items/net_label_item.h"
+#include "schematic/items/power_item.h"
+#include "schematic/items/schematic_spice_directive_item.h"
+#include "schematic/analysis/spice_netlist_generator.h"
+#include "schematic/io/netlist_generator.h"
+
+#include <QDate>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGraphicsScene>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPainter>
+#include <QRegularExpression>
+#include <QSet>
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <optional>
+#include <sstream>
+
+namespace {
+
+constexpr double kGridPitch = 20.0;
+constexpr double kPi = 3.14159265358979323846;
+
+struct LoadedSchematic {
+    QString pageSize = "A4";
+    TitleBlockData titleBlock;
+    QString script;
+    QMap<QString, QList<QString>> busAliases;
+    QSet<QString> ercExclusions;
+    QJsonObject simulationSetup;
+    bool hasSimSetup = false;
+};
+
+bool loadSchematicFull(QGraphicsScene* scene, const QString& path, LoadedSchematic& meta) {
+    QJsonObject simSetup;
+    if (!SchematicFileIO::loadSchematic(scene, path, meta.pageSize, meta.titleBlock,
+                                        &meta.script, &meta.busAliases, &meta.ercExclusions, &simSetup)) {
+        return false;
+    }
+    meta.simulationSetup = simSetup;
+    meta.hasSimSetup = !simSetup.isEmpty();
+    return true;
+}
+
+bool saveSchematicFull(QGraphicsScene* scene, const QString& path, const LoadedSchematic& meta) {
+    QFileInfo fi(path);
+    if (!fi.dir().exists()) {
+        fi.dir().mkpath(".");
+    }
+    return SchematicFileIO::saveSchematic(
+        scene, path,
+        meta.pageSize.isEmpty() ? QString("A4") : meta.pageSize,
+        meta.script, meta.titleBlock, meta.busAliases, meta.ercExclusions,
+        meta.hasSimSetup ? &meta.simulationSetup : nullptr);
+}
+
+QPointF snapToGrid(const QPointF& p, double pitch = kGridPitch) {
+    return QPointF(std::round(p.x() / pitch) * pitch,
+                   std::round(p.y() / pitch) * pitch);
+}
+
+bool parsePoint2D(const QString& spec, QPointF& out) {
+    const QStringList parts = spec.split(',', Qt::SkipEmptyParts);
+    if (parts.size() != 2) return false;
+    bool okX = false, okY = false;
+    const double x = parts[0].trimmed().toDouble(&okX);
+    const double y = parts[1].trimmed().toDouble(&okY);
+    if (!okX || !okY) return false;
+    out = QPointF(x, y);
+    return true;
+}
+
+// Parse engineering value strings like "10k", "100nF", "3.3", "10mA", "2.2Meg", "4.7uH".
+bool parseEngValue(const QString& raw, double& out) {
+    QString s = raw.trimmed();
+    if (s.isEmpty()) return false;
+    static const QRegularExpression re(
+        R"(^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(meg|[a-zA-Zµμ]*)$)",
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = re.match(s);
+    if (!m.hasMatch()) return false;
+    bool ok = false;
+    const double num = m.captured(1).toDouble(&ok);
+    if (!ok) return false;
+    const QString suffix = m.captured(2);
+    double mult = 1.0;
+    if (suffix.startsWith("meg", Qt::CaseInsensitive)) {
+        mult = 1e6;
+    } else if (!suffix.isEmpty()) {
+        const QChar c = suffix[0];
+        if (c == 'T') mult = 1e12;
+        else if (c == 'G') mult = 1e9;
+        else if (c == 'M') mult = 1e6;
+        else if (c == 'k' || c == 'K') mult = 1e3;
+        else if (c == 'm') mult = 1e-3;
+        else if (c == 'u' || c == 'U' || c == QChar(0x00B5) || c == QChar(0x03BC)) mult = 1e-6;
+        else if (c == 'n' || c == 'N') mult = 1e-9;
+        else if (c == 'p' || c == 'P') mult = 1e-12;
+        else if (c == 'f' || c == 'F') mult = 1e-15;
+    }
+    out = num * mult;
+    return true;
+}
+
+QString formatEngValue(double val, const QString& unit = QString()) {
+    const double a = std::abs(val);
+    struct Scale { double threshold; double div; const char* prefix; };
+    static const Scale scales[] = {
+        {1e9,   1e9,   "G"},
+        {1e6,   1e6,   "Meg"},
+        {1e3,   1e3,   "k"},
+        {1.0,   1.0,   ""},
+        {1e-3,  1e-3,  "m"},
+        {1e-6,  1e-6,  "u"},
+        {1e-9,  1e-9,  "n"},
+        {1e-12, 1e-12, "p"},
+        {0.0,   1e-15, "f"},
+    };
+    if (a == 0.0) return "0" + unit;
+    for (const auto& sc : scales) {
+        if (a >= sc.threshold) {
+            const double scaled = val / sc.div;
+            QString numStr = QString::number(scaled, 'g', 4);
+            return numStr + QString::fromLatin1(sc.prefix) + unit;
+        }
+    }
+    return QString::number(val, 'g', 4) + unit;
+}
+
+// Resolve user-friendly type names / aliases to a registered SchematicItemFactory type.
+QString resolveTypeName(const QString& input) {
+    auto& factory = SchematicItemFactory::instance();
+    if (factory.isTypeRegistered(input)) return input;
+
+    static const QMap<QString, QString> kAliases = {
+        {"r", "Resistor"},
+        {"res", "Resistor"},
+        {"resistor", "Resistor"},
+        {"c", "Capacitor"},
+        {"cap", "Capacitor"},
+        {"capacitor", "Capacitor"},
+        {"l", "Inductor"},
+        {"ind", "Inductor"},
+        {"inductor", "Inductor"},
+        {"d", "Diode"},
+        {"diode", "Diode"},
+        {"led", "LED"},
+        {"vdc", "Voltage_Source_DC"},
+        {"vsource", "Voltage_Source_DC"},
+        {"vsine", "Voltage_Source_Sine"},
+        {"vpulse", "Voltage_Source_Pulse"},
+        {"vac", "Voltage_Source_AC"},
+        {"vpwl", "Voltage_Source_PWL"},
+        {"vwav", "Voltage_Source_WaveFile"},
+        {"idc", "Current_Source_DC"},
+        {"isine", "Current_Source_Sine"},
+        {"ipulse", "Current_Source_Pulse"},
+        {"gnd", "GND"},
+        {"ground", "GND"},
+        {"vcc", "VCC"},
+        {"vdd", "VDD"},
+        {"vss", "VSS"},
+        {"5v", "5V"},
+        {"3.3v", "3.3V"},
+        {"12v", "12V"},
+        {"bjt", "Transistor"},
+        {"npn", "Transistor"},
+        {"pnp", "Transistor_PNP"},
+        {"nmos", "Transistor_NMOS"},
+        {"pmos", "Transistor_PMOS"},
+        {"opamp", "VCVS"},
+        {"vcvs", "VCVS"},
+        {"avr", "AvrMicrocontroller"},
+        {"mcu", "AvrMicrocontroller"},
+        {"netlabel", "Net Label"},
+        {"label", "Net Label"},
+        {"directive", "Spice Directive"},
+        {"spice", "Spice Directive"},
+        {"text", "Text"},
+        {"switch", "Switch"},
+        {"button", "PushButton"},
+        {"pot", "Potentiometer"},
+        {"scope", "Oscilloscope"}
+    };
+
+    const QString lower = input.trimmed().toLower();
+    if (kAliases.contains(lower) && factory.isTypeRegistered(kAliases.value(lower))) {
+        return kAliases.value(lower);
+    }
+
+    for (const QString& reg : factory.registeredTypes()) {
+        if (reg.compare(input.trimmed(), Qt::CaseInsensitive) == 0) {
+            return reg;
+        }
+    }
+    return QString();
+}
+
+SchematicItem* findItemByRef(QGraphicsScene* scene, const QString& ref) {
+    if (!scene) return nullptr;
+    for (QGraphicsItem* gi : scene->items()) {
+        if (auto* si = dynamic_cast<SchematicItem*>(gi)) {
+            if (si->reference().compare(ref, Qt::CaseInsensitive) == 0) {
+                return si;
+            }
+        }
+    }
+    return nullptr;
+}
+
+QString allocateUniqueReference(QGraphicsScene* scene, const QString& prefix) {
+    QSet<QString> used;
+    for (QGraphicsItem* gi : scene->items()) {
+        if (auto* si = dynamic_cast<SchematicItem*>(gi)) {
+            if (!si->reference().isEmpty()) {
+                used.insert(si->reference().toUpper());
+            }
+        }
+    }
+    const QString base = prefix.isEmpty() ? QString("U") : prefix;
+    for (int i = 1; i < 100000; ++i) {
+        const QString cand = base + QString::number(i);
+        if (!used.contains(cand.toUpper())) {
+            return cand;
+        }
+    }
+    return base + "1";
+}
+
+QPointF chooseAutoPlacePosition(QGraphicsScene* scene) {
+    // Count existing non-wire, non-label components to place neatly on a grid.
+    int count = 0;
+    for (QGraphicsItem* gi : scene->items()) {
+        if (auto* si = dynamic_cast<SchematicItem*>(gi)) {
+            const auto t = si->itemType();
+            if (t != SchematicItem::WireType && t != SchematicItem::JunctionType &&
+                t != SchematicItem::NetLabelType && t != SchematicItem::LabelType) {
+                ++count;
+            }
+        }
+    }
+    constexpr int cols = 4;
+    constexpr double startX = 120.0;
+    constexpr double startY = 140.0;
+    constexpr double stepX = 160.0;
+    constexpr double stepY = 140.0;
+    const int col = count % cols;
+    const int row = count / cols;
+    return snapToGrid(QPointF(startX + col * stepX, startY + row * stepY));
+}
+
+struct ResolvedPin {
+    SchematicItem* item = nullptr;
+    int pinIndex = -1;
+    QString pinName;
+    QPointF scenePos;
+};
+
+// Parse "REF.PIN" (or "REF" for single-pin items like GND/VCC).
+std::optional<ResolvedPin> resolvePinEndpoint(QGraphicsScene* scene, const QString& spec, QString* errorOut = nullptr) {
+    QString ref = spec.trimmed();
+    QString pinSpec;
+    const int dot = ref.indexOf('.');
+    if (dot >= 0) {
+        pinSpec = ref.mid(dot + 1).trimmed();
+        ref = ref.left(dot).trimmed();
+    }
+    SchematicItem* item = findItemByRef(scene, ref);
+    if (!item) {
+        if (errorOut) *errorOut = QString("Component '%1' not found").arg(ref);
+        return std::nullopt;
+    }
+    const QList<QPointF> cpts = item->connectionPoints();
+    if (cpts.isEmpty()) {
+        if (errorOut) *errorOut = QString("Component '%1' has no connection pins").arg(ref);
+        return std::nullopt;
+    }
+
+    int matchedIdx = -1;
+    if (pinSpec.isEmpty()) {
+        if (cpts.size() == 1) {
+            matchedIdx = 0;
+        } else {
+            if (errorOut) {
+                *errorOut = QString("Component '%1' has %2 pins; specify '%1.<pin>'").arg(ref).arg(cpts.size());
+            }
+            return std::nullopt;
+        }
+    } else {
+        // 1. Exact pin name match
+        for (int i = 0; i < cpts.size(); ++i) {
+            if (item->pinName(i) == pinSpec) {
+                matchedIdx = i;
+                break;
+            }
+        }
+        // 2. Case-insensitive pin name match
+        if (matchedIdx < 0) {
+            for (int i = 0; i < cpts.size(); ++i) {
+                if (item->pinName(i).compare(pinSpec, Qt::CaseInsensitive) == 0) {
+                    matchedIdx = i;
+                    break;
+                }
+            }
+        }
+        // 3. 1-based numeric pin index
+        if (matchedIdx < 0) {
+            bool isNum = false;
+            const int idx = pinSpec.toInt(&isNum) - 1;
+            if (isNum && idx >= 0 && idx < cpts.size()) {
+                matchedIdx = idx;
+            }
+        }
+    }
+
+    if (matchedIdx < 0) {
+        QStringList avail;
+        for (int i = 0; i < cpts.size(); ++i) {
+            const QString pn = item->pinName(i);
+            avail << (pn.isEmpty() ? QString::number(i + 1) : QString("%1(%2)").arg(i + 1).arg(pn));
+        }
+        if (errorOut) {
+            *errorOut = QString("Pin '%1' not found on '%2' (available: %3)").arg(pinSpec, ref, avail.join(", "));
+        }
+        return std::nullopt;
+    }
+
+    ResolvedPin rp;
+    rp.item = item;
+    rp.pinIndex = matchedIdx;
+    rp.pinName = item->pinName(matchedIdx);
+    if (rp.pinName.isEmpty()) rp.pinName = QString::number(matchedIdx + 1);
+    rp.scenePos = item->mapToScene(cpts[matchedIdx]);
+    return rp;
+}
+
+QJsonArray itemPinsToJson(SchematicItem* item) {
+    QJsonArray pins;
+    if (!item) return pins;
+    const QList<QPointF> cpts = item->connectionPoints();
+    for (int i = 0; i < cpts.size(); ++i) {
+        const QPointF sp = item->mapToScene(cpts[i]);
+        QJsonObject p;
+        p["index"] = i + 1;
+        p["name"] = item->pinName(i).isEmpty() ? QString::number(i + 1) : item->pinName(i);
+        p["x"] = sp.x();
+        p["y"] = sp.y();
+        pins.append(p);
+    }
+    return pins;
+}
+
+void applyPropertyToItem(SchematicItem* item, const QString& key, const QString& val) {
+    const QString k = key.trimmed().toLower();
+    if (k == "value" || k == "val") {
+        item->setValue(val);
+    } else if (k == "ref" || k == "reference") {
+        item->setReference(val);
+    } else if (k == "footprint" || k == "fp") {
+        item->setFootprint(val);
+    } else if (k == "model" || k == "spicemodel" || k == "spice_model") {
+        item->setSpiceModel(val);
+    } else if (k == "manufacturer" || k == "mfr") {
+        item->setManufacturer(val);
+    } else if (k == "mpn") {
+        item->setMpn(val);
+    } else if (k == "description" || k == "desc") {
+        item->setDescription(val);
+    } else if (k == "name") {
+        item->setName(val);
+    } else if (k == "label") {
+        if (auto* nl = dynamic_cast<NetLabelItem*>(item)) {
+            nl->setLabel(val);
+        } else {
+            item->setValue(val);
+        }
+    } else if (k == "text") {
+        item->setValue(val);
+    } else {
+        item->setParamExpression(key.trimmed(), val);
+    }
+}
+
+std::optional<PowerItem::PowerType> parsePowerNetType(const QString& netName) {
+    const QString up = netName.trimmed().toUpper();
+    if (up == "GND" || up == "0" || up == "GROUND") return PowerItem::GND;
+    if (up == "VCC") return PowerItem::VCC;
+    if (up == "VDD") return PowerItem::VDD;
+    if (up == "VSS") return PowerItem::VSS;
+    if (up == "VBAT") return PowerItem::VBAT;
+    if (up == "3.3V" || up == "+3.3V" || up == "3V3") return PowerItem::THREE_V_THREE;
+    if (up == "5V" || up == "+5V") return PowerItem::FIVE_V;
+    if (up == "12V" || up == "+12V") return PowerItem::TWELVE_V;
+    return std::nullopt;
+}
+
+QList<QPointF> routeWirePoints(const QPointF& p1, const QPointF& p2, const QString& style) {
+    QList<QPointF> pts;
+    pts << p1;
+    const QString st = style.trimmed().toLower();
+    if (st != "direct" && p1.x() != p2.x() && p1.y() != p2.y()) {
+        if (st == "ortho-v") {
+            pts << QPointF(p1.x(), p2.y());
+        } else {
+            pts << QPointF(p2.x(), p1.y());
+        }
+    }
+    pts << p2;
+    return pts;
+}
+
+// Attach a PowerItem or NetLabelItem to pinPos (plus optional offset) and ensure
+// exact electrical connectivity with a stub wire if the item snaps to grid.
+QPointF attachPinNetItem(QGraphicsScene* scene, const QPointF& pinPos, const QString& netName,
+                         bool usePower, PowerItem::PowerType powerType,
+                         NetLabelItem::LabelScope scope = NetLabelItem::Local,
+                         const QPointF& offset = QPointF(0, 0)) {
+    const QPointF targetPos = pinPos + offset;
+    SchematicItem* placed = nullptr;
+    if (usePower) {
+        auto* pwr = new PowerItem(targetPos, powerType);
+        const auto pwrPins = pwr->connectionPoints();
+        if (!pwrPins.isEmpty()) {
+            pwr->setPos(targetPos - pwrPins.first());
+        }
+        pwr->setReference(allocateUniqueReference(scene, "#PWR"));
+        scene->addItem(pwr);
+        placed = pwr;
+    } else {
+        auto* lbl = new NetLabelItem(targetPos, netName, nullptr, scope);
+        scene->addItem(lbl);
+        placed = lbl;
+    }
+
+    QPointF actualPin = placed->pos();
+    const auto cpts = placed->connectionPoints();
+    if (!cpts.isEmpty()) {
+        actualPin = placed->mapToScene(cpts.first());
+    }
+    if (QLineF(pinPos, actualPin).length() > 1e-3) {
+        const QList<QPointF> stubPts = routeWirePoints(pinPos, actualPin, "ortho-h");
+        auto* stub = new WireItem(stubPts.first(), stubPts.last());
+        stub->setPoints(stubPts);
+        scene->addItem(stub);
+    }
+    return actualPin;
+}
+
+bool renderSceneToPng(QGraphicsScene* scene, const QString& outPath, qreal scale = 4.0, bool transparent = false,
+                      int* widthOut = nullptr, int* heightOut = nullptr) {
+    QRectF rect = scene->itemsBoundingRect();
+    if (rect.isEmpty()) rect = QRectF(-50, -50, 100, 100);
+    rect.adjust(-20, -20, 20, 20);
+    const qreal clampedScale = qMax(0.1, scale);
+    QImage image(rect.size().toSize() * clampedScale, QImage::Format_ARGB32);
+    image.fill(transparent ? Qt::transparent : QColor(20, 20, 25));
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    scene->render(&painter, QRectF(), rect);
+    painter.end();
+
+    QFileInfo fi(outPath);
+    if (!fi.dir().exists()) fi.dir().mkpath(".");
+    if (!image.save(outPath)) return false;
+    if (widthOut) *widthOut = image.width();
+    if (heightOut) *heightOut = image.height();
+    return true;
+}
+
+// Shared declarative builder used by both `schematic-build` and `schematic-template`.
+struct BuildReport {
+    int componentsAdded = 0;
+    int wiresAdded = 0;
+    int labelsAdded = 0;
+    int directivesAdded = 0;
+    QJsonArray ercViolations;
+    QString renderedPng;
+    QString exportedNetlist;
+    QString error;
+};
+
+bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, LoadedSchematic& meta,
+                            bool runAnnotate, bool runErc, const QString& renderPath,
+                            const QString& netlistPath, const QString& outPath, bool dryRun,
+                            BuildReport& report) {
+    if (spec.contains("page")) meta.pageSize = spec.value("page").toString("A4");
+    if (spec.contains("title")) {
+        meta.titleBlock.projectName = spec.value("title").toString();
+        meta.titleBlock.sheetName = spec.value("title").toString();
+    }
+    if (spec.contains("author")) meta.titleBlock.designer = spec.value("author").toString();
+    if (spec.contains("company")) meta.titleBlock.company = spec.value("company").toString();
+    if (spec.contains("revision")) meta.titleBlock.revision = spec.value("revision").toString("A");
+    if (spec.contains("description")) meta.titleBlock.description = spec.value("description").toString();
+    if (meta.titleBlock.date.isEmpty()) meta.titleBlock.date = QDate::currentDate().toString(Qt::ISODate);
+
+    auto& factory = SchematicItemFactory::instance();
+    const QJsonArray comps = spec.value("components").toArray();
+    for (const QJsonValue& cv : comps) {
+        const QJsonObject c = cv.toObject();
+        const QString rawType = c.value("type").toString();
+        const QString resolvedType = resolveTypeName(rawType);
+        if (resolvedType.isEmpty()) {
+            report.error = QString("Unknown component type: '%1'").arg(rawType);
+            return false;
+        }
+
+        QPointF pos;
+        if (c.contains("x") && c.contains("y")) {
+            pos = snapToGrid(QPointF(c.value("x").toDouble(), c.value("y").toDouble()));
+        } else {
+            pos = chooseAutoPlacePosition(scene);
+        }
+
+        QJsonObject props = c.value("props").toObject();
+        if (c.contains("value") && !props.contains("value")) {
+            props["value"] = c.value("value").toString();
+        }
+
+        SchematicItem* item = factory.createItem(resolvedType, pos, props);
+        if (!item) {
+            report.error = QString("Factory failed to create component of type '%1'").arg(resolvedType);
+            return false;
+        }
+        item->setPos(pos);
+
+        if (c.contains("ref") && !c.value("ref").toString().trimmed().isEmpty()) {
+            item->setReference(c.value("ref").toString().trimmed());
+        } else if (item->reference().isEmpty()) {
+            item->setReference(allocateUniqueReference(scene, item->referencePrefix()));
+        }
+
+        if (c.contains("value")) {
+            item->setValue(c.value("value").toString());
+        }
+        if (c.contains("rot")) {
+            item->setRotation(c.value("rot").toDouble());
+        }
+        if (c.value("mirrorX").toBool(false)) item->setMirroredX(true);
+        if (c.value("mirrorY").toBool(false)) item->setMirroredY(true);
+        if (c.contains("footprint")) item->setFootprint(c.value("footprint").toString());
+        if (c.contains("model")) item->setSpiceModel(c.value("model").toString());
+        for (auto it = props.begin(); it != props.end(); ++it) {
+            if (it.key() != "value") {
+                applyPropertyToItem(item, it.key(), it.value().toVariant().toString());
+            }
+        }
+
+        scene->addItem(item);
+        report.componentsAdded++;
+    }
+
+    // Explicit pin-to-pin wires: [["V1.1", "R1.1"], ...] or [{"from": "V1.1", "to": "R1.1", "style": "ortho-h"}]
+    const QJsonArray wires = spec.value("wires").toArray();
+    for (const QJsonValue& wv : wires) {
+        QString fromSpec, toSpec;
+        QString style = "ortho-h";
+        if (wv.isArray()) {
+            const QJsonArray arr = wv.toArray();
+            if (arr.size() < 2) {
+                report.error = "Wire entry array must have at least 2 endpoints";
+                return false;
+            }
+            fromSpec = arr[0].toString();
+            toSpec = arr[1].toString();
+        } else if (wv.isObject()) {
+            const QJsonObject wo = wv.toObject();
+            fromSpec = wo.value("from").toString();
+            toSpec = wo.value("to").toString();
+            style = wo.value("style").toString("ortho-h");
+        }
+        QString err;
+        auto p1 = resolvePinEndpoint(scene, fromSpec, &err);
+        if (!p1) { report.error = err; return false; }
+        auto p2 = resolvePinEndpoint(scene, toSpec, &err);
+        if (!p2) { report.error = err; return false; }
+
+        const QList<QPointF> pts = routeWirePoints(p1->scenePos, p2->scenePos, style);
+        auto* wire = new WireItem(pts.first(), pts.last());
+        wire->setPoints(pts);
+        scene->addItem(wire);
+        report.wiresAdded++;
+    }
+
+    // Named nets: { "VIN": ["V1.1", "R1.1"], "GND": ["V1.2", "C1.2"] }
+    const QJsonObject nets = spec.value("nets").toObject();
+    for (auto it = nets.begin(); it != nets.end(); ++it) {
+        const QString netName = it.key().trimmed();
+        const QJsonArray pinSpecs = it.value().toArray();
+        const bool isGround = (netName.compare("GND", Qt::CaseInsensitive) == 0 || netName == "0");
+        for (const QJsonValue& pv : pinSpecs) {
+            QString err;
+            auto rp = resolvePinEndpoint(scene, pv.toString(), &err);
+            if (!rp) { report.error = err; return false; }
+            attachPinNetItem(scene, rp->scenePos, netName, isGround, PowerItem::GND);
+            report.labelsAdded++;
+        }
+    }
+
+    // SPICE directives: [".tran 10u 5m", ".op"]
+    const QJsonArray dirs = spec.value("directives").toArray();
+    if (!dirs.isEmpty()) {
+        QRectF bounds = scene->itemsBoundingRect();
+        double y = bounds.isEmpty() ? 320.0 : snapToGrid(QPointF(0, bounds.bottom() + 40.0)).y();
+        double x = bounds.isEmpty() ? 100.0 : snapToGrid(QPointF(bounds.left(), 0)).x();
+        for (const QJsonValue& dv : dirs) {
+            const QString text = dv.toString().trimmed();
+            if (text.isEmpty()) continue;
+            auto* dirItem = new SchematicSpiceDirectiveItem(text, QPointF(x, y));
+            scene->addItem(dirItem);
+            y += 30.0;
+            report.directivesAdded++;
+        }
+    }
+
+    if (runAnnotate) {
+        SchematicAnnotator::annotate(scene, false);
+    }
+
+    if (runErc) {
+        const auto violations = SchematicERC::run(scene);
+        for (const auto& v : violations) {
+            QJsonObject obj;
+            obj["severity"] = (v.severity == ERCViolation::Critical) ? "Critical" :
+                              (v.severity == ERCViolation::Error) ? "Error" : "Warning";
+            obj["message"] = v.message;
+            obj["net"] = v.netName;
+            obj["x"] = v.position.x();
+            obj["y"] = v.position.y();
+            report.ercViolations.append(obj);
+        }
+    }
+
+    if (!dryRun && !outPath.isEmpty()) {
+        if (!saveSchematicFull(scene, outPath, meta)) {
+            report.error = QString("Failed to save schematic to '%1': %2").arg(outPath, SchematicFileIO::lastError());
+            return false;
+        }
+    }
+
+    if (!dryRun && !renderPath.isEmpty()) {
+        if (!renderSceneToPng(scene, renderPath)) {
+            report.error = QString("Failed to render schematic to '%1'").arg(renderPath);
+            return false;
+        }
+        report.renderedPng = renderPath;
+    }
+
+    if (!dryRun && !netlistPath.isEmpty()) {
+        SpiceNetlistGenerator::SimulationParams sp;
+        sp.type = SpiceNetlistGenerator::OP;
+        const QString baseDir = outPath.isEmpty() ? QDir::currentPath() : QFileInfo(outPath).absolutePath();
+        const auto netRes = SpiceNetlistGenerator::generate(scene, baseDir, nullptr, sp);
+        QFileInfo nfi(netlistPath);
+        if (!nfi.dir().exists()) nfi.dir().mkpath(".");
+        QFile nf(netlistPath);
+        if (!nf.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            report.error = QString("Failed to write SPICE netlist to '%1'").arg(netlistPath);
+            return false;
+        }
+        nf.write(netRes.netlist.toUtf8());
+        nf.close();
+        report.exportedNetlist = netlistPath;
+    }
+
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// 1. schematic-parts
+// ---------------------------------------------------------------------------
+class SchematicPartsCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-parts"; }
+    QString description() const override {
+        return "List or search available schematic component types, pins, and default values.";
+    }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("pins", "Include pin list and coordinates for each part"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"[search]"}},
+            {"options", QJsonObject{{"pins", "bool"}, {"json", "bool"}}}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{
+            {"count", "int"},
+            {"parts", "array[{type, prefix, defaultValue, pinCount, pins?}]"}
+        };
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        const QString filter = args.isEmpty() ? QString() : args.at(0).trimmed();
+        const bool showPins = parser.isSet("pins") || parser.isSet("json") || !filter.isEmpty();
+
+        auto& factory = SchematicItemFactory::instance();
+        QStringList types = factory.registeredTypes();
+        types.sort(Qt::CaseInsensitive);
+
+        QJsonArray partsArr;
+        for (const QString& t : types) {
+            if (!filter.isEmpty() && !t.contains(filter, Qt::CaseInsensitive)) {
+                continue;
+            }
+            QJsonObject entry;
+            entry["type"] = t;
+            if (showPins) {
+                std::unique_ptr<SchematicItem> item(factory.createItem(t, QPointF(0, 0), QJsonObject()));
+                if (item) {
+                    entry["prefix"] = item->referencePrefix();
+                    entry["defaultValue"] = item->value();
+                    const QList<QPointF> cpts = item->connectionPoints();
+                    entry["pinCount"] = cpts.size();
+                    QJsonArray pins;
+                    for (int i = 0; i < cpts.size(); ++i) {
+                        QJsonObject p;
+                        p["index"] = i + 1;
+                        p["name"] = item->pinName(i).isEmpty() ? QString::number(i + 1) : item->pinName(i);
+                        pins.append(p);
+                    }
+                    entry["pins"] = pins;
+                }
+            }
+            partsArr.append(entry);
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["count"] = partsArr.size();
+            out["parts"] = partsArr;
+            printJsonValue(out);
+            return 0;
+        }
+
+        for (const QJsonValue& v : partsArr) {
+            const QJsonObject o = v.toObject();
+            if (showPins && o.contains("pinCount")) {
+                QStringList pinNames;
+                for (const QJsonValue& pv : o["pins"].toArray()) {
+                    pinNames << pv.toObject()["name"].toString();
+                }
+                std::cout << o["type"].toString().toStdString()
+                          << "  [" << o["prefix"].toString().toStdString() << "]"
+                          << "  pins(" << o["pinCount"].toInt() << "): "
+                          << pinNames.join(", ").toStdString()
+                          << "  default=" << o["defaultValue"].toString().toStdString()
+                          << "\n";
+            } else {
+                std::cout << o["type"].toString().toStdString() << "\n";
+            }
+        }
+        return 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 2. schematic-new
+// ---------------------------------------------------------------------------
+class SchematicNewCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-new"; }
+    QString description() const override { return "Create a new empty schematic (.flxsch) file."; }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("title", "Project/sheet title", "title", "Untitled"));
+        parser.addOption(QCommandLineOption("author", "Designer / author name", "author", ""));
+        parser.addOption(QCommandLineOption("company", "Company name", "company", ""));
+        parser.addOption(QCommandLineOption("rev", "Revision string", "rev", "A"));
+        parser.addOption(QCommandLineOption("description", "Sheet description", "text", ""));
+        parser.addOption(QCommandLineOption("page", "Page size (A4|A3|Letter)", "size", "A4"));
+        parser.addOption(QCommandLineOption("dry-run", "Validate arguments without writing file"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"out.flxsch"}},
+            {"options", QJsonObject{
+                {"title", "string"}, {"author", "string"}, {"company", "string"},
+                {"rev", "string"}, {"description", "string"}, {"page", "A4|A3|Letter"},
+                {"dry-run", "bool"}, {"json", "bool"}
+            }}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{
+            {"file", "string"}, {"pageSize", "string"}, {"title", "string"},
+            {"author", "string"}, {"dryRun", "bool"}
+        };
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (args.isEmpty()) {
+            std::cerr << "Usage: viora schematic-new <out.flxsch> [--title <name>] [--author <name>] [--page A4|A3|Letter]" << std::endl;
+            return 1;
+        }
+        const QString outPath = args.at(0);
+        const bool dryRun = parser.isSet("dry-run");
+
+        LoadedSchematic meta;
+        meta.pageSize = parser.value("page").trimmed();
+        if (meta.pageSize.isEmpty()) meta.pageSize = "A4";
+        meta.titleBlock.projectName = parser.value("title");
+        meta.titleBlock.sheetName = parser.value("title");
+        meta.titleBlock.designer = parser.value("author");
+        meta.titleBlock.company = parser.value("company");
+        meta.titleBlock.revision = parser.value("rev");
+        meta.titleBlock.description = parser.value("description");
+        meta.titleBlock.date = QDate::currentDate().toString(Qt::ISODate);
+
+        QGraphicsScene scene;
+        if (!dryRun) {
+            if (!saveSchematicFull(&scene, outPath, meta)) {
+                std::cerr << "Error saving schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["file"] = outPath;
+            out["pageSize"] = meta.pageSize;
+            out["title"] = meta.titleBlock.projectName;
+            out["author"] = meta.titleBlock.designer;
+            out["revision"] = meta.titleBlock.revision;
+            out["dryRun"] = dryRun;
+            printJsonValue(out);
+        } else {
+            printInfoStd(std::string(dryRun ? "[dry-run] Would create " : "Created schematic ") + outPath.toStdString());
+        }
+        return 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 3. schematic-add
+// ---------------------------------------------------------------------------
+class SchematicAddCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-add"; }
+    QString description() const override { return "Add a component to an existing schematic file."; }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("ref", "Reference designator (e.g. R1)", "ref"));
+        parser.addOption(QCommandLineOption("value", "Component value (e.g. 10k, 5V)", "val"));
+        parser.addOption(QCommandLineOption("at", "Position as x,y in scene units", "x,y"));
+        parser.addOption(QCommandLineOption("auto-place", "Automatically place on a clean grid"));
+        parser.addOption(QCommandLineOption("rot", "Rotation in degrees (0, 90, 180, 270)", "deg", "0"));
+        parser.addOption(QCommandLineOption("mirror-x", "Mirror horizontally"));
+        parser.addOption(QCommandLineOption("mirror-y", "Mirror vertically"));
+        parser.addOption(QCommandLineOption("footprint", "PCB footprint name", "fp"));
+        parser.addOption(QCommandLineOption("model", "SPICE model name", "model"));
+        parser.addOption(QCommandLineOption("prop", "Extra property key=val (repeatable)", "key=val"));
+        parser.addOption(QCommandLineOption("dry-run", "Validate without writing changes"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"file.flxsch", "type"}},
+            {"options", QJsonObject{
+                {"ref", "string"}, {"value", "string"}, {"at", "x,y"}, {"auto-place", "bool"},
+                {"rot", "number"}, {"footprint", "string"}, {"model", "string"},
+                {"prop", "array[key=val]"}, {"dry-run", "bool"}, {"json", "bool"}
+            }}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{
+            {"file", "string"}, {"reference", "string"}, {"type", "string"}, {"value", "string"},
+            {"x", "number"}, {"y", "number"}, {"rotation", "number"}, {"pins", "array[pin]"}, {"dryRun", "bool"}
+        };
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (args.size() < 2) {
+            std::cerr << "Usage: viora schematic-add <file.flxsch> <type> [--ref R1] [--value 10k] [--at x,y] [--rot deg]" << std::endl;
+            return 1;
+        }
+        const QString filePath = args.at(0);
+        const QString rawType = args.at(1);
+        const QString resolvedType = resolveTypeName(rawType);
+        if (resolvedType.isEmpty()) {
+            std::cerr << "Error: Unknown component type '" << rawType.toStdString()
+                      << "'. Run 'viora schematic-parts' to list available types." << std::endl;
+            return 1;
+        }
+
+        QGraphicsScene scene;
+        LoadedSchematic meta;
+        if (!loadSchematicFull(&scene, filePath, meta)) {
+            std::cerr << "Error loading schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+            return 1;
+        }
+
+        QPointF pos;
+        if (parser.isSet("at") && !parser.isSet("auto-place")) {
+            if (!parsePoint2D(parser.value("at"), pos)) {
+                std::cerr << "Error: Invalid --at coordinates '" << parser.value("at").toStdString()
+                          << "'. Expected x,y." << std::endl;
+                return 1;
+            }
+            pos = snapToGrid(pos);
+        } else {
+            pos = chooseAutoPlacePosition(&scene);
+        }
+
+        QJsonObject props;
+        if (parser.isSet("value")) props["value"] = parser.value("value");
+        for (const QString& kv : parser.values("prop")) {
+            const int eq = kv.indexOf('=');
+            if (eq <= 0) {
+                std::cerr << "Error: Invalid --prop '" << kv.toStdString() << "'. Expected key=val." << std::endl;
+                return 1;
+            }
+            props[kv.left(eq).trimmed()] = kv.mid(eq + 1).trimmed();
+        }
+
+        SchematicItem* item = SchematicItemFactory::instance().createItem(resolvedType, pos, props);
+        if (!item) {
+            std::cerr << "Error: Failed to create component of type '" << resolvedType.toStdString() << "'." << std::endl;
+            return 1;
+        }
+        item->setPos(pos);
+
+        if (parser.isSet("ref")) {
+            const QString desiredRef = parser.value("ref").trimmed();
+            if (findItemByRef(&scene, desiredRef)) {
+                delete item;
+                std::cerr << "Error: Component with reference '" << desiredRef.toStdString() << "' already exists." << std::endl;
+                return 1;
+            }
+            item->setReference(desiredRef);
+        } else {
+            item->setReference(allocateUniqueReference(&scene, item->referencePrefix()));
+        }
+
+        if (parser.isSet("value")) item->setValue(parser.value("value"));
+        if (parser.isSet("rot")) item->setRotation(parser.value("rot").toDouble());
+        if (parser.isSet("mirror-x")) item->setMirroredX(true);
+        if (parser.isSet("mirror-y")) item->setMirroredY(true);
+        if (parser.isSet("footprint")) item->setFootprint(parser.value("footprint"));
+        if (parser.isSet("model")) item->setSpiceModel(parser.value("model"));
+
+        for (const QString& kv : parser.values("prop")) {
+            const int eq = kv.indexOf('=');
+            applyPropertyToItem(item, kv.left(eq).trimmed(), kv.mid(eq + 1).trimmed());
+        }
+
+        scene.addItem(item);
+
+        const bool dryRun = parser.isSet("dry-run");
+        if (!dryRun) {
+            if (!saveSchematicFull(&scene, filePath, meta)) {
+                std::cerr << "Error saving schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["file"] = filePath;
+            out["reference"] = item->reference();
+            out["type"] = resolvedType;
+            out["value"] = item->value();
+            out["x"] = item->pos().x();
+            out["y"] = item->pos().y();
+            out["rotation"] = item->rotation();
+            out["pins"] = itemPinsToJson(item);
+            out["dryRun"] = dryRun;
+            printJsonValue(out);
+        } else {
+            printInfoStd(std::string(dryRun ? "[dry-run] Would add " : "Added ") +
+                         item->reference().toStdString() + " (" + resolvedType.toStdString() +
+                         ", value=" + item->value().toStdString() + ") at (" +
+                         std::to_string(int(item->pos().x())) + "," + std::to_string(int(item->pos().y())) + ")");
+        }
+        return 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 4. schematic-connect
+// ---------------------------------------------------------------------------
+class SchematicConnectCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-connect"; }
+    QString description() const override { return "Connect two component pins with an orthogonal wire."; }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("style", "Routing style (ortho-h|ortho-v|direct)", "style", "ortho-h"));
+        parser.addOption(QCommandLineOption("net", "Optional net label to place on the wire", "name"));
+        parser.addOption(QCommandLineOption("dry-run", "Validate without writing changes"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"file.flxsch", "ref1.pin1", "ref2.pin2"}},
+            {"options", QJsonObject{{"style", "ortho-h|ortho-v|direct"}, {"net", "string"}, {"dry-run", "bool"}, {"json", "bool"}}}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{
+            {"file", "string"}, {"from", "string"}, {"to", "string"},
+            {"points", "array[{x,y}]"}, {"net", "string"}, {"dryRun", "bool"}
+        };
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (args.size() < 3) {
+            std::cerr << "Usage: viora schematic-connect <file.flxsch> <ref1.pin1> <ref2.pin2> [--style ortho-h|ortho-v|direct] [--net NAME]" << std::endl;
+            return 1;
+        }
+        const QString filePath = args.at(0);
+        const QString fromSpec = args.at(1);
+        const QString toSpec = args.at(2);
+
+        QGraphicsScene scene;
+        LoadedSchematic meta;
+        if (!loadSchematicFull(&scene, filePath, meta)) {
+            std::cerr << "Error loading schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+            return 1;
+        }
+
+        QString err;
+        auto p1 = resolvePinEndpoint(&scene, fromSpec, &err);
+        if (!p1) {
+            std::cerr << "Error: " << err.toStdString() << std::endl;
+            return 1;
+        }
+        auto p2 = resolvePinEndpoint(&scene, toSpec, &err);
+        if (!p2) {
+            std::cerr << "Error: " << err.toStdString() << std::endl;
+            return 1;
+        }
+
+        const QList<QPointF> pts = routeWirePoints(p1->scenePos, p2->scenePos, parser.value("style"));
+        auto* wire = new WireItem(pts.first(), pts.last());
+        wire->setPoints(pts);
+        scene.addItem(wire);
+
+        const QString netName = parser.value("net").trimmed();
+        if (!netName.isEmpty()) {
+            attachPinNetItem(&scene, p1->scenePos, netName, false, PowerItem::GND);
+        }
+
+        const bool dryRun = parser.isSet("dry-run");
+        if (!dryRun) {
+            if (!saveSchematicFull(&scene, filePath, meta)) {
+                std::cerr << "Error saving schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["file"] = filePath;
+            out["from"] = fromSpec;
+            out["to"] = toSpec;
+            QJsonArray ptsArr;
+            for (const QPointF& pt : pts) {
+                ptsArr.append(QJsonObject{{"x", pt.x()}, {"y", pt.y()}});
+            }
+            out["points"] = ptsArr;
+            if (!netName.isEmpty()) out["net"] = netName;
+            out["dryRun"] = dryRun;
+            printJsonValue(out);
+        } else {
+            printInfoStd(std::string(dryRun ? "[dry-run] Would connect " : "Connected ") +
+                         fromSpec.toStdString() + " <-> " + toSpec.toStdString());
+        }
+        return 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 5. schematic-label
+// ---------------------------------------------------------------------------
+class SchematicLabelCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-label"; }
+    QString description() const override { return "Attach a net label or power symbol (e.g. GND, VCC, VOUT) to a component pin."; }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("power", "Place a PowerItem symbol instead of a NetLabel when supported (auto for GND)"));
+        parser.addOption(QCommandLineOption("net-only", "Force a NetLabelItem even for GND"));
+        parser.addOption(QCommandLineOption("global", "Mark net label as global scope"));
+        parser.addOption(QCommandLineOption("offset", "Optional stub offset dx,dy from pin", "dx,dy"));
+        parser.addOption(QCommandLineOption("dry-run", "Validate without writing changes"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"file.flxsch", "ref.pin", "netName"}},
+            {"options", QJsonObject{{"power", "bool"}, {"net-only", "bool"}, {"global", "bool"}, {"offset", "dx,dy"}, {"dry-run", "bool"}, {"json", "bool"}}}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{
+            {"file", "string"}, {"pin", "string"}, {"net", "string"}, {"kind", "power|net_label"},
+            {"x", "number"}, {"y", "number"}, {"dryRun", "bool"}
+        };
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (args.size() < 3) {
+            std::cerr << "Usage: viora schematic-label <file.flxsch> <ref.pin> <netName> [--power] [--global]" << std::endl;
+            return 1;
+        }
+        const QString filePath = args.at(0);
+        const QString pinSpec = args.at(1);
+        const QString netName = args.at(2).trimmed();
+
+        QGraphicsScene scene;
+        LoadedSchematic meta;
+        if (!loadSchematicFull(&scene, filePath, meta)) {
+            std::cerr << "Error loading schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+            return 1;
+        }
+
+        QString err;
+        auto rp = resolvePinEndpoint(&scene, pinSpec, &err);
+        if (!rp) {
+            std::cerr << "Error: " << err.toStdString() << std::endl;
+            return 1;
+        }
+
+        QPointF offset(0, 0);
+        if (parser.isSet("offset")) {
+            if (!parsePoint2D(parser.value("offset"), offset)) {
+                std::cerr << "Error: Invalid --offset '" << parser.value("offset").toStdString() << "'. Expected dx,dy." << std::endl;
+                return 1;
+            }
+        }
+
+        const auto powerOpt = parsePowerNetType(netName);
+        const bool usePower = !parser.isSet("net-only") && powerOpt.has_value() &&
+                              (parser.isSet("power") || *powerOpt == PowerItem::GND);
+        const auto scope = parser.isSet("global") ? NetLabelItem::Global : NetLabelItem::Local;
+        const QPointF attachPos = attachPinNetItem(
+            &scene, rp->scenePos, netName, usePower,
+            powerOpt.value_or(PowerItem::GND), scope, offset);
+        const QString kind = usePower ? "power" : "net_label";
+
+        const bool dryRun = parser.isSet("dry-run");
+        if (!dryRun) {
+            if (!saveSchematicFull(&scene, filePath, meta)) {
+                std::cerr << "Error saving schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["file"] = filePath;
+            out["pin"] = pinSpec;
+            out["net"] = netName;
+            out["kind"] = kind;
+            out["x"] = attachPos.x();
+            out["y"] = attachPos.y();
+            out["dryRun"] = dryRun;
+            printJsonValue(out);
+        } else {
+            printInfoStd(std::string(dryRun ? "[dry-run] Would label " : "Labeled ") +
+                         pinSpec.toStdString() + " as " + netName.toStdString() + " (" + kind.toStdString() + ")");
+        }
+        return 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 6. schematic-edit
+// ---------------------------------------------------------------------------
+class SchematicEditCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-edit"; }
+    QString description() const override { return "Edit properties, position, or rotation of an existing component."; }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("value", "New component value", "val"));
+        parser.addOption(QCommandLineOption("rename", "New reference designator", "newRef"));
+        parser.addOption(QCommandLineOption("move", "New position x,y", "x,y"));
+        parser.addOption(QCommandLineOption("rot", "New rotation in degrees", "deg"));
+        parser.addOption(QCommandLineOption("footprint", "New PCB footprint", "fp"));
+        parser.addOption(QCommandLineOption("model", "New SPICE model", "model"));
+        parser.addOption(QCommandLineOption("prop", "Property key=val (repeatable)", "key=val"));
+        parser.addOption(QCommandLineOption("dry-run", "Validate without writing changes"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"file.flxsch", "ref"}},
+            {"options", QJsonObject{
+                {"value", "string"}, {"rename", "string"}, {"move", "x,y"}, {"rot", "number"},
+                {"footprint", "string"}, {"model", "string"}, {"prop", "array[key=val]"},
+                {"dry-run", "bool"}, {"json", "bool"}
+            }}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{
+            {"file", "string"}, {"reference", "string"}, {"value", "string"},
+            {"x", "number"}, {"y", "number"}, {"rotation", "number"}, {"dryRun", "bool"}
+        };
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (args.size() < 2) {
+            std::cerr << "Usage: viora schematic-edit <file.flxsch> <ref> [--value 4.7k] [--move x,y] [--rot deg] [--prop k=v]" << std::endl;
+            return 1;
+        }
+        const QString filePath = args.at(0);
+        const QString ref = args.at(1);
+
+        QGraphicsScene scene;
+        LoadedSchematic meta;
+        if (!loadSchematicFull(&scene, filePath, meta)) {
+            std::cerr << "Error loading schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+            return 1;
+        }
+
+        SchematicItem* item = findItemByRef(&scene, ref);
+        if (!item) {
+            std::cerr << "Error: Component '" << ref.toStdString() << "' not found." << std::endl;
+            return 1;
+        }
+
+        if (parser.isSet("rename")) {
+            const QString newRef = parser.value("rename").trimmed();
+            if (newRef.compare(item->reference(), Qt::CaseInsensitive) != 0 && findItemByRef(&scene, newRef)) {
+                std::cerr << "Error: Reference '" << newRef.toStdString() << "' already exists." << std::endl;
+                return 1;
+            }
+            item->setReference(newRef);
+        }
+        if (parser.isSet("value")) item->setValue(parser.value("value"));
+        if (parser.isSet("move")) {
+            QPointF pt;
+            if (!parsePoint2D(parser.value("move"), pt)) {
+                std::cerr << "Error: Invalid --move coordinates. Expected x,y." << std::endl;
+                return 1;
+            }
+            item->setPos(snapToGrid(pt));
+        }
+        if (parser.isSet("rot")) item->setRotation(parser.value("rot").toDouble());
+        if (parser.isSet("footprint")) item->setFootprint(parser.value("footprint"));
+        if (parser.isSet("model")) item->setSpiceModel(parser.value("model"));
+        for (const QString& kv : parser.values("prop")) {
+            const int eq = kv.indexOf('=');
+            if (eq <= 0) {
+                std::cerr << "Error: Invalid --prop '" << kv.toStdString() << "'. Expected key=val." << std::endl;
+                return 1;
+            }
+            applyPropertyToItem(item, kv.left(eq).trimmed(), kv.mid(eq + 1).trimmed());
+        }
+
+        const bool dryRun = parser.isSet("dry-run");
+        if (!dryRun) {
+            if (!saveSchematicFull(&scene, filePath, meta)) {
+                std::cerr << "Error saving schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["file"] = filePath;
+            out["reference"] = item->reference();
+            out["value"] = item->value();
+            out["x"] = item->pos().x();
+            out["y"] = item->pos().y();
+            out["rotation"] = item->rotation();
+            out["dryRun"] = dryRun;
+            printJsonValue(out);
+        } else {
+            printInfoStd(std::string(dryRun ? "[dry-run] Would update " : "Updated ") +
+                         item->reference().toStdString() + " (value=" + item->value().toStdString() + ")");
+        }
+        return 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 7. schematic-rm
+// ---------------------------------------------------------------------------
+class SchematicRmCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-rm"; }
+    QString description() const override { return "Remove a component from a schematic by reference designator."; }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("dry-run", "Validate without writing changes"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"file.flxsch", "ref"}},
+            {"options", QJsonObject{{"dry-run", "bool"}, {"json", "bool"}}}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{{"file", "string"}, {"removed", "string"}, {"type", "string"}, {"dryRun", "bool"}};
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (args.size() < 2) {
+            std::cerr << "Usage: viora schematic-rm <file.flxsch> <ref>" << std::endl;
+            return 1;
+        }
+        const QString filePath = args.at(0);
+        const QString ref = args.at(1);
+
+        QGraphicsScene scene;
+        LoadedSchematic meta;
+        if (!loadSchematicFull(&scene, filePath, meta)) {
+            std::cerr << "Error loading schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+            return 1;
+        }
+
+        SchematicItem* item = findItemByRef(&scene, ref);
+        if (!item) {
+            std::cerr << "Error: Component '" << ref.toStdString() << "' not found." << std::endl;
+            return 1;
+        }
+
+        const QString removedRef = item->reference();
+        const QString removedType = item->itemTypeName();
+        scene.removeItem(item);
+        delete item;
+
+        const bool dryRun = parser.isSet("dry-run");
+        if (!dryRun) {
+            if (!saveSchematicFull(&scene, filePath, meta)) {
+                std::cerr << "Error saving schematic: " << SchematicFileIO::lastError().toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["file"] = filePath;
+            out["removed"] = removedRef;
+            out["type"] = removedType;
+            out["dryRun"] = dryRun;
+            printJsonValue(out);
+        } else {
+            printInfoStd(std::string(dryRun ? "[dry-run] Would remove " : "Removed ") + removedRef.toStdString());
+        }
+        return 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 8. schematic-build (Declarative Circuit-as-Code)
+// ---------------------------------------------------------------------------
+class SchematicBuildCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-build"; }
+    QString description() const override {
+        return "Build a complete schematic from a declarative JSON spec file (or '-' for stdin).";
+    }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption({"o", "out"}, "Output .flxsch file path", "file"));
+        parser.addOption(QCommandLineOption("annotate", "Auto-annotate any unnumbered references"));
+        parser.addOption(QCommandLineOption("erc", "Run ERC after building and include results"));
+        parser.addOption(QCommandLineOption("render", "Also render schematic to PNG", "png"));
+        parser.addOption(QCommandLineOption("netlist", "Also export SPICE netlist to file", "cir"));
+        parser.addOption(QCommandLineOption("dry-run", "Validate spec without writing output files"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"spec.json|-"}},
+            {"options", QJsonObject{
+                {"out", "file.flxsch"}, {"annotate", "bool"}, {"erc", "bool"},
+                {"render", "out.png"}, {"netlist", "out.cir"}, {"dry-run", "bool"}, {"json", "bool"}
+            }}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{
+            {"file", "string"}, {"components", "int"}, {"wires", "int"}, {"labels", "int"},
+            {"directives", "int"}, {"erc", "array[violation]"}, {"renderedPng", "string"},
+            {"exportedNetlist", "string"}, {"dryRun", "bool"}
+        };
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (args.isEmpty()) {
+            std::cerr << "Usage: viora schematic-build <spec.json|-> -o <out.flxsch> [--erc] [--render out.png] [--netlist out.cir]" << std::endl;
+            return 1;
+        }
+        const QString specPath = args.at(0);
+        const QString outPath = parser.value("out").trimmed();
+        const bool dryRun = parser.isSet("dry-run");
+        if (!dryRun && outPath.isEmpty()) {
+            std::cerr << "Error: Output path required (-o <out.flxsch>) unless --dry-run is set." << std::endl;
+            return 1;
+        }
+
+        QByteArray raw;
+        if (specPath == "-") {
+            std::ostringstream ss;
+            ss << std::cin.rdbuf();
+            raw = QByteArray::fromStdString(ss.str());
+        } else {
+            QFile f(specPath);
+            if (!f.open(QIODevice::ReadOnly)) {
+                std::cerr << "Error: Unable to read spec file '" << specPath.toStdString() << "'." << std::endl;
+                return 1;
+            }
+            raw = f.readAll();
+        }
+
+        QJsonParseError parseErr;
+        const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseErr);
+        if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+            std::cerr << "Error: Invalid JSON spec: " << parseErr.errorString().toStdString() << std::endl;
+            return 1;
+        }
+
+        QGraphicsScene scene;
+        LoadedSchematic meta;
+        BuildReport report;
+        if (!buildSchematicFromSpec(doc.object(), &scene, meta,
+                                    parser.isSet("annotate"), parser.isSet("erc"),
+                                    parser.value("render").trimmed(),
+                                    parser.value("netlist").trimmed(),
+                                    outPath, dryRun, report)) {
+            std::cerr << "Error building schematic: " << report.error.toStdString() << std::endl;
+            return 1;
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["file"] = outPath;
+            out["components"] = report.componentsAdded;
+            out["wires"] = report.wiresAdded;
+            out["labels"] = report.labelsAdded;
+            out["directives"] = report.directivesAdded;
+            if (parser.isSet("erc")) out["erc"] = report.ercViolations;
+            if (!report.renderedPng.isEmpty()) out["renderedPng"] = report.renderedPng;
+            if (!report.exportedNetlist.isEmpty()) out["exportedNetlist"] = report.exportedNetlist;
+            out["dryRun"] = dryRun;
+            printJsonValue(out);
+        } else {
+            printInfoStd(std::string(dryRun ? "[dry-run] Validated spec (" : "Built ") +
+                         outPath.toStdString() + ": " +
+                         std::to_string(report.componentsAdded) + " components, " +
+                         std::to_string(report.wiresAdded) + " wires, " +
+                         std::to_string(report.labelsAdded) + " labels");
+        }
+        return 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 9. schematic-template (Parametric Circuit Templates)
+// ---------------------------------------------------------------------------
+struct TemplateInfo {
+    QString name;
+    QString description;
+    QMap<QString, QString> defaultParams;
+};
+
+QList<TemplateInfo> availableTemplates() {
+    return {
+        {"voltage-divider", "Resistive voltage divider (computes R2 from Vin, Vout, R1)",
+         {{"vin", "12"}, {"vout", "3.3"}, {"r1", "10k"}}},
+        {"rc-lowpass", "First-order RC low-pass filter (computes C = 1/(2*pi*fc*R))",
+         {{"fc", "1k"}, {"r", "10k"}, {"vin", "1"}, {"freq", "1k"}}},
+        {"rlc-bandpass", "Series RLC resonant bandpass filter (computes L and C from f0, Q, R)",
+         {{"f0", "10k"}, {"q", "5"}, {"r", "100"}, {"vin", "1"}}},
+        {"bjt-led", "NPN low-side LED driver (computes current-limiting and base resistors)",
+         {{"vcc", "5"}, {"vf", "2.0"}, {"iled", "10m"}, {"vctrl", "5"}}},
+        {"opamp-inv", "Inverting amplifier using ideal VCVS op-amp (computes Rf = gain * Rin)",
+         {{"gain", "10"}, {"rin", "10k"}, {"vin", "0.1"}}},
+        {"avr-minimal", "Minimal AVR microcontroller board with decoupling cap and LED",
+         {{"mcu", "ATmega328P"}, {"vcc", "5"}, {"r_led", "330"}}}
+    };
+}
+
+bool generateTemplateSpec(const QString& tmplName, const QMap<QString, QString>& userParams,
+                          QJsonObject& specOut, QJsonObject& computedOut, QString& errOut) {
+    const QString name = tmplName.trimmed().toLower();
+    auto paramStr = [&](const QString& key, const QString& defVal) {
+        return userParams.contains(key) ? userParams.value(key) : defVal;
+    };
+    auto paramVal = [&](const QString& key, const QString& defVal, double& out) -> bool {
+        const QString s = paramStr(key, defVal);
+        if (!parseEngValue(s, out)) {
+            errOut = QString("Invalid numeric value '%1' for parameter '%2'").arg(s, key);
+            return false;
+        }
+        return true;
+    };
+
+    if (name == "voltage-divider") {
+        double vin = 0, vout = 0, r1 = 0;
+        if (!paramVal("vin", "12", vin) || !paramVal("vout", "3.3", vout) || !paramVal("r1", "10k", r1)) return false;
+        if (vout <= 0.0 || vout >= vin) {
+            errOut = "voltage-divider requires 0 < vout < vin";
+            return false;
+        }
+        const double r2 = r1 * vout / (vin - vout);
+        const QString r1Str = formatEngValue(r1);
+        const QString r2Str = formatEngValue(r2);
+        const QString vinStr = formatEngValue(vin, "V");
+
+        computedOut["vin_V"] = vin;
+        computedOut["vout_V"] = vout;
+        computedOut["r1_ohm"] = r1;
+        computedOut["r2_ohm"] = r2;
+        computedOut["r2_formatted"] = r2Str;
+
+        specOut = QJsonObject{
+            {"title", QString("Voltage Divider (%1 -> %2V)").arg(vinStr, QString::number(vout, 'g', 4))},
+            {"page", "A4"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "V1"}, {"type", "Voltage_Source_DC"}, {"value", vinStr}, {"x", 120}, {"y", 200}},
+                QJsonObject{{"ref", "R1"}, {"type", "Resistor"}, {"value", r1Str}, {"x", 260}, {"y", 140}, {"rot", 90}},
+                QJsonObject{{"ref", "R2"}, {"type", "Resistor"}, {"value", r2Str}, {"x", 260}, {"y", 260}, {"rot", 90}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"V1.1", "R1.1"},
+                QJsonArray{"R1.2", "R2.1"}
+            }},
+            {"nets", QJsonObject{
+                {"VIN", QJsonArray{"V1.1"}},
+                {"VOUT", QJsonArray{"R1.2"}},
+                {"GND", QJsonArray{"V1.2", "R2.2"}}
+            }},
+            {"directives", QJsonArray{".op"}}
+        };
+        return true;
+    }
+
+    if (name == "rc-lowpass") {
+        double fc = 0, r = 0, vin = 0, freq = 0;
+        if (!paramVal("fc", "1k", fc) || !paramVal("r", "10k", r) ||
+            !paramVal("vin", "1", vin) || !paramVal("freq", "1k", freq)) return false;
+        if (fc <= 0.0 || r <= 0.0) {
+            errOut = "rc-lowpass requires fc > 0 and r > 0";
+            return false;
+        }
+        const double c = 1.0 / (2.0 * kPi * fc * r);
+        const QString rStr = formatEngValue(r);
+        const QString cStr = formatEngValue(c, "F");
+        const QString sineVal = QString("SINE(0 %1 %2)").arg(QString::number(vin, 'g', 4), formatEngValue(freq));
+
+        computedOut["fc_Hz"] = fc;
+        computedOut["r_ohm"] = r;
+        computedOut["c_F"] = c;
+        computedOut["c_formatted"] = cStr;
+
+        const double period = (freq > 0.0) ? (1.0 / freq) : 1e-3;
+        const QString tranDir = QString(".tran %1 %2").arg(formatEngValue(period / 50.0), formatEngValue(period * 5.0));
+
+        specOut = QJsonObject{
+            {"title", QString("RC Low-Pass Filter (fc=%1Hz)").arg(formatEngValue(fc))},
+            {"page", "A4"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "V1"}, {"type", "Voltage_Source_Sine"}, {"value", sineVal}, {"x", 120}, {"y", 200}},
+                QJsonObject{{"ref", "R1"}, {"type", "Resistor"}, {"value", rStr}, {"x", 240}, {"y", 140}, {"rot", 0}},
+                QJsonObject{{"ref", "C1"}, {"type", "Capacitor"}, {"value", cStr}, {"x", 360}, {"y", 220}, {"rot", 90}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"V1.1", "R1.1"},
+                QJsonArray{"R1.2", "C1.1"}
+            }},
+            {"nets", QJsonObject{
+                {"VIN", QJsonArray{"V1.1"}},
+                {"VOUT", QJsonArray{"R1.2"}},
+                {"GND", QJsonArray{"V1.2", "C1.2"}}
+            }},
+            {"directives", QJsonArray{tranDir}}
+        };
+        return true;
+    }
+
+    if (name == "rlc-bandpass") {
+        double f0 = 0, q = 0, r = 0, vin = 0;
+        if (!paramVal("f0", "10k", f0) || !paramVal("q", "5", q) ||
+            !paramVal("r", "100", r) || !paramVal("vin", "1", vin)) return false;
+        if (f0 <= 0.0 || q <= 0.0 || r <= 0.0) {
+            errOut = "rlc-bandpass requires f0 > 0, q > 0, r > 0";
+            return false;
+        }
+        const double l = (q * r) / (2.0 * kPi * f0);
+        const double c = 1.0 / (2.0 * kPi * f0 * q * r);
+        const QString rStr = formatEngValue(r);
+        const QString lStr = formatEngValue(l, "H");
+        const QString cStr = formatEngValue(c, "F");
+        const QString sineVal = QString("SINE(0 %1 %2)").arg(QString::number(vin, 'g', 4), formatEngValue(f0));
+
+        computedOut["f0_Hz"] = f0;
+        computedOut["q"] = q;
+        computedOut["r_ohm"] = r;
+        computedOut["l_H"] = l;
+        computedOut["c_F"] = c;
+        computedOut["l_formatted"] = lStr;
+        computedOut["c_formatted"] = cStr;
+
+        specOut = QJsonObject{
+            {"title", QString("Series RLC Bandpass (f0=%1Hz, Q=%2)").arg(formatEngValue(f0), QString::number(q, 'g', 3))},
+            {"page", "A4"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "V1"}, {"type", "Voltage_Source_Sine"}, {"value", sineVal}, {"x", 100}, {"y", 200}},
+                QJsonObject{{"ref", "L1"}, {"type", "Inductor"}, {"value", lStr}, {"x", 220}, {"y", 140}, {"rot", 0}},
+                QJsonObject{{"ref", "C1"}, {"type", "Capacitor"}, {"value", cStr}, {"x", 340}, {"y", 140}, {"rot", 0}},
+                QJsonObject{{"ref", "R1"}, {"type", "Resistor"}, {"value", rStr}, {"x", 440}, {"y", 220}, {"rot", 90}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"V1.1", "L1.1"},
+                QJsonArray{"L1.2", "C1.1"},
+                QJsonArray{"C1.2", "R1.1"}
+            }},
+            {"nets", QJsonObject{
+                {"VIN", QJsonArray{"V1.1"}},
+                {"VOUT", QJsonArray{"R1.1"}},
+                {"GND", QJsonArray{"V1.2", "R1.2"}}
+            }},
+            {"directives", QJsonArray{QString(".ac dec 50 %1 %2").arg(formatEngValue(f0 / 10.0), formatEngValue(f0 * 10.0))}}
+        };
+        return true;
+    }
+
+    if (name == "bjt-led") {
+        double vcc = 0, vf = 0, iled = 0, vctrl = 0;
+        if (!paramVal("vcc", "5", vcc) || !paramVal("vf", "2.0", vf) ||
+            !paramVal("iled", "10m", iled) || !paramVal("vctrl", "5", vctrl)) return false;
+        if (iled <= 0.0 || vcc <= vf + 0.2) {
+            errOut = "bjt-led requires iled > 0 and vcc > vf + 0.2V";
+            return false;
+        }
+        const double rLed = (vcc - vf - 0.2) / iled;
+        const double ib = iled / 20.0; // forced beta=20 for saturation
+        const double rBase = std::max(100.0, (vctrl - 0.7) / ib);
+
+        computedOut["r_led_ohm"] = rLed;
+        computedOut["r_base_ohm"] = rBase;
+        computedOut["r_led_formatted"] = formatEngValue(rLed);
+        computedOut["r_base_formatted"] = formatEngValue(rBase);
+
+        specOut = QJsonObject{
+            {"title", QString("BJT LED Driver (%1V, %2A)").arg(QString::number(vcc, 'g', 3), formatEngValue(iled))},
+            {"page", "A4"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "V1"}, {"type", "Voltage_Source_DC"}, {"value", formatEngValue(vcc, "V")}, {"x", 100}, {"y", 180}},
+                QJsonObject{{"ref", "V2"}, {"type", "Voltage_Source_DC"}, {"value", formatEngValue(vctrl, "V")}, {"x", 100}, {"y", 340}},
+                QJsonObject{{"ref", "R1"}, {"type", "Resistor"}, {"value", formatEngValue(rLed)}, {"x", 320}, {"y", 120}, {"rot", 90}},
+                QJsonObject{{"ref", "D1"}, {"type", "LED"}, {"value", "LED"}, {"x", 320}, {"y", 220}, {"rot", 90}},
+                QJsonObject{{"ref", "R2"}, {"type", "Resistor"}, {"value", formatEngValue(rBase)}, {"x", 220}, {"y", 340}, {"rot", 0}},
+                QJsonObject{{"ref", "Q1"}, {"type", "Transistor"}, {"value", "2N2222"}, {"x", 320}, {"y", 340}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"V1.1", "R1.1"},
+                QJsonArray{"R1.2", "D1.1"},
+                QJsonObject{{"from", "D1.2"}, {"to", "Q1.1"}, {"style", "ortho-v"}},
+                QJsonArray{"V2.1", "R2.1"},
+                QJsonObject{{"from", "R2.2"}, {"to", "Q1.2"}, {"style", "ortho-v"}}
+            }},
+            {"nets", QJsonObject{
+                {"VCC", QJsonArray{"V1.1"}},
+                {"CTRL", QJsonArray{"V2.1"}},
+                {"GND", QJsonArray{"V1.2", "V2.2", "Q1.3"}}
+            }},
+            {"directives", QJsonArray{
+                ".model LED D(Is=1e-20 N=1.8 Rs=2)",
+                ".op"
+            }}
+        };
+        return true;
+    }
+
+    if (name == "opamp-inv") {
+        double gain = 0, rin = 0, vin = 0;
+        if (!paramVal("gain", "10", gain) || !paramVal("rin", "10k", rin) || !paramVal("vin", "0.1", vin)) return false;
+        if (gain <= 0.0 || rin <= 0.0) {
+            errOut = "opamp-inv requires gain > 0 and rin > 0";
+            return false;
+        }
+        const double rf = gain * rin;
+        computedOut["gain"] = -gain;
+        computedOut["rin_ohm"] = rin;
+        computedOut["rf_ohm"] = rf;
+        computedOut["expected_vout_V"] = -gain * vin;
+
+        specOut = QJsonObject{
+            {"title", QString("Inverting Amplifier (Gain=-%1)").arg(QString::number(gain, 'g', 4))},
+            {"page", "A4"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "V1"}, {"type", "Voltage_Source_DC"}, {"value", formatEngValue(vin, "V")}, {"x", 100}, {"y", 220}},
+                QJsonObject{{"ref", "R1"}, {"type", "Resistor"}, {"value", formatEngValue(rin)}, {"x", 220}, {"y", 200}, {"rot", 0}},
+                QJsonObject{{"ref", "R2"}, {"type", "Resistor"}, {"value", formatEngValue(rf)}, {"x", 340}, {"y", 100}, {"rot", 0}},
+                QJsonObject{{"ref", "E1"}, {"type", "VCVS"}, {"value", "1e5"}, {"x", 360}, {"y", 220}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"V1.1", "R1.1"},
+                QJsonArray{"R1.2", "R2.1"},
+                QJsonObject{{"from", "R1.2"}, {"to", "E1.4"}, {"style", "ortho-v"}},
+                QJsonArray{"R2.2", "E1.1"}
+            }},
+            {"nets", QJsonObject{
+                {"VIN", QJsonArray{"V1.1"}},
+                {"VOUT", QJsonArray{"E1.1"}},
+                {"GND", QJsonArray{"V1.2", "E1.2", "E1.3"}}
+            }},
+            {"directives", QJsonArray{".op"}}
+        };
+        return true;
+    }
+
+    if (name == "avr-minimal") {
+        const QString mcu = paramStr("mcu", "ATmega328P");
+        double vcc = 0, rLed = 0;
+        if (!paramVal("vcc", "5", vcc) || !paramVal("r_led", "330", rLed)) return false;
+
+        computedOut["mcu"] = mcu;
+        computedOut["vcc_V"] = vcc;
+        computedOut["r_led_ohm"] = rLed;
+
+        specOut = QJsonObject{
+            {"title", QString("Minimal %1 Board").arg(mcu)},
+            {"page", "A4"},
+            {"components", QJsonArray{
+                QJsonObject{{"ref", "U1"}, {"type", "AvrMicrocontroller"}, {"value", mcu}, {"x", 300}, {"y", 240}},
+                QJsonObject{{"ref", "V1"}, {"type", "Voltage_Source_DC"}, {"value", formatEngValue(vcc, "V")}, {"x", 100}, {"y", 240}},
+                QJsonObject{{"ref", "C1"}, {"type", "Capacitor"}, {"value", "100nF"}, {"x", 180}, {"y", 240}, {"rot", 90}},
+                QJsonObject{{"ref", "R1"}, {"type", "Resistor"}, {"value", formatEngValue(rLed)}, {"x", 500}, {"y", 200}, {"rot", 0}},
+                QJsonObject{{"ref", "D1"}, {"type", "LED"}, {"value", "LED"}, {"x", 600}, {"y", 260}, {"rot", 90}}
+            }},
+            {"wires", QJsonArray{
+                QJsonArray{"V1.1", "C1.1"},
+                QJsonArray{"R1.2", "D1.1"}
+            }},
+            {"nets", QJsonObject{
+                {"VCC", QJsonArray{"V1.1"}},
+                {"GND", QJsonArray{"V1.2", "C1.2", "D1.2"}}
+            }}
+        };
+        return true;
+    }
+
+    errOut = QString("Unknown template '%1'. Run 'viora schematic-template --list' to see available templates.").arg(tmplName);
+    return false;
+}
+
+class SchematicTemplateCommand : public CLICommand {
+public:
+    QString name() const override { return "schematic-template"; }
+    QString description() const override {
+        return "Generate a parametric circuit schematic from a built-in engineering template.";
+    }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("list", "List all available parametric templates"));
+        parser.addOption(QCommandLineOption({"o", "out"}, "Output .flxsch file path", "file"));
+        parser.addOption(QCommandLineOption("param", "Template parameter key=val (repeatable)", "key=val"));
+        parser.addOption(QCommandLineOption("erc", "Run ERC after generating"));
+        parser.addOption(QCommandLineOption("render", "Also render schematic to PNG", "png"));
+        parser.addOption(QCommandLineOption("netlist", "Also export SPICE netlist to file", "cir"));
+        parser.addOption(QCommandLineOption("dry-run", "Compute values and validate without writing files"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{
+            {"args", QJsonArray{"template-name"}},
+            {"options", QJsonObject{
+                {"list", "bool"}, {"out", "file.flxsch"}, {"param", "array[key=val]"},
+                {"erc", "bool"}, {"render", "out.png"}, {"netlist", "out.cir"},
+                {"dry-run", "bool"}, {"json", "bool"}
+            }}
+        };
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{
+            {"template", "string"}, {"file", "string"}, {"computed", "object"},
+            {"components", "int"}, {"wires", "int"}, {"labels", "int"}, {"dryRun", "bool"}
+        };
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (parser.isSet("list") || args.isEmpty()) {
+            const auto tmpls = availableTemplates();
+            if (parser.isSet("json")) {
+                QJsonArray arr;
+                for (const auto& t : tmpls) {
+                    QJsonObject paramsObj;
+                    for (auto it = t.defaultParams.begin(); it != t.defaultParams.end(); ++it) {
+                        paramsObj[it.key()] = it.value();
+                    }
+                    arr.append(QJsonObject{
+                        {"name", t.name},
+                        {"description", t.description},
+                        {"defaults", paramsObj}
+                    });
+                }
+                printJsonValue(QJsonObject{{"templates", arr}});
+                return 0;
+            }
+            for (const auto& t : tmpls) {
+                QStringList ps;
+                for (auto it = t.defaultParams.begin(); it != t.defaultParams.end(); ++it) {
+                    ps << QString("%1=%2").arg(it.key(), it.value());
+                }
+                std::cout << t.name.toStdString() << "  - " << t.description.toStdString()
+                          << "\n    defaults: " << ps.join(", ").toStdString() << "\n";
+            }
+            return parser.isSet("list") ? 0 : 1;
+        }
+
+        const QString tmplName = args.at(0);
+        const QString outPath = parser.value("out").trimmed();
+        const bool dryRun = parser.isSet("dry-run");
+        if (!dryRun && outPath.isEmpty()) {
+            std::cerr << "Error: Output path required (-o <out.flxsch>) unless --dry-run is set." << std::endl;
+            return 1;
+        }
+
+        QMap<QString, QString> userParams;
+        for (const QString& kv : parser.values("param")) {
+            const int eq = kv.indexOf('=');
+            if (eq <= 0) {
+                std::cerr << "Error: Invalid --param '" << kv.toStdString() << "'. Expected key=val." << std::endl;
+                return 1;
+            }
+            userParams[kv.left(eq).trimmed().toLower()] = kv.mid(eq + 1).trimmed();
+        }
+
+        QJsonObject spec, computed;
+        QString err;
+        if (!generateTemplateSpec(tmplName, userParams, spec, computed, err)) {
+            std::cerr << "Error: " << err.toStdString() << std::endl;
+            return 1;
+        }
+
+        QGraphicsScene scene;
+        LoadedSchematic meta;
+        BuildReport report;
+        if (!buildSchematicFromSpec(spec, &scene, meta,
+                                    false, parser.isSet("erc"),
+                                    parser.value("render").trimmed(),
+                                    parser.value("netlist").trimmed(),
+                                    outPath, dryRun, report)) {
+            std::cerr << "Error generating template schematic: " << report.error.toStdString() << std::endl;
+            return 1;
+        }
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["template"] = tmplName;
+            out["file"] = outPath;
+            out["computed"] = computed;
+            out["components"] = report.componentsAdded;
+            out["wires"] = report.wiresAdded;
+            out["labels"] = report.labelsAdded;
+            out["directives"] = report.directivesAdded;
+            if (parser.isSet("erc")) out["erc"] = report.ercViolations;
+            if (!report.renderedPng.isEmpty()) out["renderedPng"] = report.renderedPng;
+            if (!report.exportedNetlist.isEmpty()) out["exportedNetlist"] = report.exportedNetlist;
+            out["dryRun"] = dryRun;
+            printJsonValue(out);
+        } else {
+            printInfoStd(std::string(dryRun ? "[dry-run] Generated template " : "Generated ") +
+                         tmplName.toStdString() + " -> " + outPath.toStdString());
+        }
+        return 0;
+    }
+};
+
+} // namespace
+
+void registerSchematicCreateCommands() {
+    auto& reg = CommandRegistry::instance();
+    reg.registerCommand(std::make_unique<SchematicPartsCommand>());
+    reg.registerCommand(std::make_unique<SchematicNewCommand>());
+    reg.registerCommand(std::make_unique<SchematicAddCommand>());
+    reg.registerCommand(std::make_unique<SchematicConnectCommand>());
+    reg.registerCommand(std::make_unique<SchematicLabelCommand>());
+    reg.registerCommand(std::make_unique<SchematicEditCommand>());
+    reg.registerCommand(std::make_unique<SchematicRmCommand>());
+    reg.registerCommand(std::make_unique<SchematicBuildCommand>());
+    reg.registerCommand(std::make_unique<SchematicTemplateCommand>());
+}
