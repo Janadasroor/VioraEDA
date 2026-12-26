@@ -273,8 +273,19 @@ SpiceNetlistParser::ParsedNetlist SpiceNetlistParser::parse(const QString& fileP
     parseModels(netlist.directives, netlist.models);
 
     // Second pass: parse component lines using model info
+    bool inControlBlock = false;
     for (const QString& line : allLines) {
         if (line.startsWith('*')) continue;  // comment
+        if (line.compare(".control", Qt::CaseInsensitive) == 0) {
+            inControlBlock = true;
+            continue;
+        }
+        if (line.compare(".endc", Qt::CaseInsensitive) == 0) {
+            inControlBlock = false;
+            continue;
+        }
+        if (inControlBlock) continue;
+        if (line.compare(".end", Qt::CaseInsensitive) == 0) break;
         if (line.startsWith('.')) continue;  // directive (already collected)
 
         ParsedComponent comp = parseLine(line, netlist.models);
