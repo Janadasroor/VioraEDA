@@ -15,6 +15,7 @@
 #include "schematic/items/schematic_item.h"
 #include "schematic/items/net_label_item.h"
 #include "schematic/items/power_item.h"
+#include "schematic/items/schematic_text_item.h"
 #include "schematic/items/schematic_spice_directive_item.h"
 #include "schematic/analysis/spice_netlist_generator.h"
 #include "schematic/analysis/wire_router.h"
@@ -501,12 +502,31 @@ bool wireCollidesWithForeignPins(QGraphicsScene* scene, const QList<QPointF>& pt
     return false;
 }
 
+struct RouteOptions {
+    qreal crossingMult = 1.0;
+    qreal overlapMult = 1.0;
+    qreal congestionMult = 1.0;
+    qreal searchMarginScale = 1.0;
+    int maxExpandedNodes = 12000;
+    qint64 maxTimeMs = 120;
+    bool tryBothOrientations = false;
+};
+
+qreal polylineManhattanLength(const QList<QPointF>& pts) {
+    qreal len = 0.0;
+    for (int i = 0; i + 1 < pts.size(); ++i) {
+        len += std::abs(pts[i + 1].x() - pts[i].x()) + std::abs(pts[i + 1].y() - pts[i].y());
+    }
+    return len;
+}
+
 // A* obstacle-avoiding orthogonal wire router that avoids component bodies and
 // unrelated pins (preventing accidental pin shorts).
 QList<QPointF> routeWireSmart(QGraphicsScene* scene, const QPointF& p1, const QPointF& p2,
                               const QString& style = "auto",
                               const QList<WireRouter::WireSegment>& existingWires = {},
-                              const QString& currentNet = QString()) {
+                              const QString& currentNet = QString(),
+                              const RouteOptions& opts = RouteOptions{}) {
     const QString st = style.trimmed().toLower();
     if (!scene || st == "ortho-h" || st == "ortho-v" || st == "direct") {
         return routeWirePoints(p1, p2, st.isEmpty() ? "ortho-h" : st);
@@ -544,44 +564,65 @@ QList<QPointF> routeWireSmart(QGraphicsScene* scene, const QPointF& p1, const QP
         }
     }
 
+    auto bridgeAndValidate = [&](const QList<QPointF>& routed) -> QList<QPointF> {
+        if (routed.size() < 2) return {};
+        QList<QPointF> full;
+        full.append(p1);
+        if (QLineF(p1, routed.first()).length() > 1e-3) {
+            if (std::abs(p1.x() - routed.first().x()) > 1e-3 && std::abs(p1.y() - routed.first().y()) > 1e-3) {
+                full.append(QPointF(routed.first().x(), p1.y()));
+            }
+        }
+        for (const QPointF& pt : routed) {
+            full.append(pt);
+        }
+        if (QLineF(routed.last(), p2).length() > 1e-3) {
+            if (std::abs(routed.last().x() - p2.x()) > 1e-3 && std::abs(routed.last().y() - p2.y()) > 1e-3) {
+                full.append(QPointF(routed.last().x(), p2.y()));
+            }
+        }
+        full.append(p2);
+        const QList<QPointF> simplified = simplifyOrthogonalPolyline(full);
+        if (wireCollidesWithForeignPins(scene, simplified, p1, p2)) {
+            return {};
+        }
+        return simplified;
+    };
+
     WireRouter router(scene);
+    router.setRoutingWeights(opts.crossingMult, opts.overlapMult, opts.congestionMult,
+                             opts.searchMarginScale, opts.maxExpandedNodes, opts.maxTimeMs);
     if (!existingWires.isEmpty()) {
         router.setExistingWires(existingWires, currentNet);
     }
-    QList<QPointF> routed = router.routeOrthogonal(p1, p2, obstacles, 10.0, true);
-    if (routed.size() < 2) {
-        routed = router.routeOrthogonal(p1, p2, obstacles, 10.0, false);
+
+    QList<QPointF> best = bridgeAndValidate(router.routeOrthogonal(p1, p2, obstacles, 10.0, true));
+    if (best.size() < 2 || opts.tryBothOrientations) {
+        const QList<QPointF> alt = bridgeAndValidate(router.routeOrthogonal(p1, p2, obstacles, 10.0, false));
+        if (alt.size() >= 2) {
+            if (best.size() < 2) {
+                best = alt;
+            } else {
+                const auto bc = WireRouter::countForeignWireConflicts(best, existingWires, currentNet);
+                const auto ac = WireRouter::countForeignWireConflicts(alt, existingWires, currentNet);
+                if (ac.total() < bc.total() ||
+                    (ac.total() == bc.total() && ac.collinearOverlaps < bc.collinearOverlaps) ||
+                    (ac.total() == bc.total() && ac.collinearOverlaps == bc.collinearOverlaps &&
+                     polylineManhattanLength(alt) + 1.0 < polylineManhattanLength(best))) {
+                    best = alt;
+                }
+            }
+        }
     }
-    if (routed.size() < 2) {
-        const QList<QPointF> oh = routeWirePoints(p1, p2, "ortho-h");
-        if (!wireCollidesWithForeignPins(scene, oh, p1, p2)) return oh;
-        const QList<QPointF> ov = routeWirePoints(p1, p2, "ortho-v");
-        if (!wireCollidesWithForeignPins(scene, ov, p1, p2)) return ov;
-        return {};
+    if (best.size() >= 2) {
+        return best;
     }
 
-    // Bridge exact off-grid endpoints cleanly onto the routed path.
-    QList<QPointF> full;
-    full.append(p1);
-    if (QLineF(p1, routed.first()).length() > 1e-3) {
-        if (std::abs(p1.x() - routed.first().x()) > 1e-3 && std::abs(p1.y() - routed.first().y()) > 1e-3) {
-            full.append(QPointF(routed.first().x(), p1.y()));
-        }
-    }
-    for (const QPointF& pt : routed) {
-        full.append(pt);
-    }
-    if (QLineF(routed.last(), p2).length() > 1e-3) {
-        if (std::abs(routed.last().x() - p2.x()) > 1e-3 && std::abs(routed.last().y() - p2.y()) > 1e-3) {
-            full.append(QPointF(routed.last().x(), p2.y()));
-        }
-    }
-    full.append(p2);
-    const QList<QPointF> simplified = simplifyOrthogonalPolyline(full);
-    if (wireCollidesWithForeignPins(scene, simplified, p1, p2)) {
-        return {};
-    }
-    return simplified;
+    const QList<QPointF> oh = routeWirePoints(p1, p2, "ortho-h");
+    if (!wireCollidesWithForeignPins(scene, oh, p1, p2)) return oh;
+    const QList<QPointF> ov = routeWirePoints(p1, p2, "ortho-v");
+    if (!wireCollidesWithForeignPins(scene, ov, p1, p2)) return ov;
+    return {};
 }
 
 // Attach a PowerItem or NetLabelItem to pinPos (plus optional offset) and ensure
@@ -917,6 +958,234 @@ struct BuildReport {
     QString error;
 };
 
+
+// Post-placement & post-routing clearance pass for GND symbols and component ref/value labels.
+void resolveLabelAndPowerCollisions(QGraphicsScene* scene) {
+    if (!scene) return;
+
+    auto rectOverlapArea = [](const QRectF& a, const QRectF& b) -> qreal {
+        const QRectF inter = a.intersected(b);
+        return inter.isEmpty() ? 0.0 : (inter.width() * inter.height());
+    };
+
+    QList<SchematicItem*> comps;
+    QList<PowerItem*> powerItems;
+    QList<QRectF> netLabelRects;
+    QList<QRectF> wireSegRects;
+
+    for (QGraphicsItem* gi : scene->items()) {
+        auto* si = dynamic_cast<SchematicItem*>(gi);
+        if (!si || si->isSubItem()) continue;
+        const auto t = si->itemType();
+        if (t == SchematicItem::WireType) {
+            if (auto* w = dynamic_cast<WireItem*>(si)) {
+                const QList<QPointF> pts = w->points();
+                for (int i = 0; i + 1 < pts.size(); ++i) {
+                    QRectF sr = QRectF(pts[i], pts[i + 1]).normalized();
+                    sr.adjust(-2.0, -2.0, 2.0, 2.0);
+                    wireSegRects.append(sr);
+                }
+            }
+        } else if (t == SchematicItem::NetLabelType) {
+            QRectF nr = si->mapRectToScene(si->boundingRect());
+            if (!nr.isEmpty()) netLabelRects.append(nr.adjusted(-1.0, -1.0, 1.0, 1.0));
+        } else if (t == SchematicItem::PowerType) {
+            if (auto* pwr = dynamic_cast<PowerItem*>(si)) {
+                powerItems.append(pwr);
+            }
+        } else if (t != SchematicItem::JunctionType && t != SchematicItem::LabelType &&
+                   t != SchematicItem::SpiceDirectiveType) {
+            comps.append(si);
+        }
+    }
+
+    // Collect component body rects (for GND and label collision checks).
+    QVector<QRectF> compBodyRects;
+    compBodyRects.reserve(comps.size());
+    for (SchematicItem* c : comps) {
+        QRectF r = c->mapRectToScene(c->boundingRect());
+        compBodyRects.append(r.adjusted(-2.0, -2.0, 2.0, 2.0));
+    }
+
+    // Pass A: Nudge any GND symbol overlapping a foreign component body or another power symbol.
+    QList<QRectF> placedPowerRects;
+    for (PowerItem* pwr : powerItems) {
+        QRectF curRect = pwr->mapRectToScene(pwr->boundingRect());
+        const auto cpts = pwr->connectionPoints();
+        const QPointF origPin = cpts.isEmpty() ? pwr->scenePos() : pwr->mapToScene(cpts.first());
+
+        auto scorePowerRect = [&](const QRectF& r) -> qreal {
+            qreal s = 0.0;
+            for (const QRectF& cb : compBodyRects) {
+                const qreal a = rectOverlapArea(r, cb);
+                if (a > 0.5) s += 500.0 + a;
+            }
+            for (const QRectF& pr : placedPowerRects) {
+                const qreal a = rectOverlapArea(r, pr);
+                if (a > 0.5) s += 600.0 + a;
+            }
+            return s;
+        };
+
+        if (pwr->powerType() == PowerItem::GND && scorePowerRect(curRect) > 1.0) {
+            static const QList<QPointF> kGndOffsets = {
+                {0, 10}, {0, 20}, {0, 30}, {20, 10}, {-20, 10},
+                {20, 20}, {-20, 20}, {30, 0}, {-30, 0}, {0, 40}
+            };
+            qreal bestScore = scorePowerRect(curRect);
+            QPointF bestOff(0, 0);
+            for (const QPointF& off : kGndOffsets) {
+                const QPointF candPin = origPin + off;
+                const QList<QPointF> stub = routeWirePoints(origPin, candPin, "ortho-v");
+                if (wireCollidesWithForeignPins(scene, stub, origPin, candPin)) continue;
+                QRectF candRect = curRect.translated(off);
+                qreal s = scorePowerRect(candRect) + (std::abs(off.x()) + std::abs(off.y())) * 0.2;
+                if (s + 0.5 < bestScore) {
+                    bestScore = s;
+                    bestOff = off;
+                }
+            }
+            if (!bestOff.isNull()) {
+                const QPointF newPin = origPin + bestOff;
+                pwr->setPos(pwr->pos() + bestOff);
+                const QList<QPointF> stub = routeWirePoints(origPin, newPin, "ortho-v");
+                if (stub.size() >= 2) {
+                    auto* wire = new WireItem(stub.first(), stub.last());
+                    wire->setPoints(stub);
+                    scene->addItem(wire);
+                    for (int i = 0; i + 1 < stub.size(); ++i) {
+                        QRectF sr = QRectF(stub[i], stub[i + 1]).normalized();
+                        sr.adjust(-2.0, -2.0, 2.0, 2.0);
+                        wireSegRects.append(sr);
+                    }
+                }
+                curRect = pwr->mapRectToScene(pwr->boundingRect());
+            }
+        }
+        placedPowerRects.append(curRect.adjusted(-2.0, -2.0, 2.0, 2.0));
+    }
+
+    // Pass B: Resolve component Reference & Value label overlaps.
+    // Process longer labels first (e.g. PULSE(...) sources) so they claim clean open space.
+    QList<int> order;
+    order.reserve(comps.size());
+    for (int i = 0; i < comps.size(); ++i) order.append(i);
+    std::sort(order.begin(), order.end(), [&](int a, int b) {
+        const int la = comps[a]->reference().size() + comps[a]->value().size();
+        const int lb = comps[b]->reference().size() + comps[b]->value().size();
+        if (la != lb) return la > lb;
+        return comps[a]->reference() < comps[b]->reference();
+    });
+
+    QList<QRectF> placedLabelRects;
+    placedLabelRects.reserve(comps.size() * 2);
+
+    auto placeOneLabel = [&](SchematicItem* comp, SchematicTextItem* lbl, bool isRef) {
+        if (!lbl || lbl->text().trimmed().isEmpty()) return;
+
+        const QRectF origScene = lbl->sceneBoundingRect();
+        if (origScene.isEmpty()) return;
+        const QRectF body = comp->mapRectToScene(comp->boundingRect());
+        const qreal w = origScene.width();
+        const qreal h = origScene.height();
+
+        auto scoreRect = [&](const QRectF& r) -> qreal {
+            qreal s = 0.0;
+            // Heavy penalty for overlapping other component labels.
+            for (const QRectF& lr : placedLabelRects) {
+                const qreal a = rectOverlapArea(r, lr);
+                if (a > 0.5) s += 1200.0 + a * 2.0;
+            }
+            // High penalty for overlapping any component body (including own).
+            for (const QRectF& cb : compBodyRects) {
+                const qreal a = rectOverlapArea(r, cb);
+                if (a > 0.5) s += 500.0 + a;
+            }
+            // High penalty for overlapping power symbols (GND, VCC, etc.).
+            for (const QRectF& pr : placedPowerRects) {
+                const qreal a = rectOverlapArea(r, pr);
+                if (a > 0.5) s += 500.0 + a;
+            }
+            // Medium-high penalty for overlapping net labels.
+            for (const QRectF& nr : netLabelRects) {
+                const qreal a = rectOverlapArea(r, nr);
+                if (a > 0.5) s += 350.0 + a;
+            }
+            // Moderate penalty for crossing wires so labels stay readable.
+            for (const QRectF& wr : wireSegRects) {
+                const qreal a = rectOverlapArea(r, wr);
+                if (a > 0.5) s += 25.0 + a * 0.5;
+            }
+            const QPointF d = r.topLeft() - origScene.topLeft();
+            s += (std::abs(d.x()) + std::abs(d.y())) * 0.08;
+            return s;
+        };
+
+        const qreal origScore = scoreRect(origScene);
+        if (origScore < 1.0) {
+            placedLabelRects.append(origScene.adjusted(-2.0, -1.0, 2.0, 1.0));
+            return;
+        }
+
+        // Candidate top-left positions around the component body in scene coordinates.
+        const qreal pad = 4.0;
+        QList<QPointF> candidates;
+        candidates.append(origScene.topLeft());
+
+        // Centered / left-aligned / right-aligned above and below
+        for (qreal extraY : {0.0, 16.0, 32.0, 48.0}) {
+            const qreal aboveY = body.top() - h - pad - extraY;
+            const qreal belowY = body.bottom() + pad + extraY;
+            candidates.append(QPointF(body.center().x() - w * 0.5, aboveY));
+            candidates.append(QPointF(body.left(), aboveY));
+            candidates.append(QPointF(body.right() - w, aboveY));
+            candidates.append(QPointF(body.center().x() - w * 0.5, belowY));
+            candidates.append(QPointF(body.left(), belowY));
+            candidates.append(QPointF(body.right() - w, belowY));
+        }
+        // Left and right sides (good for vertical components and short labels)
+        for (qreal extraX : {0.0, 16.0}) {
+            const qreal leftX = body.left() - w - pad - extraX;
+            const qreal rightX = body.right() + pad + extraX;
+            candidates.append(QPointF(rightX, body.center().y() - h * 0.5));
+            candidates.append(QPointF(rightX, body.top() - 4.0));
+            candidates.append(QPointF(rightX, body.bottom() - h + 4.0));
+            candidates.append(QPointF(leftX, body.center().y() - h * 0.5));
+            candidates.append(QPointF(leftX, body.top() - 4.0));
+            candidates.append(QPointF(leftX, body.bottom() - h + 4.0));
+        }
+
+        qreal bestScore = origScore;
+        QPointF bestTopLeft = origScene.topLeft();
+        for (const QPointF& tl : candidates) {
+            const QRectF candRect(tl.x(), tl.y(), w, h);
+            const qreal s = scoreRect(candRect);
+            if (s + 0.25 < bestScore) {
+                bestScore = s;
+                bestTopLeft = tl;
+            }
+        }
+
+        const QPointF delta = bestTopLeft - origScene.topLeft();
+        if (std::abs(delta.x()) > 0.5 || std::abs(delta.y()) > 0.5) {
+            const QPointF newLocal = comp->mapFromScene(lbl->scenePos() + delta);
+            if (isRef) {
+                comp->setReferenceLabelPos(newLocal);
+            } else {
+                comp->setValueLabelPos(newLocal);
+            }
+            lbl->syncUprightTransform();
+        }
+        placedLabelRects.append(lbl->sceneBoundingRect().adjusted(-2.0, -1.0, 2.0, 1.0));
+    };
+
+    for (int idx : order) {
+        SchematicItem* c = comps[idx];
+        placeOneLabel(c, c->referenceLabelItem(), true);
+        placeOneLabel(c, c->valueLabelItem(), false);
+    }
+}
+
 bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, LoadedSchematic& meta,
                             bool runAnnotate, bool runErc, const QString& renderPath,
                             const QString& netlistPath, const QString& outPath, bool dryRun,
@@ -1008,7 +1277,15 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         report.componentsAdded++;
     }
 
+    struct RoutedWireRecord {
+        WireItem* item = nullptr;
+        QPointF p1;
+        QPointF p2;
+        QString style;
+        QString netName;
+    };
     QList<WireItem*> addedWires;
+    QList<RoutedWireRecord> routedRecords;
     QList<WireRouter::WireSegment> existingWireSegs;
     auto addRoutedWire = [&](const QPointF& p1, const QPointF& p2, const QString& style,
                              const QString& netName = QString()) -> bool {
@@ -1020,6 +1297,7 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         wire->setPoints(pts);
         scene->addItem(wire);
         addedWires.append(wire);
+        routedRecords.append({wire, p1, p2, style, netName});
         for (int i = 0; i + 1 < pts.size(); ++i) {
             existingWireSegs.append({pts[i], pts[i + 1], netName});
         }
@@ -1125,6 +1403,107 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         }
     }
 
+    // Stage 2: Targeted rip-up-and-reroute passes for wires with foreign-net conflicts.
+    if (routedRecords.size() >= 2) {
+        auto buildSegsExcluding = [&](int skipIdx) -> QList<WireRouter::WireSegment> {
+            QList<WireRouter::WireSegment> segs;
+            for (int k = 0; k < routedRecords.size(); ++k) {
+                if (k == skipIdx || !routedRecords[k].item) continue;
+                const QList<QPointF> wpts = routedRecords[k].item->points();
+                const QString& net = routedRecords[k].netName;
+                for (int i = 0; i + 1 < wpts.size(); ++i) {
+                    segs.append({wpts[i], wpts[i + 1], net});
+                }
+            }
+            return segs;
+        };
+
+        struct PassConfig {
+            qreal crossingMult;
+            qreal overlapMult;
+            qreal searchMarginScale;
+            int maxNodes;
+            qint64 maxTimeMs;
+        };
+        static const PassConfig kPasses[3] = {
+            {4.0,  3.0, 1.4, 24000, 200},
+            {8.0,  5.0, 1.8, 32000, 250},
+            {12.0, 8.0, 2.2, 40000, 300}
+        };
+
+        for (const PassConfig& cfg : kPasses) {
+            struct Offender {
+                int idx;
+                WireRouter::ConflictStats conflicts;
+                qreal length;
+            };
+            QList<Offender> offenders;
+            for (int i = 0; i < routedRecords.size(); ++i) {
+                const auto& rec = routedRecords[i];
+                if (!rec.item) continue;
+                const QString st = rec.style.trimmed().toLower();
+                if (!st.isEmpty() && st != "auto") continue;
+                const QList<QPointF> curPts = rec.item->points();
+                const auto otherSegs = buildSegsExcluding(i);
+                const auto stats = WireRouter::countForeignWireConflicts(curPts, otherSegs, rec.netName);
+                if (stats.total() > 0) {
+                    offenders.append({i, stats, polylineManhattanLength(curPts)});
+                }
+            }
+            if (offenders.isEmpty()) break;
+
+            std::sort(offenders.begin(), offenders.end(), [](const Offender& a, const Offender& b) {
+                if (a.conflicts.total() != b.conflicts.total()) {
+                    return a.conflicts.total() > b.conflicts.total();
+                }
+                if (a.conflicts.collinearOverlaps != b.conflicts.collinearOverlaps) {
+                    return a.conflicts.collinearOverlaps > b.conflicts.collinearOverlaps;
+                }
+                return a.length > b.length;
+            });
+
+            bool improvedAny = false;
+            RouteOptions opts;
+            opts.crossingMult = cfg.crossingMult;
+            opts.overlapMult = cfg.overlapMult;
+            opts.congestionMult = 1.5;
+            opts.searchMarginScale = cfg.searchMarginScale;
+            opts.maxExpandedNodes = cfg.maxNodes;
+            opts.maxTimeMs = cfg.maxTimeMs;
+            opts.tryBothOrientations = true;
+
+            for (const Offender& off : offenders) {
+                auto& rec = routedRecords[off.idx];
+                const QList<QPointF> curPts = rec.item->points();
+                const qreal curLen = polylineManhattanLength(curPts);
+                const auto otherSegs = buildSegsExcluding(off.idx);
+                const auto curStats = WireRouter::countForeignWireConflicts(curPts, otherSegs, rec.netName);
+                if (curStats.total() == 0) continue;
+
+                const QList<QPointF> cand = routeWireSmart(
+                    scene, rec.p1, rec.p2, rec.style, otherSegs, rec.netName, opts);
+                if (cand.size() < 2) continue;
+                // Safety guard: never accept a reroute that passes near a foreign pin.
+                if (wireCollidesWithForeignPins(scene, cand, rec.p1, rec.p2)) continue;
+
+                const auto candStats = WireRouter::countForeignWireConflicts(cand, otherSegs, rec.netName);
+                const qreal candLen = polylineManhattanLength(cand);
+                const bool strictlyBetter =
+                    (candStats.total() < curStats.total()) ||
+                    (candStats.total() == curStats.total() &&
+                     candStats.collinearOverlaps < curStats.collinearOverlaps) ||
+                    (candStats.total() == curStats.total() &&
+                     candStats.collinearOverlaps == curStats.collinearOverlaps &&
+                     candLen + 1.0 < curLen);
+                if (strictlyBetter) {
+                    rec.item->setPoints(cand);
+                    improvedAny = true;
+                }
+            }
+            if (!improvedAny) break;
+        }
+    }
+
     // Automatically add junction dots at T-junctions / 3+ way wire vertices.
     if (addedWires.size() >= 2) {
         QMap<QString, int> degree;
@@ -1153,6 +1532,9 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
             }
         }
     }
+
+    // Stage 2: Collision-free GND and component reference/value label placement.
+    resolveLabelAndPowerCollisions(scene);
 
     // SPICE directives: [".tran 10u 5m", ".op"]
     const QJsonArray dirs = spec.value("directives").toArray();
