@@ -559,6 +559,8 @@ if(BUILD_VIOSPICE_CLI)
         cli/commands/ext_watch.cpp
         cli/commands/ext_compose.cpp
         cli/commands/misc_commands.cpp
+        cli/commands/flow_commands.cpp
+        cli/commands/mcp_command.cpp
         resources/resources.qrc
     )
     set_target_properties(viora PROPERTIES
