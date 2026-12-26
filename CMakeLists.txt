@@ -98,16 +98,16 @@ option(VIOSPICE_DEV_MODE "Enable local development mode (use local repos / build
 # code model carries the vio_cosim_abi_tag; the v0.1.0 prebuilt predates it).
 option(VIOSPICE_BUILD_VIOMATRIXC "Build the VioMATRIXC ngspice engine from source" OFF)
 
-# Both prebuilt archives and source builds pin v1.0.1, which exports the
-# self-contained d_cosim ABI headers (cosim.h, cmtypes.h, miftypes.h) and
-# ships complete prebuilt archives (including linux-x86_64) for all desktop
-# platforms.
-set(VIOMATRIXC_DOWNLOAD_BASE "https://github.com/Janadasroor/VioMATRIXC/releases/download/v1.0.1"
+# Both prebuilt archives and source builds pin v1.0.2, which preserves case in
+# balanced quoted strings in XSPICE/CIDER .model lines (fixing mixed-case
+# d_cosim binary paths on Linux/macOS) and ships complete prebuilt archives for
+# all desktop platforms.
+set(VIOMATRIXC_DOWNLOAD_BASE "https://github.com/Janadasroor/VioMATRIXC/releases/download/v1.0.2"
     CACHE STRING "URL prefix for prebuilt VioMATRIXC archive")
 
 if(WIN32)
     set(VIOMATRIXC_ARCHIVE "viomatrixc-windows-x86_64.zip")
-    set(VIOMATRIXC_SHA256 "2f93e65cfc2376362a34621c7ec1af0d24d88b24d8222e066574662c226c9083")
+    set(VIOMATRIXC_SHA256 "72f53b1a22e26924e8af91c03856a80b405054f84ec8e21cf158c5923137110f")
     if(MINGW)
         set(VIOMATRIXC_LIB_DIR "bin")
         set(VIOMATRIXC_LIB_NAME "libngspice-0.dll")
@@ -116,11 +116,11 @@ if(WIN32)
     endif()
 elseif(APPLE)
     set(VIOMATRIXC_ARCHIVE "viomatrixc-macos-arm64.tar.gz")
-    set(VIOMATRIXC_SHA256 "908aff584c38197239576cf3fff0046ba8f675c6d80f5a19a4bea12c0d874848")
+    set(VIOMATRIXC_SHA256 "25ba42ece7189563bd32320e936ae89374204d1def9a4d145c1ae6e010f1d486")
     set(VIOMATRIXC_LIB_NAME "libngspice.dylib")
 else()
     set(VIOMATRIXC_ARCHIVE "viomatrixc-linux-x86_64.tar.gz")
-    set(VIOMATRIXC_SHA256 "318d11942cf51344600e0575ee7c47b31b7c1b6a6601bf40738a6f0bc8d74e90")
+    set(VIOMATRIXC_SHA256 "e4bf1ca5bd8b880fd083a0a1930fba8e3fc6e5dc8ac45e0d92a0c520c0da4de0")
     set(VIOMATRIXC_LIB_NAME "libngspice.so")
 endif()
 set(VIOMATRIXC_DOWNLOAD_URL "${VIOMATRIXC_DOWNLOAD_BASE}/${VIOMATRIXC_ARCHIVE}")
@@ -379,7 +379,7 @@ if(VIOSPICE_ENABLE_VIOAVR)
             foreach(_cm_search "${CMAKE_CURRENT_SOURCE_DIR}/../VioAVR/build/cosim/avr_adc_bridge.cm"
                                "${CMAKE_CURRENT_SOURCE_DIR}/../VioAVR/cosim/avr_analog_bridge/viospice.cm")
                 if(EXISTS "${_cm_search}")
-                    file(COPY "${_cm_search}" DESTINATION "${CMAKE_BINARY_DIR}/cm/viospice.cm")
+                    file(COPY "${_cm_search}" DESTINATION "${CMAKE_BINARY_DIR}/cm")
                     break()
                 endif()
             endforeach()
