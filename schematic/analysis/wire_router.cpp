@@ -102,7 +102,7 @@ QList<QPointF> WireRouter::findPath(const QPointF& start, const QPointF& end) {
     // Constrain search area
     const qreal span = qMax(qAbs(endSnapped.x() - startSnapped.x()),
                             qAbs(endSnapped.y() - startSnapped.y()));
-    const qreal margin = qMax(300.0, span + (m_gridSize * 30.0));
+    const qreal margin = qMax(300.0, span + (m_gridSize * 30.0)) * m_searchMarginScale;
     m_searchBounds = QRectF(QPointF(qMin(startSnapped.x(), endSnapped.x()) - margin,
                                     qMin(startSnapped.y(), endSnapped.y()) - margin),
                             QPointF(qMax(startSnapped.x(), endSnapped.x()) + margin,
@@ -125,8 +125,8 @@ QList<QPointF> WireRouter::findPath(const QPointF& start, const QPointF& end) {
     QElapsedTimer timer;
     timer.start();
     int expandedNodes = 0;
-    constexpr int kMaxExpandedNodes = 12000;
-    constexpr qint64 kMaxTimeMs = 120; // Allow complex multi-stage routes to finish
+    const int kMaxExpandedNodes = m_maxExpandedNodes;
+    const qint64 kMaxTimeMs = m_maxTimeMs; // Allow complex multi-stage routes to finish
 
     while (!openQueue.empty()) {
         // Safety breaks
@@ -395,7 +395,7 @@ qreal WireRouter::segmentWirePenalty(const QPointF& a, const QPointF& b) const {
         if (h1 && h2) {
             if (qAbs(a.y() - w.a.y()) < 0.5) {
                 if (qMin(maxX1, maxX2) - qMax(minX1, minX2) > 0.5) {
-                    penalty += m_gridSize * 200.0; // Effectively forbid collinear overlap
+                    penalty += m_gridSize * 200.0 * m_overlapMult; // Effectively forbid collinear overlap
                 }
             } else if (qAbs(a.y() - w.a.y()) <= m_gridSize + 0.5 &&
                        qMin(maxX1, maxX2) - qMax(minX1, minX2) > -0.5) {
@@ -404,7 +404,7 @@ qreal WireRouter::segmentWirePenalty(const QPointF& a, const QPointF& b) const {
         } else if (v1 && v2) {
             if (qAbs(a.x() - w.a.x()) < 0.5) {
                 if (qMin(maxY1, maxY2) - qMax(minY1, minY2) > 0.5) {
-                    penalty += m_gridSize * 200.0; // Effectively forbid collinear overlap
+                    penalty += m_gridSize * 200.0 * m_overlapMult; // Effectively forbid collinear overlap
                 }
             } else if (qAbs(a.x() - w.a.x()) <= m_gridSize + 0.5 &&
                        qMin(maxY1, maxY2) - qMax(minY1, minY2) > -0.5) {
@@ -413,20 +413,74 @@ qreal WireRouter::segmentWirePenalty(const QPointF& a, const QPointF& b) const {
         } else if (h1 && v2) {
             if (w.a.x() >= minX1 - 0.5 && w.a.x() <= maxX1 + 0.5 &&
                 a.y() >= minY2 - 0.5 && a.y() <= maxY2 + 0.5) {
-                penalty += m_gridSize * 4.0; // Crossing penalty
+                penalty += m_gridSize * 4.0 * m_crossingMult; // Crossing penalty
             }
         } else if (v1 && h2) {
             if (a.x() >= minX2 - 0.5 && a.x() <= maxX2 + 0.5 &&
                 w.a.y() >= minY1 - 0.5 && w.a.y() <= maxY1 + 0.5) {
-                penalty += m_gridSize * 4.0; // Crossing penalty
+                penalty += m_gridSize * 4.0 * m_crossingMult; // Crossing penalty
             }
         }
     }
 
     if (nearForeign) {
-        penalty += m_gridSize * 0.75; // Gentle congestion separation
+        penalty += m_gridSize * 0.75 * m_congestionMult; // Gentle congestion separation
     }
     return penalty;
+}
+
+WireRouter::ConflictStats WireRouter::countForeignWireConflicts(
+    const QList<QPointF>& path,
+    const QList<WireSegment>& existingWires,
+    const QString& currentNet) {
+    ConflictStats stats;
+    if (existingWires.isEmpty() || path.size() < 2) return stats;
+
+    for (int i = 0; i + 1 < path.size(); ++i) {
+        const QPointF& a = path[i];
+        const QPointF& b = path[i + 1];
+        if (qAbs(b.x() - a.x()) < 1e-6 && qAbs(b.y() - a.y()) < 1e-6) continue;
+
+        const bool h1 = qAbs(a.y() - b.y()) < 1e-3;
+        const bool v1 = qAbs(a.x() - b.x()) < 1e-3;
+        const qreal minX1 = qMin(a.x(), b.x());
+        const qreal maxX1 = qMax(a.x(), b.x());
+        const qreal minY1 = qMin(a.y(), b.y());
+        const qreal maxY1 = qMax(a.y(), b.y());
+
+        for (const WireSegment& w : existingWires) {
+            if (!currentNet.isEmpty() && w.netName == currentNet) {
+                continue;
+            }
+            const bool h2 = qAbs(w.a.y() - w.b.y()) < 1e-3;
+            const bool v2 = qAbs(w.a.x() - w.b.x()) < 1e-3;
+            const qreal minX2 = qMin(w.a.x(), w.b.x());
+            const qreal maxX2 = qMax(w.a.x(), w.b.x());
+            const qreal minY2 = qMin(w.a.y(), w.b.y());
+            const qreal maxY2 = qMax(w.a.y(), w.b.y());
+
+            if (h1 && v2) {
+                if (w.a.x() > minX1 + 1e-3 && w.a.x() < maxX1 - 1e-3 &&
+                    a.y() > minY2 + 1e-3 && a.y() < maxY2 - 1e-3) {
+                    stats.crossings++;
+                }
+            } else if (v1 && h2) {
+                if (a.x() > minX2 + 1e-3 && a.x() < maxX2 - 1e-3 &&
+                    w.a.y() > minY1 + 1e-3 && w.a.y() < maxY1 - 1e-3) {
+                    stats.crossings++;
+                }
+            } else if (h1 && h2 && qAbs(a.y() - w.a.y()) < 1e-3) {
+                if (qMin(maxX1, maxX2) - qMax(minX1, minX2) > 1.0) {
+                    stats.collinearOverlaps++;
+                }
+            } else if (v1 && v2 && qAbs(a.x() - w.a.x()) < 1e-3) {
+                if (qMin(maxY1, maxY2) - qMax(minY1, minY2) > 1.0) {
+                    stats.collinearOverlaps++;
+                }
+            }
+        }
+    }
+    return stats;
 }
 
 bool WireRouter::pathHasForeignWireConflict(const QList<QPointF>& path) const {
