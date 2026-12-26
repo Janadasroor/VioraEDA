@@ -22,6 +22,12 @@ public:
         bool isBlocking;  // Some obstacles might be passable (like other wires)
     };
 
+    struct WireSegment {
+        QPointF a;
+        QPointF b;
+        QString netName;
+    };
+
     WireRouter(QGraphicsScene* scene = nullptr);
 
     // Main routing function
@@ -38,6 +44,16 @@ public:
 
     // Get current obstacles
     QList<Obstacle> obstacles() const { return m_obstacles; }
+
+    // Set existing wire segments (tagged with netName) for crossing/congestion-aware routing.
+    void setExistingWires(const QList<WireSegment>& wires, const QString& currentNet = QString()) {
+        m_existingWires = wires;
+        m_currentNet = currentNet;
+    }
+    void clearExistingWires() {
+        m_existingWires.clear();
+        m_currentNet.clear();
+    }
 
     // Utility functions
     static QString pointToKey(const QPointF& p);
@@ -77,6 +93,11 @@ private:
     bool m_hasSearchBounds;
     QPointF m_routeStart;  // Current route endpoints — obstacles containing
     QPointF m_routeEnd;    // these are skipped (wire starts at a pin on the component)
+    QList<WireSegment> m_existingWires;
+    QString m_currentNet;
+
+    qreal segmentWirePenalty(const QPointF& a, const QPointF& b) const;
+    bool pathHasForeignWireConflict(const QList<QPointF>& path) const;
 
     // A* algorithm helpers
     QList<QPointF> reconstructPath(Node* endNode);

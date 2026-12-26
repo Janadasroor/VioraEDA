@@ -504,7 +504,9 @@ bool wireCollidesWithForeignPins(QGraphicsScene* scene, const QList<QPointF>& pt
 // A* obstacle-avoiding orthogonal wire router that avoids component bodies and
 // unrelated pins (preventing accidental pin shorts).
 QList<QPointF> routeWireSmart(QGraphicsScene* scene, const QPointF& p1, const QPointF& p2,
-                              const QString& style = "auto") {
+                              const QString& style = "auto",
+                              const QList<WireRouter::WireSegment>& existingWires = {},
+                              const QString& currentNet = QString()) {
     const QString st = style.trimmed().toLower();
     if (!scene || st == "ortho-h" || st == "ortho-v" || st == "direct") {
         return routeWirePoints(p1, p2, st.isEmpty() ? "ortho-h" : st);
@@ -543,6 +545,9 @@ QList<QPointF> routeWireSmart(QGraphicsScene* scene, const QPointF& p1, const QP
     }
 
     WireRouter router(scene);
+    if (!existingWires.isEmpty()) {
+        router.setExistingWires(existingWires, currentNet);
+    }
     QList<QPointF> routed = router.routeOrthogonal(p1, p2, obstacles, 10.0, true);
     if (routed.size() < 2) {
         routed = router.routeOrthogonal(p1, p2, obstacles, 10.0, false);
@@ -747,26 +752,154 @@ QMap<QString, AutoPlacement> computeSignalFlowLayout(const QJsonObject& spec) {
         columns[colOf[r]].append(r);
     }
 
+    // --- Stage 1A: Sugiyama barycenter crossing reduction (4 forward/backward sweeps) ---
+    const QList<int> colKeys = columns.keys();
+    auto rowIndexMap = [&]() {
+        QMap<QString, int> idx;
+        for (int ck : colKeys) {
+            const QStringList& list = columns[ck];
+            for (int i = 0; i < list.size(); ++i) idx[list[i]] = i;
+        }
+        return idx;
+    };
+
+    auto sortColumnByBarycenter = [&](int ck, int neighborCol, const QMap<QString, int>& posIdx) {
+        QStringList& list = columns[ck];
+        if (list.size() <= 1) return;
+        QMap<QString, double> bary;
+        QMap<QString, int> origIdx;
+        for (int i = 0; i < list.size(); ++i) {
+            const QString& r = list[i];
+            origIdx[r] = i;
+            double sum = 0.0;
+            int cnt = 0;
+            for (const QString& nb : adj.value(r)) {
+                if (colOf.value(nb, -1) == neighborCol) {
+                    sum += posIdx.value(nb, 0);
+                    ++cnt;
+                }
+            }
+            // Fallback to all other-column neighbors when no direct link to neighborCol.
+            if (cnt == 0) {
+                for (const QString& nb : adj.value(r)) {
+                    if (colOf.value(nb, -1) != ck) {
+                        sum += posIdx.value(nb, 0);
+                        ++cnt;
+                    }
+                }
+            }
+            bary[r] = (cnt > 0) ? (sum / cnt) : static_cast<double>(i);
+        }
+        std::sort(list.begin(), list.end(), [&](const QString& a, const QString& b) {
+            const double ba = bary.value(a);
+            const double bb = bary.value(b);
+            if (std::abs(ba - bb) > 1e-6) return ba < bb;
+            if (origIdx.value(a) != origIdx.value(b)) return origIdx.value(a) < origIdx.value(b);
+            return a < b;
+        });
+    };
+
+    constexpr int kBarycenterSweeps = 4;
+    for (int sweep = 0; sweep < kBarycenterSweeps; ++sweep) {
+        // Forward sweep (left -> right)
+        for (int ci = 1; ci < colKeys.size(); ++ci) {
+            const auto posIdx = rowIndexMap();
+            sortColumnByBarycenter(colKeys[ci], colKeys[ci - 1], posIdx);
+        }
+        // Backward sweep (right -> left)
+        for (int ci = colKeys.size() - 2; ci >= 0; --ci) {
+            const auto posIdx = rowIndexMap();
+            sortColumnByBarycenter(colKeys[ci], colKeys[ci + 1], posIdx);
+        }
+    }
+
+    // --- Stage 1B: Measure actual post-rotation bounding rects ---
+    QMap<QString, double> rotOf;
+    QMap<QString, QSizeF> sizeOf;
+    QMap<QString, QJsonObject> compSpecOf;
+    for (const QJsonValue& cv : spec.value("components").toArray()) {
+        const QJsonObject c = cv.toObject();
+        const QString r = c.value("ref").toString().trimmed();
+        if (!r.isEmpty()) compSpecOf[r] = c;
+    }
+
+    auto& factory = SchematicItemFactory::instance();
+    for (const QString& r : refs) {
+        const QString t = refTypes.value(r);
+        const bool isTwoPinPassive = (t == "Resistor" || t == "Capacitor" ||
+                                      t == "Inductor" || t == "Diode" || t == "LED");
+        const double rot = (isTwoPinPassive && groundedRefs.contains(r)) ? 90.0 : 0.0;
+        rotOf[r] = rot;
+
+        QSizeF sz(80.0, 60.0);
+        QJsonObject props = compSpecOf.value(r).value("props").toObject();
+        if (compSpecOf.value(r).contains("value") && !props.contains("value")) {
+            props["value"] = compSpecOf.value(r).value("value").toString();
+        }
+        if (SchematicItem* probe = factory.createItem(t, QPointF(0, 0), props)) {
+            if (rot != 0.0) probe->setRotation(rot);
+            const QRectF br = probe->mapRectToScene(probe->boundingRect());
+            // Include extra bottom clearance for grounded passives (GND symbol)
+            const double extraH = groundedRefs.contains(r) ? 30.0 : 0.0;
+            sz = QSizeF(std::max(60.0, br.width()), std::max(50.0, br.height() + extraH));
+            delete probe;
+        }
+        sizeOf[r] = sz;
+    }
+
+    // --- Stage 1C: Dynamic column widths (with fanout-aware routing channels) & row heights ---
+    auto snap10 = [](double v) { return std::ceil(v / 10.0) * 10.0; };
     constexpr double kStartX = 120.0;
     constexpr double kCenterY = 260.0;
-    constexpr double kColStep = 200.0;
-    constexpr double kRowStep = 160.0;
+    constexpr double kBaseColGap = 70.0;
+    constexpr double kRowGap = 50.0;
 
-    for (auto it = columns.begin(); it != columns.end(); ++it) {
-        const int col = it.key();
-        const QStringList& colRefs = it.value();
-        const double totalH = (colRefs.size() - 1) * kRowStep;
+    QMap<int, double> colMaxW;
+    QMap<int, int> interColEdges; // edges exiting colKeys[ci] toward right
+    for (int ci = 0; ci < colKeys.size(); ++ci) {
+        const int ck = colKeys[ci];
+        double maxW = 60.0;
+        for (const QString& r : columns[ck]) {
+            maxW = std::max(maxW, sizeOf.value(r).width());
+        }
+        colMaxW[ck] = maxW;
+
+        int edges = 0;
+        if (ci + 1 < colKeys.size()) {
+            for (const QString& r : columns[ck]) {
+                for (const QString& nb : adj.value(r)) {
+                    if (colOf.value(nb, ck) > ck) ++edges;
+                }
+            }
+        }
+        interColEdges[ck] = edges;
+    }
+
+    double curX = kStartX;
+    for (int ci = 0; ci < colKeys.size(); ++ci) {
+        const int ck = colKeys[ci];
+        const QStringList& colRefs = columns[ck];
+        const double colCenterX = snap10(curX + colMaxW[ck] * 0.5);
+
+        double totalH = 0.0;
+        for (int row = 0; row < colRefs.size(); ++row) {
+            totalH += sizeOf.value(colRefs[row]).height();
+            if (row + 1 < colRefs.size()) totalH += kRowGap;
+        }
+
+        double curY = kCenterY - totalH * 0.5;
         for (int row = 0; row < colRefs.size(); ++row) {
             const QString& r = colRefs[row];
+            const double h = sizeOf.value(r).height();
             AutoPlacement ap;
-            ap.pos = snapToGrid(QPointF(kStartX + col * kColStep,
-                                        kCenterY - totalH * 0.5 + row * kRowStep));
-            const QString t = refTypes.value(r);
-            const bool isTwoPinPassive = (t == "Resistor" || t == "Capacitor" ||
-                                          t == "Inductor" || t == "Diode" || t == "LED");
-            ap.rot = (isTwoPinPassive && groundedRefs.contains(r)) ? 90.0 : 0.0;
+            ap.pos = snapToGrid(QPointF(colCenterX, curY + h * 0.5));
+            ap.rot = rotOf.value(r, 0.0);
             result[r] = ap;
+            curY += h + kRowGap;
         }
+
+        const double channelGap = std::min(190.0, kBaseColGap + interColEdges.value(ck) * 18.0);
+        curX += colMaxW[ck] + snap10(channelGap);
     }
     return result;
 }
@@ -876,8 +1009,10 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
     }
 
     QList<WireItem*> addedWires;
-    auto addRoutedWire = [&](const QPointF& p1, const QPointF& p2, const QString& style) -> bool {
-        const QList<QPointF> pts = routeWireSmart(scene, p1, p2, style);
+    QList<WireRouter::WireSegment> existingWireSegs;
+    auto addRoutedWire = [&](const QPointF& p1, const QPointF& p2, const QString& style,
+                             const QString& netName = QString()) -> bool {
+        const QList<QPointF> pts = routeWireSmart(scene, p1, p2, style, existingWireSegs, netName);
         if (pts.size() < 2) {
             return false;
         }
@@ -885,6 +1020,9 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         wire->setPoints(pts);
         scene->addItem(wire);
         addedWires.append(wire);
+        for (int i = 0; i + 1 < pts.size(); ++i) {
+            existingWireSegs.append({pts[i], pts[i + 1], netName});
+        }
         report.wiresAdded++;
         return true;
     };
@@ -914,7 +1052,7 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         auto p2 = resolvePinEndpoint(scene, toSpec, &err);
         if (!p2) { report.error = err; return false; }
 
-        if (!addRoutedWire(p1->scenePos, p2->scenePos, style)) {
+        if (!addRoutedWire(p1->scenePos, p2->scenePos, style, QString("WIRE_%1_%2").arg(fromSpec, toSpec))) {
             const QString fallbackNet = QString("NET_%1_%2").arg(fromSpec, toSpec).replace('.', '_');
             attachPinNetItem(scene, p1->scenePos, fallbackNet, false, PowerItem::GND);
             attachPinNetItem(scene, p2->scenePos, fallbackNet, false, PowerItem::GND);
@@ -965,7 +1103,7 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
                 }
                 if (bestU >= 0 && bestV >= 0) {
                     inTree[bestV] = true;
-                    if (!addRoutedWire(resolved[bestU].scenePos, resolved[bestV].scenePos, "auto")) {
+                    if (!addRoutedWire(resolved[bestU].scenePos, resolved[bestV].scenePos, "auto", netName)) {
                         needsLabel[bestU] = true;
                         needsLabel[bestV] = true;
                     }
