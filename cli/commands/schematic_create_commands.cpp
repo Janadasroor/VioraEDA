@@ -17,6 +17,7 @@
 #include "schematic/items/power_item.h"
 #include "schematic/items/schematic_spice_directive_item.h"
 #include "schematic/analysis/spice_netlist_generator.h"
+#include "schematic/analysis/wire_router.h"
 #include "schematic/io/netlist_generator.h"
 
 #include <QCoreApplication>
@@ -433,6 +434,100 @@ QList<QPointF> routeWirePoints(const QPointF& p1, const QPointF& p2, const QStri
     return pts;
 }
 
+QList<QPointF> simplifyOrthogonalPolyline(const QList<QPointF>& raw) {
+    QList<QPointF> dedup;
+    for (const QPointF& pt : raw) {
+        if (dedup.isEmpty() || QLineF(dedup.last(), pt).length() > 1e-3) {
+            dedup.append(pt);
+        }
+    }
+    if (dedup.size() <= 2) return dedup;
+    QList<QPointF> out;
+    out.append(dedup.first());
+    for (int i = 1; i + 1 < dedup.size(); ++i) {
+        const QPointF& a = out.last();
+        const QPointF& b = dedup[i];
+        const QPointF& c = dedup[i + 1];
+        const bool sameX = std::abs(a.x() - b.x()) < 1e-3 && std::abs(b.x() - c.x()) < 1e-3;
+        const bool sameY = std::abs(a.y() - b.y()) < 1e-3 && std::abs(b.y() - c.y()) < 1e-3;
+        if (!sameX && !sameY) {
+            out.append(b);
+        }
+    }
+    out.append(dedup.last());
+    return out;
+}
+
+// A* obstacle-avoiding orthogonal wire router that avoids component bodies and
+// unrelated pins (preventing accidental pin shorts).
+QList<QPointF> routeWireSmart(QGraphicsScene* scene, const QPointF& p1, const QPointF& p2,
+                              const QString& style = "auto") {
+    const QString st = style.trimmed().toLower();
+    if (!scene || st == "ortho-h" || st == "ortho-v" || st == "direct") {
+        return routeWirePoints(p1, p2, st.isEmpty() ? "ortho-h" : st);
+    }
+
+    QList<WireRouter::Obstacle> obstacles;
+    for (QGraphicsItem* gi : scene->items()) {
+        auto* si = dynamic_cast<SchematicItem*>(gi);
+        if (!si) continue;
+        const auto t = si->itemType();
+        if (t == SchematicItem::WireType || t == SchematicItem::JunctionType ||
+            t == SchematicItem::LabelType || t == SchematicItem::NetLabelType) {
+            continue;
+        }
+
+        // Keep-out around every non-target pin so the wire never shorts a sibling pin.
+        for (const QPointF& lp : si->connectionPoints()) {
+            const QPointF sp = si->mapToScene(lp);
+            if (QLineF(sp, p1).length() <= 2.0 || QLineF(sp, p2).length() <= 2.0) {
+                continue;
+            }
+            WireRouter::Obstacle pinObs;
+            pinObs.bounds = QRectF(sp.x() - 7.0, sp.y() - 7.0, 14.0, 14.0);
+            pinObs.isBlocking = true;
+            obstacles.append(pinObs);
+        }
+
+        // Keep-out around non-endpoint component bodies.
+        QRectF body = si->mapRectToScene(si->boundingRect()).adjusted(-4.0, -4.0, 4.0, 4.0);
+        if (!body.contains(p1) && !body.contains(p2)) {
+            WireRouter::Obstacle bodyObs;
+            bodyObs.bounds = body;
+            bodyObs.isBlocking = true;
+            obstacles.append(bodyObs);
+        }
+    }
+
+    WireRouter router(scene);
+    QList<QPointF> routed = router.routeOrthogonal(p1, p2, obstacles, 10.0, true);
+    if (routed.size() < 2) {
+        routed = router.routeOrthogonal(p1, p2, obstacles, 10.0, false);
+    }
+    if (routed.size() < 2) {
+        return routeWirePoints(p1, p2, "ortho-h");
+    }
+
+    // Bridge exact off-grid endpoints cleanly onto the routed path.
+    QList<QPointF> full;
+    full.append(p1);
+    if (QLineF(p1, routed.first()).length() > 1e-3) {
+        if (std::abs(p1.x() - routed.first().x()) > 1e-3 && std::abs(p1.y() - routed.first().y()) > 1e-3) {
+            full.append(QPointF(routed.first().x(), p1.y()));
+        }
+    }
+    for (const QPointF& pt : routed) {
+        full.append(pt);
+    }
+    if (QLineF(routed.last(), p2).length() > 1e-3) {
+        if (std::abs(routed.last().x() - p2.x()) > 1e-3 && std::abs(routed.last().y() - p2.y()) > 1e-3) {
+            full.append(QPointF(routed.last().x(), p2.y()));
+        }
+    }
+    full.append(p2);
+    return simplifyOrthogonalPolyline(full);
+}
+
 // Attach a PowerItem or NetLabelItem to pinPos (plus optional offset) and ensure
 // exact electrical connectivity with a stub wire if the item snaps to grid.
 QPointF attachPinNetItem(QGraphicsScene* scene, const QPointF& pinPos, const QString& netName,
@@ -491,10 +586,145 @@ bool renderSceneToPng(QGraphicsScene* scene, const QString& outPath, qreal scale
     return true;
 }
 
+// Signal-flow auto-layout: assigns left-to-right column positions and smart
+// orientations (vertical shunt for 2-pin passives tied to GND) based on connectivity.
+struct AutoPlacement {
+    QPointF pos;
+    double rot = 0.0;
+};
+
+QMap<QString, AutoPlacement> computeSignalFlowLayout(const QJsonObject& spec) {
+    QMap<QString, AutoPlacement> result;
+    const QJsonArray comps = spec.value("components").toArray();
+    if (comps.isEmpty()) return result;
+
+    QStringList refs;
+    QMap<QString, QString> refTypes;
+    for (const QJsonValue& cv : comps) {
+        const QJsonObject c = cv.toObject();
+        const QString ref = c.value("ref").toString().trimmed();
+        if (ref.isEmpty()) continue;
+        refs.append(ref);
+        refTypes[ref] = resolveTypeName(c.value("type").toString());
+    }
+
+    QMap<QString, QSet<QString>> adj;
+    QSet<QString> groundedRefs;
+    auto refOf = [](const QString& pinSpec) {
+        const int dot = pinSpec.indexOf('.');
+        return (dot >= 0 ? pinSpec.left(dot) : pinSpec).trimmed();
+    };
+
+    for (const QJsonValue& wv : spec.value("wires").toArray()) {
+        QString a, b;
+        if (wv.isArray() && wv.toArray().size() >= 2) {
+            a = refOf(wv.toArray()[0].toString());
+            b = refOf(wv.toArray()[1].toString());
+        } else if (wv.isObject()) {
+            a = refOf(wv.toObject().value("from").toString());
+            b = refOf(wv.toObject().value("to").toString());
+        }
+        if (!a.isEmpty() && !b.isEmpty() && a != b) {
+            adj[a].insert(b);
+            adj[b].insert(a);
+        }
+    }
+
+    const QJsonObject nets = spec.value("nets").toObject();
+    for (auto it = nets.begin(); it != nets.end(); ++it) {
+        const QString netName = it.key().trimmed();
+        const bool isGnd = (netName.compare("GND", Qt::CaseInsensitive) == 0 || netName == "0");
+        const bool isPwr = parsePowerNetType(netName).has_value();
+        QStringList netRefs;
+        for (const QJsonValue& pv : it.value().toArray()) {
+            const QString r = refOf(pv.toString());
+            if (!r.isEmpty()) {
+                netRefs.append(r);
+                if (isGnd) groundedRefs.insert(r);
+            }
+        }
+        if (!isPwr) {
+            for (int i = 0; i < netRefs.size(); ++i) {
+                for (int j = i + 1; j < netRefs.size(); ++j) {
+                    if (netRefs[i] != netRefs[j]) {
+                        adj[netRefs[i]].insert(netRefs[j]);
+                        adj[netRefs[j]].insert(netRefs[i]);
+                    }
+                }
+            }
+        }
+    }
+
+    // Seed BFS with independent sources in column 0.
+    QMap<QString, int> colOf;
+    QList<QString> queue;
+    for (const QString& r : refs) {
+        const QString t = refTypes.value(r);
+        if (t.startsWith("Voltage_Source") || t.startsWith("Current_Source") ||
+            t == "voltage" || t == "current" || t == "Signal Generator") {
+            colOf[r] = 0;
+            queue.append(r);
+        }
+    }
+    if (queue.isEmpty() && !refs.isEmpty()) {
+        colOf[refs.first()] = 0;
+        queue.append(refs.first());
+    }
+
+    int head = 0;
+    while (head < queue.size()) {
+        const QString cur = queue[head++];
+        const int nextCol = colOf[cur] + 1;
+        for (const QString& nb : adj.value(cur)) {
+            if (!colOf.contains(nb)) {
+                colOf[nb] = nextCol;
+                queue.append(nb);
+            }
+        }
+    }
+
+    int maxCol = 0;
+    for (int c : colOf.values()) maxCol = std::max(maxCol, c);
+    for (const QString& r : refs) {
+        if (!colOf.contains(r)) {
+            colOf[r] = ++maxCol;
+        }
+    }
+
+    QMap<int, QStringList> columns;
+    for (const QString& r : refs) {
+        columns[colOf[r]].append(r);
+    }
+
+    constexpr double kStartX = 120.0;
+    constexpr double kCenterY = 260.0;
+    constexpr double kColStep = 200.0;
+    constexpr double kRowStep = 160.0;
+
+    for (auto it = columns.begin(); it != columns.end(); ++it) {
+        const int col = it.key();
+        const QStringList& colRefs = it.value();
+        const double totalH = (colRefs.size() - 1) * kRowStep;
+        for (int row = 0; row < colRefs.size(); ++row) {
+            const QString& r = colRefs[row];
+            AutoPlacement ap;
+            ap.pos = snapToGrid(QPointF(kStartX + col * kColStep,
+                                        kCenterY - totalH * 0.5 + row * kRowStep));
+            const QString t = refTypes.value(r);
+            const bool isTwoPinPassive = (t == "Resistor" || t == "Capacitor" ||
+                                          t == "Inductor" || t == "Diode" || t == "LED");
+            ap.rot = (isTwoPinPassive && groundedRefs.contains(r)) ? 90.0 : 0.0;
+            result[r] = ap;
+        }
+    }
+    return result;
+}
+
 // Shared declarative builder used by both `schematic-build` and `schematic-template`.
 struct BuildReport {
     int componentsAdded = 0;
     int wiresAdded = 0;
+    int junctionsAdded = 0;
     int labelsAdded = 0;
     int directivesAdded = 0;
     QJsonArray ercViolations;
@@ -506,7 +736,7 @@ struct BuildReport {
 bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, LoadedSchematic& meta,
                             bool runAnnotate, bool runErc, const QString& renderPath,
                             const QString& netlistPath, const QString& outPath, bool dryRun,
-                            BuildReport& report) {
+                            BuildReport& report, bool cliWireNets = false, bool cliAutoLayout = false) {
     if (spec.contains("page")) meta.pageSize = spec.value("page").toString("A4");
     if (spec.contains("title")) {
         meta.titleBlock.projectName = spec.value("title").toString();
@@ -520,6 +750,19 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
 
     auto& factory = SchematicItemFactory::instance();
     const QJsonArray comps = spec.value("components").toArray();
+
+    bool anyExplicitPos = false;
+    for (const QJsonValue& cv : comps) {
+        const QJsonObject c = cv.toObject();
+        if (c.contains("x") && c.contains("y")) {
+            anyExplicitPos = true;
+            break;
+        }
+    }
+    const bool useAutoLayout = cliAutoLayout || spec.value("autoLayout").toBool(false) || !anyExplicitPos;
+    const QMap<QString, AutoPlacement> layoutMap = useAutoLayout ? computeSignalFlowLayout(spec)
+                                                                 : QMap<QString, AutoPlacement>();
+
     for (const QJsonValue& cv : comps) {
         const QJsonObject c = cv.toObject();
         const QString rawType = c.value("type").toString();
@@ -529,9 +772,14 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
             return false;
         }
 
+        const QString desiredRef = c.value("ref").toString().trimmed();
         QPointF pos;
-        if (c.contains("x") && c.contains("y")) {
+        double defaultRot = 0.0;
+        if (!cliAutoLayout && !spec.value("autoLayout").toBool(false) && c.contains("x") && c.contains("y")) {
             pos = snapToGrid(QPointF(c.value("x").toDouble(), c.value("y").toDouble()));
+        } else if (layoutMap.contains(desiredRef)) {
+            pos = layoutMap.value(desiredRef).pos;
+            defaultRot = layoutMap.value(desiredRef).rot;
         } else {
             pos = chooseAutoPlacePosition(scene);
         }
@@ -548,8 +796,8 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         }
         item->setPos(pos);
 
-        if (c.contains("ref") && !c.value("ref").toString().trimmed().isEmpty()) {
-            item->setReference(c.value("ref").toString().trimmed());
+        if (!desiredRef.isEmpty()) {
+            item->setReference(desiredRef);
         } else if (item->reference().isEmpty()) {
             item->setReference(allocateUniqueReference(scene, item->referencePrefix()));
         }
@@ -559,6 +807,8 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         }
         if (c.contains("rot")) {
             item->setRotation(c.value("rot").toDouble());
+        } else if (defaultRot != 0.0) {
+            item->setRotation(defaultRot);
         }
         if (c.value("mirrorX").toBool(false)) item->setMirroredX(true);
         if (c.value("mirrorY").toBool(false)) item->setMirroredY(true);
@@ -574,11 +824,21 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         report.componentsAdded++;
     }
 
-    // Explicit pin-to-pin wires: [["V1.1", "R1.1"], ...] or [{"from": "V1.1", "to": "R1.1", "style": "ortho-h"}]
+    QList<WireItem*> addedWires;
+    auto addRoutedWire = [&](const QPointF& p1, const QPointF& p2, const QString& style) {
+        const QList<QPointF> pts = routeWireSmart(scene, p1, p2, style);
+        auto* wire = new WireItem(pts.first(), pts.last());
+        wire->setPoints(pts);
+        scene->addItem(wire);
+        addedWires.append(wire);
+        report.wiresAdded++;
+    };
+
+    // Explicit pin-to-pin wires: [["V1.1", "R1.1"], ...] or [{"from": "V1.1", "to": "R1.1", "style": "auto"}]
     const QJsonArray wires = spec.value("wires").toArray();
     for (const QJsonValue& wv : wires) {
         QString fromSpec, toSpec;
-        QString style = "ortho-h";
+        QString style = "auto";
         if (wv.isArray()) {
             const QJsonArray arr = wv.toArray();
             if (arr.size() < 2) {
@@ -591,7 +851,7 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
             const QJsonObject wo = wv.toObject();
             fromSpec = wo.value("from").toString();
             toSpec = wo.value("to").toString();
-            style = wo.value("style").toString("ortho-h");
+            style = wo.value("style").toString("auto");
         }
         QString err;
         auto p1 = resolvePinEndpoint(scene, fromSpec, &err);
@@ -599,25 +859,91 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         auto p2 = resolvePinEndpoint(scene, toSpec, &err);
         if (!p2) { report.error = err; return false; }
 
-        const QList<QPointF> pts = routeWirePoints(p1->scenePos, p2->scenePos, style);
-        auto* wire = new WireItem(pts.first(), pts.last());
-        wire->setPoints(pts);
-        scene->addItem(wire);
-        report.wiresAdded++;
+        addRoutedWire(p1->scenePos, p2->scenePos, style);
     }
 
     // Named nets: { "VIN": ["V1.1", "R1.1"], "GND": ["V1.2", "C1.2"] }
+    const bool wireNets = cliWireNets || spec.value("wireNets").toBool(false);
     const QJsonObject nets = spec.value("nets").toObject();
     for (auto it = nets.begin(); it != nets.end(); ++it) {
         const QString netName = it.key().trimmed();
         const QJsonArray pinSpecs = it.value().toArray();
-        const bool isGround = (netName.compare("GND", Qt::CaseInsensitive) == 0 || netName == "0");
+        const auto powerOpt = parsePowerNetType(netName);
+        const bool isGround = powerOpt.has_value() && *powerOpt == PowerItem::GND;
+        const bool isPowerNet = powerOpt.has_value();
+
+        QList<ResolvedPin> resolved;
         for (const QJsonValue& pv : pinSpecs) {
             QString err;
             auto rp = resolvePinEndpoint(scene, pv.toString(), &err);
             if (!rp) { report.error = err; return false; }
-            attachPinNetItem(scene, rp->scenePos, netName, isGround, PowerItem::GND);
+            resolved.append(*rp);
+        }
+
+        if (wireNets && !isPowerNet && resolved.size() >= 2) {
+            // Prim's MST over pin coordinates using Manhattan distance, routed via A*.
+            const int n = resolved.size();
+            QVector<bool> inTree(n, false);
+            inTree[0] = true;
+            for (int step = 1; step < n; ++step) {
+                int bestU = -1, bestV = -1;
+                double bestDist = 1e18;
+                for (int u = 0; u < n; ++u) {
+                    if (!inTree[u]) continue;
+                    for (int v = 0; v < n; ++v) {
+                        if (inTree[v]) continue;
+                        const double d = std::abs(resolved[u].scenePos.x() - resolved[v].scenePos.x()) +
+                                         std::abs(resolved[u].scenePos.y() - resolved[v].scenePos.y());
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestU = u;
+                            bestV = v;
+                        }
+                    }
+                }
+                if (bestU >= 0 && bestV >= 0) {
+                    inTree[bestV] = true;
+                    addRoutedWire(resolved[bestU].scenePos, resolved[bestV].scenePos, "auto");
+                }
+            }
+            // Place one clean NetLabel on the first pin to preserve the net name.
+            attachPinNetItem(scene, resolved[0].scenePos, netName, false, PowerItem::GND);
             report.labelsAdded++;
+        } else {
+            for (const ResolvedPin& rp : resolved) {
+                attachPinNetItem(scene, rp.scenePos, netName, isGround,
+                                 powerOpt.value_or(PowerItem::GND));
+                report.labelsAdded++;
+            }
+        }
+    }
+
+    // Automatically add junction dots at T-junctions / 3+ way wire vertices.
+    if (addedWires.size() >= 2) {
+        QMap<QString, int> degree;
+        QMap<QString, QPointF> coordMap;
+        QMap<QString, WireItem*> ownerWire;
+        auto ptKey = [](const QPointF& p) {
+            return QString("%1,%2").arg(std::round(p.x() * 10.0)).arg(std::round(p.y() * 10.0));
+        };
+        for (WireItem* w : addedWires) {
+            const QList<QPointF> pts = w->points();
+            for (int i = 0; i < pts.size(); ++i) {
+                const QString k = ptKey(pts[i]);
+                // Endpoints contribute 1 incident segment; interior bend vertices contribute 2.
+                const int inc = (i == 0 || i + 1 == pts.size()) ? 1 : 2;
+                degree[k] += inc;
+                coordMap[k] = pts[i];
+                ownerWire[k] = w;
+            }
+        }
+        for (auto it = degree.begin(); it != degree.end(); ++it) {
+            if (it.value() >= 3) {
+                if (WireItem* w = ownerWire.value(it.key(), nullptr)) {
+                    w->addJunction(coordMap.value(it.key()));
+                    report.junctionsAdded++;
+                }
+            }
         }
     }
 
@@ -1004,14 +1330,14 @@ public:
     QString name() const override { return "schematic-connect"; }
     QString description() const override { return "Connect two component pins with an orthogonal wire."; }
     void setupParser(QCommandLineParser& parser) override {
-        parser.addOption(QCommandLineOption("style", "Routing style (ortho-h|ortho-v|direct)", "style", "ortho-h"));
+        parser.addOption(QCommandLineOption("style", "Routing style (auto|ortho-h|ortho-v|direct)", "style", "auto"));
         parser.addOption(QCommandLineOption("net", "Optional net label to place on the wire", "name"));
         parser.addOption(QCommandLineOption("dry-run", "Validate without writing changes"));
     }
     QJsonObject inputSchema() const override {
         return QJsonObject{
             {"args", QJsonArray{"file.flxsch", "ref1.pin1", "ref2.pin2"}},
-            {"options", QJsonObject{{"style", "ortho-h|ortho-v|direct"}, {"net", "string"}, {"dry-run", "bool"}, {"json", "bool"}}}
+            {"options", QJsonObject{{"style", "auto|ortho-h|ortho-v|direct"}, {"net", "string"}, {"dry-run", "bool"}, {"json", "bool"}}}
         };
     }
     QJsonObject outputSchema() const override {
@@ -1022,7 +1348,7 @@ public:
     }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.size() < 3) {
-            std::cerr << "Usage: viora schematic-connect <file.flxsch> <ref1.pin1> <ref2.pin2> [--style ortho-h|ortho-v|direct] [--net NAME]" << std::endl;
+            std::cerr << "Usage: viora schematic-connect <file.flxsch> <ref1.pin1> <ref2.pin2> [--style auto|ortho-h|ortho-v|direct] [--net NAME]" << std::endl;
             return 1;
         }
         const QString filePath = args.at(0);
@@ -1048,7 +1374,7 @@ public:
             return 1;
         }
 
-        const QList<QPointF> pts = routeWirePoints(p1->scenePos, p2->scenePos, parser.value("style"));
+        const QList<QPointF> pts = routeWireSmart(&scene, p1->scenePos, p2->scenePos, parser.value("style"));
         auto* wire = new WireItem(pts.first(), pts.last());
         wire->setPoints(pts);
         scene.addItem(wire);
@@ -1423,6 +1749,8 @@ public:
     }
     void setupParser(QCommandLineParser& parser) override {
         parser.addOption(QCommandLineOption({"o", "out"}, "Output .flxsch file path", "file"));
+        parser.addOption(QCommandLineOption("wire-nets", "Route real A* orthogonal wires + junctions across all pins in each non-power net"));
+        parser.addOption(QCommandLineOption("auto-layout", "Auto-place components left-to-right by signal flow with routing channels"));
         parser.addOption(QCommandLineOption("annotate", "Auto-annotate any unnumbered references"));
         parser.addOption(QCommandLineOption("erc", "Run ERC after building and include results"));
         parser.addOption(QCommandLineOption("render", "Also render schematic to PNG", "png"));
@@ -1437,7 +1765,8 @@ public:
         return QJsonObject{
             {"args", QJsonArray{"spec.json|-"}},
             {"options", QJsonObject{
-                {"out", "file.flxsch"}, {"annotate", "bool"}, {"erc", "bool"},
+                {"out", "file.flxsch"}, {"wire-nets", "bool"}, {"auto-layout", "bool"},
+                {"annotate", "bool"}, {"erc", "bool"},
                 {"render", "out.png"}, {"netlist", "out.cir"},
                 {"simulate", "bool"}, {"analysis", "op|tran|ac"}, {"step", "string"}, {"stop", "string"},
                 {"dry-run", "bool"}, {"json", "bool"}
@@ -1446,14 +1775,14 @@ public:
     }
     QJsonObject outputSchema() const override {
         return QJsonObject{
-            {"file", "string"}, {"components", "int"}, {"wires", "int"}, {"labels", "int"},
-            {"directives", "int"}, {"erc", "array[violation]"}, {"renderedPng", "string"},
-            {"exportedNetlist", "string"}, {"simulation", "object"}, {"dryRun", "bool"}
+            {"file", "string"}, {"components", "int"}, {"wires", "int"}, {"junctions", "int"},
+            {"labels", "int"}, {"directives", "int"}, {"erc", "array[violation]"},
+            {"renderedPng", "string"}, {"exportedNetlist", "string"}, {"simulation", "object"}, {"dryRun", "bool"}
         };
     }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
-            std::cerr << "Usage: viora schematic-build <spec.json|-> -o <out.flxsch> [--erc] [--render out.png] [--netlist out.cir] [--simulate]" << std::endl;
+            std::cerr << "Usage: viora schematic-build <spec.json|-> -o <out.flxsch> [--wire-nets] [--auto-layout] [--erc] [--render out.png] [--simulate]" << std::endl;
             return 1;
         }
         const QString specPath = args.at(0);
@@ -1492,7 +1821,8 @@ public:
                                     parser.isSet("annotate"), parser.isSet("erc"),
                                     parser.value("render").trimmed(),
                                     parser.value("netlist").trimmed(),
-                                    outPath, dryRun, report)) {
+                                    outPath, dryRun, report,
+                                    parser.isSet("wire-nets"), parser.isSet("auto-layout"))) {
             std::cerr << "Error building schematic: " << report.error.toStdString() << std::endl;
             return 1;
         }
@@ -1510,6 +1840,7 @@ public:
             out["file"] = outPath;
             out["components"] = report.componentsAdded;
             out["wires"] = report.wiresAdded;
+            out["junctions"] = report.junctionsAdded;
             out["labels"] = report.labelsAdded;
             out["directives"] = report.directivesAdded;
             if (parser.isSet("erc")) out["erc"] = report.ercViolations;
@@ -1523,6 +1854,7 @@ public:
                          outPath.toStdString() + ": " +
                          std::to_string(report.componentsAdded) + " components, " +
                          std::to_string(report.wiresAdded) + " wires, " +
+                         std::to_string(report.junctionsAdded) + " junctions, " +
                          std::to_string(report.labelsAdded) + " labels");
         }
         return simOk ? 0 : 1;
