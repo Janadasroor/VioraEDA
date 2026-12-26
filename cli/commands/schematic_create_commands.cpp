@@ -458,6 +458,49 @@ QList<QPointF> simplifyOrthogonalPolyline(const QList<QPointF>& raw) {
     return out;
 }
 
+// Return true if any segment of pts passes within keepout px of a pin other than p1/p2.
+bool wireCollidesWithForeignPins(QGraphicsScene* scene, const QList<QPointF>& pts,
+                                 const QPointF& p1, const QPointF& p2, double keepout = 4.0) {
+    if (!scene || pts.size() < 2) return false;
+    QList<QPointF> foreignPins;
+    for (QGraphicsItem* gi : scene->items()) {
+        auto* si = dynamic_cast<SchematicItem*>(gi);
+        if (!si) continue;
+        const auto t = si->itemType();
+        if (t == SchematicItem::WireType || t == SchematicItem::JunctionType ||
+            t == SchematicItem::LabelType || t == SchematicItem::NetLabelType) {
+            continue;
+        }
+        for (const QPointF& lp : si->connectionPoints()) {
+            const QPointF sp = si->mapToScene(lp);
+            if (QLineF(sp, p1).length() <= 2.0 || QLineF(sp, p2).length() <= 2.0) {
+                continue;
+            }
+            foreignPins.append(sp);
+        }
+    }
+    if (foreignPins.isEmpty()) return false;
+    for (int i = 0; i + 1 < pts.size(); ++i) {
+        const QPointF a = pts[i];
+        const QPointF b = pts[i + 1];
+        const double dx = b.x() - a.x();
+        const double dy = b.y() - a.y();
+        const double lenSq = dx * dx + dy * dy;
+        for (const QPointF& sp : foreignPins) {
+            double tParam = 0.0;
+            if (lenSq > 1e-6) {
+                tParam = std::clamp(((sp.x() - a.x()) * dx + (sp.y() - a.y()) * dy) / lenSq, 0.0, 1.0);
+            }
+            const double cx = a.x() + tParam * dx;
+            const double cy = a.y() + tParam * dy;
+            if (std::hypot(sp.x() - cx, sp.y() - cy) < keepout) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // A* obstacle-avoiding orthogonal wire router that avoids component bodies and
 // unrelated pins (preventing accidental pin shorts).
 QList<QPointF> routeWireSmart(QGraphicsScene* scene, const QPointF& p1, const QPointF& p2,
@@ -505,7 +548,11 @@ QList<QPointF> routeWireSmart(QGraphicsScene* scene, const QPointF& p1, const QP
         routed = router.routeOrthogonal(p1, p2, obstacles, 10.0, false);
     }
     if (routed.size() < 2) {
-        return routeWirePoints(p1, p2, "ortho-h");
+        const QList<QPointF> oh = routeWirePoints(p1, p2, "ortho-h");
+        if (!wireCollidesWithForeignPins(scene, oh, p1, p2)) return oh;
+        const QList<QPointF> ov = routeWirePoints(p1, p2, "ortho-v");
+        if (!wireCollidesWithForeignPins(scene, ov, p1, p2)) return ov;
+        return {};
     }
 
     // Bridge exact off-grid endpoints cleanly onto the routed path.
@@ -525,7 +572,11 @@ QList<QPointF> routeWireSmart(QGraphicsScene* scene, const QPointF& p1, const QP
         }
     }
     full.append(p2);
-    return simplifyOrthogonalPolyline(full);
+    const QList<QPointF> simplified = simplifyOrthogonalPolyline(full);
+    if (wireCollidesWithForeignPins(scene, simplified, p1, p2)) {
+        return {};
+    }
+    return simplified;
 }
 
 // Attach a PowerItem or NetLabelItem to pinPos (plus optional offset) and ensure
@@ -825,13 +876,17 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
     }
 
     QList<WireItem*> addedWires;
-    auto addRoutedWire = [&](const QPointF& p1, const QPointF& p2, const QString& style) {
+    auto addRoutedWire = [&](const QPointF& p1, const QPointF& p2, const QString& style) -> bool {
         const QList<QPointF> pts = routeWireSmart(scene, p1, p2, style);
+        if (pts.size() < 2) {
+            return false;
+        }
         auto* wire = new WireItem(pts.first(), pts.last());
         wire->setPoints(pts);
         scene->addItem(wire);
         addedWires.append(wire);
         report.wiresAdded++;
+        return true;
     };
 
     // Explicit pin-to-pin wires: [["V1.1", "R1.1"], ...] or [{"from": "V1.1", "to": "R1.1", "style": "auto"}]
@@ -859,7 +914,12 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         auto p2 = resolvePinEndpoint(scene, toSpec, &err);
         if (!p2) { report.error = err; return false; }
 
-        addRoutedWire(p1->scenePos, p2->scenePos, style);
+        if (!addRoutedWire(p1->scenePos, p2->scenePos, style)) {
+            const QString fallbackNet = QString("NET_%1_%2").arg(fromSpec, toSpec).replace('.', '_');
+            attachPinNetItem(scene, p1->scenePos, fallbackNet, false, PowerItem::GND);
+            attachPinNetItem(scene, p2->scenePos, fallbackNet, false, PowerItem::GND);
+            report.labelsAdded += 2;
+        }
     }
 
     // Named nets: { "VIN": ["V1.1", "R1.1"], "GND": ["V1.2", "C1.2"] }
@@ -884,6 +944,8 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
             // Prim's MST over pin coordinates using Manhattan distance, routed via A*.
             const int n = resolved.size();
             QVector<bool> inTree(n, false);
+            QVector<bool> needsLabel(n, false);
+            needsLabel[0] = true;
             inTree[0] = true;
             for (int step = 1; step < n; ++step) {
                 int bestU = -1, bestV = -1;
@@ -903,12 +965,19 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
                 }
                 if (bestU >= 0 && bestV >= 0) {
                     inTree[bestV] = true;
-                    addRoutedWire(resolved[bestU].scenePos, resolved[bestV].scenePos, "auto");
+                    if (!addRoutedWire(resolved[bestU].scenePos, resolved[bestV].scenePos, "auto")) {
+                        needsLabel[bestU] = true;
+                        needsLabel[bestV] = true;
+                    }
                 }
             }
-            // Place one clean NetLabel on the first pin to preserve the net name.
-            attachPinNetItem(scene, resolved[0].scenePos, netName, false, PowerItem::GND);
-            report.labelsAdded++;
+            // Place a NetLabel on the first pin and on any endpoint whose wire was skipped to avoid a short.
+            for (int i = 0; i < n; ++i) {
+                if (needsLabel[i]) {
+                    attachPinNetItem(scene, resolved[i].scenePos, netName, false, PowerItem::GND);
+                    report.labelsAdded++;
+                }
+            }
         } else {
             for (const ResolvedPin& rp : resolved) {
                 attachPinNetItem(scene, rp.scenePos, netName, isGround,

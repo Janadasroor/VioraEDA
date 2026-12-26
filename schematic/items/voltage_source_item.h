@@ -51,7 +51,7 @@ public:
 
     // Connectivity
     QList<QPointF> connectionPoints() const override;
-    QList<PinElectricalType> pinElectricalTypes() const override { return { PowerOutputPin, PowerOutputPin }; }
+    QList<PinElectricalType> pinElectricalTypes() const override { return { PowerOutputPin, PassivePin }; }
 
     // Properties
     QString value() const override { return m_value; }

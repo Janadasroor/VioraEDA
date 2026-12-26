@@ -169,9 +169,9 @@ QString ControlledSourceItem::pinName(int index) const {
 
 QList<SchematicItem::PinElectricalType> ControlledSourceItem::pinElectricalTypes() const {
     if (m_type == CCCS || m_type == CCVS) {
-        return { OutputPin, OutputPin };
+        return { OutputPin, PassivePin };
     }
-    return { OutputPin, OutputPin, InputPin, InputPin };
+    return { OutputPin, PassivePin, InputPin, InputPin };
 }
 
 QJsonObject ControlledSourceItem::toJson() const {

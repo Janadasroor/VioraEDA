@@ -335,6 +335,89 @@ int main(int argc, char* argv[]) {
         CHECK(std::abs(iLoad - 0.0001818) < 2e-6, "Expected I(RLOAD)=181.8uA, got " + std::to_string(iLoad));
     }
 
-    std::cout << "ALL 11 CLI SCHEMATIC, AUTO-ROUTE, FLOW & MCP E2E CHECKS PASSED!" << std::endl;
+    // 12. All 9 built-in templates must produce zero ERC Errors (no false GND Pin Conflicts)
+    {
+        const QStringList templates = {
+            "voltage-divider", "rc-lowpass", "rlc-bandpass",
+            "bjt-led", "opamp-inv", "avr-minimal",
+            "buck-converter", "hbridge-spwm", "classd-amp"
+        };
+        for (const QString& tpl : templates) {
+            const QString sch = tmpDir.filePath("tpl_" + tpl + ".flxsch");
+            auto r = runViora({"schematic-template", tpl, "-o", sch, "--erc", "--json"});
+            CHECK(r.exitCode == 0, ("Template ERC failed for " + tpl + ": " + r.stdErr).toStdString());
+            const QJsonObject obj = parseLastJsonObject(r.stdOut);
+            const QJsonArray erc = obj.value("erc").toArray();
+            for (const QJsonValue& ev : erc) {
+                const QJsonObject e = ev.toObject();
+                CHECK(e.value("severity").toString() != "Error",
+                      ("Unexpected ERC Error in template " + tpl + ": " + e.value("message").toString()).toStdString());
+            }
+        }
+    }
+
+    // 13. netlist-to-schematic must ignore .control ... .endc script statements
+    {
+        const QString cir = tmpDir.filePath("with_control.cir");
+        const QString sch = tmpDir.filePath("with_control.flxsch");
+        const QString outCir = tmpDir.filePath("with_control_out.cir");
+        QFile f(cir);
+        CHECK(f.open(QIODevice::WriteOnly | QIODevice::Text), "Failed to write test .cir");
+        f.write(
+            "* Control block regression test\n"
+            "V1 in 0 DC 5\n"
+            "R1 in out 1k\n"
+            "R2 out 0 1k\n"
+            ".tran 1u 10u\n"
+            ".control\n"
+            "run\n"
+            "let v_diff = v(in) - v(out)\n"
+            "print v(in) v(out) v_diff\n"
+            ".endc\n"
+            ".end\n"
+        );
+        f.close();
+
+        auto rImp = runViora({"netlist-to-schematic", cir, "--out", sch, "--json"});
+        CHECK(rImp.exitCode == 0, "netlist-to-schematic failed: " + rImp.stdErr.toStdString());
+        const QJsonObject impObj = parseLastJsonObject(rImp.stdOut);
+        CHECK(impObj.value("ok").toBool(false), "netlist-to-schematic returned ok=false");
+        CHECK(impObj.value("components").toInt() == 3,
+              "Expected exactly 3 components (V1, R1, R2), got " + std::to_string(impObj.value("components").toInt()));
+
+        auto rNet = runViora({"schematic-netlist", sch});
+        CHECK(rNet.exitCode == 0, "schematic-netlist on imported schematic failed");
+        CHECK(!rNet.stdOut.contains("Xprint") && !rNet.stdOut.contains("\nlet "),
+              "Exported netlist leaked .control statements as components: " + rNet.stdOut.toStdString());
+    }
+
+    // 14. --wire-nets must never silently short distinct nets onto a foreign pin
+    {
+        const QString sch = tmpDir.filePath("no_short.flxsch");
+        const QString cir = tmpDir.filePath("no_short.cir");
+        const QByteArray spec = R"({
+            "title": "Crossing Nets Short-Protection Test",
+            "components": [
+                {"ref": "V1", "type": "vdc",      "value": "5V",  "x": 100, "y": 200},
+                {"ref": "R1", "type": "resistor", "value": "1k",  "x": 200, "y": 200},
+                {"ref": "R2", "type": "resistor", "value": "2k",  "x": 300, "y": 200},
+                {"ref": "R3", "type": "resistor", "value": "10k", "x": 200, "y": 260}
+            ],
+            "nets": {
+                "NET_A": ["V1.1", "R2.1"],
+                "NET_B": ["R1.1", "R1.2", "R3.1"],
+                "GND":   ["V1.2", "R2.2", "R3.2"]
+            }
+        })";
+        auto r = runViora({"schematic-build", "-", "-o", sch, "--wire-nets", "--netlist", cir, "--json"}, spec);
+        CHECK(r.exitCode == 0, "no_short schematic-build failed: " + r.stdErr.toStdString());
+        QFile nf(cir);
+        CHECK(nf.open(QIODevice::ReadOnly | QIODevice::Text), "Failed to read no_short.cir");
+        const QString netText = QString::fromUtf8(nf.readAll());
+        CHECK(!netText.contains("V1 NET_B") && !netText.contains("R2 NET_B"),
+              "NET_A and NET_B were silently shorted by --wire-nets:\n" + netText.toStdString());
+    }
+
+    std::cout << "ALL 14 CLI SCHEMATIC, AUTO-ROUTE, ERC, IMPORTER, FLOW & MCP E2E CHECKS PASSED!" << std::endl;
     return 0;
 }
