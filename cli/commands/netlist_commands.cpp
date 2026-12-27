@@ -509,6 +509,7 @@ public:
         parser.addOption(QCommandLineOption({"a", "analysis"}, "Analysis type (op, tran, ac)", "type", "op"));
         parser.addOption(QCommandLineOption({"s", "step"}, "Step size for transient", "time", "100u"));
         parser.addOption(QCommandLineOption({"t", "stop"}, "Stop time for transient", "time", "10m"));
+        parser.addOption(QCommandLineOption({"o", "out"}, "Output path for simulation .raw file", "path"));
     }
     QJsonObject inputSchema() const override {
         return QJsonObject{{"args", QJsonArray{"file.cir|file.flxsch"}}, {"options", QJsonObject{{"json", "bool"}, {"timeout", "string"}, {"analysis", "op|tran|ac"}, {"step", "string"}, {"stop", "string"}, {"export-raw", "csv|json"}, {"signal", "name (repeatable)"}, {"max-points", "int"}, {"base-signal", "name"}, {"stats", "bool"}, {"range", "t0:t1"}, {"measure", "expr (repeatable)"}, {"assert", "expr (repeatable)"}}}};
@@ -685,13 +686,6 @@ public:
             finished = true;
         });
 
-        QObject::connect(&SimManager::instance(), &SimManager::logMessage, &sim, [&](const QString& msg) {
-            if (!g_quiet) std::cout << "[Simulator] " << msg.toStdString() << std::endl;
-        });
-        QObject::connect(&SimManager::instance(), &SimManager::errorOccurred, &sim, [&](const QString& msg) {
-            std::cerr << "[Simulator Error] " << msg.toStdString() << std::endl;
-        });
-
         {
             const bool jsonOut = parser.isSet("json");
             const bool restoreFd = jsonOut || exportRequested;
@@ -716,7 +710,22 @@ public:
         QThread::msleep(100);
         
         const QFileInfo info(runPath);
-        const QString rawPath = info.absolutePath() + "/" + info.completeBaseName() + ".raw";
+        QString rawPath = info.absolutePath() + "/" + info.completeBaseName() + ".raw";
+        if (parser.isSet("out")) {
+            const QString requestedOut = parser.value("out").trimmed();
+            if (!requestedOut.isEmpty() && QFile::exists(rawPath)) {
+                QFileInfo outInfo(requestedOut);
+                QDir().mkpath(outInfo.absolutePath());
+                if (QFileInfo(rawPath).absoluteFilePath() != outInfo.absoluteFilePath()) {
+                    QFile::remove(outInfo.absoluteFilePath());
+                    if (QFile::copy(rawPath, outInfo.absoluteFilePath())) {
+                        rawPath = outInfo.absoluteFilePath();
+                    } else {
+                        errorMsg = "Failed to copy raw output to " + outInfo.absoluteFilePath();
+                    }
+                }
+            }
+        }
         QString exportRawFormat = parser.value("export-raw").trimmed().toLower();
         if (exportRaw && exportRawFormat.isEmpty()) exportRawFormat = "json";
         bool maxOk = false;

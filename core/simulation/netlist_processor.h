@@ -16,6 +16,7 @@ class NetlistProcessor {
 public:
     struct Result {
         QStringList lines;
+        QStringList postRunCommands;
         bool success;
         QString error;
     };
@@ -35,7 +36,8 @@ private:
     // Strips .control blocks (the shared engine cannot execute them).
     // Bare analyses found inside are collected for re-injection when the
     // deck declares none of its own.
-    static void stripControlBlocks(QStringList& lines, QStringList* liftedAnalyses = nullptr);
+    static void stripControlBlocks(QStringList& lines, QStringList* liftedAnalyses = nullptr,
+                                   QStringList* postRunCommands = nullptr);
     static bool hasAnalysisDirective(const QStringList& lines);
     // Comments out app-private directives (.interactive/.sp/.net) that
     // ngspice rejects as unimplemented dot commands (fatal for the load).
