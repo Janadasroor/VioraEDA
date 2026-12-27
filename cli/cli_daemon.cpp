@@ -244,7 +244,11 @@ bool stopDaemonNamed(const QString& name) {
     }
     socket.write("{\"stop\":true}\n");
     socket.flush();
-    socket.waitForBytesWritten(3000);
+    while (socket.bytesToWrite() > 0) {
+        if (!socket.waitForBytesWritten(3000)) {
+            break;
+        }
+    }
     return true;
 }
 
@@ -435,10 +439,16 @@ int forwardCommand(const QStringList& arguments) {
     request["cwd"] = QDir::currentPath();
     request["timeout"] = commandTimeoutMs();
 
-    socket.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + "\n");
-    socket.flush();
-    if (!socket.waitForBytesWritten(5000)) {
+    const QByteArray payload =
+        QJsonDocument(request).toJson(QJsonDocument::Compact) + "\n";
+    if (socket.write(payload) != payload.size()) {
         return -1;
+    }
+    socket.flush();
+    while (socket.bytesToWrite() > 0) {
+        if (!socket.waitForBytesWritten(5000)) {
+            return -1;
+        }
     }
 
     const qint64 deadline =
@@ -754,7 +764,11 @@ void sendResponse(ClientSession* cs, const QJsonObject& obj) {
 
     cs->socket->write(out);
     cs->socket->flush();
-    cs->socket->waitForBytesWritten(5000);
+    while (cs->socket->bytesToWrite() > 0) {
+        if (!cs->socket->waitForBytesWritten(5000)) {
+            break;
+        }
+    }
 }
 
 void onClientData(ClientSession* cs) {
