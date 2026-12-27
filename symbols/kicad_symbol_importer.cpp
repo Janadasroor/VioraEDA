@@ -879,14 +879,21 @@ SymbolDefinition importSymbolFromContent(const QString& content, const QString& 
             QRegularExpressionMatch mHead = headRe.match(pinS);
 
             QRegularExpression atRe("\\(at\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
-            QRegularExpression nameRe("\\(name\\s+\"([^\"]*)\"([\\s\\S]*?)\\)");
-            QRegularExpression numRe("\\(number\\s+\"([^\"]*)\"([\\s\\S]*?)\\)");
+            QRegularExpression nameLabelRe("^\\(name\\s+\"([^\"]*)\"");
+            QRegularExpression numLabelRe("^\\(number\\s+\"([^\"]*)\"");
             QRegularExpression lenRe("\\(length\\s+([0-9.]+)\\)");
+            static const QRegularExpression hideFlagRe("\\(hide\\s+yes\\)|\\bhide\\b");
 
             QRegularExpressionMatch mAt = atRe.match(pinS);
-            QRegularExpressionMatch mName = nameRe.match(pinS);
-            QRegularExpressionMatch mNum = numRe.match(pinS);
             QRegularExpressionMatch mLen = lenRe.match(pinS);
+
+            const int namePos = pinS.indexOf("(name ");
+            const QString nameBlock = (namePos >= 0) ? extractAt(pinS, "name", namePos) : QString();
+            const int numPos = pinS.indexOf("(number ");
+            const QString numBlock = (numPos >= 0) ? extractAt(pinS, "number", numPos) : QString();
+
+            const QRegularExpressionMatch mName = nameLabelRe.match(nameBlock);
+            const QRegularExpressionMatch mNum = numLabelRe.match(numBlock);
 
             if (mAt.hasMatch()) {
                 qreal x = mAt.captured(1).toDouble() * KICAD_SCALE;
@@ -903,10 +910,15 @@ SymbolDefinition importSymbolFromContent(const QString& content, const QString& 
                 QString pinNameStr = mName.hasMatch() ? mName.captured(1) : "";
 
                 bool thisHideName = hidePinNames;
-                if (mName.hasMatch() && mName.captured(2).contains("(hide yes)")) thisHideName = true;
+                if (!nameBlock.isEmpty() && hideFlagRe.match(nameBlock).hasMatch()) thisHideName = true;
 
                 bool thisHideNum = hidePinNumbers;
-                if (mNum.hasMatch() && mNum.captured(2).contains("(hide yes)")) thisHideNum = true;
+                if (!numBlock.isEmpty() && hideFlagRe.match(numBlock).hasMatch()) thisHideNum = true;
+
+                // Only hide the pin itself if a top-level hide flag exists outside (name ...) / (number ...)
+                QString pinTopLevel = pinS;
+                if (!nameBlock.isEmpty()) pinTopLevel.replace(nameBlock, QString());
+                if (!numBlock.isEmpty()) pinTopLevel.replace(numBlock, QString());
 
                 int pinNum = pinNumStr.toInt();
 
@@ -919,7 +931,7 @@ SymbolDefinition importSymbolFromContent(const QString& content, const QString& 
                     pin.data["electricalType"] = mapKiCadElectricalType(mHead.captured(1));
                     pin.data["pinShape"] = mapKiCadPinShape(mHead.captured(2));
                 }
-                if (pinS.contains("(hide yes)")) {
+                if (hideFlagRe.match(pinTopLevel).hasMatch()) {
                     pin.data["visible"] = false;
                 }
                 applyScope(pin);

@@ -82,6 +82,7 @@ private:
     struct WireRubberBand {
         class WireItem* wire;
         int pointIndex;
+        int itemIndex;
         QPointF originalPoint;
     };
     QList<WireRubberBand> m_rubberBands;

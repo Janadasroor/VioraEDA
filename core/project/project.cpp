@@ -116,7 +116,9 @@ QJsonObject Project::toJson() const {
 bool Project::fromJson(const QJsonObject& json) {
     m_id = QUuid(json["id"].toString());
     m_name = json["name"].toString();
-    m_path = json["path"].toString();
+    if (m_path.isEmpty()) {
+        m_path = json["path"].toString();
+    }
     m_description = json["description"].toString();
     m_type = static_cast<ProjectType>(json["type"].toInt());
     m_author = json["author"].toString();

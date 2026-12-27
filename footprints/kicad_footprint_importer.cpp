@@ -315,7 +315,7 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
                 qreal dx = s.x() - c.x();
                 qreal dy = s.y() - c.y();
                 qreal r = std::sqrt(dx*dx + dy*dy);
-                qreal startDeg = std::atan2(dy, dx) * 180.0 / M_PI;
+                qreal startDeg = std::atan2(-dy, dx) * 180.0 / M_PI;
                 qreal spanDeg = -angleVal;
                 
                 FootprintPrimitive p = FootprintPrimitive::createArc(c, r, startDeg, spanDeg, parseStrokeWidth(e, 0.12));
@@ -668,7 +668,7 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
                             qreal dx = s.x() - c.x();
                             qreal dy = s.y() - c.y();
                             qreal r = std::sqrt(dx*dx + dy*dy);
-                            qreal startDeg = std::atan2(dy, dx) * 180.0 / M_PI;
+                            qreal startDeg = std::atan2(-dy, dx) * 180.0 / M_PI;
                             qreal spanDeg = -angleVal;
                             FootprintPrimitive subP = FootprintPrimitive::createArc(c, r, startDeg, spanDeg, parseStrokeWidth(gpExpr, 0.1));
                             subP.layer = p.layer;
@@ -814,12 +814,8 @@ KicadFootprintImporter::ImportReport KicadFootprintImporter::importFootprintDeta
         cursor = qMax(pos + 1, end + 1);
     }
 
-    if (!firstFoundExpr.isEmpty()) {
-        ImportReport report = parseFootprintExpr(firstFoundExpr);
-        if (!footprintName.isEmpty() && report.footprint.name().isEmpty()) {
-            report.footprint.setName(footprintName);
-        }
-        return report;
+    if (footprintName.isEmpty() && !firstFoundExpr.isEmpty()) {
+        return parseFootprintExpr(firstFoundExpr);
     }
     return ImportReport();
 }

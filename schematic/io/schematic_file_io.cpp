@@ -29,6 +29,7 @@
 #include "../items/generic_component_item.h"
 
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QDateTime>
@@ -179,20 +180,24 @@ bool SchematicFileIO::saveSchematic(QGraphicsScene* scene, const QString& filePa
     normalizeSchematicPaths(itemsVal, QFileInfo(filePath).absolutePath(), true);
     root["items"] = itemsVal;
     
-    // Write to file
+    // Write atomically via QSaveFile (temp file + atomic rename on commit)
     QJsonDocument doc(root);
-    QFile file(filePath);
-    
+    const QByteArray payload = doc.toJson(QJsonDocument::Compact);
+    QSaveFile file(filePath);
+
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         s_lastError = QString("Failed to open file for writing: %1").arg(file.errorString());
         return false;
     }
-    
-    qint64 bytesWritten = file.write(doc.toJson(QJsonDocument::Compact));
-    file.close();
-    
-    if (bytesWritten < 0) {
+
+    const qint64 bytesWritten = file.write(payload);
+    if (bytesWritten != payload.size()) {
         s_lastError = QString("Failed to write file: %1").arg(file.errorString());
+        file.cancelWriting();
+        return false;
+    }
+    if (!file.commit()) {
+        s_lastError = QString("Failed to commit saved file: %1").arg(file.errorString());
         return false;
     }
     
@@ -255,15 +260,20 @@ bool SchematicFileIO::saveSchematicAI(QGraphicsScene* scene, const QString& file
     }
 
     QJsonDocument doc(root);
-    QFile file(filePath);
+    const QByteArray payload = doc.toJson(QJsonDocument::Indented);
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         s_lastError = QString("Failed to open file for writing: %1").arg(file.errorString());
         return false;
     }
-    qint64 bytesWritten = file.write(doc.toJson(QJsonDocument::Indented));
-    file.close();
-    if (bytesWritten < 0) {
+    const qint64 bytesWritten = file.write(payload);
+    if (bytesWritten != payload.size()) {
         s_lastError = QString("Failed to write file: %1").arg(file.errorString());
+        file.cancelWriting();
+        return false;
+    }
+    if (!file.commit()) {
+        s_lastError = QString("Failed to commit saved file: %1").arg(file.errorString());
         return false;
     }
     return true;

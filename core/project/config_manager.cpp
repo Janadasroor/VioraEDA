@@ -282,7 +282,7 @@ void ConfigManager::save() {
     m_settings.setValue("autoSave/enabled", m_autoSaveEnabled);
     m_settings.setValue("autoSave/interval", m_autoSaveInterval);
     m_settings.setValue("appearance/theme", m_currentTheme);
-    m_settings.setValue("api/geminiApiKey", m_geminiApiKey);
+    m_settings.setValue("api/geminiKey", m_geminiApiKey);
     m_settings.setValue("api/geminiInstructions", m_geminiGlobalInstructions);
     m_settings.setValue("api/geminiSelectedModel", m_geminiSelectedModel);
     m_settings.setValue("api/geminiOverlayModel", m_geminiOverlayModel);
@@ -314,6 +314,9 @@ void ConfigManager::load() {
     m_autoSaveInterval = m_settings.value("autoSave/interval", 5).toInt();
     m_currentTheme = m_settings.value("appearance/theme", "Dark").toString();
     m_geminiApiKey = m_settings.value("api/geminiKey", "").toString();
+    if (m_geminiApiKey.isEmpty()) {
+        m_geminiApiKey = m_settings.value("api/geminiApiKey", "").toString();
+    }
     m_geminiGlobalInstructions = m_settings.value("api/geminiInstructions", "").toString();
     m_geminiSelectedModel = m_settings.value("api/geminiSelectedModel", "gemini-flash-latest").toString();
     m_geminiOverlayModel = m_settings.value("api/geminiOverlayModel", "gemini-3.1-flash-lite-preview").toString();
