@@ -329,8 +329,12 @@ QString ManufacturingExporter::generateBOMCSV(QGraphicsScene* scene) {
             QString ref = comp->name();
             if (ref.startsWith("FID", Qt::CaseInsensitive) || ref.startsWith("TP", Qt::CaseInsensitive)) continue;
 
-            QString val = comp->value().isEmpty() ? "10k" : comp->value();
-            QString fp = comp->componentType().isEmpty() ? "SMD" : comp->componentType();
+            auto csvEscape = [](QString s) {
+                return s.replace("\"", "\"\"");
+            };
+            QString val = comp->value().trimmed();
+            QString fp = comp->componentType().trimmed();
+            if (fp.isEmpty()) fp = "SMD";
             QString key = val + "___" + fp;
 
             if (!groups.contains(key)) {
@@ -341,16 +345,20 @@ QString ManufacturingExporter::generateBOMCSV(QGraphicsScene* scene) {
         }
     }
 
+    auto csvEscape = [](QString s) {
+        return s.replace("\"", "\"\"");
+    };
+
     QStringList csvLines;
     csvLines << "Comment/Value,Designator,Footprint,Quantity,LCSC Part #";
 
     for (auto it = groups.begin(); it != groups.end(); ++it) {
         it.value().designators.sort(Qt::CaseInsensitive);
-        QString desList = "\"" + it.value().designators.join(",") + "\"";
+        QString desList = "\"" + csvEscape(it.value().designators.join(",")) + "\"";
         csvLines << QString("\"%1\",%2,\"%3\",%4,\"\"")
-                       .arg(it.value().comment)
+                       .arg(csvEscape(it.value().comment))
                        .arg(desList)
-                       .arg(it.value().footprint)
+                       .arg(csvEscape(it.value().footprint))
                        .arg(it.value().designators.size());
     }
 
@@ -389,23 +397,27 @@ QString ManufacturingExporter::generateCPLCSV(QGraphicsScene* scene, FabricatorP
                 rot = std::fmod(360.0 - rot, 360.0);
             }
 
-            QString val = comp->value().isEmpty() ? "10k" : comp->value();
-            QString pkg = comp->componentType().isEmpty() ? "Component" : comp->componentType();
+            auto csvEscape = [](QString s) {
+                return s.replace("\"", "\"\"");
+            };
+            QString val = comp->value().trimmed();
+            QString pkg = comp->componentType().trimmed();
+            if (pkg.isEmpty()) pkg = "Component";
 
             if (preset == PCBWay) {
                 csvLines << QString("%1,\"%2\",%3,%4,%5,%6,\"%7\"")
-                               .arg(ref).arg(pkg)
+                               .arg(csvEscape(ref)).arg(csvEscape(pkg))
                                .arg(x, 0, 'f', 4).arg(y, 0, 'f', 4)
-                               .arg(sideStr).arg(rot, 0, 'f', 2).arg(val);
+                               .arg(sideStr).arg(rot, 0, 'f', 2).arg(csvEscape(val));
             } else if (preset == Eurocircuits) {
                 csvLines << QString("%1,%2,%3,%4,%5,\"%6\",\"%7\"")
-                               .arg(ref)
+                               .arg(csvEscape(ref))
                                .arg(x, 0, 'f', 4).arg(y, 0, 'f', 4)
-                               .arg(sideStr).arg(rot, 0, 'f', 2).arg(pkg).arg(val);
+                               .arg(sideStr).arg(rot, 0, 'f', 2).arg(csvEscape(pkg)).arg(csvEscape(val));
             } else {
                 // JLCPCB Standard
                 csvLines << QString("%1,\"%2\",\"%3\",%4,%5,%6,%7")
-                               .arg(ref).arg(val).arg(pkg)
+                               .arg(csvEscape(ref)).arg(csvEscape(val)).arg(csvEscape(pkg))
                                .arg(x, 0, 'f', 4).arg(y, 0, 'f', 4)
                                .arg(rot, 0, 'f', 2).arg(sideStr);
             }

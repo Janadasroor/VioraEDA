@@ -357,8 +357,8 @@ void PCBAutoRouter::markObstacles() {
 void PCBAutoRouter::markExistingTraces() {
     for (auto* item : m_scene->items()) {
         if (auto* trace = dynamic_cast<TraceItem*>(item)) {
-            QPoint gStart = sceneToGrid(trace->startPoint());
-            QPoint gEnd = sceneToGrid(trace->endPoint());
+            QPoint gStart = sceneToGrid(trace->mapToScene(trace->startPoint()));
+            QPoint gEnd = sceneToGrid(trace->mapToScene(trace->endPoint()));
 
             int layerIdx = gridLayerIndex(trace->layer());
             if (layerIdx < 0) continue;
@@ -482,13 +482,15 @@ bool PCBAutoRouter::arePadsConnected(QPointF p1, QPointF p2, const QString& netN
         if (auto* trace = dynamic_cast<TraceItem*>(item)) {
             if (trace->netName() != netName) continue;
 
+            const QPointF tStart = trace->mapToScene(trace->startPoint());
+            const QPointF tEnd = trace->mapToScene(trace->endPoint());
             double tolerance = m_config.gridSpacing * 1.5;
-            if (QLineF(trace->startPoint(), p1).length() < tolerance ||
-                QLineF(trace->endPoint(), p1).length() < tolerance) {
+            if (QLineF(tStart, p1).length() < tolerance ||
+                QLineF(tEnd, p1).length() < tolerance) {
                 nearStart = true;
             }
-            if (QLineF(trace->startPoint(), p2).length() < tolerance ||
-                QLineF(trace->endPoint(), p2).length() < tolerance) {
+            if (QLineF(tStart, p2).length() < tolerance ||
+                QLineF(tEnd, p2).length() < tolerance) {
                 nearEnd = true;
             }
         }

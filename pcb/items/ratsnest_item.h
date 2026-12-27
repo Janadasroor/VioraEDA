@@ -37,6 +37,9 @@ public:
         painter->drawLine(m_p1, m_p2);
     }
 
+    QPointF p1() const { return m_p1; }
+    QPointF p2() const { return m_p2; }
+
     void setPoints(QPointF p1, QPointF p2) {
         prepareGeometryChange();
         m_p1 = p1;

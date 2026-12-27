@@ -513,10 +513,13 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
 
         if (isTopMask || isBottomMask) {
             if (auto* pad = dynamic_cast<PadItem*>(item)) {
-                const PCBLayer* l = PCBLayerManager::instance().layer(pad->layer());
-                if (!l) continue;
-                if (isTopMask && l->side() != PCBLayer::Top) continue;
-                if (isBottomMask && l->side() != PCBLayer::Bottom) continue;
+                const bool isThroughHole = pad->drillSize() > 0.001;
+                if (!isThroughHole) {
+                    const PCBLayer* l = PCBLayerManager::instance().layer(pad->layer());
+                    if (!l) continue;
+                    if (isTopMask && l->side() != PCBLayer::Top) continue;
+                    if (isBottomMask && l->side() != PCBLayer::Bottom) continue;
+                }
                 const double expansion = pad->maskExpansionOverrideEnabled() ? pad->maskExpansion() : stackup.solderMaskExpansion;
                 if (!tryWritePadFlash(pad, expansion)) {
                     const QPainterPath expandedPad = buildPadPath(pad, expansion, 0.0);
