@@ -180,6 +180,7 @@ QJsonObject ViaItem::toJson() const {
     json["type"] = itemTypeName();
     json["name"] = name();
     json["layer"] = layer(); // Keep for compatibility
+    writeBaseMetadataToJson(json);
     return json;
 }
 
@@ -188,8 +189,9 @@ bool ViaItem::fromJson(const QJsonObject& json) {
         return false;
     }
 
+    PCBItem::fromJson(json);
     m_model->fromJson(json);
-    
+
     setId(m_model->id());
     setName(json["name"].toString());
     setLayer(m_model->startLayer());
@@ -203,12 +205,13 @@ PCBItem* ViaItem::clone() const {
     ViaModel* newModel = m_model->clone();
     QUuid newId = QUuid::createUuid();
     newModel->setId(newId);
-    
+
     ViaItem* newItem = new ViaItem(newModel, parentItem());
     newItem->m_ownsModel = true;
     newItem->setId(newId);
     newItem->setName(name());
     newItem->setLayer(layer());
+    copyBaseMetadataTo(newItem);
     newItem->m_brush = m_brush;
     newItem->m_pen = m_pen;
     return newItem;

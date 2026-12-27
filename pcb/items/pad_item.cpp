@@ -369,6 +369,7 @@ QJsonObject PadItem::toJson() const {
     QJsonObject json = m_model->toJson();
     json["type"] = itemTypeName();
     json["name"] = name();
+    writeBaseMetadataToJson(json);
     return json;
 }
 
@@ -377,8 +378,9 @@ bool PadItem::fromJson(const QJsonObject& json) {
         return false;
     }
 
+    PCBItem::fromJson(json);
     m_model->fromJson(json);
-    
+
     setId(m_model->id());
     setName(json["name"].toString());
     setNetName(m_model->netName());
@@ -395,14 +397,13 @@ PCBItem* PadItem::clone() const {
     PadModel* newModel = m_model->clone();
     QUuid newId = QUuid::createUuid();
     newModel->setId(newId);
-    
+
     PadItem* newItem = new PadItem(newModel, parentItem());
     newItem->m_ownsModel = true;
     newItem->setId(newId);
     newItem->setName(name());
-    newItem->setNetName(netName());
     newItem->setLayer(layer());
-    newItem->setRotation(rotation());
+    copyBaseMetadataTo(newItem);
     newItem->m_brush = m_brush;
     newItem->m_pen = m_pen;
     return newItem;

@@ -164,6 +164,7 @@ QJsonObject TraceItem::toJson() const {
     QJsonObject json = m_model->toJson();
     json["type"] = itemTypeName(); // Metadata for the UI layer
     json["name"] = name();
+    writeBaseMetadataToJson(json);
     return json;
 }
 
@@ -172,8 +173,9 @@ bool TraceItem::fromJson(const QJsonObject& json) {
         return false;
     }
 
+    PCBItem::fromJson(json);
     m_model->fromJson(json);
-    
+
     setId(m_model->id());
     setName(json["name"].toString());
     setLayer(m_model->layer());
@@ -186,12 +188,13 @@ PCBItem* TraceItem::clone() const {
     TraceModel* newModel = m_model->clone();
     QUuid newId = QUuid::createUuid();
     newModel->setId(newId);
-    
+
     TraceItem* newItem = new TraceItem(newModel, parentItem());
     newItem->m_ownsModel = true; // New item owns the cloned model
     newItem->setId(newId);
     newItem->setName(name());
     newItem->setLayer(layer());
+    copyBaseMetadataTo(newItem);
     newItem->m_pen = m_pen;
     return newItem;
 }

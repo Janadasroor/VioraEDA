@@ -291,17 +291,19 @@ QJsonObject CopperPourItem::toJson() const {
     QJsonObject json = m_model->toJson();
     json["type"] = itemTypeName();
     json["name"] = name();
+    writeBaseMetadataToJson(json);
     return json;
 }
 
 bool CopperPourItem::fromJson(const QJsonObject& json) {
     if (json["type"].toString() != itemTypeName()) return false;
-    
+
+    PCBItem::fromJson(json);
     m_model->fromJson(json);
     setId(m_model->id());
     setName(json["name"].toString());
     setLayer(m_model->layer());
-    
+
     updatePath();
     update();
     return true;
@@ -311,11 +313,12 @@ PCBItem* CopperPourItem::clone() const {
     CopperPourModel* newModel = m_model->clone();
     QUuid newId = QUuid::createUuid();
     newModel->setId(newId);
-    
+
     CopperPourItem* newItem = new CopperPourItem(newModel, parentItem());
     newItem->m_ownsModel = true;
     newItem->setId(newId);
     newItem->setName(name());
     newItem->setLayer(layer());
+    copyBaseMetadataTo(newItem);
     return newItem;
 }

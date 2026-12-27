@@ -46,7 +46,7 @@ public:
     QString idString() const { return m_id.toString(); }
 
     QString name() const { return m_name; }
-    void setName(const QString& name) { m_name = name; }
+    virtual void setName(const QString& name) { m_name = name; }
 
     QString netName() const { return m_netName; }
     virtual void setNetName(const QString& net) { m_netName = net; }
@@ -106,6 +106,8 @@ public:
 protected:
     // Helper to draw a consistent professional selection glow around items
     void drawSelectionGlow(QPainter* painter) const;
+    void writeBaseMetadataToJson(QJsonObject& json) const;
+    void copyBaseMetadataTo(PCBItem* target) const;
 
     virtual QVariant itemChange(GraphicsItemChange change, const QVariant &value) override;
 

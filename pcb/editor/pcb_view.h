@@ -25,7 +25,7 @@ public:
     // Tool management
     void setCurrentTool(const QString& toolName);
     void setCurrentTool(PCBTool* tool);
-    PCBTool* currentTool() const { return m_currentTool; }
+    PCBTool* currentTool() const { return m_currentTool.data(); }
     QStringList availableTools() const;
 
     // Undo/Redo
@@ -65,7 +65,7 @@ private:
     double m_zoomFactor;
     double m_gridSize;
 
-    PCBTool* m_currentTool;
+    QPointer<PCBTool> m_currentTool;
     QUndoStack* m_undoStack;
     bool m_snapToGrid;
 
