@@ -57,6 +57,12 @@ add_test(
 set_tests_properties(integration.shared_pause_resume PROPERTIES LABELS "fast;integration;simulator;ngspice;regression")
 
 add_test(
+    NAME integration.live_simulation_e2e
+    COMMAND test_live_simulation_e2e
+)
+set_tests_properties(integration.live_simulation_e2e PROPERTIES LABELS "fast;integration;simulator;ngspice;regression")
+
+add_test(
     NAME integration.project_manager_launch
     COMMAND test_project_manager_launch
 )
@@ -135,6 +141,26 @@ add_executable(test_shared_pause_resume
 target_link_libraries(test_shared_pause_resume PRIVATE Qt${QT_VERSION_MAJOR}::Test)
 vioraeda_configure_cli_target(test_shared_pause_resume)
 target_link_libraries(test_shared_pause_resume PRIVATE
+    VioAppShell
+    VioVioraIDE
+    VioSchematic
+    VioraPCBCore
+    VioFootprints
+    VioSymbols
+    VioUI
+    VioSimulator
+    VioPython
+    VioCore
+)
+
+add_executable(test_live_simulation_e2e
+    test_live_simulation_e2e.cpp
+    ${VIORAEDA_CLI_MODULE_OBJECTS}
+)
+
+target_link_libraries(test_live_simulation_e2e PRIVATE Qt${QT_VERSION_MAJOR}::Test)
+vioraeda_configure_cli_target(test_live_simulation_e2e)
+target_link_libraries(test_live_simulation_e2e PRIVATE
     VioAppShell
     VioVioraIDE
     VioSchematic

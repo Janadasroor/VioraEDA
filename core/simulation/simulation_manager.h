@@ -43,7 +43,7 @@ public:
     void setManager(SimulationManager* m) { m_manager = m; }
 public slots:
     void execute(const QString& cmd, quint64 runGen);
-    void executeSequence(const QStringList& cmds, quint64 runGen);
+    void executeSequence(const QStringList& cmds, quint64 runGen, int retryAttempt = 0);
     void loadCircuit(char** deck);
 private:
     SimulationManager* m_manager = nullptr;
@@ -84,6 +84,7 @@ public:
     QPair<QVector<double>, QVector<double>> getVectorHistory(const QString& name);
     void setParameter(const QString& name, double value);
     void sendInternalCommand(const QString& command);
+    void sendInternalCommandAsync(const QString& command, quint64 expectedGen = 0);
 
     // --- Real-Time Switch Control ---
     void alterSwitch(const QString& switchRef, bool open, double vt = 0.5, double vh = 0.1);
@@ -110,8 +111,11 @@ public:
     bool isRunning() const;
     bool isJitUpdateInProgress() const { return m_jitUpdateInProgress; }
 
+    std::vector<VectorMap> vectorMapSnapshot() const;
+    QMap<QString, Flux::FluxScriptTarget> fluxScriptTargetsSnapshot() const;
+
     QMap<QString, Flux::FluxScriptTarget> m_fluxScriptTargets;
-    std::mutex m_fluxTargetsMutex;
+    mutable std::mutex m_fluxTargetsMutex;
     std::vector<VectorMap> m_vectorMap;
     mutable std::mutex m_vectorMutex;
 
@@ -130,6 +134,7 @@ public Q_SLOTS:
     bool loadNetlistInternal(const QString& netlist, bool keepStorage, QString* errorOut);
     void applyPendingFluxSourceUpdates();
     void requestFluxSourceSync();
+    void onFluxSyncComplete(quint64 runGen);
 
     // --- State Accessors ---
     SimulationState state() const { return m_state; }
@@ -150,6 +155,7 @@ private:
     QThread* m_workerThread = nullptr;
     void sendCommandAsync(const QString& cmd);
     void loadCircuitAsync(char** deck);
+    void applyPendingUpdatesSynchronously();
     
     bool recoverEngineIfNeeded();
     // Computes a dynamic halt budget scaled by circuit size and vector count (Issue 3)
@@ -212,6 +218,7 @@ private:
     QTimer* m_bufferTimer = nullptr;
     std::atomic<int> m_streamingCounter{0};
     std::atomic<int> m_skipFactor{1};
+    std::atomic<int> m_scaleVectorIndex{-1};
 
     std::vector<QString> m_logBuffer;
     std::mutex m_logMutex;
