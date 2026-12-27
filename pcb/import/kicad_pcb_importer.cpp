@@ -640,6 +640,9 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
             ComponentItem* comp = new ComponentItem();
             comp->setName(ref);
             if (!val.isEmpty()) comp->setValue(val);
+            if (!child.values.isEmpty() && !child.values[0].isEmpty() && comp->model()) {
+                comp->model()->setComponentType(child.values[0]);
+            }
             // KiCad footprint rotation is CCW in +X right / +Y down; Qt QGraphicsItem::setRotation is CW.
             const double qtCompRot = -compRot;
             comp->setPos(compPos);

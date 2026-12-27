@@ -124,6 +124,42 @@ void appendCylinder(QVector<PCB3DView::Vertex>& out,
     }
 }
 
+void appendBoxAt(QVector<PCB3DView::Vertex>& out,
+                 float x0, float x1, float y0, float y1, float z0, float z1) {
+    if (x1 <= x0 + 1e-5f || y1 <= y0 + 1e-5f || z1 <= z0 + 1e-5f) return;
+    const QVector3D b0(x0, y0, z0), b1(x1, y0, z0), b2(x1, y1, z0), b3(x0, y1, z0);
+    const QVector3D t0(x0, y0, z1), t1(x1, y0, z1), t2(x1, y1, z1), t3(x0, y1, z1);
+    appendQuad(out, t0, t1, t2, t3, {0, 0, 1});
+    appendQuad(out, b0, b3, b2, b1, {0, 0, -1});
+    appendQuad(out, b0, b1, t1, t0, {0, -1, 0});
+    appendQuad(out, b2, b3, t3, t2, {0, 1, 0});
+    appendQuad(out, b1, b2, t2, t1, {1, 0, 0});
+    appendQuad(out, b3, b0, t0, t3, {-1, 0, 0});
+}
+
+void appendCappedCylinder(QVector<PCB3DView::Vertex>& out,
+                          float cx, float cy, float radius, float z0, float z1,
+                          int segments = 20) {
+    if (radius <= 1e-5f || z1 <= z0 + 1e-5f) return;
+    appendCylinder(out, cx, cy, radius, z1, z0, segments);
+    const QVector3D topCenter(cx, cy, z1);
+    const QVector3D botCenter(cx, cy, z0);
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = float(i) * float(2.0 * M_PI / segments);
+        const float a1 = float(i + 1) * float(2.0 * M_PI / segments);
+        const QVector3D t0(cx + radius * std::cos(a0), cy + radius * std::sin(a0), z1);
+        const QVector3D t1(cx + radius * std::cos(a1), cy + radius * std::sin(a1), z1);
+        out.push_back({topCenter, {0, 0, 1}});
+        out.push_back({t0, {0, 0, 1}});
+        out.push_back({t1, {0, 0, 1}});
+        const QVector3D b0(cx + radius * std::cos(a0), cy + radius * std::sin(a0), z0);
+        const QVector3D b1(cx + radius * std::cos(a1), cy + radius * std::sin(a1), z0);
+        out.push_back({botCenter, {0, 0, -1}});
+        out.push_back({b1, {0, 0, -1}});
+        out.push_back({b0, {0, 0, -1}});
+    }
+}
+
 void appendThickSegment(QVector<PCB3DView::Vertex>& out,
                         const QPointF& a, const QPointF& b,
                         float width, float z, const QVector3D& normal) {
@@ -1200,11 +1236,41 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uRoughness", 0.84f);
         m_shader.setUniformValue("uSpecularStrength", 0.16f);
         break;
+    case MaterialKind::ComponentEpoxy:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.11f, 0.12f, 0.14f));
+        m_shader.setUniformValue("uMetallic", 0.0f);
+        m_shader.setUniformValue("uRoughness", 0.62f);
+        m_shader.setUniformValue("uSpecularStrength", 0.26f);
+        break;
+    case MaterialKind::ComponentCeramic:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.72f, 0.49f, 0.28f));
+        m_shader.setUniformValue("uMetallic", 0.0f);
+        m_shader.setUniformValue("uRoughness", 0.44f);
+        m_shader.setUniformValue("uSpecularStrength", 0.36f);
+        break;
+    case MaterialKind::ComponentResistor:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.14f, 0.16f, 0.19f));
+        m_shader.setUniformValue("uMetallic", 0.0f);
+        m_shader.setUniformValue("uRoughness", 0.48f);
+        m_shader.setUniformValue("uSpecularStrength", 0.32f);
+        break;
+    case MaterialKind::ComponentFerrite:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.24f, 0.26f, 0.30f));
+        m_shader.setUniformValue("uMetallic", 0.15f);
+        m_shader.setUniformValue("uRoughness", 0.56f);
+        m_shader.setUniformValue("uSpecularStrength", 0.36f);
+        break;
     case MaterialKind::ComponentMetal:
-        m_shader.setUniformValue("uAlbedo", QVector3D(0.70f, 0.72f, 0.76f));
-        m_shader.setUniformValue("uMetallic", 0.92f);
-        m_shader.setUniformValue("uRoughness", 0.24f);
-        m_shader.setUniformValue("uSpecularStrength", 1.10f);
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.80f, 0.82f, 0.86f));
+        m_shader.setUniformValue("uMetallic", 0.94f);
+        m_shader.setUniformValue("uRoughness", 0.20f);
+        m_shader.setUniformValue("uSpecularStrength", 1.20f);
+        break;
+    case MaterialKind::ComponentGold:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.90f, 0.72f, 0.28f));
+        m_shader.setUniformValue("uMetallic", 0.96f);
+        m_shader.setUniformValue("uRoughness", 0.18f);
+        m_shader.setUniformValue("uSpecularStrength", 1.25f);
         break;
     case MaterialKind::ComponentLED:
         m_shader.setUniformValue("uAlbedo", QVector3D(0.92f, 0.94f, 0.96f));
@@ -1507,7 +1573,10 @@ void PCB3DView::rebuildSceneCache() {
         struct LocalPart {
             QString key;
             QMatrix4x4 placement;
-            float alpha;
+            float alpha = 1.0f;
+            MaterialKind material = MaterialKind::Plastic;
+            bool hasInlineBake = false;
+            MeshBake inlineBake;
         };
         QVector<LocalPart> parts;
 
@@ -1527,6 +1596,7 @@ void PCB3DView::rebuildSceneCache() {
                 p.key = key;
                 p.placement = makePlacement(comp->modelOffset(), mrot);
                 p.alpha = 1.0f;
+                p.material = compMat;
                 parts.push_back(p);
             } else if (FootprintLibraryManager::instance().hasFootprint(comp->componentType())) {
                 const FootprintDefinition def = FootprintLibraryManager::instance().findFootprint(comp->componentType());
@@ -1546,37 +1616,265 @@ void PCB3DView::rebuildSceneCache() {
                     p.key = key;
                     p.placement = makePlacement(m3.offset, m3.rotation);
                     p.alpha = m3.opacity;
+                    p.material = compMat;
                     parts.push_back(p);
                 }
             }
         }
 
         if (parts.isEmpty()) {
-            const QString boxKey = QStringLiteral("box|%1|%2|%3")
-                .arg(hx, 0, 'g', 5).arg(hy, 0, 'g', 5).arg(hz, 0, 'g', 5);
-            if (!m_meshBakeCache.contains(boxKey)) {
-                MeshBake bake;
-                bake.vertices = makeBoxVertices(hx, hy, hz);
-                bake.bmin = QVector3D(-hx, -hy, 0.0f);
-                bake.bmax = QVector3D(hx, hy, hz);
-                m_meshBakeCache.insert(boxKey, bake);
+            // Collect child pads in component-local 3D coordinates (accounting for bottom-layer Y-flip)
+            QVector<PadItem*> childPads;
+            bool hasThroughHole = false;
+            for (QGraphicsItem* ch : comp->childItems()) {
+                if (auto* pad = dynamic_cast<PadItem*>(ch)) {
+                    childPads.push_back(pad);
+                    if (pad->drillSize() > 0.05) hasThroughHole = true;
+                }
             }
-            LocalPart p;
-            p.key = boxKey;
-            p.placement = makePlacement(QVector3D(0, 0, 0), QVector3D(0, 0, 0));
-            p.alpha = 1.0f;
-            parts.push_back(p);
+
+            // Extract alpha prefix of reference designator (e.g. "R58" -> "R", "TP3" -> "TP")
+            QString refPrefix;
+            for (const QChar& c : nameUpper) {
+                if (c.isLetter()) refPrefix.append(c);
+                else break;
+            }
+
+            // Suppress placeholder 3D bodies on non-physical footprints (fiducials, test points, mounting holes, logos)
+            const bool isNonPhysical =
+                refPrefix == "TP" || refPrefix == "FID" || refPrefix == "H" || refPrefix == "MH" ||
+                refPrefix == "SYM" || refPrefix == "REF" || refPrefix == "LOGO" || refPrefix == "G" ||
+                typeUpper.contains("FIDUCIAL") || typeUpper.contains("TESTPOINT") ||
+                typeUpper.contains("MOUNTINGHOLE") || typeUpper.contains("LOGO") ||
+                typeUpper.contains("SYMBOL") ||
+                (childPads.size() <= 1 && (hx < 0.25f && hy < 0.25f));
+
+            if (!isNonPhysical && hx > 0.08f && hy > 0.08f) {
+                const QMatrix4x4 basePlacement = makePlacement(QVector3D(0, 0, 0), QVector3D(0, 0, 0));
+                auto emitProcedural = [&](MaterialKind mat, QVector<Vertex>&& v, float alpha = 1.0f) {
+                    if (v.isEmpty()) return;
+                    LocalPart p;
+                    p.placement = basePlacement;
+                    p.alpha = alpha;
+                    p.material = mat;
+                    p.hasInlineBake = true;
+                    QVector3D bmin(1e9f, 1e9f, 1e9f), bmax(-1e9f, -1e9f, -1e9f);
+                    for (const Vertex& vx : v) {
+                        bmin.setX(std::min(bmin.x(), vx.pos.x()));
+                        bmin.setY(std::min(bmin.y(), vx.pos.y()));
+                        bmin.setZ(std::min(bmin.z(), vx.pos.z()));
+                        bmax.setX(std::max(bmax.x(), vx.pos.x()));
+                        bmax.setY(std::max(bmax.y(), vx.pos.y()));
+                        bmax.setZ(std::max(bmax.z(), vx.pos.z()));
+                    }
+                    p.inlineBake.vertices = std::move(v);
+                    p.inlineBake.bmin = bmin;
+                    p.inlineBake.bmax = bmax;
+                    parts.push_back(std::move(p));
+                };
+
+                const float major = std::max(hx, hy);
+                const float minor = std::min(hx, hy);
+                const bool xMajor = (hx >= hy);
+
+                const bool isHeader = (refPrefix == "J" || refPrefix == "JP" || refPrefix == "P" ||
+                                       refPrefix == "CN" || refPrefix == "CON" ||
+                                       typeUpper.contains("PINHEADER") || typeUpper.contains("PINSOCKET") ||
+                                       typeUpper.contains("CONNECTOR"));
+                const bool isResistor = (refPrefix == "R" || refPrefix == "RN" || typeUpper.contains("RESISTOR"));
+                const bool isCap = (refPrefix == "C" || typeUpper.contains("CAPACITOR"));
+                const bool isInductor = (refPrefix == "L" || refPrefix == "FB" || typeUpper.contains("INDUCTOR"));
+                const bool isDiodeOrLed = (refPrefix == "D" || refPrefix == "LED" || typeUpper.contains("LED") || typeUpper.contains("DIODE"));
+                const bool isLedPkg = (typeUpper.contains("LED") || nameUpper.startsWith("LED"));
+                const bool isSwitch = (refPrefix == "SW" || refPrefix == "S" || typeUpper.contains("SWITCH"));
+                const bool isPot = (refPrefix == "RV" || refPrefix == "VR" || typeUpper.contains("POTENTIOMETER"));
+                const bool isIC = (refPrefix == "U" || refPrefix == "Q" || refPrefix == "IC" ||
+                                   typeUpper.contains("SO-") || typeUpper.contains("QFN") ||
+                                   typeUpper.contains("QFP") || typeUpper.contains("SOT") ||
+                                   typeUpper.contains("LFPAK") || typeUpper.contains("DFN") ||
+                                   childPads.size() >= 4);
+
+                if (isHeader && (hasThroughHole || childPads.size() >= 2)) {
+                    // Pin header / socket: matte-black plastic housing + metallic gold pins at every pad
+                    const bool isHoriz = typeUpper.contains("HORIZONTAL");
+                    const bool isSocket = typeUpper.contains("SOCKET");
+                    const float bodyH = isHoriz ? 3.2f : (isSocket ? 6.2f : 2.5f);
+                    const float pinTop = isHoriz ? 3.4f : (isSocket ? 6.6f : 7.8f);
+                    const float pinHalf = 0.32f;
+                    QVector<Vertex> bodyV, goldV;
+                    appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, bodyH);
+                    for (PadItem* pad : childPads) {
+                        const QPointF lp = pad->pos();
+                        const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                        const float py = float(-lp.y());
+                        appendBoxAt(goldV, px - pinHalf, px + pinHalf, py - pinHalf, py + pinHalf, 0.0f, pinTop);
+                    }
+                    emitProcedural(MaterialKind::ComponentEpoxy, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentGold, std::move(goldV));
+                } else if (isResistor && !hasThroughHole) {
+                    // SMD chip resistor: dark charcoal body + silver end-cap terminations
+                    const float h = std::clamp(minor * 0.85f, 0.45f, 0.95f);
+                    const float capLen = std::clamp(major * 0.28f, 0.25f, 1.1f);
+                    QVector<Vertex> bodyV, metalV;
+                    if (xMajor) {
+                        appendBoxAt(bodyV, -hx + capLen * 0.7f, hx - capLen * 0.7f, -hy * 0.92f, hy * 0.92f, 0.02f, h);
+                        appendBoxAt(metalV, -hx, -hx + capLen, -hy, hy, 0.0f, h * 1.04f);
+                        appendBoxAt(metalV, hx - capLen, hx, -hy, hy, 0.0f, h * 1.04f);
+                    } else {
+                        appendBoxAt(bodyV, -hx * 0.92f, hx * 0.92f, -hy + capLen * 0.7f, hy - capLen * 0.7f, 0.02f, h);
+                        appendBoxAt(metalV, -hx, hx, -hy, -hy + capLen, 0.0f, h * 1.04f);
+                        appendBoxAt(metalV, -hx, hx, hy - capLen, hy, 0.0f, h * 1.04f);
+                    }
+                    emitProcedural(MaterialKind::ComponentResistor, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                } else if (isCap) {
+                    const bool isCylCan = (hasThroughHole && minor >= 1.8f) || (minor >= 3.2f && major / std::max(0.1f, minor) < 1.35f);
+                    if (isCylCan) {
+                        // Cylindrical electrolytic / radial capacitor can
+                        const float rad = std::min(hx, hy) * 0.92f;
+                        const float h = std::clamp(rad * 1.9f, 4.5f, 9.0f);
+                        QVector<Vertex> baseV, canV;
+                        appendBoxAt(baseV, -rad, rad, -rad, rad, 0.0f, 0.55f);
+                        appendCappedCylinder(canV, 0.0f, 0.0f, rad * 0.96f, 0.55f, h, 20);
+                        emitProcedural(MaterialKind::ComponentEpoxy, std::move(baseV));
+                        emitProcedural(MaterialKind::ComponentMetal, std::move(canV));
+                    } else {
+                        // SMD MLCC: warm ceramic tan body + bright silver end-caps
+                        const float h = std::clamp(minor * 1.05f, 0.55f, 1.8f);
+                        const float capLen = std::clamp(major * 0.26f, 0.25f, 1.0f);
+                        QVector<Vertex> bodyV, metalV;
+                        if (xMajor) {
+                            appendBoxAt(bodyV, -hx + capLen * 0.65f, hx - capLen * 0.65f, -hy * 0.94f, hy * 0.94f, 0.02f, h);
+                            appendBoxAt(metalV, -hx, -hx + capLen, -hy, hy, 0.0f, h * 1.04f);
+                            appendBoxAt(metalV, hx - capLen, hx, -hy, hy, 0.0f, h * 1.04f);
+                        } else {
+                            appendBoxAt(bodyV, -hx * 0.94f, hx * 0.94f, -hy + capLen * 0.65f, hy - capLen * 0.65f, 0.02f, h);
+                            appendBoxAt(metalV, -hx, hx, -hy, -hy + capLen, 0.0f, h * 1.04f);
+                            appendBoxAt(metalV, -hx, hx, hy - capLen, hy, 0.0f, h * 1.04f);
+                        }
+                        emitProcedural(MaterialKind::ComponentCeramic, std::move(bodyV));
+                        emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                    }
+                } else if (isInductor) {
+                    // Shielded power inductor: dark ferrite block + metallic side terminals
+                    const float h = std::clamp(minor * 0.95f, 1.8f, 4.5f);
+                    QVector<Vertex> coreV, metalV;
+                    appendBoxAt(coreV, -hx * 0.92f, hx * 0.92f, -hy * 0.92f, hy * 0.92f, 0.15f, h);
+                    appendCappedCylinder(coreV, 0.0f, 0.0f, minor * 0.72f, h, h + 0.35f, 20);
+                    const float tLen = std::clamp(major * 0.18f, 0.4f, 1.2f);
+                    if (xMajor) {
+                        appendBoxAt(metalV, -hx, -hx + tLen, -hy * 0.7f, hy * 0.7f, 0.0f, h * 0.45f);
+                        appendBoxAt(metalV, hx - tLen, hx, -hy * 0.7f, hy * 0.7f, 0.0f, h * 0.45f);
+                    } else {
+                        appendBoxAt(metalV, -hx * 0.7f, hx * 0.7f, -hy, -hy + tLen, 0.0f, h * 0.45f);
+                        appendBoxAt(metalV, -hx * 0.7f, hx * 0.7f, hy - tLen, hy, 0.0f, h * 0.45f);
+                    }
+                    emitProcedural(MaterialKind::ComponentFerrite, std::move(coreV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                } else if (isDiodeOrLed) {
+                    const float h = std::clamp(minor * 0.85f, 0.55f, 1.2f);
+                    const float capLen = std::clamp(major * 0.24f, 0.25f, 0.9f);
+                    QVector<Vertex> bodyV, metalV, accentV;
+                    if (isLedPkg) {
+                        // SMD LED: white base + silver terminals + glowing lens
+                        appendBoxAt(bodyV, -hx * 0.85f, hx * 0.85f, -hy * 0.88f, hy * 0.88f, 0.0f, h * 0.55f);
+                        appendBoxAt(accentV, -hx * 0.55f, hx * 0.55f, -hy * 0.65f, hy * 0.65f, h * 0.55f, h * 1.15f);
+                    } else {
+                        // SMD diode: dark epoxy body + white cathode band
+                        appendBoxAt(bodyV, -hx * 0.82f, hx * 0.82f, -hy * 0.88f, hy * 0.88f, 0.05f, h);
+                        if (xMajor)
+                            appendBoxAt(accentV, -hx * 0.72f, -hx * 0.48f, -hy * 0.89f, hy * 0.89f, h, h + 0.06f);
+                        else
+                            appendBoxAt(accentV, -hx * 0.89f, hx * 0.89f, -hy * 0.72f, -hy * 0.48f, h, h + 0.06f);
+                    }
+                    if (xMajor) {
+                        appendBoxAt(metalV, -hx, -hx + capLen, -hy * 0.85f, hy * 0.85f, 0.0f, h * 0.65f);
+                        appendBoxAt(metalV, hx - capLen, hx, -hy * 0.85f, hy * 0.85f, 0.0f, h * 0.65f);
+                    } else {
+                        appendBoxAt(metalV, -hx * 0.85f, hx * 0.85f, -hy, -hy + capLen, 0.0f, h * 0.65f);
+                        appendBoxAt(metalV, -hx * 0.85f, hx * 0.85f, hy - capLen, hy, 0.0f, h * 0.65f);
+                    }
+                    emitProcedural(isLedPkg ? MaterialKind::Silkscreen : MaterialKind::ComponentEpoxy, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                    emitProcedural(isLedPkg ? MaterialKind::ComponentLED : MaterialKind::Silkscreen, std::move(accentV));
+                } else if (isSwitch) {
+                    // Slide/tactile switch: metallic shell + black actuator nub
+                    const float h = 2.8f;
+                    QVector<Vertex> metalV, nubV;
+                    appendBoxAt(metalV, -hx * 0.92f, hx * 0.92f, -hy * 0.92f, hy * 0.92f, 0.0f, h);
+                    const float nubR = std::clamp(minor * 0.45f, 0.6f, 1.4f);
+                    appendBoxAt(nubV, -nubR, nubR, -nubR * 0.7f, nubR * 0.7f, h, h + 1.8f);
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                    emitProcedural(MaterialKind::ComponentEpoxy, std::move(nubV));
+                } else if (isPot) {
+                    // Potentiometer: dark body + cylindrical metallic shaft
+                    const float bodyH = 4.5f;
+                    const float shaftR = std::clamp(minor * 0.42f, 1.5f, 3.0f);
+                    QVector<Vertex> bodyV, shaftV;
+                    appendBoxAt(bodyV, -hx * 0.9f, hx * 0.9f, -hy * 0.9f, hy * 0.9f, 0.0f, bodyH);
+                    appendCappedCylinder(shaftV, 0.0f, 0.0f, shaftR, bodyH, bodyH + 4.5f, 20);
+                    emitProcedural(MaterialKind::ComponentEpoxy, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(shaftV));
+                } else if (isIC) {
+                    // IC / MOSFET: matte dark epoxy body inset inside pad ring + metallic leads + Pin-1 dot
+                    const float h = std::clamp(minor * 0.35f, 0.95f, 1.85f);
+                    const float insetX = (hx > 1.8f) ? std::min(0.85f, hx * 0.24f) : hx * 0.14f;
+                    const float insetY = (hy > 1.8f) ? std::min(0.85f, hy * 0.24f) : hy * 0.14f;
+                    const float bx = std::max(0.35f, hx - insetX);
+                    const float by = std::max(0.35f, hy - insetY);
+                    QVector<Vertex> bodyV, leadV, markV;
+                    appendBoxAt(bodyV, -bx, bx, -by, by, 0.12f, h);
+                    for (PadItem* pad : childPads) {
+                        const QPointF lp = pad->pos();
+                        const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                        const float py = float(-lp.y());
+                        const QSizeF ps = pad->size();
+                        const float pw = std::clamp(float(ps.width()) * 0.36f, 0.12f, 0.55f);
+                        const float ph = std::clamp(float(ps.height()) * 0.36f, 0.12f, 0.55f);
+                        // Foot on pad + knee rising into epoxy body
+                        appendBoxAt(leadV, px - pw, px + pw, py - ph, py + ph, 0.0f, h * 0.42f);
+                        // Bridge toward body center if pad sits outside body
+                        const float cx = std::clamp(px, -bx, bx);
+                        const float cy = std::clamp(py, -by, by);
+                        if (std::abs(px - cx) > 0.05f || std::abs(py - cy) > 0.05f) {
+                            appendBoxAt(leadV,
+                                        std::min(px, cx) - pw * 0.6f, std::max(px, cx) + pw * 0.6f,
+                                        std::min(py, cy) - ph * 0.6f, std::max(py, cy) + ph * 0.6f,
+                                        h * 0.22f, h * 0.45f);
+                        }
+                    }
+                    // Pin-1 orientation dot near corner of top surface
+                    const float dotR = std::clamp(std::min(bx, by) * 0.18f, 0.18f, 0.55f);
+                    appendCappedCylinder(markV, -bx + dotR * 2.0f, by - dotR * 2.0f, dotR, h, h + 0.05f, 12);
+                    emitProcedural(MaterialKind::ComponentEpoxy, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(leadV));
+                    emitProcedural(MaterialKind::Silkscreen, std::move(markV));
+                } else {
+                    // Generic realistic component fallback
+                    const float h = std::clamp((comp->height() > 0.0) ? float(comp->height()) : (minor * 0.65f), 0.7f, 2.2f);
+                    QVector<Vertex> bodyV;
+                    appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, h);
+                    emitProcedural(compMat, std::move(bodyV));
+                }
+            }
         }
 
         QVector3D wbmin(1e9f, 1e9f, 1e9f), wbmax(-1e9f, -1e9f, -1e9f);
         for (const LocalPart& p : parts) {
-            auto pit = m_meshBakeCache.constFind(p.key);
-            if (pit == m_meshBakeCache.constEnd() || pit.value().vertices.isEmpty()) continue;
-            const MeshBake& bake = pit.value();
+            const MeshBake* bakePtr = nullptr;
+            if (p.hasInlineBake) {
+                if (!p.inlineBake.vertices.isEmpty()) bakePtr = &p.inlineBake;
+            } else {
+                auto pit = m_meshBakeCache.constFind(p.key);
+                if (pit != m_meshBakeCache.constEnd() && !pit.value().vertices.isEmpty())
+                    bakePtr = &pit.value();
+            }
+            if (!bakePtr) continue;
+            const MeshBake& bake = *bakePtr;
 
             ComponentDraw cd;
             cd.id = comp->id();
-            cd.material = compMat;
+            cd.material = p.material;
             cd.alpha = std::clamp(p.alpha, 0.05f, 1.0f);
             cd.placement = p.placement;
             cd.batchIndex = int(m_batches.size());
@@ -1586,7 +1884,7 @@ void PCB3DView::rebuildSceneCache() {
             b.first = int(verts.size());
             b.count = int(bake.vertices.size());
             b.layer = LayerFlag::Component;
-            b.material = compMat;
+            b.material = p.material;
             b.castShadow = true;
             b.componentIndex = int(m_componentDraws.size());
             verts.append(bake.vertices);
