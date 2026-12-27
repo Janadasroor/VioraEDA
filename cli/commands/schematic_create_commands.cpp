@@ -1202,10 +1202,11 @@ void resolveLabelAndPowerCollisions(QGraphicsScene* scene) {
 }
 
 
-// Stage 3: Pin-side orientation / mirroring optimizer for auto-placed components.
-// Flips 2-pin passives/diodes (0/180 or 90/270 keeping GND down) and horizontally
-// mirrors transistors/MOSFETs strictly when it lowers Manhattan pin-to-neighbor
-// distance and backtracking without creating body overlaps or unreadable text.
+// Stage 3: Pin-side orientation optimizer for auto-placed components.
+// Flips 2-pin passives/diodes (0/180 or 90/270 keeping GND down) strictly when it
+// lowers Manhattan pin-to-neighbor distance and backtracking without creating body
+// overlaps or unreadable text (transistors/MOSFETs remain unmirrored to preserve
+// exact pin coordinates on save/reload).
 void optimizePinSideOrientations(QGraphicsScene* scene, const QJsonObject& spec,
                                  const QSet<QString>& explicitTransformRefs) {
     if (!scene) return;
@@ -1566,7 +1567,42 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
     };
 
     // Explicit pin-to-pin wires: [["V1.1", "R1.1"], ...] or [{"from": "V1.1", "to": "R1.1", "style": "auto"}]
+    // Union-find connected pin endpoints first so explicit wires on the same electrical net
+    // share one netName and don't penalize each other as foreign nets during routing/rerouting.
     const QJsonArray wires = spec.value("wires").toArray();
+    struct ExplicitWireEntry {
+        QString fromSpec;
+        QString toSpec;
+        QString style;
+        QPointF p1;
+        QPointF p2;
+    };
+    QList<ExplicitWireEntry> parsedWires;
+    parsedWires.reserve(wires.size());
+    QMap<QString, QString> pinParent;
+    auto findRoot = [&](const QString& key) -> QString {
+        QString cur = key;
+        while (pinParent.contains(cur) && pinParent[cur] != cur) {
+            cur = pinParent[cur];
+        }
+        QString walk = key;
+        while (pinParent.contains(walk) && pinParent[walk] != cur) {
+            QString next = pinParent[walk];
+            pinParent[walk] = cur;
+            walk = next;
+        }
+        return cur;
+    };
+    auto unitePins = [&](const QString& a, const QString& b) {
+        if (!pinParent.contains(a)) pinParent[a] = a;
+        if (!pinParent.contains(b)) pinParent[b] = b;
+        const QString ra = findRoot(a);
+        const QString rb = findRoot(b);
+        if (ra != rb) {
+            if (ra < rb) pinParent[rb] = ra;
+            else pinParent[ra] = rb;
+        }
+    };
     for (const QJsonValue& wv : wires) {
         QString fromSpec, toSpec;
         QString style = "auto";
@@ -1589,11 +1625,17 @@ bool buildSchematicFromSpec(const QJsonObject& spec, QGraphicsScene* scene, Load
         if (!p1) { report.error = err; return false; }
         auto p2 = resolvePinEndpoint(scene, toSpec, &err);
         if (!p2) { report.error = err; return false; }
-
-        if (!addRoutedWire(p1->scenePos, p2->scenePos, style, QString("WIRE_%1_%2").arg(fromSpec, toSpec))) {
-            const QString fallbackNet = QString("NET_%1_%2").arg(fromSpec, toSpec).replace('.', '_');
-            attachPinNetItem(scene, p1->scenePos, fallbackNet, false, PowerItem::GND);
-            attachPinNetItem(scene, p2->scenePos, fallbackNet, false, PowerItem::GND);
+        const QString k1 = fromSpec.trimmed().toUpper();
+        const QString k2 = toSpec.trimmed().toUpper();
+        unitePins(k1, k2);
+        parsedWires.append({fromSpec, toSpec, style, p1->scenePos, p2->scenePos});
+    }
+    for (const ExplicitWireEntry& we : parsedWires) {
+        const QString sharedNet = QString("WIRENET_%1").arg(findRoot(we.fromSpec.trimmed().toUpper()));
+        if (!addRoutedWire(we.p1, we.p2, we.style, sharedNet)) {
+            const QString fallbackNet = QString("NET_%1_%2").arg(we.fromSpec, we.toSpec).replace('.', '_');
+            attachPinNetItem(scene, we.p1, fallbackNet, false, PowerItem::GND);
+            attachPinNetItem(scene, we.p2, fallbackNet, false, PowerItem::GND);
             report.labelsAdded += 2;
         }
     }

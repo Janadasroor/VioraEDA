@@ -242,9 +242,15 @@ QList<ERCViolation> SchematicERC::run(QGraphicsScene* scene, const QString& proj
 
         QList<ConnectedPin> loadPins;
         QList<ConnectedPin> allConnectedPins;
+        QList<ConnectedPin> componentPins;
+        bool hasPowerSymbol = false;
 
         for (const auto& conn : connections) {
             if (!conn.item) continue;
+            const auto itemType = conn.item->itemType();
+            if (itemType == SchematicItem::PowerType) {
+                hasPowerSymbol = true;
+            }
 
             QList<QPointF> pinPoints = conn.item->connectionPoints();
             QList<SchematicItem::PinElectricalType> pinTypes = conn.item->pinElectricalTypes();
@@ -262,6 +268,9 @@ QList<ERCViolation> SchematicERC::run(QGraphicsScene* scene, const QString& proj
                 ConnectedPin pinConn{conn.item, conn.connectionPoint, type, conn.pinName};
                 typedPins[type].append(pinConn);
                 allConnectedPins.append(pinConn);
+                if (itemType != SchematicItem::NetLabelType && itemType != SchematicItem::PowerType) {
+                    componentPins.append(pinConn);
+                }
 
                 switch (type) {
                     case SchematicItem::OutputPin: outputCount++; break;
@@ -339,15 +348,15 @@ QList<ERCViolation> SchematicERC::run(QGraphicsScene* scene, const QString& proj
         }
 
         // Single-pin net check: catches floating Passive/other pins that have a
-        // stub wire or auto-assigned net name (which bypass Step 3's isEmpty() check).
-        if (allConnectedPins.size() == 1 && allConnectedPins.first().type != SchematicItem::NotConnectedPin) {
-            const QString upperNet = netName.trimmed().toUpper();
-            const bool isPowerRail = (upperNet == "0" || upperNet == "GND" || upperNet == "AGND" ||
-                                      upperNet == "DGND" || upperNet == "VSS" || upperNet == "VCC" ||
-                                      upperNet == "VDD" || upperNet == "VEE" || upperNet == "VBAT" ||
-                                      upperNet == "3V3" || upperNet == "5V" || upperNet == "12V");
+        // stub wire or single net label (which bypass Step 3's isEmpty() check).
+        if (componentPins.size() == 1 && componentPins.first().type != SchematicItem::NotConnectedPin) {
+            static const QRegularExpression powerRailRe(
+                QStringLiteral("^(0|[+-]?\\d+(?:\\.\\d+)?V\\d*|.*(?:GND|VCC|VDD|VSS|VEE|VBAT).*)$"),
+                QRegularExpression::CaseInsensitiveOption);
+            const QString trimmedNet = netName.trimmed();
+            const bool isPowerRail = hasPowerSymbol || powerRailRe.match(trimmedNet).hasMatch();
             if (!isPowerRail) {
-                const auto& p = allConnectedPins.first();
+                const auto& p = componentPins.first();
                 ERCViolation v;
                 v.severity = ERCViolation::Warning;
                 v.category = ERCViolation::Connectivity;
