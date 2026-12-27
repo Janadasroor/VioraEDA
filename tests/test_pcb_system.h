@@ -74,6 +74,7 @@ private slots:
     void testLayerStackupDialogBoardStackupConversion();
     void testKiCad9PropertiesPadNetsAndLayers();
     void testMCADEdgeCutsAndComponentOnlyExport();
+    void testKiCad9RotatedAsymmetricFootprintPlacement();
 };
 
 #endif // TEST_PCB_SYSTEM_H

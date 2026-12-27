@@ -1468,7 +1468,10 @@ void PCB3DView::rebuildSceneCache() {
         if (!comp) continue;
         if (!passesSelectionFilter(comp)) continue;
 
-        QRectF r = comp->boundingRect();
+        const QSizeF compSz = comp->size();
+        const QRectF r = (compSz.isValid() && compSz.width() > 0.0 && compSz.height() > 0.0)
+            ? QRectF(-compSz.width() * 0.5, -compSz.height() * 0.5, compSz.width(), compSz.height())
+            : comp->boundingRect();
         const float hx = float(r.width() * 0.5);
         const float hy = float(r.height() * 0.5);
         const float hz = float((comp->height() > 0.0) ? comp->height() : 2.0);
@@ -1491,7 +1494,8 @@ void PCB3DView::rebuildSceneCache() {
         auto makePlacement = [&](const QVector3D& off, const QVector3D& rot) {
             QMatrix4x4 m;
             m.translate(float(cp.x()), float(-cp.y()), compZ);
-            m.rotate(float(comp->rotation()), 0, 0, 1);
+            // Mapping 2D (x, y) -> 3D (x, -y) negates Z-axis rotation angle.
+            m.rotate(float(-comp->rotation()), 0, 0, 1);
             if (isBottom) m.rotate(180.0f, 0, 1, 0);
             m.translate(off.x(), -off.y(), off.z());
             m.rotate(rot.z(), 0, 0, 1);

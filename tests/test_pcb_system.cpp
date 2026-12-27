@@ -1043,4 +1043,69 @@ void TestPCBSystem::testMCADEdgeCutsAndComponentOnlyExport() {
     QVERIFY(!obj.contains("250.000000"));
 }
 
+void TestPCBSystem::testKiCad9RotatedAsymmetricFootprintPlacement() {
+    const QString kicad9 = R"KICAD(
+(kicad_pcb (version 20241229) (generator "pcbnew")
+  (net 0 "")
+  (net 1 "SIG1")
+  (net 2 "SIG38")
+  (footprint "Connector_PinSocket_2.54mm:PinSocket_2x19_P2.54mm_Vertical"
+    (layer "B.Cu")
+    (at 59.055 53.34 -90)
+    (property "Reference" "J9" (at 0 0 90) (layer "B.SilkS"))
+    (property "Value" "Conn_02x19" (at 0 0 90) (layer "B.Fab"))
+    (pad "1" thru_hole rect (at 0 0 270) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 1 "SIG1"))
+    (pad "2" thru_hole oval (at -2.54 0 270) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask"))
+    (pad "38" thru_hole oval (at -2.54 -45.72 270) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 2 "SIG38"))
+  )
+)
+)KICAD";
+
+    QTemporaryFile tempFile;
+    QVERIFY(tempFile.open());
+    tempFile.write(kicad9.toUtf8());
+    tempFile.flush();
+
+    QGraphicsScene scene;
+    auto stats = KiCadPCBImporter::importKiCadPCB(tempFile.fileName(), &scene);
+    QVERIFY2(stats.success, qPrintable(stats.error));
+    QCOMPARE(stats.footprintsCount, 1);
+
+    ComponentItem* j9 = nullptr;
+    for (QGraphicsItem* g : scene.items()) {
+        if (auto* c = dynamic_cast<ComponentItem*>(g)) j9 = c;
+    }
+    QVERIFY(j9 != nullptr);
+    QCOMPARE(j9->name(), QString("J9"));
+    // KiCad CCW -90 deg == Qt CW +90 deg
+    QVERIFY(std::abs(j9->rotation() - 90.0) < 1e-3);
+    // Local unrotated size: narrow X (~4.44mm), long Y (~47.62mm)
+    QVERIFY2(j9->size().width() > 3.5 && j9->size().width() < 5.5,
+             qPrintable(QString("Unexpected local width: %1").arg(j9->size().width())));
+    QVERIFY2(j9->size().height() > 46.0 && j9->size().height() < 49.0,
+             qPrintable(QString("Unexpected local height: %1").arg(j9->size().height())));
+    // Centered world position: (59.055 + 22.86, 53.34 - 1.27) = (81.915, 52.07)
+    QVERIFY(std::abs(j9->scenePos().x() - 81.915) < 1e-2);
+    QVERIFY(std::abs(j9->scenePos().y() - 52.07) < 1e-2);
+
+    // Verify exact world pad coordinates match KiCad CCW transform
+    bool sawPad1 = false, sawPad38 = false;
+    for (QGraphicsItem* ch : j9->childItems()) {
+        if (auto* pad = dynamic_cast<PadItem*>(ch)) {
+            const QPointF sp = pad->mapToScene(0, 0);
+            if (pad->model()->number() == "1") {
+                sawPad1 = true;
+                QVERIFY(std::abs(sp.x() - 59.055) < 1e-2);
+                QVERIFY(std::abs(sp.y() - 53.34) < 1e-2);
+            } else if (pad->model()->number() == "38") {
+                sawPad38 = true;
+                QVERIFY(std::abs(sp.x() - 104.775) < 1e-2);
+                QVERIFY(std::abs(sp.y() - 50.80) < 1e-2);
+            }
+        }
+    }
+    QVERIFY(sawPad1);
+    QVERIFY(sawPad38);
+}
+
 QTEST_MAIN(TestPCBSystem)
