@@ -125,6 +125,7 @@ DffNode::DffNode(int clk, std::unique_ptr<EvalNode> d, int rst, int edge, double
       savedClk(0.0), savedRst(0.0), capturedQ(0.0), lastTime(-1.0) {}
 
 double DffNode::eval(const double* inputs) const {
+    std::lock_guard<std::mutex> lock(m_stateMutex);
     double clk = inputs[clkIndex];
 
     // Run edge detection on EVERY call.
@@ -171,6 +172,7 @@ double DffNode::eval(const double* inputs) const {
 }
 
 std::unique_ptr<EvalNode> DffNode::clone() const {
+    std::lock_guard<std::mutex> lock(m_stateMutex);
     auto cloned = std::make_unique<DffNode>(clkIndex, dExpr ? dExpr->clone() : nullptr, rstIndex, edgeType, threshold);
     cloned->savedClk = savedClk;
     cloned->capturedQ = capturedQ;
@@ -893,6 +895,7 @@ constexpr auto g_trampolines =
 // Dispatch function — called by all trampolines.
 double trampolineDispatch(uint64_t slotIdx, double, const double* inputs) {
     auto& mgr = TrampolineManager::instance();
+    std::shared_lock<std::shared_mutex> lock(mgr.m_mutex);
     if (slotIdx < static_cast<uint64_t>(TrampolineManager::kMaxNodes) &&
         mgr.m_slots[slotIdx].inUse && mgr.m_slots[slotIdx].node) {
         return mgr.m_slots[slotIdx].node->eval(inputs);
@@ -907,6 +910,7 @@ TrampolineManager& TrampolineManager::instance() {
 
 double (*TrampolineManager::allocate(std::unique_ptr<EvalNode> node))(double, const double*) {
     if (!node) return nullptr;
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
     if (m_count >= kMaxNodes) return nullptr;
 
     for (int i = 0; i < kMaxNodes; ++i) {
@@ -923,6 +927,7 @@ double (*TrampolineManager::allocate(std::unique_ptr<EvalNode> node))(double, co
 
 void TrampolineManager::free(double (*func)(double, const double*)) {
     if (!func) return;
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
     for (int i = 0; i < kMaxNodes; ++i) {
         if (m_slots[i].inUse && m_slots[i].func == func) {
             m_slots[i].inUse = false;

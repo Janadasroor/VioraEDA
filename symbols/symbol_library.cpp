@@ -447,25 +447,36 @@ SymbolDefinition* SymbolLibrary::findSymbol(const QString& name) {
 }
 
 const SymbolDefinition* SymbolLibrary::findSymbol(const QString& name) const {
-    QReadLocker locker(&m_lock);
-    auto it = m_symbols.find(name);
-    if (it != m_symbols.end()) {
-        const SymbolDefinition& sym = it.value();
-        if (sym.isStub()) {
-            SymbolDefinition& mutableSym = const_cast<SymbolDefinition&>(sym);
-            loadStubSymbol(mutableSym, m_path);
+    QString stubKey;
+    {
+        QReadLocker locker(&m_lock);
+        auto it = m_symbols.find(name);
+        if (it != m_symbols.end()) {
+            if (!it.value().isStub()) {
+                return &it.value();
+            }
+            stubKey = it.key();
+        } else {
+            for (auto jt = m_symbols.cbegin(); jt != m_symbols.cend(); ++jt) {
+                if (symbolMatchesLookupKey(jt.value(), name)) {
+                    if (!jt.value().isStub()) {
+                        return &jt.value();
+                    }
+                    stubKey = jt.key();
+                    break;
+                }
+            }
         }
-        return &it.value();
     }
 
-    for (auto jt = m_symbols.begin(); jt != m_symbols.end(); ++jt) {
-        if (symbolMatchesLookupKey(jt.value(), name)) {
-            const SymbolDefinition& sym = jt.value();
-            if (sym.isStub()) {
-                SymbolDefinition& mutableSym = const_cast<SymbolDefinition&>(sym);
-                loadStubSymbol(mutableSym, m_path);
+    if (!stubKey.isEmpty()) {
+        QWriteLocker writeLocker(&m_lock);
+        auto it = m_symbols.find(stubKey);
+        if (it != m_symbols.end()) {
+            if (it.value().isStub()) {
+                loadStubSymbol(it.value(), m_path);
             }
-            return &jt.value();
+            return &it.value();
         }
     }
     return nullptr;

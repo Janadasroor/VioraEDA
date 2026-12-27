@@ -54,7 +54,7 @@ public:
     const SymbolDefinition* findSymbol(const QString& name) const;
     QStringList symbolNames() const;
     QList<SymbolInfo> symbolInfos() const;
-    int symbolCount() const { return m_symbols.size(); }
+    int symbolCount() const { QReadLocker locker(&m_lock); return m_symbols.size(); }
     QList<SymbolDefinition> allSymbols() const;
     
     // Categories

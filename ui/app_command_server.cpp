@@ -13,6 +13,13 @@
 #include <QMessageBox>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRandomGenerator>
+#include <QStandardPaths>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QByteArray>
+#include <QRegularExpression>
 
 UICommandServer::UICommandServer(QObject* parent)
     : QObject(parent)
@@ -26,6 +33,73 @@ UICommandServer::~UICommandServer() {
 UICommandServer& UICommandServer::instance() {
     static UICommandServer s_instance;
     return s_instance;
+}
+
+QString UICommandServer::tokenFilePath() {
+    QString dirPath = QDir::homePath() + QStringLiteral("/.viospice");
+    return dirPath + QStringLiteral("/ui_server.token");
+}
+
+void UICommandServer::initAuthToken() {
+    QByteArray raw(32, Qt::Uninitialized);
+    for (int i = 0; i < raw.size(); i += 4) {
+        quint32 r = QRandomGenerator::system()->generate();
+        raw[i] = static_cast<char>((r >> 24) & 0xFF);
+        raw[i + 1] = static_cast<char>((r >> 16) & 0xFF);
+        raw[i + 2] = static_cast<char>((r >> 8) & 0xFF);
+        raw[i + 3] = static_cast<char>(r & 0xFF);
+    }
+    m_authToken = QString::fromLatin1(raw.toHex());
+    qputenv("VIOSPICE_UI_TOKEN", m_authToken.toUtf8());
+
+    QString path = tokenFilePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        file.write(m_authToken.toUtf8());
+        file.close();
+    }
+}
+
+void UICommandServer::removeAuthTokenFile() {
+    QFile::remove(tokenFilePath());
+}
+
+bool UICommandServer::validateAuthToken(const QVariantMap& request) const {
+    if (m_authToken.isEmpty()) return false;
+    const QByteArray expected = m_authToken.toUtf8();
+    const QByteArray provided = request.value(QStringLiteral("token")).toString().toUtf8();
+    if (provided.size() != expected.size()) return false;
+    unsigned char diff = 0;
+    for (int i = 0; i < expected.size(); ++i) {
+        diff |= static_cast<unsigned char>(provided[i] ^ expected[i]);
+    }
+    return diff == 0;
+}
+
+bool UICommandServer::isSafeScreenshotPath(const QString& path) {
+    if (path.isEmpty()) return true;
+    if (path.contains(QChar('\0'))) return false;
+    // Reject path traversal segments
+    const QStringList parts = path.split(QRegularExpression(QStringLiteral("[/\\\\]")));
+    for (const QString& part : parts) {
+        if (part == QStringLiteral("..")) return false;
+    }
+    const QString absPath = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    const QStringList allowedRoots = {
+        QDir::cleanPath(QDir::homePath()),
+        QDir::cleanPath(QDir::tempPath()),
+        QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)),
+        QDir::cleanPath(QDir::currentPath())
+    };
+    for (const QString& root : allowedRoots) {
+        if (root.isEmpty()) continue;
+        if (absPath == root || absPath.startsWith(root + QLatin1Char('/'))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool UICommandServer::start(int port) {
@@ -45,6 +119,7 @@ bool UICommandServer::start(int port) {
         return false;
     }
 
+    initAuthToken();
     m_port = port;
     connect(m_server, &QWebSocketServer::newConnection, this, &UICommandServer::onNewConnection);
 
@@ -63,22 +138,61 @@ bool UICommandServer::start(int port) {
         return false;
     }
 
+    initAuthToken();
     m_port = port;
     connect(m_tcpServer, &QTcpServer::newConnection, this, [this]() {
         QTcpSocket* socket = m_tcpServer->nextPendingConnection();
         if (!socket) return;
-        m_tcpClients.append(socket);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_tcpClients.append(socket);
+        }
         connect(socket, &QTcpSocket::readyRead, this, [this, socket]() {
-            QByteArray data = socket->readAll();
-            QJsonDocument doc = QJsonDocument::fromJson(data);
-            if (!doc.isNull()) {
-                QVariantMap response = handleCommand(doc.toVariant().toMap());
-                socket->write(QJsonDocument::fromVariant(response).toJson(QJsonDocument::Compact));
+            constexpr int kMaxTcpBufferBytes = 4 * 1024 * 1024;
+            QByteArray& buffer = m_tcpBuffers[socket];
+            buffer.append(socket->readAll());
+            if (buffer.size() > kMaxTcpBufferBytes) {
+                buffer.clear();
+                socket->disconnectFromHost();
+                return;
+            }
+            // Process newline-delimited JSON frames, or a single complete JSON object if no newline yet
+            while (true) {
+                int nl = buffer.indexOf('\n');
+                QByteArray frame;
+                if (nl >= 0) {
+                    frame = buffer.left(nl).trimmed();
+                    buffer.remove(0, nl + 1);
+                    if (frame.isEmpty()) continue;
+                } else {
+                    QJsonParseError err;
+                    QJsonDocument probe = QJsonDocument::fromJson(buffer, &err);
+                    if (err.error != QJsonParseError::NoError || !probe.isObject()) {
+                        break; // Wait for more bytes
+                    }
+                    frame = buffer;
+                    buffer.clear();
+                }
+                QJsonParseError err;
+                QJsonDocument doc = QJsonDocument::fromJson(frame, &err);
+                QVariantMap response;
+                if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+                    response["ok"] = false;
+                    response["error"] = QStringLiteral("Invalid JSON: ") + err.errorString();
+                } else {
+                    response = handleCommand(doc.toVariant().toMap());
+                }
+                socket->write(QJsonDocument::fromVariant(response).toJson(QJsonDocument::Compact) + "\n");
                 socket->flush();
+                if (nl < 0) break;
             }
         });
         connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
-            m_tcpClients.removeAll(socket);
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_tcpClients.removeAll(socket);
+                m_tcpBuffers.remove(socket);
+            }
             socket->deleteLater();
         });
     });
@@ -91,12 +205,15 @@ bool UICommandServer::start(int port) {
 void UICommandServer::stop() {
 #if VIOSPICE_HAS_QT_WEBSOCKETS
     if (m_server) {
-        // Disconnect all clients
-        for (QWebSocket* client : m_clients) {
+        QList<QWebSocket*> clients;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            clients.swap(m_clients);
+        }
+        for (QWebSocket* client : clients) {
             client->close();
             client->deleteLater();
         }
-        m_clients.clear();
 
         m_server->close();
         delete m_server;
@@ -104,15 +221,22 @@ void UICommandServer::stop() {
     }
 #endif
     if (m_tcpServer) {
-        for (QTcpSocket* socket : m_tcpClients) {
+        QList<QTcpSocket*> tcpClients;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            tcpClients.swap(m_tcpClients);
+            m_tcpBuffers.clear();
+        }
+        for (QTcpSocket* socket : tcpClients) {
             socket->disconnectFromHost();
             socket->deleteLater();
         }
-        m_tcpClients.clear();
         m_tcpServer->close();
         delete m_tcpServer;
         m_tcpServer = nullptr;
     }
+    removeAuthTokenFile();
+    m_authToken.clear();
     qDebug() << "UICommandServer stopped";
 }
 
@@ -145,6 +269,14 @@ void UICommandServer::broadcastToClients(const QVariantMap& message) {
 void UICommandServer::onNewConnection() {
     QWebSocket* socket = m_server->nextPendingConnection();
     if (!socket) return;
+
+    // Reject browser-originated Cross-Site WebSocket Hijacking (CSWSH) connections
+    if (!socket->origin().isEmpty()) {
+        qWarning() << "UICommandServer: Rejecting WebSocket connection with unexpected Origin:" << socket->origin();
+        socket->close(QWebSocketProtocol::CloseCodePolicyViolated, QStringLiteral("Origin not allowed"));
+        socket->deleteLater();
+        return;
+    }
 
     connect(socket, &QWebSocket::textMessageReceived, this, &UICommandServer::onTextMessageReceived);
     connect(socket, &QWebSocket::disconnected, this, &UICommandServer::onDisconnected);
@@ -201,6 +333,11 @@ QVariantMap UICommandServer::handleCommand(const QVariantMap& request) {
     // Echo the request ID back so the client can match the response
     if (request.contains("id")) {
         response["id"] = request.value("id");
+    }
+
+    if (!validateAuthToken(request)) {
+        response["error"] = QStringLiteral("Unauthorized: missing or invalid authentication token");
+        return response;
     }
 
     QString cmd = request.value("cmd").toString();
@@ -360,6 +497,10 @@ QVariantMap UICommandServer::handleCommand(const QVariantMap& request) {
         opts.includeHidden = includeHidden;
 
         QPixmap pixmap = ScreenshotManager::instance().captureWindow(name, opts);
+        if (!isSafeScreenshotPath(output)) {
+            response["error"] = QStringLiteral("Invalid or disallowed screenshot output path");
+            return response;
+        }
         if (pixmap.isNull()) {
             response["error"] = QString("Window not found: %1").arg(name);
         } else {
@@ -379,6 +520,10 @@ QVariantMap UICommandServer::handleCommand(const QVariantMap& request) {
     }
     else if (cmd == "screenshot_all") {
         QString outputDir = params.value("output_dir", "").toString();
+        if (!outputDir.isEmpty() && !isSafeScreenshotPath(outputDir)) {
+            response["error"] = QStringLiteral("Invalid or disallowed screenshot output_dir");
+            return response;
+        }
         bool clipboard = params.value("clipboard", false).toBool();
         qreal scale = params.value("scale", 1.0).toDouble();
         QString format = params.value("format", "PNG").toString();

@@ -343,13 +343,15 @@ void PCBDRC::checkClearances(QGraphicsScene* scene) {
                                   << ") end=(" << trace2->endPoint().x() << "," << trace2->endPoint().y() << ")" << std::endl;
                     }
                     if (auto* pad1 = dynamic_cast<PadItem*>(item1)) {
-                        std::cerr << "  Pad1 component=" << (pad1->parentItem() ? dynamic_cast<ComponentItem*>(pad1->parentItem())->name().toStdString() : "")
+                        auto* comp1 = dynamic_cast<ComponentItem*>(pad1->parentItem());
+                        std::cerr << "  Pad1 component=" << (comp1 ? comp1->name().toStdString() : "")
                                   << " num=" << (pad1->model() ? pad1->model()->number().toStdString() : "") << " sceneBoundingRect=(" << pad1->sceneBoundingRect().x()
                                   << "," << pad1->sceneBoundingRect().y() << "," << pad1->sceneBoundingRect().width()
                                   << "," << pad1->sceneBoundingRect().height() << ")" << std::endl;
                     }
                     if (auto* pad2 = dynamic_cast<PadItem*>(item2)) {
-                        std::cerr << "  Pad2 component=" << (pad2->parentItem() ? dynamic_cast<ComponentItem*>(pad2->parentItem())->name().toStdString() : "")
+                        auto* comp2 = dynamic_cast<ComponentItem*>(pad2->parentItem());
+                        std::cerr << "  Pad2 component=" << (comp2 ? comp2->name().toStdString() : "")
                                   << " num=" << (pad2->model() ? pad2->model()->number().toStdString() : "") << " sceneBoundingRect=(" << pad2->sceneBoundingRect().x()
                                   << "," << pad2->sceneBoundingRect().y() << "," << pad2->sceneBoundingRect().width()
                                   << "," << pad2->sceneBoundingRect().height() << ")" << std::endl;
