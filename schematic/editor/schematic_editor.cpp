@@ -1851,9 +1851,11 @@ void SchematicEditor::onRealTimeDataBatchReceived(const std::vector<double>& tim
     QMap<QString, double> nodeVoltages;
     QMap<QString, double> currents;
     
-    for (int i = 0; i < names.size(); ++i) {
+    const auto& lastRow = values.back();
+    const int safeCount = std::min<int>(names.size(), static_cast<int>(lastRow.size()));
+    for (int i = 0; i < safeCount; ++i) {
         QString name = names[i];
-        double lastVal = values.back()[i];
+        double lastVal = lastRow[i];
         
         // Parse "V(node)" or "I(branch)"
         if (name.startsWith("V(", Qt::CaseInsensitive) && name.endsWith(")")) {

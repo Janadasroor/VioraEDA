@@ -3134,11 +3134,11 @@ void SchematicEditor::onRunSimulation() {
         config.transientMaxStoredPoints = config.rtMaxDataSize;
 
         updateSimulationUiState(true, "Starting interactive live stream...");
-        SimManager::instance().compileFluxScripts(m_scene);
         if (m_simulationPanel) {
             m_simulationPanel->setSchematicName(QFileInfo(m_currentFilePath).fileName());
+            m_simulationPanel->prepareForRealTimeRun(config.rtMaxDataSize);
         }
-        SimManager::instance().runRealTime(m_scene, m_netManager, config.transientMaxStep, config.rtMaxTime, config.rtMaxDataSize);
+        SimManager::instance().runRealTime(m_scene, m_netManager, config.transientMaxStep, config.rtMaxTime, config.rtMaxDataSize, m_projectDir);
         return;
     }
 
@@ -3202,11 +3202,11 @@ void SchematicEditor::runSimulationConfig(const SimulationSetupDialog::Config& u
         config.tStop = (config.rtMaxTime > 0.0) ? config.rtMaxTime : 1e15;
 
         updateSimulationUiState(true, "Starting interactive live stream...");
-        SimManager::instance().compileFluxScripts(m_scene);
         if (m_simulationPanel) {
             m_simulationPanel->setSchematicName(QFileInfo(m_currentFilePath).fileName());
+            m_simulationPanel->prepareForRealTimeRun(config.rtMaxDataSize);
         }
-        SimManager::instance().runRealTime(m_scene, m_netManager, config.transientMaxStep, config.rtMaxTime, config.rtMaxDataSize);
+        SimManager::instance().runRealTime(m_scene, m_netManager, config.transientMaxStep, config.rtMaxTime, config.rtMaxDataSize, m_projectDir);
         return;
     }
 

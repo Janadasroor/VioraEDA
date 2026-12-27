@@ -94,11 +94,20 @@ QPointer<SimulationPanel> g_liveStreamOwner;
 }
 
 SimulationPanel::SimulationPanel(QGraphicsScene* scene, NetManager* netManager, const QString& projectDir, QWidget* parent)
-    : QWidget(parent), m_scene(scene), m_netManager(netManager), m_projectDir(projectDir), m_acceptRealTimeStream(false) {
+    : QWidget(parent), m_scene(scene), m_netManager(netManager), m_projectDir(projectDir), m_acceptRealTimeStream(true) {
     setupUI();
     
     QTimer::singleShot(0, this, [this]() {
         auto& builtin = SimManager::instance();
+        connect(&builtin, &SimManager::simulationStarted, this, [this]() {
+            if (!g_liveStreamOwner || g_liveStreamOwner == this) {
+                m_acceptRealTimeStream = true;
+                m_liveBatchCount = 0;
+            }
+        });
+        connect(&builtin, &SimManager::simulationStopped, this, [this]() {
+            m_acceptRealTimeStream = false;
+        });
         connect(&builtin, &SimManager::logMessage, this, &SimulationPanel::onLogReceived);
         connect(&builtin, &SimManager::simulationFinished, this, &SimulationPanel::onSimResultsReady);
         connect(&builtin, &SimManager::realTimeDataBatchReceived, this, &SimulationPanel::onRealTimeDataBatchReceived);
@@ -2054,23 +2063,14 @@ void SimulationPanel::onRunSimulation() {
 
     const int idx = m_analysisType->currentIndex();
     if (idx == 9) { // Real-time / Interactive Live
-        double maxStep = m_param1->text().toDouble();
+        double maxStep = parseValue(m_param1->text(), 1e-3);
         if (maxStep < 1e-9) maxStep = 1e-3;
-        double maxTime = m_param2->text().toDouble();
+        double maxTime = parseValue(m_param2->text(), 0.0);
         if (maxTime < 0.0) maxTime = 0.0;
-        int maxPts = static_cast<int>(m_param3->text().toDouble());
+        int maxPts = static_cast<int>(parseValue(m_param3->text(), 100000.0));
         if (maxPts < 1000) maxPts = 100000;
-        m_isSimInitiator = true;
-        m_acceptRealTimeStream = true;
-        g_liveStreamOwner = this;
-        if (m_viewTabs) {
-            m_viewTabs->setCurrentIndex(0); // Switch to Waves tab
-        }
-        if (m_waveformViewer) {
-            m_waveformViewer->setWindowTime(0.0); // auto-scroll
-            m_waveformViewer->setMaxDataSize(maxPts);
-        }
-        SimManager::instance().runRealTime(m_scene, m_netManager, maxStep, maxTime, maxPts);
+        prepareForRealTimeRun(maxPts);
+        SimManager::instance().runRealTime(m_scene, m_netManager, maxStep, maxTime, maxPts, m_projectDir);
         return;
     }
 
@@ -2844,14 +2844,41 @@ void SimulationPanel::drainStrandedLiveBatches(bool replay) {
     }
 }
 
+void SimulationPanel::prepareForRealTimeRun(int maxPts) {
+    m_liveSnapshotTimer.invalidate();
+    m_liveNameCache.clear();
+    m_liveBatchCount = 0;
+    m_schematicNets.clear();
+    if (m_netManager) {
+        const QStringList nets = m_netManager->netNames();
+        for (const QString& n : nets) {
+            m_schematicNets.insert(n);
+            m_schematicNets.insert(n.toLower());
+        }
+    }
+    m_isSimInitiator = true;
+    m_acceptRealTimeStream = true;
+    g_liveStreamOwner = this;
+    if (m_viewTabs) {
+        m_viewTabs->setCurrentIndex(0); // Switch to Waves tab
+    }
+    if (m_waveformViewer) {
+        m_waveformViewer->setWindowTime(0.0); // auto-scroll
+        m_waveformViewer->setMaxDataSize(std::max(1000, maxPts));
+    }
+}
+
 void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& times, const std::vector<std::vector<double>>& values, const QStringList& names) {
-    static int batchCount = 0;
-    if (++batchCount % 10 == 0) {
-        qDebug() << "[SimPanel" << this << "] Live batch arrived. Points:" << times.size() << "Vectors:" << names.size();
+    if (!m_acceptRealTimeStream.load()) {
+        return;
     }
 
     if (g_liveStreamOwner && g_liveStreamOwner != this) {
         return;
+    }
+
+    if (++m_liveBatchCount % 10 == 0) {
+        qDebug() << "[SimPanel" << this << "] Live batch arrived. Points:" << times.size() << "Vectors:" << names.size();
     }
     
     if (times.empty()) return;
@@ -2862,7 +2889,7 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
     // vs viewport min/max); log shape mismatches at ingest so masked
     // raggedness stays visible instead of being silently zero-filled below.
     // Rate-limited: batches arrive at ~30fps.
-    if (!values.empty() && static_cast<int>(values[0].size()) != names.size() && batchCount % 20 == 0) {
+    if (!values.empty() && static_cast<int>(values[0].size()) != names.size() && m_liveBatchCount % 20 == 0) {
         qDebug() << "[SimPanel] Live batch shape mismatch: vectors=" << names.size()
                  << "values-per-row=" << values[0].size() << "(short rows filled with 0.0)";
     }
@@ -2877,7 +2904,7 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
     }
 
     // Throttle full chart rebuild to every 10 batches during live streaming
-    const bool doFullUpdate = (batchCount % 10 == 0);
+    const bool doFullUpdate = (m_liveBatchCount % 10 == 0);
 
     // 1. Update Probes / Schematic Labels (Live)
     const bool shouldEmitLiveSnapshot =
