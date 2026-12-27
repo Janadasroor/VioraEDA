@@ -14,32 +14,35 @@ namespace viospice {
 
 FftResult FftAnalyzer::compute(const std::vector<double>& time, const std::vector<double>& values) {
     FftResult res;
-    if (time.size() < 2) return res;
+    const size_t count = std::min(time.size(), values.size());
+    if (count < 2) return res;
 
-    double t_total = time.back() - time.front();
-    if (t_total <= 0) return res;
+    double t_total = time[count - 1] - time.front();
+    if (t_total <= 0.0) return res;
 
     // Use a power of 2 for Radix-2 FFT
     size_t n = 1;
-    while (n < time.size()) n <<= 1;
+    while (n < count) n <<= 1;
     if (n < 4096) n = 4096;
-    
+
     double dt = t_total / (n - 1);
     double fs = 1.0 / dt;
 
+    const auto timeEnd = time.begin() + static_cast<std::ptrdiff_t>(count);
     std::vector<double> interp_values(n);
     for (size_t i = 0; i < n; ++i) {
         double ti = time.front() + i * dt;
-        auto it = std::lower_bound(time.begin(), time.end(), ti);
+        auto it = std::lower_bound(time.begin(), timeEnd, ti);
         if (it == time.begin()) {
             interp_values[i] = values.front();
-        } else if (it == time.end()) {
-            interp_values[i] = values.back();
+        } else if (it == timeEnd) {
+            interp_values[i] = values[count - 1];
         } else {
-            size_t idx = std::distance(time.begin(), it);
+            size_t idx = static_cast<size_t>(std::distance(time.begin(), it));
             double t1 = time[idx - 1], t2 = time[idx];
             double v1 = values[idx - 1], v2 = values[idx];
-            interp_values[i] = v1 + (v2 - v1) * (ti - t1) / (t2 - t1);
+            double dtSeg = t2 - t1;
+            interp_values[i] = (dtSeg > 0.0) ? (v1 + (v2 - v1) * (ti - t1) / dtSeg) : v1;
         }
     }
 

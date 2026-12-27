@@ -529,6 +529,10 @@ void VioChartView::wheelEvent(QWheelEvent *event) {
 
     double xMin = axX->min(), xMax = axX->max();
     double yMin = axY->min(), yMax = axY->max();
+    if (xMax <= xMin || yMax <= yMin) {
+        event->accept();
+        return;
+    }
 
     double newXRange = (xMax - xMin) * zoom;
     double newYRange = (yMax - yMin) * zoom;
@@ -1536,7 +1540,7 @@ void WaveformViewer::updatePlot(bool autoScale) {
             const QString key = findSignalKeyByAlias(m_signals.keys(), name);
             if (!key.isEmpty()) {
                 auto& sig = m_signals[key];
-                if (sig.time.isEmpty()) continue;
+                if (sig.time.isEmpty() || sig.values.isEmpty()) continue;
                 
                 ChartPane* pane = nullptr;
                 if (sig.paneIndex >= 0) {
@@ -1719,15 +1723,26 @@ void WaveformViewer::onZoomRectCompleted(const QRectF &valueRect) {
 }
 
 void WaveformViewer::undoZoom() {
-    if (m_zoomUndo.isEmpty()) return;
-    pushZoomState();
-    m_zoomRedo.push(m_zoomUndo.pop());
+    if (m_zoomUndo.isEmpty() || m_panes.isEmpty()) return;
+    ZoomState current;
+    current.xMin = m_panes.first()->axisX->min();
+    current.xMax = m_panes.first()->axisX->max();
+    for (auto* p : m_panes) {
+        current.yRanges.append({p->axisY->min(), p->axisY->max()});
+    }
+    m_zoomRedo.push(current);
     applyZoomState(m_zoomUndo.pop());
 }
 
 void WaveformViewer::redoZoom() {
-    if (m_zoomRedo.isEmpty()) return;
-    pushZoomState();
+    if (m_zoomRedo.isEmpty() || m_panes.isEmpty()) return;
+    ZoomState current;
+    current.xMin = m_panes.first()->axisX->min();
+    current.xMax = m_panes.first()->axisX->max();
+    for (auto* p : m_panes) {
+        current.yRanges.append({p->axisY->min(), p->axisY->max()});
+    }
+    m_zoomUndo.push(current);
     applyZoomState(m_zoomRedo.pop());
 }
 

@@ -134,7 +134,8 @@ bool WaveformExpressionParser::evaluateExpression(const QString &expression, con
     time = signalData[signalNames[0]].first.mid(0, minSize);
     values.resize(minSize);
     
-    QMap<QString, QVector<double>> funcResults;
+    QHash<QString, int> funcKeyToIndex;
+    QVector<QVector<double>> funcVectors;
     QString expr = expression;
     
     QRegularExpression funcRe("(derivative|integral)\\(([VI])\\(([^)]+)\\)\\)", QRegularExpression::CaseInsensitiveOption);
@@ -148,7 +149,7 @@ bool WaveformExpressionParser::evaluateExpression(const QString &expression, con
         QString net = match.captured(3);
         QString funcKey = match.captured(0);
         
-        if (funcResults.contains(funcKey)) continue;
+        if (funcKeyToIndex.contains(funcKey)) continue;
         
         QStringList prefixes = {net, QString("%1(%2)").arg(type).arg(net)};
         QString sigKey;
@@ -166,7 +167,8 @@ bool WaveformExpressionParser::evaluateExpression(const QString &expression, con
                 result = WaveformMathProcessor::computeIntegral(signalData[sigKey].first, signalData[sigKey].second);
             }
             if (!result.isEmpty()) {
-                funcResults[funcKey] = result;
+                funcKeyToIndex[funcKey] = funcVectors.size();
+                funcVectors.append(std::move(result));
                 QString placeholder = QString("f%1").arg(funcIdx++);
                 funcPlaceholders.append({funcKey, placeholder});
             }
@@ -271,8 +273,8 @@ bool WaveformExpressionParser::evaluateExpression(const QString &expression, con
             match = funcRe.match(token);
             if (match.hasMatch()) {
                 int idx = match.captured(1).toInt() - 1000;
-                if (idx >= 0 && idx < funcResults.size()) {
-                    return funcResults.values()[idx][qMin(i, funcResults.values()[idx].size() - 1)];
+                if (idx >= 0 && idx < funcVectors.size() && !funcVectors[idx].isEmpty()) {
+                    return funcVectors[idx][qMin(i, funcVectors[idx].size() - 1)];
                 }
             }
             return 0.0;
@@ -290,6 +292,7 @@ bool WaveformExpressionParser::evaluateExpression(const QString &expression, con
                 numbers.append(prev * nextNum);
             } else if (op == '/') {
                 if (qFuzzyIsNull(nextNum)) {
+                    if (!numbers.isEmpty()) numbers.removeLast();
                     numbers.append(0.0);
                 } else {
                     double prev = numbers.last();
@@ -338,16 +341,24 @@ double WaveformExpressionParser::evaluateSimpleMath(const QString &expr, bool &o
         return 0;
     }
     
-    // First, look for + or - (lowest precedence), leftmost for left-to-right associativity
+    // First, look for + or - (lowest precedence), rightmost for left-to-right associativity
     int pos = -1;
     QChar op;
-    for (int i = 0; i < e.length(); ++i) {
+    for (int i = e.length() - 1; i >= 1; --i) {
         if (e[i] == '+' || e[i] == '-') {
-            // Skip if it's the first character (could be a negative number)
-            if (i == 0) continue;
+            // Skip scientific notation exponent signs (e.g. 1e-3, 2.5E+6)
+            if ((e[i - 1] == 'e' || e[i - 1] == 'E') && i >= 2 && (e[i - 2].isDigit() || e[i - 2] == '.')) {
+                continue;
+            }
+            // Skip unary sign immediately after another operator
+            int prev = i - 1;
+            while (prev >= 0 && e[prev].isSpace()) --prev;
+            if (prev < 0 || e[prev] == '+' || e[prev] == '-' || e[prev] == '*' || e[prev] == '/') {
+                continue;
+            }
             pos = i;
             op = e[i];
-            break; // Take the first (leftmost) + or -
+            break;
         }
     }
     
@@ -376,12 +387,12 @@ double WaveformExpressionParser::evaluateSimpleMath(const QString &expr, bool &o
         }
     }
     
-    // No + or - found, look for * or / (higher precedence), leftmost for left-to-right associativity
-    for (int i = 0; i < e.length(); ++i) {
+    // No + or - found, look for * or / (higher precedence), rightmost for left-to-right associativity
+    for (int i = e.length() - 1; i >= 1; --i) {
         if (e[i] == '*' || e[i] == '/') {
             pos = i;
             op = e[i];
-            break; // Take the first (leftmost) * or /
+            break;
         }
     }
     

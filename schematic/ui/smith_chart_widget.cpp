@@ -55,13 +55,17 @@ void SmithChartWidget::paintEvent(QPaintEvent* /*event*/) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
 
-    const int size = std::min(width(), height()) - 60;
+    // Fade background slightly
+    painter.fillRect(rect(), palette().base());
+
+    const int size = std::max(0, std::min(width(), height()) - 60);
+    if (size <= 0) {
+        m_chartRect = QRectF();
+        return;
+    }
     const int xOff = (width() - size) / 2;
     const int yOff = (height() - size) / 2;
     m_chartRect = QRectF(xOff, yOff, size, size);
-
-    // Fade background slightly
-    painter.fillRect(rect(), palette().base());
 
     drawGrid(painter);
     drawData(painter);
@@ -250,7 +254,8 @@ void SmithChartWidget::drawTooltip(QPainter& painter) {
     textRect.adjust(-5, -5, 5, 5);
     
     QPointF pos = m_mousePos;
-    if (!m_showTooltip && m_highlightIndex >= 0 && !m_traces.isEmpty()) {
+    if (!m_showTooltip && m_highlightIndex >= 0 && !m_traces.isEmpty() &&
+        m_highlightIndex < m_traces.first().points.size()) {
         // Position near the first trace's highlight point
         pos = complexToPoint(m_traces.first().points[m_highlightIndex]);
     }

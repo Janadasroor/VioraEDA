@@ -148,20 +148,42 @@ bool RawDataParser::loadRawAscii(const std::string& path, RawData* out, std::str
             long val = std::strtol(sub.c_str(), &endptr, 10);
             numPoints = (endptr != sub.c_str()) ? static_cast<int>(val) : 0;
         } else if (line.rfind("Command:", 0) == 0) {
+            auto hasWord = [](const std::string& hay, const std::string& word) -> bool {
+                size_t pos = 0;
+                while ((pos = hay.find(word, pos)) != std::string::npos) {
+                    const bool leftOk = (pos == 0) || !std::isalnum(static_cast<unsigned char>(hay[pos - 1]));
+                    const size_t end = pos + word.size();
+                    const bool rightOk = (end == hay.size()) || !std::isalnum(static_cast<unsigned char>(hay[end]));
+                    if (leftOk && rightOk) return true;
+                    pos = end;
+                }
+                return false;
+            };
             std::string cmd = toLower(trim(line.substr(8)));
-            if (cmd.find("tran") != std::string::npos) data.analysisType = SimAnalysisType::Transient;
-            else if (cmd.find("net") != std::string::npos || (cmd.find("sp") != std::string::npos && cmd.find("ngspice") == std::string::npos)) data.analysisType = SimAnalysisType::SParameter;
-            else if (cmd.find("ac") != std::string::npos) data.analysisType = SimAnalysisType::AC;
-            else if (cmd.find("dc") != std::string::npos) data.analysisType = SimAnalysisType::DC;
-            else if (cmd.find("op") != std::string::npos) data.analysisType = SimAnalysisType::OP;
-            else if (cmd.find("noise") != std::string::npos) data.analysisType = SimAnalysisType::Noise;
+            if (hasWord(cmd, "tran") || hasWord(cmd, "transient")) data.analysisType = SimAnalysisType::Transient;
+            else if (hasWord(cmd, "net") || hasWord(cmd, "sp")) data.analysisType = SimAnalysisType::SParameter;
+            else if (hasWord(cmd, "ac")) data.analysisType = SimAnalysisType::AC;
+            else if (hasWord(cmd, "dc")) data.analysisType = SimAnalysisType::DC;
+            else if (hasWord(cmd, "op")) data.analysisType = SimAnalysisType::OP;
+            else if (hasWord(cmd, "noise")) data.analysisType = SimAnalysisType::Noise;
         } else if (line.rfind("Plotname:", 0) == 0) {
+            auto hasWord = [](const std::string& hay, const std::string& word) -> bool {
+                size_t pos = 0;
+                while ((pos = hay.find(word, pos)) != std::string::npos) {
+                    const bool leftOk = (pos == 0) || !std::isalnum(static_cast<unsigned char>(hay[pos - 1]));
+                    const size_t end = pos + word.size();
+                    const bool rightOk = (end == hay.size()) || !std::isalnum(static_cast<unsigned char>(hay[end]));
+                    if (leftOk && rightOk) return true;
+                    pos = end;
+                }
+                return false;
+            };
             std::string plotName = toLower(trim(line.substr(9)));
-            if (plotName.find("transient") != std::string::npos) data.analysisType = SimAnalysisType::Transient;
-            else if (plotName.find("ac") != std::string::npos) data.analysisType = SimAnalysisType::AC;
-            else if (plotName.find("dc") != std::string::npos) data.analysisType = SimAnalysisType::DC;
-            else if (plotName.find("op") != std::string::npos) data.analysisType = SimAnalysisType::OP;
-            else if (plotName.find("noise") != std::string::npos) data.analysisType = SimAnalysisType::Noise;
+            if (hasWord(plotName, "transient")) data.analysisType = SimAnalysisType::Transient;
+            else if (hasWord(plotName, "ac")) data.analysisType = SimAnalysisType::AC;
+            else if (hasWord(plotName, "dc")) data.analysisType = SimAnalysisType::DC;
+            else if (hasWord(plotName, "op") || plotName.find("operating point") != std::string::npos) data.analysisType = SimAnalysisType::OP;
+            else if (hasWord(plotName, "noise")) data.analysisType = SimAnalysisType::Noise;
         } else if (line.rfind("Title:", 0) == 0) {
             std::string title = toLower(trim(line.substr(6)));
             if (data.analysisType == SimAnalysisType::OP) {
@@ -200,10 +222,12 @@ bool RawDataParser::loadRawAscii(const std::string& path, RawData* out, std::str
         }
     }
 
-    if (!collectingData || varNames.empty() || numVariables <= 0 || numVariables > 100000) {
+    if (!collectingData || varNames.empty() || numVariables <= 0 || numVariables > 100000 ||
+        static_cast<int>(varNames.size()) != numVariables) {
         if (error) {
             std::ostringstream oss;
-            oss << "Raw file had invalid or excessive metadata: Vars=" << numVariables;
+            oss << "Raw file had invalid or mismatched metadata: declared Vars=" << numVariables
+                << ", parsed=" << varNames.size();
             *error = oss.str();
         }
         return false;
@@ -338,42 +362,61 @@ bool RawDataParser::loadRawAscii(const std::string& path, RawData* out, std::str
                 std::vector<double> asciiScratch(numVariables > 1 ? (size_t)(numVariables - 1) : 0);
                 std::vector<double> asciiScratchPhase(asciiScratch.size());
                 std::vector<char> asciiScratchComplex(asciiScratch.size(), 0);
-                auto parseComplex = [&](const std::string& t, double& mag, double& phase, bool& isComplexVal) {
+                auto parseComplex = [&](const std::string& t, double& mag, double& phase, bool& isComplexVal) -> bool {
                     std::string s = t;
                     if (s.size() >= 2 && s.front() == '(' && s.back() == ')') s = s.substr(1, s.size() - 2);
                     size_t commaPos = s.find(',');
                     if (commaPos != std::string::npos) {
                         double re = 0.0, im = 0.0;
-                        parseDouble(s.substr(0, commaPos), re);
-                        parseDouble(s.substr(commaPos + 1), im);
+                        if (!parseDouble(s.substr(0, commaPos), re) ||
+                            !parseDouble(s.substr(commaPos + 1), im)) {
+                            return false;
+                        }
                         mag = std::hypot(re, im);
                         phase = std::atan2(im, re) * 180.0 / 3.14159265358979323846;
                         isComplexVal = true;
-                    } else {
-                        parseDouble(s, mag);
-                        phase = 0.0;
-                        isComplexVal = false;
+                        return true;
                     }
+                    if (!parseDouble(s, mag)) {
+                        return false;
+                    }
+                    phase = 0.0;
+                    isComplexVal = false;
+                    return true;
+                };
+
+                auto isPointIndexToken = [](const std::string& s) -> bool {
+                    if (s.empty()) return false;
+                    for (char ch : s) {
+                        if (!std::isdigit(static_cast<unsigned char>(ch))) return false;
+                    }
+                    return true;
                 };
 
                 while (file >> token) {
-                    // Token is the index, skip it
+                    // Validate leading point index; do not silently consume a value token as an index
+                    if (!isPointIndexToken(token)) break;
                     if (!(file >> token)) break; // This is the X value
 
                     double xVal = 0.0;
+                    bool xOk = false;
                     size_t commaPos = token.find(',');
                     if (commaPos != std::string::npos) {
-                        parseDouble(token.substr(0, commaPos), xVal);
+                        xOk = parseDouble(token.substr(0, commaPos), xVal);
                     } else {
-                        parseDouble(token, xVal);
+                        xOk = parseDouble(token, xVal);
                     }
+                    if (!xOk) break;
 
                     bool rowComplete = true;
                     for (int v = 1; v < numVariables; ++v) {
                         if (!(file >> token)) { rowComplete = false; break; }
                         double mag = 0.0, phase = 0.0;
                         bool isComplexVal = false;
-                        parseComplex(token, mag, phase, isComplexVal);
+                        if (!parseComplex(token, mag, phase, isComplexVal)) {
+                            rowComplete = false;
+                            break;
+                        }
 
                         asciiScratch[v - 1] = mag;
                         asciiScratchPhase[v - 1] = phase;

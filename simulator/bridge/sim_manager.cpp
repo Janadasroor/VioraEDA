@@ -978,6 +978,32 @@ void SimManager::runNetlistText(const QString& netlistContent) {
     Q_EMIT logMessage("Running ngspice netlist...");
     SimAnalysisConfig config;
     config.type = SimAnalysisType::Transient;
+    {
+        static const QRegularExpression acRe(QStringLiteral("^\\s*\\.ac\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression dcRe(QStringLiteral("^\\s*\\.dc\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression opRe(QStringLiteral("^\\s*\\.op\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression tranRe(QStringLiteral("^\\s*\\.tran\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression noiseRe(QStringLiteral("^\\s*\\.noise\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression spRe(QStringLiteral("^\\s*\\.(sp|net)\\b"), QRegularExpression::CaseInsensitiveOption);
+        const QStringList lines = netlistContent.split(QLatin1Char('\n'));
+        bool hasTran = false, hasAc = false, hasDc = false, hasOp = false, hasNoise = false, hasSp = false;
+        for (const QString& rawLine : lines) {
+            const QString line = rawLine.trimmed();
+            if (line.isEmpty() || line.startsWith(QLatin1Char('*'))) continue;
+            if (tranRe.match(line).hasMatch()) hasTran = true;
+            else if (spRe.match(line).hasMatch()) hasSp = true;
+            else if (acRe.match(line).hasMatch()) hasAc = true;
+            else if (dcRe.match(line).hasMatch()) hasDc = true;
+            else if (noiseRe.match(line).hasMatch()) hasNoise = true;
+            else if (opRe.match(line).hasMatch()) hasOp = true;
+        }
+        if (hasSp) config.type = SimAnalysisType::SParameter;
+        else if (hasTran) config.type = SimAnalysisType::Transient;
+        else if (hasAc) config.type = SimAnalysisType::AC;
+        else if (hasDc) config.type = SimAnalysisType::DC;
+        else if (hasNoise) config.type = SimAnalysisType::Noise;
+        else if (hasOp) config.type = SimAnalysisType::OP;
+    }
     m_lastConfig = config;
 
     QString stepError;
@@ -1216,9 +1242,13 @@ void SimManager::startNgspiceWithNetlist(const QString& netlistContent) {
             QString err;
             if (RawDataParser::loadRawAscii(path.toStdString(), &rd)) {
                 SimResults simResults = rd.toSimResults();
-                simResults.analysisType = analysisType;
-                evaluateMeasStatementsIntoResults(netlistText, analysisType, &simResults);
-                evaluateNetStatementsIntoResults(netlistText, analysisType, &simResults);
+                // Preserve parser-inferred analysis type unless it defaulted to OP while a specific type was requested
+                if (simResults.analysisType == SimAnalysisType::OP && analysisType != SimAnalysisType::OP) {
+                    simResults.analysisType = analysisType;
+                }
+                const SimAnalysisType effectiveType = simResults.analysisType;
+                evaluateMeasStatementsIntoResults(netlistText, effectiveType, &simResults);
+                evaluateNetStatementsIntoResults(netlistText, effectiveType, &simResults);
                 return std::make_pair(true, simResults);
             }
             qDebug() << "RawDataParser error:" << err;
@@ -1233,7 +1263,7 @@ void SimManager::startNgspiceWithNetlist(const QString& netlistContent) {
     // readyRead/errorOccurred/finished lambdas would otherwise dangle.
     const QPointer<QProcess> safeProc(proc);
     auto processLogTail = QSharedPointer<QStringList>::create();
-    proc->setProgram("ngspice");
+    proc->setProgram(ngspiceExec.isEmpty() ? QStringLiteral("ngspice") : ngspiceExec);
     proc->setArguments({"-b", "-r", rawPath, tempFile->fileName()});
     proc->setWorkingDirectory(runInfo.absolutePath());
     proc->setProcessChannelMode(QProcess::MergedChannels);
