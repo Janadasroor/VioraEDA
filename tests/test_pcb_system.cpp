@@ -926,4 +926,121 @@ void TestPCBSystem::testLayerStackupDialogBoardStackupConversion() {
     QCOMPARE(cuIds, (QList<int>{PCBLayerManager::TopCopper, 101, 102, PCBLayerManager::BottomCopper}));
 }
 
+void TestPCBSystem::testKiCad9PropertiesPadNetsAndLayers() {
+    const QString kicad9 = R"KICAD(
+(kicad_pcb (version 20241229) (generator "pcbnew")
+  (net 0 "")
+  (net 1 "VBUS")
+  (net 2 "GND")
+  (gr_line (start 0 0) (end 50 0) (stroke (width 0.15)) (layer "Edge.Cuts"))
+  (gr_line (start 50 0) (end 50 40) (stroke (width 0.15)) (layer "Edge.Cuts"))
+  (gr_line (start 50 40) (end 0 40) (stroke (width 0.15)) (layer "Edge.Cuts"))
+  (gr_line (start 0 40) (end 0 0) (stroke (width 0.15)) (layer "Edge.Cuts"))
+  (gr_line (start 100 0) (end 150 0) (stroke (width 0.15)) (layer "Dwgs.User"))
+  (gr_text "MOTOR CTRL" (at 10 10 0) (layer "F.SilkS") (effects (font (size 1.5 1.5) (thickness 0.2))))
+  (footprint "Resistor_SMD:R_0603"
+    (layer "F.Cu")
+    (at 20 20 0)
+    (property "Reference" "R42" (at 0 -1.5 0) (layer "F.SilkS"))
+    (property "Value" "10k" (at 0 1.5 0) (layer "F.Fab"))
+    (pad "1" smd roundrect (at -0.8 0) (size 0.9 0.9) (layers "F.Cu" "F.Mask" "F.Paste") (net 1 "VBUS"))
+    (pad "2" smd rect (at 0.8 0) (size 0.9 0.9) (layers "F.Cu" "F.Mask" "F.Paste") (net 2 "GND"))
+  )
+  (zone (net 2) (net_name "GND") (layer "B.Cu")
+    (filled_polygon (layer "B.Cu") (pts (xy 1 1) (xy 49 1) (xy 49 39) (xy 1 39)))
+  )
+)
+)KICAD";
+
+    QTemporaryFile tempFile;
+    QVERIFY(tempFile.open());
+    tempFile.write(kicad9.toUtf8());
+    tempFile.flush();
+
+    QGraphicsScene scene;
+    auto stats = KiCadPCBImporter::importKiCadPCB(tempFile.fileName(), &scene);
+    QVERIFY2(stats.success, qPrintable(stats.error));
+    QCOMPARE(stats.footprintsCount, 1);
+    QCOMPARE(stats.zonesCount, 1);
+
+    ComponentItem* foundComp = nullptr;
+    int topCopperLines = 0;
+    int userDwgsLines = 0;
+    QGraphicsTextItem* foundText = nullptr;
+    CopperPourItem* foundPour = nullptr;
+    for (QGraphicsItem* g : scene.items()) {
+        if (auto* c = dynamic_cast<ComponentItem*>(g)) foundComp = c;
+        else if (auto* t = dynamic_cast<TraceItem*>(g)) {
+            if (t->layer() == PCBLayerManager::TopCopper) ++topCopperLines;
+            if (t->layer() == PCBLayerManager::UserDrawings) ++userDwgsLines;
+        } else if (auto* txt = dynamic_cast<QGraphicsTextItem*>(g)) {
+            if (!txt->parentItem()) foundText = txt;
+        } else if (auto* pour = dynamic_cast<CopperPourItem*>(g)) {
+            foundPour = pour;
+        }
+    }
+
+    QVERIFY(foundComp != nullptr);
+    QCOMPARE(foundComp->name(), QString("R42"));
+    QCOMPARE(topCopperLines, 0);
+    QCOMPARE(userDwgsLines, 1);
+    QVERIFY(foundPour != nullptr);
+    QCOMPARE(foundPour->netName(), QString("GND"));
+    QCOMPARE(foundPour->layer(), PCBLayerManager::BottomCopper);
+
+    QMap<QString, QString> padNets;
+    for (QGraphicsItem* ch : foundComp->childItems()) {
+        if (auto* pad = dynamic_cast<PadItem*>(ch)) {
+            padNets[pad->model()->number()] = pad->netName();
+        }
+    }
+    QCOMPARE(padNets.value("1"), QString("VBUS"));
+    QCOMPARE(padNets.value("2"), QString("GND"));
+
+    QVERIFY(foundText != nullptr);
+    QCOMPARE(foundText->toPlainText(), QString("MOTOR CTRL"));
+    QVERIFY2(foundText->sceneBoundingRect().height() < 3.5,
+             qPrintable(QString("Scaled text height too large: %1").arg(foundText->sceneBoundingRect().height())));
+}
+
+void TestPCBSystem::testMCADEdgeCutsAndComponentOnlyExport() {
+    QGraphicsScene scene;
+    auto addEdge = [&](QPointF a, QPointF b) {
+        TraceItem* e = new TraceItem(a, b);
+        e->setLayer(PCBLayerManager::EdgeCuts);
+        e->setWidth(0.15);
+        scene.addItem(e);
+    };
+    addEdge({0, 0}, {50, 0});
+    addEdge({50, 0}, {50, 40});
+    addEdge({50, 40}, {0, 40});
+    addEdge({0, 40}, {0, 0});
+
+    TraceItem* offBoard = new TraceItem(QPointF(200, 0), QPointF(250, 40));
+    offBoard->setLayer(PCBLayerManager::UserDrawings);
+    scene.addItem(offBoard);
+
+    ComponentItem* c = new ComponentItem(QPointF(25, 20), "U1");
+    c->setName("U1");
+    c->setLayer(PCBLayerManager::TopCopper);
+    scene.addItem(c);
+
+    TraceItem* tr = new TraceItem(QPointF(5, 5), QPointF(45, 5));
+    tr->setLayer(PCBLayerManager::TopCopper);
+    scene.addItem(tr);
+
+    QTemporaryFile tempObj;
+    QVERIFY(tempObj.open());
+    QString err;
+    QVERIFY2(MCADExporter::exportOBJ3D(&scene, tempObj.fileName(), &err), qPrintable(err));
+
+    QFile f(tempObj.fileName());
+    QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString obj = QString::fromUtf8(f.readAll());
+    QVERIFY(obj.contains("o Board_Substrate"));
+    QVERIFY(obj.contains("o Comp_1"));
+    QVERIFY(!obj.contains("o Comp_2"));
+    QVERIFY(!obj.contains("250.000000"));
+}
+
 QTEST_MAIN(TestPCBSystem)

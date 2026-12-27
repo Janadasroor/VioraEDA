@@ -131,6 +131,16 @@ void ComponentItem::setName(const QString& name) {
     if (m_model) {
         m_model->setName(name);
     }
+    if (m_label && !name.isEmpty()) {
+        m_label->setText(name);
+        const qreal targetHeight = 1.0;
+        const QRectF br = m_label->boundingRect();
+        if (br.height() > 0.0) {
+            m_label->setScale(targetHeight / br.height());
+        }
+        const qreal s = m_label->scale();
+        m_label->setPos(-br.width() * s / 2.0, -br.height() * s / 2.0);
+    }
 }
 
 void ComponentItem::setValue(const QString& value) {

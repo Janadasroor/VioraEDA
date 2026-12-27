@@ -72,6 +72,8 @@ private slots:
     void testDRCNonRectangularEdgeMaxWidthAndCustomClearance();
     void testSignalIntegrityWideTraceStriplineAndNaNGuards();
     void testLayerStackupDialogBoardStackupConversion();
+    void testKiCad9PropertiesPadNetsAndLayers();
+    void testMCADEdgeCutsAndComponentOnlyExport();
 };
 
 #endif // TEST_PCB_SYSTEM_H
