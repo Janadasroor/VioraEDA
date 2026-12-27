@@ -17,6 +17,7 @@
 #include "../items/teardrop_item.h"
 #include "../items/image_item.h"
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QDateTime>
@@ -40,19 +41,24 @@ bool PCBFileIO::saveBoard(const BoardModel* board, const QString& filePath) {
     root["layers"] = PCBLayerManager::instance().toJson();
     QJsonDocument doc(root);
     
-    QFile file(filePath);
     QDir().mkpath(QFileInfo(filePath).absolutePath());
 
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         s_lastError = QString("Failed to open file for writing: %1").arg(file.errorString());
         return false;
     }
 
-    qint64 bytesWritten = file.write(doc.toJson(QJsonDocument::Indented));
-    file.close();
+    const QByteArray payload = doc.toJson(QJsonDocument::Indented);
+    const qint64 bytesWritten = file.write(payload);
+    if (bytesWritten != payload.size()) {
+        file.cancelWriting();
+        s_lastError = QString("Failed to write complete data to disk: %1").arg(file.errorString());
+        return false;
+    }
 
-    if (bytesWritten < 0) {
-        s_lastError = "Failed to write data to disk";
+    if (!file.commit()) {
+        s_lastError = QString("Failed to commit file atomically: %1").arg(file.errorString());
         return false;
     }
 

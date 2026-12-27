@@ -368,19 +368,21 @@ void ComponentItem::updatePads() {
 QJsonObject ComponentItem::toJson() const {
     QJsonObject json = m_model->toJson();
     json["type"] = itemTypeName();
+    writeBaseMetadataToJson(json);
     return json;
 }
 
 bool ComponentItem::fromJson(const QJsonObject& json) {
     if (json["type"].toString() != itemTypeName()) return false;
-    
+
+    PCBItem::fromJson(json);
     m_model->fromJson(json);
     setId(m_model->id());
     setName(m_model->name());
     setLayer(m_model->layer());
     setPos(m_model->pos());
     setRotation(m_model->rotation());
-    
+
     createPads(); // Regenerate UI wrappers from model
     update();
     return true;
@@ -390,11 +392,12 @@ PCBItem* ComponentItem::clone() const {
     ComponentModel* newModel = m_model->clone();
     QUuid newId = QUuid::createUuid();
     newModel->setId(newId);
-    
+
     ComponentItem* newItem = new ComponentItem(newModel, parentItem());
     newItem->m_ownsModel = true;
     newItem->setId(newId);
     newItem->setName(name());
     newItem->setLayer(layer());
+    copyBaseMetadataTo(newItem);
     return newItem;
 }

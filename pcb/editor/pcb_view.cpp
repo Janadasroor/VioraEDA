@@ -376,14 +376,6 @@ void PCBView::keyPressEvent(QKeyEvent *event) {
         return true;
     };
 
-    // Forward to current tool FIRST
-    if (m_currentTool) {
-        m_currentTool->keyPressEvent(event);
-        if (event->isAccepted()) {
-            return;
-        }
-    }
-
     // 1. Handle Global Multi-key Shortcuts (Undo/Redo/Clipboard)
     if (event->modifiers() & Qt::ControlModifier) {
         switch (event->key()) {

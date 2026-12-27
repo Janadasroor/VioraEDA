@@ -608,6 +608,7 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     padModel->setPos(QPointF(rx, ry));
                     padModel->setSize(QSizeF(padW, padH));
                     PadItem* pad = new PadItem(padModel);
+                    pad->setOwned(true);
                     pad->setLayer(comp->layer());
                     pad->setParentItem(comp);
                     if (padDrill) pad->setDrillSize(padDrill->value.toDouble());

@@ -7,6 +7,7 @@
 #include "pcb_item.h"
 #include "trace_item.h"
 #include "pad_item.h"
+#include "component_item.h"
 #include "via_item.h"
 #include "copper_pour_item.h"
 #include "shape_item.h"
@@ -374,6 +375,17 @@ void PCBPropertyCommand::applyValue(const QVariant& value) {
     }
     else if (m_propertyName == "Pad Shape") {
         if (PadItem* pad = dynamic_cast<PadItem*>(m_item)) pad->setPadShape(value.toString());
+    }
+    else if (m_propertyName == "Pad Number") {
+        if (PadItem* pad = dynamic_cast<PadItem*>(m_item)) {
+            if (pad->model()) pad->model()->setNumber(value.toString());
+        }
+    }
+    else if (m_propertyName == "Value") {
+        if (ComponentItem* comp = dynamic_cast<ComponentItem*>(m_item)) comp->setValue(value.toString());
+    }
+    else if (m_propertyName == "Component Type") {
+        if (ComponentItem* comp = dynamic_cast<ComponentItem*>(m_item)) comp->setComponentType(value.toString());
     }
     else if (m_propertyName == "Size X (mm)" || m_propertyName == "Size Y (mm)") {
         if (PadItem* pad = dynamic_cast<PadItem*>(m_item)) {
