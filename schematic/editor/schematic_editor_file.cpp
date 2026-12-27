@@ -46,6 +46,7 @@ class MainWindow;
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QFile>
+#include <QSaveFile>
 #include <QPlainTextEdit>
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
@@ -896,12 +897,14 @@ void SchematicEditor::onSaveSchematic() {
     
     bool success = false;
     if (m_currentFilePath.endsWith(".flux", Qt::CaseInsensitive)) {
-        QString code = SchematicFileIO::convertToFluxScript(m_scene, m_netManager);
-        QFile file(m_currentFilePath);
+        const QByteArray payload = SchematicFileIO::convertToFluxScript(m_scene, m_netManager).toUtf8();
+        QSaveFile file(m_currentFilePath);
         if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            file.write(code.toUtf8());
-            file.close();
-            success = true;
+            if (file.write(payload) == payload.size() && file.commit()) {
+                success = true;
+            } else {
+                file.cancelWriting();
+            }
         }
     } else {
         const QJsonObject simSetup = m_simConfig.toJson();
@@ -1004,14 +1007,22 @@ void SchematicEditor::onSaveSchematicAs() {
     QString filePath = QFileDialog::getSaveFileName(
         this, "Save Schematic As",
         defaultPath,
-        "viospice Schematic (*.flxsch);;FluxScript (*.flux);;KiCad Schematic (*.kicad_sch);;Altium Schematic (*.SchDoc);;All Files (*)"
+        "VioraEDA Schematic (*.flxsch);;All Files (*)"
     );
     if (filePath.isEmpty()) return;
-    
+
+    if (filePath.endsWith(".kicad_sch", Qt::CaseInsensitive) ||
+        filePath.endsWith(".SchDoc", Qt::CaseInsensitive)) {
+        QMessageBox::warning(this, "Unsupported Save Format",
+            "Saving directly as KiCad (.kicad_sch) or Altium (.SchDoc) is not supported.\n"
+            "Please save as a VioraEDA Schematic (.flxsch) instead.");
+        return;
+    }
+
     QFileInfo fi(filePath);
     if (fi.suffix().isEmpty())
         filePath += ".flxsch";
-    
+
     const QJsonObject simSetup = m_simConfig.toJson();
     if (SchematicFileIO::saveSchematic(m_scene, filePath, m_currentPageSize, QString(), m_titleBlock, m_busAliases, m_ercExclusions, &simSetup)) {
         const QFileInfo savedInfo(filePath);

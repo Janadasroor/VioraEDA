@@ -96,9 +96,6 @@ AddItemCommand::~AddItemCommand() {
     if (m_ownsItem && m_item) {
         m_item->setVisible(false);
         if (m_scene && m_item->scene() == m_scene) {
-            // Flush pending dirty-item updates while the item is still
-            // valid in the scene, then remove it.
-            QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
             m_scene->removeItem(m_item);
         }
         delete m_item;
@@ -107,16 +104,15 @@ AddItemCommand::~AddItemCommand() {
 
 void AddItemCommand::undo() {
     if (m_item && m_scene) {
+        const QRectF dirtyRect = m_item->sceneBoundingRect().adjusted(-8, -8, 8, 8);
         m_item->setVisible(false);
-        // Flush pending dirty-item updates while the item is still
-        // valid in the scene, so the scene's internal index is clean
-        // before we remove it.
-        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-        m_scene->removeItem(m_item);
+        if (m_item->scene() == m_scene) {
+            m_scene->removeItem(m_item);
+        }
         if (isConnectivitySensitiveSchematicItem(m_item)) {
             SchematicConnectivity::updateVisualConnections(m_scene);
         }
-        refreshSceneViews(m_scene, m_item->sceneBoundingRect().adjusted(-8, -8, 8, 8));
+        refreshSceneViews(m_scene, dirtyRect);
         m_ownsItem = true;
     }
 }
@@ -142,8 +138,9 @@ RemoveItemCommand::RemoveItemCommand(QGraphicsScene* scene, QList<SchematicItem*
     , m_items(normalizeOwnedItems(items))
     , m_ownsItems(false) {
     
-    // Store serialized data for each item
-    for (SchematicItem* item : items) {
+    // Store serialized data for each normalized non-null item
+    for (SchematicItem* item : m_items) {
+        if (!item) continue;
         QJsonObject data = item->toJson();
         data["rotation"] = item->rotation();
         m_itemData.append(data);
@@ -231,19 +228,24 @@ MoveItemCommand::MoveItemCommand(QGraphicsScene* scene, QList<SchematicItem*> it
     for (int i = 0; i < m_items.size(); ++i) {
         SchematicItem* item = m_items[i];
         if (!item || isConnectivitySensitiveSchematicItem(item)) continue;
-        
-        QList<QPointF> pinPoints = item->connectionPoints();
-        for (const QPointF& pinPt : pinPoints) {
+
+        const QPointF oldPos = (i < m_oldPositions.size()) ? m_oldPositions[i] : item->pos();
+        const QPointF posOffset = oldPos - item->pos();
+        const QList<QPointF> pinPoints = item->connectionPoints();
+        for (const QPointF& localPinPt : pinPoints) {
+            const QPointF scenePinPt = item->mapToScene(localPinPt) + posOffset;
             for (WireItem* wire : allWires) {
-                if (m_items.contains(wire)) continue;
-                
-                QList<QPointF> wPts = wire->points();
+                if (!wire || m_items.contains(wire)) continue;
+
+                const QList<QPointF> wPts = wire->points();
                 if (wPts.size() < 2) continue;
-                
-                if (QLineF(pinPt, wPts.first()).length() < 1.0) {
-                    m_rubberBands.append({wire, 0, wPts.first()});
-                } else if (QLineF(pinPt, wPts.last()).length() < 1.0) {
-                    m_rubberBands.append({wire, (int)wPts.size() - 1, wPts.last()});
+
+                const QPointF firstScene = wire->mapToScene(wPts.first());
+                const QPointF lastScene = wire->mapToScene(wPts.last());
+                if (QLineF(scenePinPt, firstScene).length() < 1.0) {
+                    m_rubberBands.append({wire, 0, i, wPts.first()});
+                } else if (QLineF(scenePinPt, lastScene).length() < 1.0) {
+                    m_rubberBands.append({wire, (int)wPts.size() - 1, i, wPts.last()});
                 }
             }
         }
@@ -257,10 +259,11 @@ void MoveItemCommand::undo() {
         }
     }
 
-    // Restore wires
+    // Restore wires safely (skip any wire no longer in scene)
     for (const auto& rb : m_rubberBands) {
+        if (!rb.wire || (m_scene && rb.wire->scene() != m_scene)) continue;
         QList<QPointF> pts = rb.wire->points();
-        if (rb.pointIndex < pts.size()) {
+        if (rb.pointIndex >= 0 && rb.pointIndex < pts.size()) {
             pts[rb.pointIndex] = rb.originalPoint;
             rb.wire->setPoints(pts);
         }
@@ -279,15 +282,15 @@ void MoveItemCommand::redo() {
         }
     }
 
-    // Calculate delta and move wire endpoints
-    if (!m_items.isEmpty() && !m_oldPositions.isEmpty() && !m_newPositions.isEmpty()) {
-        QPointF delta = m_newPositions[0] - m_oldPositions[0];
-        for (const auto& rb : m_rubberBands) {
-            QList<QPointF> pts = rb.wire->points();
-            if (rb.pointIndex < pts.size()) {
-                pts[rb.pointIndex] = rb.originalPoint + delta;
-                rb.wire->setPoints(pts);
-            }
+    // Move each rubber-banded wire endpoint by its own attached item's delta
+    for (const auto& rb : m_rubberBands) {
+        if (!rb.wire || (m_scene && rb.wire->scene() != m_scene)) continue;
+        if (rb.itemIndex < 0 || rb.itemIndex >= m_oldPositions.size() || rb.itemIndex >= m_newPositions.size()) continue;
+        const QPointF delta = m_newPositions[rb.itemIndex] - m_oldPositions[rb.itemIndex];
+        QList<QPointF> pts = rb.wire->points();
+        if (rb.pointIndex >= 0 && rb.pointIndex < pts.size()) {
+            pts[rb.pointIndex] = rb.originalPoint + delta;
+            rb.wire->setPoints(pts);
         }
     }
 
@@ -301,15 +304,25 @@ bool MoveItemCommand::mergeWith(const QUndoCommand* other) {
     if (other->id() != id()) {
         return false;
     }
-    
+
     const MoveItemCommand* moveCmd = static_cast<const MoveItemCommand*>(other);
-    
-    // Only merge if same items are being moved
+
+    // Only merge if same items are being moved and rubber-band topology matches
     if (moveCmd->m_items != m_items) {
         return false;
     }
-    
-    // Keep original old positions, update to latest new positions
+    if (moveCmd->m_rubberBands.size() != m_rubberBands.size()) {
+        return false;
+    }
+    for (int i = 0; i < m_rubberBands.size(); ++i) {
+        if (m_rubberBands[i].wire != moveCmd->m_rubberBands[i].wire ||
+            m_rubberBands[i].pointIndex != moveCmd->m_rubberBands[i].pointIndex ||
+            m_rubberBands[i].itemIndex != moveCmd->m_rubberBands[i].itemIndex) {
+            return false;
+        }
+    }
+
+    // Keep original old positions & original wire endpoints, update to latest new positions
     m_newPositions = moveCmd->m_newPositions;
     return true;
 }

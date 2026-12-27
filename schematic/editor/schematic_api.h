@@ -25,6 +25,7 @@ class SchematicAPI : public QObject {
 public:
     explicit SchematicAPI(QGraphicsScene* scene, QUndoStack* undoStack = nullptr, QObject* parent = nullptr);
     void setScene(QGraphicsScene* scene) { m_scene = scene; }
+    void setUndoStack(QUndoStack* undoStack) { m_undoStack = undoStack; }
     QGraphicsScene* scene() const { return m_scene; }
     QUndoStack* undoStack() const { return m_undoStack; }
 

@@ -559,14 +559,14 @@ void SchematicEditor::onEditTitleBlock() {
 }
 
 void SchematicEditor::onUndo() {
-    if (m_undoStack->canUndo()) {
+    if (m_undoStack && m_undoStack->canUndo()) {
         m_undoStack->undo();
         statusBar()->showMessage("Undo: " + m_undoStack->undoText(), 2000);
     }
 }
 
 void SchematicEditor::onRedo() {
-    if (m_undoStack->canRedo()) {
+    if (m_undoStack && m_undoStack->canRedo()) {
         m_undoStack->redo();
         statusBar()->showMessage("Redo: " + m_undoStack->redoText(), 2000);
     }
@@ -2702,6 +2702,18 @@ void SchematicEditor::onRewindRequested() {
     if (!m_scene) return;
 
     qDebug() << "[SchematicEditor] Executing AI Rewind...";
+    // Clear undo stack, selection, and dependent panels before scene->clear()
+    // so no QUndoCommand or inspector retains dangling item pointers (UAF).
+    if (m_undoStack) {
+        m_undoStack->clear();
+    }
+    m_scene->clearSelection();
+    if (m_logicEditorPanel) {
+        m_logicEditorPanel->setTargetBlock(nullptr);
+    }
+    if (m_view) {
+        m_view->clearLiveERCMarkers();
+    }
     QString error;
     if (SchematicFileIO::loadSchematicFromJson(m_scene, m_lastCheckpoint, &error)) {
         // JSON snapshots carry no sheet-pin state; rebuild from child files
