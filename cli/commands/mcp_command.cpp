@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 
@@ -507,16 +508,29 @@ bool readJsonRpcMessage(QByteArray& payloadOut) {
         if (line.empty()) continue;
 
         if (line.rfind("Content-Length:", 0) == 0 || line.rfind("content-length:", 0) == 0) {
-            const int len = std::stoi(line.substr(15));
+            constexpr long long kMaxMcpMessageBytes = 32LL * 1024 * 1024;
+            const std::string valStr = line.substr(15);
+            char* endPtr = nullptr;
+            const long long parsedLen = std::strtoll(valStr.c_str(), &endPtr, 10);
+            bool validLen = (endPtr != valStr.c_str());
+            if (validLen && endPtr) {
+                while (*endPtr == ' ' || *endPtr == '\t') ++endPtr;
+                if (*endPtr != '\0') validLen = false;
+            }
             // Skip remaining headers until empty line
             while (std::getline(std::cin, line)) {
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 if (line.empty()) break;
             }
-            if (len <= 0) return false;
-            std::string body(static_cast<size_t>(len), '\0');
-            std::cin.read(body.data(), len);
-            payloadOut = QByteArray(body.data(), static_cast<int>(std::cin.gcount()));
+            if (!validLen || parsedLen <= 0 || parsedLen > kMaxMcpMessageBytes) {
+                return false;
+            }
+            const size_t len = static_cast<size_t>(parsedLen);
+            std::string body(len, '\0');
+            std::cin.read(body.data(), static_cast<std::streamsize>(len));
+            const std::streamsize got = std::cin.gcount();
+            if (got <= 0) return false;
+            payloadOut = QByteArray(body.data(), static_cast<int>(got));
             return !payloadOut.isEmpty();
         }
 

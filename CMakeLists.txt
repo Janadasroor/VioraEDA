@@ -8,8 +8,7 @@ set(EIGEN_BUILD_BLAS OFF CACHE BOOL "" FORCE)
 set(EIGEN_BUILD_LAPACK OFF CACHE BOOL "" FORCE)
 set(EIGEN_LEAVE_TESTING_OFF ON CACHE BOOL "" FORCE)
 
-set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE) 
-set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE) 
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
 # Size optimizations for Release builds: strip dead code and debug symbols
 include(CheckCXXCompilerFlag)
@@ -142,7 +141,7 @@ if(VIOSPICE_DEV_MODE OR VIOSPICE_BUILD_VIOMATRIXC)
         FetchContent_Declare(
             viomatrixc
             GIT_REPOSITORY https://github.com/Janadasroor/VioMATRIXC.git
-            GIT_TAG        v1.0.1
+            GIT_TAG        v1.0.2
         )
         FetchContent_GetProperties(viomatrixc)
         if(NOT viomatrixc_POPULATED)
@@ -247,37 +246,42 @@ if(VIOSPICE_DEV_MODE OR VIOSPICE_BUILD_VIOMATRIXC)
     endforeach()
     message(STATUS "VIOSPICE ENGINE staged: ${_engine_stage_dir}")
 else()
-    # --- Download prebuilt VioMATRIXC ---
-    message(STATUS "Downloading prebuilt VioMATRIXC engine...")
+    # --- Download prebuilt VioMATRIXC (only when not already staged) ---
     set(_vm_dir "${CMAKE_BINARY_DIR}/viomatrixc-prebuilt")
-    set(_vm_archive "${_vm_dir}/${VIOMATRIXC_ARCHIVE}")
-    file(DOWNLOAD "${VIOMATRIXC_DOWNLOAD_URL}"
-         "${_vm_archive}" STATUS _dl_status
-         EXPECTED_HASH "${VIOMATRIXC_DOWNLOAD_HASH}")
-    list(GET _dl_status 0 _dl_rc)
-    if(_dl_rc EQUAL 0)
-        file(ARCHIVE_EXTRACT INPUT "${_vm_archive}"
-             DESTINATION "${_vm_dir}")
-        file(REMOVE "${_vm_archive}")
-        if(EXISTS "${_vm_dir}/lib/libcurl.so.4")
-            file(REMOVE "${_vm_dir}/lib/libcurl.so.4")
-        endif()
-        file(GLOB_RECURSE _vm_libnghttp2 "${_vm_dir}/lib/libnghttp2.*")
-        if(_vm_libnghttp2)
-            file(REMOVE ${_vm_libnghttp2})
-            message(STATUS "Removed bundled libnghttp2 (ABI mismatch with system libcurl): ${_vm_libnghttp2}")
-        endif()
-        unset(_vm_libnghttp2)
-    else()
-        message(FATAL_ERROR "Failed to download VioMATRIXC from ${VIOMATRIXC_DOWNLOAD_URL}")
-    endif()
-
-    set(VIOSPICE_ENGINE_INCLUDE_DIRS "${_vm_dir}/include")
     if(NOT VIOMATRIXC_LIB_DIR)
         set(VIOMATRIXC_LIB_DIR "lib")
     endif()
+    set(_vm_expected_lib "${_vm_dir}/${VIOMATRIXC_LIB_DIR}/${VIOMATRIXC_LIB_NAME}")
+    if(NOT EXISTS "${_vm_expected_lib}")
+        message(STATUS "Downloading prebuilt VioMATRIXC engine...")
+        set(_vm_archive "${_vm_dir}/${VIOMATRIXC_ARCHIVE}")
+        file(DOWNLOAD "${VIOMATRIXC_DOWNLOAD_URL}"
+             "${_vm_archive}" STATUS _dl_status
+             EXPECTED_HASH "${VIOMATRIXC_DOWNLOAD_HASH}")
+        list(GET _dl_status 0 _dl_rc)
+        if(_dl_rc EQUAL 0)
+            file(ARCHIVE_EXTRACT INPUT "${_vm_archive}"
+                 DESTINATION "${_vm_dir}")
+            file(REMOVE "${_vm_archive}")
+            if(EXISTS "${_vm_dir}/lib/libcurl.so.4")
+                file(REMOVE "${_vm_dir}/lib/libcurl.so.4")
+            endif()
+            file(GLOB_RECURSE _vm_libnghttp2 "${_vm_dir}/lib/libnghttp2.*")
+            if(_vm_libnghttp2)
+                file(REMOVE ${_vm_libnghttp2})
+                message(STATUS "Removed bundled libnghttp2 (ABI mismatch with system libcurl): ${_vm_libnghttp2}")
+            endif()
+            unset(_vm_libnghttp2)
+        else()
+            message(FATAL_ERROR "Failed to download VioMATRIXC from ${VIOMATRIXC_DOWNLOAD_URL}")
+        endif()
+    else()
+        message(STATUS "Using existing staged VioMATRIXC engine: ${_vm_expected_lib}")
+    endif()
+
+    set(VIOSPICE_ENGINE_INCLUDE_DIRS "${_vm_dir}/include")
     set(VIOSPICE_PREFERRED_ENGINE_DIR "${_vm_dir}/${VIOMATRIXC_LIB_DIR}")
-    set(VIOSPICE_PREFERRED_ENGINE_LIB "${_vm_dir}/${VIOMATRIXC_LIB_DIR}/${VIOMATRIXC_LIB_NAME}")
+    set(VIOSPICE_PREFERRED_ENGINE_LIB "${_vm_expected_lib}")
 
     if(WIN32)
         file(GLOB_RECURSE _found_dll "${_vm_dir}/*.dll")
@@ -289,11 +293,14 @@ else()
         endif()
     endif()
 
-    # Copy .cm code models
+    # Copy .cm code models only if not already staged in build/cm
     file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/cm")
     file(GLOB_RECURSE _cm_files "${_vm_dir}/*.cm")
     foreach(_cm ${_cm_files})
-        file(COPY "${_cm}" DESTINATION "${CMAKE_BINARY_DIR}/cm")
+        get_filename_component(_cm_name "${_cm}" NAME)
+        if(NOT EXISTS "${CMAKE_BINARY_DIR}/cm/${_cm_name}")
+            file(COPY "${_cm}" DESTINATION "${CMAKE_BINARY_DIR}/cm")
+        endif()
     endforeach()
 
     message(STATUS "VIOSPICE ENGINE (prebuilt): ${VIOSPICE_PREFERRED_ENGINE_LIB}")
@@ -593,8 +600,9 @@ if(BUILD_VIOSPICE_CLI)
     vioraeda_configure_app_target(viora)
     qt_finalize_executable(viora)
     
-    # Automatically link viora CLI globally in user's local bin after every build
-    if(NOT WIN32)
+    # Opt-in symlink into ~/.local/bin so builds stay hermetic by default
+    option(VIOSPICE_INSTALL_CLI_SYMLINK "Symlink viora CLI into ~/.local/bin after build" OFF)
+    if(NOT WIN32 AND VIOSPICE_INSTALL_CLI_SYMLINK)
         add_custom_command(TARGET viora POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "$ENV{HOME}/.local/bin"
             COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_FILE:viora>" "$ENV{HOME}/.local/bin/viora"
