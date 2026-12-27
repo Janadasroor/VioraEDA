@@ -90,7 +90,7 @@ protected:
 
 private:
     enum class RenderMode { Full, Fast };
-    enum class MaterialKind { SolderMask, Dielectric, CopperTop, CopperBottom, CopperInner, Plating, Silkscreen, Plastic, ComponentMetal, ComponentLED, Collision, AxisX, AxisY, AxisZ };
+    enum class MaterialKind { SolderMask, Dielectric, CopperTop, CopperBottom, CopperInner, Plating, Silkscreen, Plastic, ComponentEpoxy, ComponentCeramic, ComponentResistor, ComponentFerrite, ComponentMetal, ComponentGold, ComponentLED, Collision, AxisX, AxisY, AxisZ };
     enum class LayerFlag { Substrate, Dielectric, CopperTop, CopperInner, CopperBottom, Plating, Silkscreen, Component };
 
 public:
