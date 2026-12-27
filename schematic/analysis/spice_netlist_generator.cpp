@@ -426,7 +426,11 @@ SpiceNetlistGenerator::GeneratedNetlist SpiceNetlistGenerator::generate(QGraphic
     // parse-time A-device rewriting and must not be relied on.
     netlist += ".options vicompat=all\n";
     if (params.type == AC || params.type == SParameter) {
-        netlist += ".options savecurrents\n";
+        // .options savecurrents hangs VioMATRIXC/ngspice shared bg_run on AC sweeps;
+        // .probe i(...) below captures branch currents safely for AC.
+        if (params.type == SParameter) {
+            netlist += ".options savecurrents\n";
+        }
         netlist += ".save all v(all)\n";
         
         // Use .probe for branch currents - much more robust in VioMATRIXC/Ngspice

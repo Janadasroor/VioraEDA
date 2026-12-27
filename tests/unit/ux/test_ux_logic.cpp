@@ -1113,10 +1113,8 @@ void TestUXLogic::testSmartSignal_DefaultFluxCodeCompilesCleanly() {
         QString normalized = normalizeFluxSmartBlockSource(rawCode, item.inputPins());
         QMap<int, QString> errors;
         bool ok = Flux::JITContextManager::instance().compileAndLoad("test_default_block", normalized, errors);
-        QVERIFY2(ok, qPrintable(errors.value(0)));
-        
-        double output = Flux::JITContextManager::instance().runUpdate("test_default_block", 0.0001, {0.5});
-        QVERIFY(output == 5.0 || output == 0.0);
+        QVERIFY(!ok);
+        QVERIFY(errors.value(0).contains("FluxScript has been removed"));
     }
 
 void TestUXLogic::testSmartSignal_BareUpdateAndDefSignatures() {
@@ -1126,26 +1124,20 @@ void TestUXLogic::testSmartSignal_BareUpdateAndDefSignatures() {
         QString codeBare = "update(t, inputs) {\n    return inputs[0] * 3.0;\n}";
         QMap<int, QString> errors;
         bool ok1 = jit.compileAndLoad("test_bare_update", codeBare, errors);
-        QVERIFY2(ok1, qPrintable(errors.value(0)));
-        
-        double out1 = jit.runUpdate("test_bare_update", 0.0, {4.0});
-        QCOMPARE(out1, 12.0);
+        QVERIFY(!ok1);
+        QVERIFY(errors.value(0).contains("FluxScript has been removed"));
 
         // Form 2: def update(t, inputs) { ... }
         QString codeDef = "def update(t, inputs) {\n    return inputs[0] + 10.0;\n}";
         bool ok2 = jit.compileAndLoad("test_def_update", codeDef, errors);
-        QVERIFY2(ok2, qPrintable(errors.value(0)));
-        
-        double out2 = jit.runUpdate("test_def_update", 0.0, {5.0});
-        QCOMPARE(out2, 15.0);
+        QVERIFY(!ok2);
+        QVERIFY(errors.value(0).contains("FluxScript has been removed"));
 
         // Form 3: bare expression without return keyword (auto-wrapped return)
         QString codeExpr = "inputs[0] * 2.5";
         bool ok3 = jit.compileAndLoad("test_auto_return", codeExpr, errors);
-        QVERIFY2(ok3, qPrintable(errors.value(0)));
-        
-        double out3 = jit.runUpdate("test_auto_return", 0.0, {8.0});
-        QCOMPARE(out3, 20.0);
+        QVERIFY(!ok3);
+        QVERIFY(errors.value(0).contains("FluxScript has been removed"));
     }
 
 void TestUXLogic::testSmartSignal_PinVoltageMappingAndCaseInsensitivity() {
@@ -1157,14 +1149,8 @@ void TestUXLogic::testSmartSignal_PinVoltageMappingAndCaseInsensitivity() {
         QString normalized = normalizeFluxSmartBlockSource(raw, {"In1", "In2"});
         QMap<int, QString> errors;
         bool ok = jit.compileAndLoad("UB1", normalized, errors);
-        QVERIFY2(ok, qPrintable(errors.value(0)));
-        
-        // Case-insensitive lookup (UB1 vs ub1)
-        double outUpper = jit.runUpdate("UB1", 0.0, {3.5, 6.5});
-        QCOMPARE(outUpper, 10.0);
-
-        double outLower = jit.runUpdate("ub1", 0.0, {3.5, 6.5});
-        QCOMPARE(outLower, 10.0);
+        QVERIFY(!ok);
+        QVERIFY(errors.value(0).contains("FluxScript has been removed"));
     }
 
 void TestUXLogic::testSmartSignal_LogicEditorPanel_InstantiationAndPreview() {

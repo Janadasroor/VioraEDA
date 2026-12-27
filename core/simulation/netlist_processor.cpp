@@ -59,6 +59,25 @@ NetlistProcessor::Result NetlistProcessor::process(const QString& netlistPath) {
         for (int i = liftedAnalyses.size() - 1; i >= 0; --i)
             result.lines.insert(endIdx, liftedAnalyses.at(i));
     }
+    // Guard: ".options savecurrents" hangs ngspice/VioMATRIXC shared bg_run on .ac sweeps.
+    bool hasAc = false;
+    static const QRegularExpression acRe(QStringLiteral("^\\s*\\.ac\\b"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression saveCurRe(QStringLiteral("^\\s*\\.options?\\b.*\\bsavecurrents\\b"), QRegularExpression::CaseInsensitiveOption);
+    for (const QString& l : result.lines) {
+        if (acRe.match(l).hasMatch()) { hasAc = true; break; }
+    }
+    static const QRegularExpression saveAtRe(QStringLiteral("^\\s*\\.save\\b.*@"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression atTokenRe(QStringLiteral("\\s+@\\S+"));
+    if (hasAc) {
+        for (QString& l : result.lines) {
+            if (saveCurRe.match(l).hasMatch()) {
+                l = QStringLiteral("* Disabled for AC (prevents shared-engine hang): %1").arg(l);
+            } else if (saveAtRe.match(l).hasMatch()) {
+                // @dev[i] tokens in .save also hang VioMATRIXC/ngspice shared bg_run on AC sweeps.
+                l.remove(atTokenRe);
+            }
+        }
+    }
     ensureHeaderAndEnd(result.lines);
 
     result.success = true;

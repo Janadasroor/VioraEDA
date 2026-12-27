@@ -337,6 +337,27 @@ QList<ERCViolation> SchematicERC::run(QGraphicsScene* scene, const QString& proj
             v.item = loadPins.isEmpty() ? nullptr : loadPins.first().item;
             violations.append(v);
         }
+
+        // Single-pin net check: catches floating Passive/other pins that have a
+        // stub wire or auto-assigned net name (which bypass Step 3's isEmpty() check).
+        if (allConnectedPins.size() == 1 && allConnectedPins.first().type != SchematicItem::NotConnectedPin) {
+            const QString upperNet = netName.trimmed().toUpper();
+            const bool isPowerRail = (upperNet == "0" || upperNet == "GND" || upperNet == "AGND" ||
+                                      upperNet == "DGND" || upperNet == "VSS" || upperNet == "VCC" ||
+                                      upperNet == "VDD" || upperNet == "VEE" || upperNet == "VBAT" ||
+                                      upperNet == "3V3" || upperNet == "5V" || upperNet == "12V");
+            if (!isPowerRail) {
+                const auto& p = allConnectedPins.first();
+                ERCViolation v;
+                v.severity = ERCViolation::Warning;
+                v.category = ERCViolation::Connectivity;
+                v.message = QString("Single-pin net %1: only %2 is connected.").arg(netName, pinDisplay(p));
+                v.netName = netName;
+                v.position = p.point;
+                v.item = p.item;
+                violations.append(v);
+            }
+        }
     }
 
     // 3. Unconnected Pin Check
