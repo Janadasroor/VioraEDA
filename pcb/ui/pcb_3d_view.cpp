@@ -642,17 +642,22 @@ void PCB3DView::resetCamera() {
 }
 
 void PCB3DView::fitBoard() {
+    if (m_sceneDirty && m_scene && context() && context()->isValid()) {
+        makeCurrent();
+        rebuildSceneCache();
+        doneCurrent();
+    }
     const float dx = m_boundsMax.x() - m_boundsMin.x();
     const float dy = m_boundsMax.y() - m_boundsMin.y();
     if (dx <= 1e-3f && dy <= 1e-3f) {
         resetCamera();
         return;
     }
-    const float half = std::max(dx, dy) * 0.5f + 12.0f;
+    const float half = std::max(dx, dy) * 0.5f + 10.0f;
     const float dist = std::clamp(half / 0.4142f * 1.15f, 40.0f, 2000.0f);
     const QVector3D center = (m_boundsMin + m_boundsMax) * 0.5f;
     const QVector3D rc = m_rotation.rotatedVector(center);
-    const QVector3D targetPan(-rc.x(), -rc.y(), 0.0f);
+    const QVector3D targetPan(-rc.x(), -rc.y(), -rc.z());
     startCameraTransition(m_rotation, -dist, targetPan);
 }
 
@@ -677,22 +682,37 @@ void PCB3DView::setViewPreset(const QString& preset) {
         m_spinTimer.stop();
         m_spinSpeedDeg = 0.0f;
     }
+    const float bdx = m_boundsMax.x() - m_boundsMin.x();
+    const float bdy = m_boundsMax.y() - m_boundsMin.y();
+    const bool hasBounds = (bdx > 1e-3f || bdy > 1e-3f);
+    const QVector3D center = hasBounds ? ((m_boundsMin + m_boundsMax) * 0.5f) : QVector3D(0, 0, 0);
+    const float fitDist = hasBounds
+        ? std::clamp((std::max(bdx, bdy) * 0.5f + 10.0f) / 0.4142f * 1.15f, 40.0f, 2000.0f)
+        : 260.0f;
+    auto panFor = [&](const QQuaternion& q) -> QVector3D {
+        if (!hasBounds) return m_pan;
+        const QVector3D rc = q.rotatedVector(center);
+        return QVector3D(-rc.x(), -rc.y(), -rc.z());
+    };
+
     if (p == "top") {
-        startCameraTransition(QQuaternion(), -260.0f, m_pan);
+        const QQuaternion q;
+        startCameraTransition(q, -fitDist, panFor(q));
     } else if (p == "bottom") {
-        startCameraTransition(QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 180.0f), -260.0f, m_pan);
+        const QQuaternion q = QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 180.0f);
+        startCameraTransition(q, -fitDist, panFor(q));
     } else if (p == "front") {
-        startCameraTransition(QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), -90.0f), -300.0f, m_pan);
+        const QQuaternion q = QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), -90.0f);
+        startCameraTransition(q, -fitDist * 1.1f, panFor(q));
     } else if (p == "back") {
-        startCameraTransition(
-            QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 90.0f) *
-            QQuaternion::fromAxisAndAngle(QVector3D(0, 0, 1), 180.0f),
-            -300.0f, m_pan);
+        const QQuaternion q = QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 90.0f) *
+                              QQuaternion::fromAxisAndAngle(QVector3D(0, 0, 1), 180.0f);
+        startCameraTransition(q, -fitDist * 1.1f, panFor(q));
     } else if (p == "flip board") {
         m_cameraAnimTimer.stop();
         const QQuaternion target =
             QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 180.0f) * m_rotation;
-        startCameraTransition(target, m_zoom, m_pan);
+        startCameraTransition(target, m_zoom, panFor(target));
     } else if (p == "spin cw") {
         m_cameraAnimTimer.stop();
         m_spinSpeedDeg = 0.7f;
@@ -754,8 +774,10 @@ void PCB3DView::initShadowMap() {
     }
     if (!m_shadowShader.addShaderFromSourceCode(QOpenGLShader::Fragment, R"(
         #version 330 core
+        out vec4 FragDepth;
         void main() {
-            // Depth is written automatically
+            float d = gl_FragCoord.z;
+            FragDepth = vec4(d, d, d, 1.0);
         }
     )")) {
         qWarning() << "PCB3DView: shadow fragment shader failed:" << m_shadowShader.log();
@@ -764,7 +786,13 @@ void PCB3DView::initShadowMap() {
 
     QOpenGLFramebufferObjectFormat format;
     format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
-    m_shadowFbo = new QOpenGLFramebufferObject(1024, 1024, format);
+    format.setInternalTextureFormat(GL_RGBA16F);
+    m_shadowFbo = new QOpenGLFramebufferObject(2048, 2048, format);
+    if (!m_shadowFbo->isValid()) {
+        format.setInternalTextureFormat(GL_RGBA8);
+        delete m_shadowFbo;
+        m_shadowFbo = new QOpenGLFramebufferObject(1024, 1024, format);
+    }
     if (!m_shadowFbo->isValid()) {
         qWarning() << "PCB3DView: shadow FBO incomplete; shadows disabled";
         delete m_shadowFbo;
@@ -773,12 +801,16 @@ void PCB3DView::initShadowMap() {
 }
 
 QMatrix4x4 PCB3DView::currentShadowMatrix() const {
-    const QVector3D lightPos(350.0f, -280.0f, 450.0f);
-    const QVector3D target(0, 0, 0);
+    const float dx = m_boundsMax.x() - m_boundsMin.x();
+    const float dy = m_boundsMax.y() - m_boundsMin.y();
+    const bool hasBounds = (dx > 1e-3f || dy > 1e-3f);
+    const QVector3D target = hasBounds ? ((m_boundsMin + m_boundsMax) * 0.5f) : QVector3D(0, 0, 0);
+    const float halfExt = hasBounds ? std::max(60.0f, std::max(dx, dy) * 0.75f) : 250.0f;
+    const QVector3D lightPos = target + QVector3D(halfExt * 1.4f, -halfExt * 1.1f, halfExt * 2.2f);
     QMatrix4x4 view;
     view.lookAt(lightPos, target, QVector3D(0, 0, 1));
     QMatrix4x4 proj;
-    proj.ortho(-250, 250, -200, 200, 100, 1200);
+    proj.ortho(-halfExt, halfExt, -halfExt, halfExt, 10.0f, halfExt * 6.0f);
     return proj * view;
 }
 
@@ -824,7 +856,8 @@ void PCB3DView::paintGL() {
     if (m_shadowFbo && m_shadowFbo->isValid()) {
         m_shadowFbo->bind();
         glViewport(0, 0, m_shadowFbo->width(), m_shadowFbo->height());
-        glClear(GL_DEPTH_BUFFER_BIT);
+        glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
         glCullFace(GL_FRONT);
@@ -853,6 +886,7 @@ void PCB3DView::paintGL() {
     // Pass 2: main render
     glViewport(0, 0, std::max(1, int(width() * devicePixelRatioF())),
                std::max(1, int(height() * devicePixelRatioF())));
+    glClearColor(0.11f, 0.14f, 0.18f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
@@ -1328,6 +1362,11 @@ void PCB3DView::rebuildSceneCache() {
         const float faceZ = (pcb->layer() == PCBLayerManager::BottomCopper) ? cz : (cz + kCopperThickness);
 
         if (TraceItem* trace = dynamic_cast<TraceItem*>(pcb)) {
+            const int lay = pcb->layer();
+            const bool isCopper = (lay == PCBLayerManager::TopCopper ||
+                                   lay == PCBLayerManager::BottomCopper ||
+                                   lay >= 100);
+            if (!isCopper) continue;
             QPointF s2 = trace->mapToScene(trace->startPoint());
             QPointF e2 = trace->mapToScene(trace->endPoint());
             QVector2D d(float(e2.x() - s2.x()), float(-(e2.y() - s2.y())));
@@ -1817,8 +1856,13 @@ void PCB3DView::rebuildSceneCache() {
 
     m_totalTriangles = int(verts.size()) / 3;
 
-    m_boundsMin = QVector3D(minX, minY, -z);
-    m_boundsMax = QVector3D(maxX, maxY, z);
+    if (hasEdgeCuts && ecMaxX > ecMinX && ecMaxY > ecMinY) {
+        m_boundsMin = QVector3D(ecMinX, ecMinY, -z);
+        m_boundsMax = QVector3D(ecMaxX, ecMaxY, z);
+    } else {
+        m_boundsMin = QVector3D(minX, minY, -z);
+        m_boundsMax = QVector3D(maxX, maxY, z);
+    }
     if (compZmin < 1e8f) {
         m_boundsMin.setZ(std::min(m_boundsMin.z(), compZmin));
         m_boundsMax.setZ(std::max(m_boundsMax.z(), compZmax));
@@ -3030,15 +3074,15 @@ void PCB3DView::drawStatsOverlay(QPainter& p) {
                               .arg(m_rebuildMs, 0, 'f', 1)
                               .arg(m_quality ? "fast" : "full")
                               .arg(m_enhancedLighting ? " · enhanced" : "");
-    const QRectF box(10, 10, 260, 98);
+    const QRectF box(10, 10, 336, 108);
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(15, 20, 26, 190));
+    p.setBrush(QColor(15, 20, 26, 195));
     p.drawRoundedRect(box, 6, 6);
     p.setPen(QColor(160, 220, 170));
-    p.drawText(QRectF(18, 14, 244, 16), Qt::AlignLeft, line1);
+    p.drawText(QRectF(18, 14, 320, 18), Qt::AlignLeft, line1);
     p.setPen(QColor(150, 175, 205));
-    p.drawText(QRectF(18, 32, 244, 16), Qt::AlignLeft, line2);
-    const QRectF graphBox(18, 54, 244, 32);
+    p.drawText(QRectF(18, 34, 320, 18), Qt::AlignLeft, line2);
+    const QRectF graphBox(18, 56, 320, 32);
     p.setPen(QColor(70, 90, 110));
     p.setBrush(QColor(20, 28, 36, 210));
     p.drawRoundedRect(graphBox, 4, 4);
@@ -3059,7 +3103,7 @@ void PCB3DView::drawStatsOverlay(QPainter& p) {
         p.drawPolyline(pts.constData(), int(pts.size()));
     }
     p.setPen(QColor(120, 140, 160));
-    p.drawText(QRectF(18, 88, 244, 10), Qt::AlignLeft, QStringLiteral("green=frame time · yellow=16.6 ms"));
+    p.drawText(QRectF(18, 92, 320, 18), Qt::AlignLeft, QStringLiteral("green=frame time · yellow=16.6 ms"));
 }
 
 void PCB3DView::drawVignetteOverlay(QPainter& p) {
