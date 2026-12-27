@@ -640,14 +640,17 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
             ComponentItem* comp = new ComponentItem();
             comp->setName(ref);
             if (!val.isEmpty()) comp->setValue(val);
+            // KiCad footprint rotation is CCW in +X right / +Y down; Qt QGraphicsItem::setRotation is CW.
+            const double qtCompRot = -compRot;
             comp->setPos(compPos);
-            comp->setRotation(compRot);
+            comp->setRotation(qtCompRot);
             comp->setLayer(layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::TopCopper);
 
-            double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+            double localMinX = 1e9, localMaxX = -1e9, localMinY = 1e9, localMaxY = -1e9;
             bool hasPads = false;
+            QList<PadItem*> importedPads;
 
-            // Parse Pads inside footprint
+            // Parse Pads inside footprint in local (unrotated) footprint coordinates
             for (const auto& sub : child.children) {
                 if (sub.name.compare("pad", Qt::CaseInsensitive) == 0) {
                     const SExp* padAt = sub.child("at");
@@ -662,27 +665,37 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     }
 
                     double rx = 0.0, ry = 0.0;
+                    double padLocalRotQt = 0.0;
                     if (padAt) {
                         QStringList atPts = padAt->value.split(' ', Qt::SkipEmptyParts);
                         if (atPts.size() >= 2) {
                             rx = atPts[0].toDouble();
                             ry = atPts[1].toDouble();
-                            double rad = compRot * M_PI / 180.0;
-                            double ax = compPos.x() + rx * std::cos(rad) - ry * std::sin(rad);
-                            double ay = compPos.y() + rx * std::sin(rad) + ry * std::cos(rad);
-                            QPointF absPadPos(ax, ay);
-                            minX = std::min(minX, absPadPos.x() - padW / 2.0);
-                            maxX = std::max(maxX, absPadPos.x() + padW / 2.0);
-                            minY = std::min(minY, absPadPos.y() - padH / 2.0);
-                            maxY = std::max(maxY, absPadPos.y() + padH / 2.0);
+                        }
+                        if (atPts.size() >= 3) {
+                            // KiCad pad rotation is absolute board CCW; convert delta to Qt CW local rotation.
+                            double delta = std::fmod(atPts[2].toDouble() - compRot, 360.0);
+                            if (delta > 180.0) delta -= 360.0;
+                            if (delta <= -180.0) delta += 360.0;
+                            if (std::abs(delta) > 1e-3) padLocalRotQt = -delta;
                         }
                     }
 
+                    const double pr = padLocalRotQt * M_PI / 180.0;
+                    const double effW = std::abs(padW * std::cos(pr)) + std::abs(padH * std::sin(pr));
+                    const double effH = std::abs(padW * std::sin(pr)) + std::abs(padH * std::cos(pr));
+                    localMinX = std::min(localMinX, rx - effW * 0.5);
+                    localMaxX = std::max(localMaxX, rx + effW * 0.5);
+                    localMinY = std::min(localMinY, ry - effH * 0.5);
+                    localMaxY = std::max(localMaxY, ry + effH * 0.5);
                     hasPads = true;
 
                     Flux::Model::PadModel* padModel = new Flux::Model::PadModel();
                     padModel->setPos(QPointF(rx, ry));
                     padModel->setSize(QSizeF(padW, padH));
+                    if (std::abs(padLocalRotQt) > 1e-3) {
+                        padModel->setRotation(padLocalRotQt);
+                    }
                     if (!sub.values.isEmpty()) {
                         padModel->setNumber(sub.values[0]);
                     }
@@ -710,11 +723,27 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     if (padNet) {
                         pad->setNetName(resolveKiCadNet(padNet, netMap));
                     }
+                    importedPads.append(pad);
                 }
             }
 
-            if (hasPads && maxX > minX && maxY > minY) {
-                comp->setSize(QSizeF(maxX - minX + 0.2, maxY - minY + 0.2));
+            if (hasPads && localMaxX > localMinX && localMaxY > localMinY) {
+                // Re-center asymmetric footprints (e.g. pin headers with Pin 1 at local 0,0) so
+                // ComponentItem's centered body aligns with its pads while keeping exact world pad positions.
+                const double cx = (localMinX + localMaxX) * 0.5;
+                const double cy = (localMinY + localMaxY) * 0.5;
+                if (std::abs(cx) > 1e-6 || std::abs(cy) > 1e-6) {
+                    const double qtRad = qtCompRot * M_PI / 180.0;
+                    const double wx = compPos.x() + cx * std::cos(qtRad) - cy * std::sin(qtRad);
+                    const double wy = compPos.y() + cx * std::sin(qtRad) + cy * std::cos(qtRad);
+                    comp->setPos(QPointF(wx, wy));
+                    for (PadItem* pad : importedPads) {
+                        const QPointF shifted = pad->pos() - QPointF(cx, cy);
+                        pad->setPos(shifted);
+                        if (pad->model()) pad->model()->setPos(shifted);
+                    }
+                }
+                comp->setSize(QSizeF((localMaxX - localMinX) + 0.2, (localMaxY - localMinY) + 0.2));
             } else {
                 comp->setSize(QSizeF(0.1, 0.1)); // Hide huge default fallback body
             }
