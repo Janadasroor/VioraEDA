@@ -23,8 +23,48 @@
 #include <limits>
 #include <vector>
 
+#include "../layers/pcb_layer.h"
+
 namespace {
 QString f6(double v) { return QString::number(v, 'f', 6); }
+
+QRectF computeBoardBounds(QGraphicsScene* scene) {
+    if (!scene) return QRectF();
+    QRectF edgeBounds;
+    QRectF compBounds;
+    for (QGraphicsItem* g : scene->items()) {
+        PCBItem* item = dynamic_cast<PCBItem*>(g);
+        if (!item) continue;
+        if (item->layer() == PCBLayerManager::EdgeCuts) {
+            edgeBounds = edgeBounds.isNull() ? item->sceneBoundingRect()
+                                             : edgeBounds.united(item->sceneBoundingRect());
+        } else if (dynamic_cast<ComponentItem*>(item)) {
+            compBounds = compBounds.isNull() ? item->sceneBoundingRect()
+                                             : compBounds.united(item->sceneBoundingRect());
+        }
+    }
+    if (!edgeBounds.isEmpty()) return edgeBounds;
+    if (!compBounds.isEmpty()) return compBounds;
+    return scene->itemsBoundingRect();
+}
+
+QList<PCBItem*> collect3DComponentItems(QGraphicsScene* scene) {
+    QList<PCBItem*> comps;
+    if (!scene) return comps;
+    for (QGraphicsItem* g : scene->items()) {
+        if (auto* comp = dynamic_cast<ComponentItem*>(g)) {
+            if (!comp->parentItem()) comps.append(comp);
+        }
+    }
+    if (!comps.isEmpty()) return comps;
+    for (QGraphicsItem* g : scene->items()) {
+        auto* item = dynamic_cast<PCBItem*>(g);
+        if (!item || item->parentItem()) continue;
+        if (item->layer() == PCBLayerManager::EdgeCuts) continue;
+        comps.append(item);
+    }
+    return comps;
+}
 }
 
 bool MCADExporter::exportSTEPWireframe(QGraphicsScene* scene, const QString& filePath, QString* error) {
@@ -40,7 +80,7 @@ bool MCADExporter::exportSTEPWireframe(QGraphicsScene* scene, const QString& fil
     }
 
     QTextStream out(&file);
-    const QRectF bb = scene->itemsBoundingRect();
+    const QRectF bb = computeBoardBounds(scene);
     const QString ts = QDateTime::currentDateTimeUtc().toString("yyyy-MM-ddThh:mm:ss");
 
     // Minimal STEP Part 21 wireframe content (polyline geometry), readable by many CAD tools.
@@ -116,11 +156,9 @@ bool MCADExporter::exportIGESWireframe(QGraphicsScene* scene, const QString& fil
         lines.append({r.left(),  yTop, z, r.left(),  yBot, z});
     };
 
-    const QRectF bb = scene->itemsBoundingRect();
+    const QRectF bb = computeBoardBounds(scene);
     addRect(bb, 0.0);
-    for (QGraphicsItem* g : scene->items()) {
-        PCBItem* item = dynamic_cast<PCBItem*>(g);
-        if (!item || item->parentItem()) continue;
+    for (PCBItem* item : collect3DComponentItems(scene)) {
         addRect(item->sceneBoundingRect(), 0.0);
     }
 
@@ -209,7 +247,7 @@ bool MCADExporter::exportVRMLAssembly(QGraphicsScene* scene, const QString& file
     }
 
     QTextStream out(&file);
-    const QRectF bb = scene->itemsBoundingRect();
+    const QRectF bb = computeBoardBounds(scene);
     if (bb.isEmpty()) {
         if (error) *error = "Scene has no geometry";
         return false;
@@ -236,9 +274,7 @@ bool MCADExporter::exportVRMLAssembly(QGraphicsScene* scene, const QString& file
     out << "}\n";
 
     int compIndex = 0;
-    for (QGraphicsItem* g : scene->items()) {
-        PCBItem* item = dynamic_cast<PCBItem*>(g);
-        if (!item || item->parentItem()) continue;
+    for (PCBItem* item : collect3DComponentItems(scene)) {
 
         QRectF r = item->sceneBoundingRect();
         if (r.isEmpty()) continue;
@@ -322,7 +358,7 @@ bool MCADExporter::exportSTL3D(QGraphicsScene* scene, const QString& filePath, Q
     }
 
     QTextStream out(&file);
-    const QRectF bb = scene->itemsBoundingRect();
+    const QRectF bb = computeBoardBounds(scene);
     const double boardThick = 1.6;
 
     out << "solid VioraEDA_3D_Board\n";
@@ -330,12 +366,13 @@ bool MCADExporter::exportSTL3D(QGraphicsScene* scene, const QString& filePath, Q
     writeBoxSTL(out, bb.topLeft(), bb.bottomRight(), -boardThick * 0.5, boardThick * 0.5);
 
     // Components
-    for (QGraphicsItem* g : scene->items()) {
-        PCBItem* item = dynamic_cast<PCBItem*>(g);
-        if (!item || item->parentItem()) continue;
+    for (PCBItem* item : collect3DComponentItems(scene)) {
         QRectF r = item->sceneBoundingRect();
         double h = (item->height() > 0.0) ? item->height() : 2.0;
-        writeBoxSTL(out, r.topLeft(), r.bottomRight(), boardThick * 0.5, boardThick * 0.5 + h);
+        const bool bottom = (item->layer() == PCBLayerManager::BottomCopper);
+        const double z0 = bottom ? (-boardThick * 0.5 - h) : (boardThick * 0.5);
+        const double z1 = bottom ? (-boardThick * 0.5) : (boardThick * 0.5 + h);
+        writeBoxSTL(out, r.topLeft(), r.bottomRight(), z0, z1);
     }
 
     out << "endsolid VioraEDA_3D_Board\n";
@@ -354,7 +391,7 @@ bool MCADExporter::exportOBJ3D(QGraphicsScene* scene, const QString& filePath, Q
     }
 
     QTextStream out(&file);
-    const QRectF bb = scene->itemsBoundingRect();
+    const QRectF bb = computeBoardBounds(scene);
     const double boardThick = 1.6;
 
     out << "# Viora EDA Wavefront OBJ 3D Exporter\n";
@@ -380,22 +417,23 @@ bool MCADExporter::exportOBJ3D(QGraphicsScene* scene, const QString& filePath, Q
 
     int vIdx = 9;
     int cIdx = 0;
-    for (QGraphicsItem* g : scene->items()) {
-        PCBItem* item = dynamic_cast<PCBItem*>(g);
-        if (!item || item->parentItem()) continue;
+    for (PCBItem* item : collect3DComponentItems(scene)) {
         QRectF r = item->sceneBoundingRect();
         double h = (item->height() > 0.0) ? item->height() : 2.0;
 
+        const bool bottom = (item->layer() == PCBLayerManager::BottomCopper);
+        const double z0 = bottom ? (-boardThick * 0.5 - h) : (boardThick * 0.5);
+        const double z1 = bottom ? (-boardThick * 0.5) : (boardThick * 0.5 + h);
         out << "o Comp_" << ++cIdx << "\n";
-        out << "v " << f6(r.left()) << " " << f6(r.top()) << " " << f6(boardThick * 0.5) << "\n";
-        out << "v " << f6(r.right()) << " " << f6(r.top()) << " " << f6(boardThick * 0.5) << "\n";
-        out << "v " << f6(r.right()) << " " << f6(r.bottom()) << " " << f6(boardThick * 0.5) << "\n";
-        out << "v " << f6(r.left()) << " " << f6(r.bottom()) << " " << f6(boardThick * 0.5) << "\n";
+        out << "v " << f6(r.left()) << " " << f6(r.top()) << " " << f6(z0) << "\n";
+        out << "v " << f6(r.right()) << " " << f6(r.top()) << " " << f6(z0) << "\n";
+        out << "v " << f6(r.right()) << " " << f6(r.bottom()) << " " << f6(z0) << "\n";
+        out << "v " << f6(r.left()) << " " << f6(r.bottom()) << " " << f6(z0) << "\n";
 
-        out << "v " << f6(r.left()) << " " << f6(r.top()) << " " << f6(boardThick * 0.5 + h) << "\n";
-        out << "v " << f6(r.right()) << " " << f6(r.top()) << " " << f6(boardThick * 0.5 + h) << "\n";
-        out << "v " << f6(r.right()) << " " << f6(r.bottom()) << " " << f6(boardThick * 0.5 + h) << "\n";
-        out << "v " << f6(r.left()) << " " << f6(r.bottom()) << " " << f6(boardThick * 0.5 + h) << "\n";
+        out << "v " << f6(r.left()) << " " << f6(r.top()) << " " << f6(z1) << "\n";
+        out << "v " << f6(r.right()) << " " << f6(r.top()) << " " << f6(z1) << "\n";
+        out << "v " << f6(r.right()) << " " << f6(r.bottom()) << " " << f6(z1) << "\n";
+        out << "v " << f6(r.left()) << " " << f6(r.bottom()) << " " << f6(z1) << "\n";
 
         out << "f " << vIdx << " " << (vIdx+1) << " " << (vIdx+2) << " " << (vIdx+3) << "\n";
         out << "f " << (vIdx+4) << " " << (vIdx+5) << " " << (vIdx+6) << " " << (vIdx+7) << "\n";
@@ -460,7 +498,7 @@ bool MCADExporter::exportGLTF3D(QGraphicsScene* scene, const QString& filePath, 
         addFace(-1,  0,  0, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0); // -X
     };
 
-    const QRectF bb = scene->itemsBoundingRect();
+    const QRectF bb = computeBoardBounds(scene);
     const float boardThick = 1.6f;
 
     std::vector<MeshData> meshes;
@@ -475,15 +513,16 @@ bool MCADExporter::exportGLTF3D(QGraphicsScene* scene, const QString& filePath, 
     meshes.push_back(std::move(boardMesh));
 
     MeshData compsMesh{"Components", 1, {}, {}, {}};
-    for (QGraphicsItem* g : scene->items()) {
-        PCBItem* item = dynamic_cast<PCBItem*>(g);
-        if (!item || item->parentItem()) continue;
+    for (PCBItem* item : collect3DComponentItems(scene)) {
         QRectF r = item->sceneBoundingRect();
         if (r.isEmpty()) continue;
         float h = (item->height() > 0.0) ? static_cast<float>(item->height()) : 2.0f;
+        const bool bottom = (item->layer() == PCBLayerManager::BottomCopper);
+        const float z0 = bottom ? (-boardThick * 0.5f - h) : (boardThick * 0.5f);
+        const float z1 = bottom ? (-boardThick * 0.5f) : (boardThick * 0.5f + h);
         appendBox(compsMesh,
-                  static_cast<float>(r.left()), static_cast<float>(-r.bottom()), boardThick * 0.5f,
-                  static_cast<float>(r.right()), static_cast<float>(-r.top()), boardThick * 0.5f + h);
+                  static_cast<float>(r.left()), static_cast<float>(-r.bottom()), z0,
+                  static_cast<float>(r.right()), static_cast<float>(-r.top()), z1);
     }
     if (!compsMesh.positions.empty()) {
         meshes.push_back(std::move(compsMesh));

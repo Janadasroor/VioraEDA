@@ -26,6 +26,7 @@ namespace {
 struct SExp {
     QString name;
     QString value;
+    QStringList values;
     QList<SExp> children;
 
     const SExp* child(const QString& tag) const {
@@ -65,6 +66,7 @@ SExp parseSExpTokens(const QStringList& tokens, int& idx) {
             } else {
                 QString tok = tokens[idx++];
                 tok.remove('"');
+                node.values.append(tok);
                 if (node.value.isEmpty()) node.value = tok;
                 else node.value += " " + tok;
             }
@@ -114,10 +116,29 @@ int mapKiCadLayer(const QString& layerName) {
     if (l == "F.Cu" || l == "0") return PCBLayerManager::TopCopper;
     if (l == "B.Cu" || l == "31" || l == "2") return PCBLayerManager::BottomCopper;
     if (l == "Edge.Cuts" || l == "44" || l == "25") return PCBLayerManager::EdgeCuts;
-    if (l == "F.SilkS" || l == "37" || l == "5") return PCBLayerManager::TopSilkscreen;
-    if (l == "B.SilkS" || l == "36" || l == "7") return PCBLayerManager::BottomSilkscreen;
+    if (l == "F.SilkS" || l == "F.Silkscreen" || l == "37" || l == "5") return PCBLayerManager::TopSilkscreen;
+    if (l == "B.SilkS" || l == "B.Silkscreen" || l == "36" || l == "7") return PCBLayerManager::BottomSilkscreen;
     if (l == "F.Mask" || l == "39" || l == "1") return PCBLayerManager::TopSoldermask;
     if (l == "B.Mask" || l == "38" || l == "3") return PCBLayerManager::BottomSoldermask;
+    if (l == "F.Paste" || l == "35") return PCBLayerManager::TopPaste;
+    if (l == "B.Paste" || l == "34") return PCBLayerManager::BottomPaste;
+    if (l == "F.Adhes" || l == "F.Adhesive") return PCBLayerManager::TopAdhesive;
+    if (l == "B.Adhes" || l == "B.Adhesive") return PCBLayerManager::BottomAdhesive;
+    if (l == "F.CrtYd" || l == "F.Courtyard") return PCBLayerManager::TopCourtyard;
+    if (l == "B.CrtYd" || l == "B.Courtyard") return PCBLayerManager::BottomCourtyard;
+    if (l == "F.Fab") return PCBLayerManager::TopFabrication;
+    if (l == "B.Fab") return PCBLayerManager::BottomFabrication;
+    if (l == "Dwgs.User" || l == "User.Drawings") return PCBLayerManager::UserDrawings;
+    if (l == "Cmts.User" || l == "User.Comments") return PCBLayerManager::UserComments;
+    if (l == "Eco1.User" || l == "User.Eco1") return PCBLayerManager::UserEco1;
+    if (l == "Eco2.User" || l == "User.Eco2") return PCBLayerManager::UserEco2;
+    if (l == "Margin") return PCBLayerManager::Margin;
+    if (l.startsWith("User.", Qt::CaseInsensitive)) {
+        bool ok = false;
+        int u = l.mid(5).toInt(&ok);
+        if (ok && u >= 1 && u <= 9) return PCBLayerManager::User1 + (u - 1);
+        return PCBLayerManager::UserDrawings;
+    }
 
     // Inner copper layers e.g. "In1.Cu" -> 101, "In2.Cu" -> 102, ..., "In30.Cu" -> 130
     if (l.startsWith("In", Qt::CaseInsensitive)) {
@@ -147,7 +168,48 @@ int mapKiCadLayer(const QString& layerName) {
         }
     }
 
-    return PCBLayerManager::TopCopper;
+    // Never leak unknown/mechanical layers onto TopCopper
+    return PCBLayerManager::UserDrawings;
+}
+
+QString resolveKiCadNet(const SExp* netNode, const QMap<int, QString>& netMap) {
+    if (!netNode) return QString();
+    if (!netNode->values.isEmpty()) {
+        bool ok = false;
+        int netId = netNode->values[0].toInt(&ok);
+        if (ok) {
+            QString mapped = netMap.value(netId, QString());
+            if (!mapped.isEmpty()) return mapped;
+        }
+        if (netNode->values.size() >= 2) {
+            return netNode->values[1];
+        }
+    }
+    return QString();
+}
+
+void scaleBoardTextItem(QGraphicsTextItem* textItem, const SExp* textNode, double defaultHeightMm = 1.2) {
+    if (!textItem) return;
+    double targetH = defaultHeightMm;
+    if (textNode) {
+        if (const SExp* effects = textNode->child("effects")) {
+            if (const SExp* font = effects->child("font")) {
+                if (const SExp* sz = font->child("size")) {
+                    if (sz->values.size() >= 2) {
+                        double h = sz->values[1].toDouble();
+                        if (h > 0.1 && h < 20.0) targetH = h;
+                    } else if (sz->values.size() == 1) {
+                        double h = sz->values[0].toDouble();
+                        if (h > 0.1 && h < 20.0) targetH = h;
+                    }
+                }
+            }
+        }
+    }
+    const QRectF br = textItem->boundingRect();
+    if (br.height() > 0.0) {
+        textItem->setScale(targetH / br.height());
+    }
 }
 
 QList<QPointF> discretize3PointArc(QPointF start, QPointF mid, QPointF end, int numSegments = 12) {
@@ -221,10 +283,9 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
     // Parse Nets
     for (const auto& child : root.children) {
         if (child.name.compare("net", Qt::CaseInsensitive) == 0) {
-            QStringList parts = child.value.split(' ', Qt::SkipEmptyParts);
-            if (parts.size() >= 1) {
-                int netId = parts[0].toInt();
-                QString netName = (parts.size() >= 2) ? parts[1].remove('"') : "";
+            if (!child.values.isEmpty()) {
+                int netId = child.values[0].toInt();
+                QString netName = (child.values.size() >= 2) ? child.values[1] : QString();
                 netMap[netId] = netName;
                 stats.netsCount++;
             }
@@ -251,10 +312,7 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     TraceItem* trace = new TraceItem(start, end);
                     if (widthNode) trace->setWidth(widthNode->value.toDouble());
                     if (layerNode) trace->setLayer(mapKiCadLayer(layerNode->value));
-                    if (netNode) {
-                        int netId = netNode->value.toInt();
-                        trace->setNetName(netMap.value(netId, ""));
-                    }
+                    if (netNode) trace->setNetName(resolveKiCadNet(netNode, netMap));
 
                     scene->addItem(trace);
                     stats.tracesCount++;
@@ -278,10 +336,7 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
 
                     ViaItem* via = new ViaItem(pos, dia);
                     if (drillNode) via->setDrillSize(drillNode->value.toDouble());
-                    if (netNode) {
-                        int netId = netNode->value.toInt();
-                        via->setNetName(netMap.value(netId, ""));
-                    }
+                    if (netNode) via->setNetName(resolveKiCadNet(netNode, netMap));
 
                     if (layersNode) {
                         QStringList lList = layersNode->value.split(' ', Qt::SkipEmptyParts);
@@ -325,7 +380,7 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     QList<QPointF> arcPts = discretize3PointArc(pStart, pMid, pEnd, 12);
                     double w = widthNode ? widthNode->value.toDouble() : 0.25;
                     int lay = layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::TopCopper;
-                    QString net = netNode ? netMap.value(netNode->value.toInt(), "") : "";
+                    QString net = resolveKiCadNet(netNode, netMap);
 
                     for (int i = 0; i < arcPts.size() - 1; ++i) {
                         TraceItem* t = new TraceItem(arcPts[i], arcPts[i + 1]);
@@ -416,43 +471,48 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
             const SExp* netNameNode = child.child("net_name");
             const SExp* netNode = child.child("net");
 
-            const SExp* polyNode = child.child("filled_polygon");
-            if (!polyNode) polyNode = child.child("polygon");
+            QString zoneNet;
+            if (netNameNode && !netNameNode->values.isEmpty() && !netNameNode->values[0].isEmpty()) {
+                zoneNet = netNameNode->values[0];
+            } else {
+                zoneNet = resolveKiCadNet(netNode, netMap);
+            }
 
-            if (polyNode) {
+            QList<const SExp*> polyNodes;
+            for (const auto& sub : child.children) {
+                if (sub.name.compare("filled_polygon", Qt::CaseInsensitive) == 0) {
+                    polyNodes.append(&sub);
+                }
+            }
+            if (polyNodes.isEmpty()) {
+                if (const SExp* p = child.child("polygon")) polyNodes.append(p);
+            }
+
+            for (const SExp* polyNode : polyNodes) {
                 const SExp* ptsNode = polyNode->child("pts");
-                if (ptsNode) {
-                    QPolygonF poly;
-                    for (const auto& xyChild : ptsNode->children) {
-                        if (xyChild.name.compare("xy", Qt::CaseInsensitive) == 0) {
-                            QStringList pts = xyChild.value.split(' ', Qt::SkipEmptyParts);
-                            if (pts.size() >= 2) {
-                                poly.append(QPointF(pts[0].toDouble(), pts[1].toDouble()));
-                            }
-                        }
+                if (!ptsNode) continue;
+                QPolygonF poly;
+                for (const auto& xyChild : ptsNode->children) {
+                    if (xyChild.name.compare("xy", Qt::CaseInsensitive) == 0 && xyChild.values.size() >= 2) {
+                        poly.append(QPointF(xyChild.values[0].toDouble(), xyChild.values[1].toDouble()));
                     }
-                    if (poly.size() >= 3) {
-                        CopperPourItem* pour = new CopperPourItem();
-                        if (layerNode) pour->setLayer(mapKiCadLayer(layerNode->value));
-                        if (netNameNode) {
-                            QString n = netNameNode->value;
-                            n.remove('"');
-                            pour->setNetName(n);
-                        } else if (netNode) {
-                            pour->setNetName(netMap.value(netNode->value.toInt(), ""));
-                        }
-                        pour->setPolygon(poly);
-                        scene->addItem(pour);
-                        stats.zonesCount++;
-                    }
+                }
+                if (poly.size() >= 3) {
+                    const SExp* polyLayer = polyNode->child("layer");
+                    int lay = polyLayer ? mapKiCadLayer(polyLayer->value)
+                                        : (layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::TopCopper);
+                    CopperPourItem* pour = new CopperPourItem();
+                    pour->setLayer(lay);
+                    pour->setNetName(zoneNet);
+                    pour->setPolygon(poly);
+                    scene->addItem(pour);
+                    stats.zonesCount++;
                 }
             }
         }
         // Graphic Text (gr_text)
         else if (child.name.compare("gr_text", Qt::CaseInsensitive) == 0) {
-            QString txtVal = child.value;
-            int idxSpace = txtVal.indexOf(' ');
-            if (idxSpace != -1) txtVal = txtVal.left(idxSpace);
+            QString txtVal = !child.values.isEmpty() ? child.values[0] : child.value;
             txtVal.remove('"');
 
             const SExp* atNode = child.child("at");
@@ -462,10 +522,13 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                 QStringList atPts = atNode->value.split(' ', Qt::SkipEmptyParts);
                 if (atPts.size() >= 2) {
                     QPointF pos(atPts[0].toDouble(), atPts[1].toDouble());
+                    double rot = (atPts.size() >= 3) ? atPts[2].toDouble() : 0.0;
                     int lay = layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::TopSilkscreen;
 
                     QGraphicsTextItem* textItem = scene->addText(txtVal);
+                    scaleBoardTextItem(textItem, &child, 1.2);
                     textItem->setPos(pos);
+                    if (std::abs(rot) > 1e-3) textItem->setRotation(-rot);
                     PCBLayer* pLayer = PCBLayerManager::instance().layer(lay);
                     if (pLayer) textItem->setDefaultTextColor(pLayer->color());
                     else textItem->setDefaultTextColor(Qt::white);
@@ -498,15 +561,18 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
             }
 
             if (textNode) {
-                QString txtVal = textNode->value;
+                QString txtVal = !textNode->values.isEmpty() ? textNode->values[0] : textNode->value;
                 txtVal.remove('"');
                 const SExp* atNode = textNode->child("at");
                 if (atNode && !txtVal.isEmpty()) {
                     QStringList atPts = atNode->value.split(' ', Qt::SkipEmptyParts);
                     if (atPts.size() >= 2) {
                         QPointF pos(atPts[0].toDouble(), atPts[1].toDouble());
+                        double rot = (atPts.size() >= 3) ? atPts[2].toDouble() : 0.0;
                         QGraphicsTextItem* textItem = scene->addText(txtVal);
+                        scaleBoardTextItem(textItem, textNode, 1.2);
                         textItem->setPos(pos);
+                        if (std::abs(rot) > 1e-3) textItem->setRotation(-rot);
                         textItem->setDefaultTextColor(QColor(100, 200, 255));
                     }
                 }
@@ -554,16 +620,26 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
             }
 
             QString ref = "REF";
+            QString val;
             for (const auto& sub : child.children) {
-                if (sub.name.compare("fp_text", Qt::CaseInsensitive) == 0 &&
-                    sub.value.startsWith("reference", Qt::CaseInsensitive)) {
-                    QStringList parts = sub.value.split(' ', Qt::SkipEmptyParts);
-                    if (parts.size() >= 2) ref = parts[1].remove('"');
+                if (sub.name.compare("fp_text", Qt::CaseInsensitive) == 0 && sub.values.size() >= 2) {
+                    if (sub.values[0].compare("reference", Qt::CaseInsensitive) == 0 && !sub.values[1].isEmpty()) {
+                        ref = sub.values[1];
+                    } else if (sub.values[0].compare("value", Qt::CaseInsensitive) == 0 && !sub.values[1].isEmpty()) {
+                        val = sub.values[1];
+                    }
+                } else if (sub.name.compare("property", Qt::CaseInsensitive) == 0 && sub.values.size() >= 2) {
+                    if (sub.values[0].compare("Reference", Qt::CaseInsensitive) == 0 && !sub.values[1].isEmpty()) {
+                        ref = sub.values[1];
+                    } else if (sub.values[0].compare("Value", Qt::CaseInsensitive) == 0 && !sub.values[1].isEmpty()) {
+                        val = sub.values[1];
+                    }
                 }
             }
 
             ComponentItem* comp = new ComponentItem();
             comp->setName(ref);
+            if (!val.isEmpty()) comp->setValue(val);
             comp->setPos(compPos);
             comp->setRotation(compRot);
             comp->setLayer(layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::TopCopper);
@@ -607,14 +683,32 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     Flux::Model::PadModel* padModel = new Flux::Model::PadModel();
                     padModel->setPos(QPointF(rx, ry));
                     padModel->setSize(QSizeF(padW, padH));
+                    if (!sub.values.isEmpty()) {
+                        padModel->setNumber(sub.values[0]);
+                    }
+                    if (sub.values.size() >= 3) {
+                        const QString kShape = sub.values[2].toLower();
+                        if (kShape == "rect") padModel->setShape("Rect");
+                        else if (kShape == "roundrect") padModel->setShape("RoundRect");
+                        else if (kShape == "oval") padModel->setShape("Oval");
+                        else padModel->setShape("Round");
+                    }
                     PadItem* pad = new PadItem(padModel);
                     pad->setOwned(true);
                     pad->setLayer(comp->layer());
                     pad->setParentItem(comp);
-                    if (padDrill) pad->setDrillSize(padDrill->value.toDouble());
+                    if (padDrill && !padDrill->values.isEmpty()) {
+                        // Handle (drill 0.8) and (drill oval 0.8 1.2)
+                        double d = 0.0;
+                        for (const QString& dv : padDrill->values) {
+                            bool ok = false;
+                            double v = dv.toDouble(&ok);
+                            if (ok && v > 0.0) { d = v; break; }
+                        }
+                        if (d > 0.0) pad->setDrillSize(d);
+                    }
                     if (padNet) {
-                        int netId = padNet->value.toInt();
-                        pad->setNetName(netMap.value(netId, ""));
+                        pad->setNetName(resolveKiCadNet(padNet, netMap));
                     }
                 }
             }
