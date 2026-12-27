@@ -59,22 +59,57 @@ NetlistProcessor::Result NetlistProcessor::process(const QString& netlistPath) {
         for (int i = liftedAnalyses.size() - 1; i >= 0; --i)
             result.lines.insert(endIdx, liftedAnalyses.at(i));
     }
-    // Guard: ".options savecurrents" hangs ngspice/VioMATRIXC shared bg_run on .ac sweeps.
+    // Guard: ".options savecurrents" and "@dev[i]" in ".save" hang ngspice/VioMATRIXC shared bg_run on .ac sweeps.
     bool hasAc = false;
     static const QRegularExpression acRe(QStringLiteral("^\\s*\\.ac\\b"), QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression saveCurRe(QStringLiteral("^\\s*\\.options?\\b.*\\bsavecurrents\\b"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression saveCurLineRe(QStringLiteral("^\\s*\\.options?\\b.*\\bsavecurrents\\b"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression saveCurTokenRe(QStringLiteral("\\s*\\bsavecurrents\\b"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression bareOptionsRe(QStringLiteral("^\\s*\\.options?\\s*$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression saveLineRe(QStringLiteral("^\\s*\\.save\\b"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression bareSaveRe(QStringLiteral("^\\s*\\.save\\s*$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression contLineRe(QStringLiteral("^\\s*\\+"));
+    static const QRegularExpression bareContRe(QStringLiteral("^\\s*\\+\\s*$"));
+    static const QRegularExpression atTokenRe(QStringLiteral("\\s+@\\S+"));
+    static const QRegularExpression contAtTokenRe(QStringLiteral("(?<=\\+)\\s*@\\S+"));
     for (const QString& l : result.lines) {
         if (acRe.match(l).hasMatch()) { hasAc = true; break; }
     }
-    static const QRegularExpression saveAtRe(QStringLiteral("^\\s*\\.save\\b.*@"), QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression atTokenRe(QStringLiteral("\\s+@\\S+"));
     if (hasAc) {
+        bool inSaveCard = false;
         for (QString& l : result.lines) {
-            if (saveCurRe.match(l).hasMatch()) {
-                l = QStringLiteral("* Disabled for AC (prevents shared-engine hang): %1").arg(l);
-            } else if (saveAtRe.match(l).hasMatch()) {
-                // @dev[i] tokens in .save also hang VioMATRIXC/ngspice shared bg_run on AC sweeps.
-                l.remove(atTokenRe);
+            if (saveCurLineRe.match(l).hasMatch()) {
+                inSaveCard = false;
+                QString stripped = l;
+                stripped.remove(saveCurTokenRe);
+                if (bareOptionsRe.match(stripped).hasMatch()) {
+                    l = QStringLiteral("* Disabled for AC (prevents shared-engine hang): %1").arg(l);
+                } else {
+                    l = stripped;
+                }
+            } else if (saveLineRe.match(l).hasMatch()) {
+                inSaveCard = true;
+                if (l.contains('@')) {
+                    QString stripped = l;
+                    stripped.remove(atTokenRe);
+                    if (bareSaveRe.match(stripped).hasMatch()) {
+                        l = QStringLiteral("* Disabled for AC (empty .save after removing @dev[i]): %1").arg(l);
+                    } else {
+                        l = stripped;
+                    }
+                }
+            } else if (inSaveCard && contLineRe.match(l).hasMatch()) {
+                if (l.contains('@')) {
+                    QString stripped = l;
+                    stripped.remove(atTokenRe);
+                    stripped.remove(contAtTokenRe);
+                    if (bareContRe.match(stripped).hasMatch()) {
+                        l = QStringLiteral("* Disabled for AC (empty .save continuation): %1").arg(l);
+                    } else {
+                        l = stripped;
+                    }
+                }
+            } else if (!l.trimmed().isEmpty() && !l.trimmed().startsWith('*')) {
+                inSaveCard = false;
             }
         }
     }
@@ -157,6 +192,8 @@ void NetlistProcessor::stripControlBlocks(QStringList& lines, QStringList* lifte
             const auto fm = dotFourRe.match(trimmed);
             if (fm.hasMatch()) {
                 postRunCommands->append(QStringLiteral("fourier%1").arg(fm.captured(1)));
+                filtered << QStringLiteral("* Replayed post-run via fourier: %1").arg(line);
+                continue;
             }
         }
         filtered << line;

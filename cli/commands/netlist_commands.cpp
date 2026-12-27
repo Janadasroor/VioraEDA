@@ -512,7 +512,7 @@ public:
         parser.addOption(QCommandLineOption({"o", "out"}, "Output path for simulation .raw file", "path"));
     }
     QJsonObject inputSchema() const override {
-        return QJsonObject{{"args", QJsonArray{"file.cir|file.flxsch"}}, {"options", QJsonObject{{"json", "bool"}, {"timeout", "string"}, {"analysis", "op|tran|ac"}, {"step", "string"}, {"stop", "string"}, {"export-raw", "csv|json"}, {"signal", "name (repeatable)"}, {"max-points", "int"}, {"base-signal", "name"}, {"stats", "bool"}, {"range", "t0:t1"}, {"measure", "expr (repeatable)"}, {"assert", "expr (repeatable)"}}}};
+        return QJsonObject{{"args", QJsonArray{"file.cir|file.flxsch"}}, {"options", QJsonObject{{"json", "bool"}, {"timeout", "string"}, {"analysis", "op|tran|ac"}, {"step", "string"}, {"stop", "string"}, {"out", "path"}, {"export-raw", "csv|json"}, {"signal", "name (repeatable)"}, {"max-points", "int"}, {"base-signal", "name"}, {"stats", "bool"}, {"range", "t0:t1"}, {"measure", "expr (repeatable)"}, {"assert", "expr (repeatable)"}}}};
     }
     QJsonObject outputSchema() const override {
         return QJsonObject{{"file", "string"}, {"ok", "bool"}, {"timeout", "bool"}, {"error", "string"}, {"log", "array[string]"}, {"rawPath", "string"}};
@@ -719,6 +719,7 @@ public:
                 if (QFileInfo(rawPath).absoluteFilePath() != outInfo.absoluteFilePath()) {
                     QFile::remove(outInfo.absoluteFilePath());
                     if (QFile::copy(rawPath, outInfo.absoluteFilePath())) {
+                        QFile::remove(rawPath);
                         rawPath = outInfo.absoluteFilePath();
                     } else {
                         errorMsg = "Failed to copy raw output to " + outInfo.absoluteFilePath();

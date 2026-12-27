@@ -1299,27 +1299,43 @@ void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64
             const char* curPlotC = ngSpice_CurPlot();
             const QString curPlot = curPlotC ? QString::fromLatin1(curPlotC).trimmed().toLower() : QString();
             const bool isBogusConstantsPlot = curPlot.isEmpty() || curPlot == QStringLiteral("const") || curPlot == QStringLiteral("constants");
-            bool switchedNoiseSpectrum = false;
             if (!isBogusConstantsPlot && curPlot.startsWith(QStringLiteral("noise"))) {
-                // For .noise runs, ngspice leaves the 1-row Integrated Noise plot (noise2)
-                // active while the frequency spectrum lives in noise1. Log the totals,
-                // then switch to the spectrum plot before writing <rawPath>.
+                // For .noise runs, ngspice leaves the 1-row Integrated Noise plot (noiseN, even N)
+                // active while the frequency spectrum lives in noise(N-1). Log the totals,
+                // then switch to the matching spectrum plot before writing <rawPath>.
                 if (char** plots = ngSpice_AllPlots()) {
-                    bool hasNoise1 = false;
-                    for (int pi = 0; plots[pi]; ++pi) {
-                        if (QString::fromLatin1(plots[pi]).trimmed().toLower() == QStringLiteral("noise1")) {
-                            hasNoise1 = true;
-                            break;
+                    bool numOk = false;
+                    const int curIdx = curPlot.mid(5).toInt(&numOk);
+                    QString targetPlot;
+                    if (numOk && curIdx > 1 && (curIdx % 2 == 0)) {
+                        const QString expected = QStringLiteral("noise%1").arg(curIdx - 1);
+                        for (int pi = 0; plots[pi]; ++pi) {
+                            if (QString::fromLatin1(plots[pi]).trimmed().toLower() == expected) {
+                                targetPlot = expected;
+                                break;
+                            }
                         }
                     }
-                    if (hasNoise1 && curPlot != QStringLiteral("noise1")) {
+                    if (targetPlot.isEmpty()) {
+                        int bestOdd = -1;
+                        for (int pi = 0; plots[pi]; ++pi) {
+                            const QString p = QString::fromLatin1(plots[pi]).trimmed().toLower();
+                            if (p.startsWith(QStringLiteral("noise"))) {
+                                bool pOk = false;
+                                const int pIdx = p.mid(5).toInt(&pOk);
+                                if (pOk && (pIdx % 2 == 1) && pIdx > bestOdd) {
+                                    bestOdd = pIdx;
+                                    targetPlot = p;
+                                }
+                            }
+                        }
+                    }
+                    if (!targetPlot.isEmpty() && curPlot != targetPlot) {
                         SpiceBackend::instance().execute(QStringLiteral("print all"));
-                        SpiceBackend::instance().execute(QStringLiteral("setplot noise1"));
-                        switchedNoiseSpectrum = true;
+                        SpiceBackend::instance().execute(QStringLiteral("setplot %1").arg(targetPlot));
                     }
                 }
             }
-            (void)switchedNoiseSpectrum;
             pvector_info vecInfo = nullptr;
             if (!isBogusConstantsPlot) {
                 vecInfo = ngGet_Vec_Info(const_cast<char*>("all"));
