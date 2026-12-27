@@ -10,6 +10,7 @@
 #include <QGraphicsEllipseItem>
 #include <QGraphicsRectItem>
 #include <QGraphicsPolygonItem>
+#include <QPainterPathStroker>
 
 namespace {
 QString normalizedLayerName(const QString& name) {
@@ -220,6 +221,84 @@ void GerberView::renderLayer(GerberLayer* layer) {
     const bool drillLayer = isDrillLayer(layer);
     const QColor layerColor = displayColorForLayer(layer);
     const bool edgeLayer = isEdgeLayer(layer);
+
+    bool hasClearPrimitives = false;
+    if (!m_wireframeMode && !drillLayer && !edgeLayer) {
+        for (const auto& prim : layer->primitives()) {
+            if (prim.polarity == GerberPrimitive::Clear) {
+                hasClearPrimitives = true;
+                break;
+            }
+        }
+    }
+
+    // When a layer contains Clear (LPC) primitives, composite Dark/Clear in primitive order
+    // into a single net QPainterPath so LPC only erases geometry on THIS layer, not lower layers.
+    if (hasClearPrimitives) {
+        QPainterPath composited;
+        composited.setFillRule(Qt::WindingFill);
+
+        auto buildFlashPath = [](const GerberPrimitive& prim, const GerberAperture& ap) {
+            double d = ap.params.isEmpty() ? 0.5 : ap.params[0];
+            QPainterPath path;
+            if (ap.type == GerberAperture::Circle) {
+                path.addEllipse(prim.center, d / 2.0, d / 2.0);
+                if (ap.params.size() > 1 && ap.params[1] > 0.001) {
+                    QPainterPath hole;
+                    hole.addEllipse(prim.center, ap.params[1] / 2.0, ap.params[1] / 2.0);
+                    path = path.subtracted(hole);
+                }
+            } else if (ap.type == GerberAperture::Rectangle || ap.type == GerberAperture::Obround) {
+                double h = ap.params.size() > 1 ? ap.params[1] : d;
+                QRectF rect(prim.center.x() - d / 2.0, prim.center.y() - h / 2.0, d, h);
+                if (ap.type == GerberAperture::Obround) {
+                    qreal r = std::min(d, h) / 2.0;
+                    path.addRoundedRect(rect, r, r);
+                } else {
+                    path.addRect(rect);
+                }
+                if (ap.params.size() > 2 && ap.params[2] > 0.001) {
+                    QPainterPath hole;
+                    hole.addEllipse(prim.center, ap.params[2] / 2.0, ap.params[2] / 2.0);
+                    path = path.subtracted(hole);
+                }
+            }
+            return path;
+        };
+
+        for (const auto& prim : layer->primitives()) {
+            GerberAperture ap = layer->getAperture(prim.apertureId);
+            QPainterPath geom;
+            if (prim.type == GerberPrimitive::Line) {
+                double width = ap.params.isEmpty() ? 0.2 : ap.params[0];
+                QPainterPathStroker stroker;
+                stroker.setWidth(std::max(0.01, width));
+                stroker.setCapStyle(Qt::RoundCap);
+                stroker.setJoinStyle(Qt::RoundJoin);
+                geom = stroker.createStroke(prim.path);
+            } else if (prim.type == GerberPrimitive::Region) {
+                geom = prim.path;
+            } else if (prim.type == GerberPrimitive::Flash) {
+                geom = buildFlashPath(prim, ap);
+            }
+            if (geom.isEmpty()) continue;
+
+            if (prim.polarity == GerberPrimitive::Clear) {
+                composited = composited.subtracted(geom);
+            } else {
+                composited = composited.united(geom);
+            }
+        }
+
+        if (!composited.isEmpty()) {
+            QGraphicsPathItem* item = m_scene->addPath(composited);
+            item->setPen(Qt::NoPen);
+            item->setBrush(layerColor);
+            item->setZValue(11.0);
+            item->setVisible(true);
+        }
+        return;
+    }
 
     for (const auto& prim : layer->primitives()) {
         GerberAperture ap = layer->getAperture(prim.apertureId);

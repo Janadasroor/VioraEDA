@@ -14,6 +14,14 @@
 #include <QFileInfo>
 #include <QTextStream>
 #include <QDateTime>
+#include <QByteArray>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
 
 namespace {
 QString f6(double v) { return QString::number(v, 'f', 6); }
@@ -86,26 +94,106 @@ bool MCADExporter::exportIGESWireframe(QGraphicsScene* scene, const QString& fil
         return false;
     }
 
-    QTextStream out(&file);
+    auto formatIgesLine = [](const QString& body, QChar section, int seq) -> QString {
+        QString padded = body.left(72);
+        while (padded.size() < 72) padded.append(' ');
+        return padded + section + QString("%1").arg(seq, 7, 10, QChar(' ')) + "\n";
+    };
+
+    auto hollerith = [](const QString& s) -> QString {
+        return QString("%1H%2").arg(s.size()).arg(s);
+    };
+
+    struct Line3D { double x1, y1, z1, x2, y2, z2; };
+    QList<Line3D> lines;
+    auto addRect = [&](const QRectF& r, double z) {
+        if (r.isEmpty()) return;
+        const double yTop = -r.top();
+        const double yBot = -r.bottom();
+        lines.append({r.left(),  yBot, z, r.right(), yBot, z});
+        lines.append({r.right(), yBot, z, r.right(), yTop, z});
+        lines.append({r.right(), yTop, z, r.left(),  yTop, z});
+        lines.append({r.left(),  yTop, z, r.left(),  yBot, z});
+    };
+
     const QRectF bb = scene->itemsBoundingRect();
-    out << "IGES-WIREFRAME-VioraEDA\n";
-    out << "BOARD_BBOX," << f6(bb.left()) << "," << f6(bb.top()) << "," << f6(bb.right()) << "," << f6(bb.bottom()) << "\n";
-    out << "TYPE,NAME,X1,Y1,X2,Y2\n";
-
-    out << "LINE,BOARD_BOTTOM," << f6(bb.left()) << "," << f6(bb.top()) << "," << f6(bb.right()) << "," << f6(bb.top()) << "\n";
-    out << "LINE,BOARD_RIGHT," << f6(bb.right()) << "," << f6(bb.top()) << "," << f6(bb.right()) << "," << f6(bb.bottom()) << "\n";
-    out << "LINE,BOARD_TOP," << f6(bb.right()) << "," << f6(bb.bottom()) << "," << f6(bb.left()) << "," << f6(bb.bottom()) << "\n";
-    out << "LINE,BOARD_LEFT," << f6(bb.left()) << "," << f6(bb.bottom()) << "," << f6(bb.left()) << "," << f6(bb.top()) << "\n";
-
-    int index = 0;
+    addRect(bb, 0.0);
     for (QGraphicsItem* g : scene->items()) {
         PCBItem* item = dynamic_cast<PCBItem*>(g);
         if (!item || item->parentItem()) continue;
-        QRectF r = item->sceneBoundingRect();
-        const QString n = QString("%1_%2").arg(item->itemTypeName()).arg(++index);
-        out << "RECT," << n << "," << f6(r.left()) << "," << f6(r.top()) << "," << f6(r.right()) << "," << f6(r.bottom()) << "\n";
+        addRect(item->sceneBoundingRect(), 0.0);
     }
 
+    QTextStream out(&file);
+    // Start Section (S)
+    int sCount = 0;
+    out << formatIgesLine("VioraEDA IGES 5.3 PCB Wireframe Export", 'S', ++sCount);
+
+    // Global Section (G)
+    const QString ts = QDateTime::currentDateTimeUtc().toString("yyyyMMdd.hhmmss");
+    const QString fname = QFileInfo(filePath).fileName();
+    QString globalData = QString("1H,,1H;,%1,%2,%3,%4,32,38,6,308,15,,1.0,2,2HMM,1,0.01,%5,0.0001,1000.0,%6,%7,11,0,%5;")
+        .arg(hollerith("VioraEDA_PCB"))
+        .arg(hollerith(fname))
+        .arg(hollerith("VioraEDA"))
+        .arg(hollerith("VioraEDA 1.0"))
+        .arg(hollerith(ts))
+        .arg(hollerith("VioraEDA"))
+        .arg(hollerith("VioraEDA"));
+
+    int gCount = 0;
+    for (int pos = 0; pos < globalData.size(); pos += 72) {
+        out << formatIgesLine(globalData.mid(pos, 72), 'G', ++gCount);
+    }
+
+    // Directory Entry (D) and Parameter Data (P) for Type 110 (Line) entities
+    QStringList dLines;
+    QStringList pLines;
+    int dSeq = 0;
+    int pSeq = 0;
+
+    for (const Line3D& ln : lines) {
+        const int dePtr = dSeq + 1;
+        const int pStart = pSeq + 1;
+        const QString paramStr = QString("110,%1,%2,%3,%4,%5,%6;")
+            .arg(f6(ln.x1), f6(ln.y1), f6(ln.z1), f6(ln.x2), f6(ln.y2), f6(ln.z2));
+
+        int pLineCount = 0;
+        for (int pos = 0; pos < paramStr.size(); pos += 64) {
+            QString chunk = paramStr.mid(pos, 64);
+            while (chunk.size() < 64) chunk.append(' ');
+            chunk += QString("%1").arg(dePtr, 8, 10, QChar(' '));
+            pLines.append(formatIgesLine(chunk, 'P', ++pSeq));
+            ++pLineCount;
+        }
+
+        // Two 80-column Directory Entry records per entity (Type 110 = Line)
+        QString d1 = QString("%1%2%3%4%5%6%7%8%9")
+            .arg(110, 8)
+            .arg(pStart, 8)
+            .arg(0, 8).arg(0, 8).arg(0, 8).arg(0, 8).arg(0, 8).arg(0, 8)
+            .arg("00000000");
+        QString d2 = QString("%1%2%3%4%5%6%7%8%9")
+            .arg(110, 8)
+            .arg(0, 8).arg(0, 8)
+            .arg(pLineCount, 8)
+            .arg(0, 8).arg(0, 8).arg(0, 8)
+            .arg("    LINE")
+            .arg(0, 8);
+        dLines.append(formatIgesLine(d1, 'D', ++dSeq));
+        dLines.append(formatIgesLine(d2, 'D', ++dSeq));
+    }
+
+    for (const QString& dl : dLines) out << dl;
+    for (const QString& pl : pLines) out << pl;
+
+    // Terminate Section (T)
+    QString tBody = QString("S%1G%2D%3P%4")
+        .arg(sCount, 7, 10, QChar('0'))
+        .arg(gCount, 7, 10, QChar('0'))
+        .arg(dSeq, 7, 10, QChar('0'))
+        .arg(pSeq, 7, 10, QChar('0'));
+    out << formatIgesLine(tBody, 'T', 1);
     return true;
 }
 
@@ -326,18 +414,183 @@ bool MCADExporter::exportGLTF3D(QGraphicsScene* scene, const QString& filePath, 
         if (error) *error = "Invalid scene";
         return false;
     }
-    // Minimal valid glTF 2.0 JSON representation for web and CAD viewers
+
     QFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         if (error) *error = "Unable to open file for writing";
         return false;
     }
 
-    QTextStream out(&file);
-    out << "{\n";
-    out << "  \"asset\": { \"version\": \"2.0\", \"generator\": \"Viora EDA 3D GLTF Exporter\" },\n";
-    out << "  \"scenes\": [{ \"nodes\": [0] }],\n";
-    out << "  \"nodes\": [{ \"name\": \"PCB_Assembly\" }]\n";
-    out << "}\n";
+    struct MeshData {
+        QString name;
+        int materialIndex;
+        std::vector<float> positions;
+        std::vector<float> normals;
+        std::vector<uint32_t> indices;
+    };
+
+    auto appendBox = [](MeshData& m, float x0, float y0, float z0, float x1, float y1, float z1) {
+        auto addFace = [&](float nx, float ny, float nz,
+                           float ax, float ay, float az,
+                           float bx, float by, float bz,
+                           float cx, float cy, float cz,
+                           float dx, float dy, float dz) {
+            uint32_t base = static_cast<uint32_t>(m.positions.size() / 3);
+            const float pts[12] = {ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz};
+            for (int i = 0; i < 4; ++i) {
+                m.positions.push_back(pts[i * 3]);
+                m.positions.push_back(pts[i * 3 + 1]);
+                m.positions.push_back(pts[i * 3 + 2]);
+                m.normals.push_back(nx);
+                m.normals.push_back(ny);
+                m.normals.push_back(nz);
+            }
+            m.indices.push_back(base);
+            m.indices.push_back(base + 1);
+            m.indices.push_back(base + 2);
+            m.indices.push_back(base);
+            m.indices.push_back(base + 2);
+            m.indices.push_back(base + 3);
+        };
+        addFace( 0,  0,  1, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1); // +Z
+        addFace( 0,  0, -1, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0); // -Z
+        addFace( 0,  1,  0, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0); // +Y
+        addFace( 0, -1,  0, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1); // -Y
+        addFace( 1,  0,  0, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1); // +X
+        addFace(-1,  0,  0, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0); // -X
+    };
+
+    const QRectF bb = scene->itemsBoundingRect();
+    const float boardThick = 1.6f;
+
+    std::vector<MeshData> meshes;
+    MeshData boardMesh{"Board_Substrate", 0, {}, {}, {}};
+    if (!bb.isEmpty()) {
+        appendBox(boardMesh,
+                  static_cast<float>(bb.left()), static_cast<float>(-bb.bottom()), -boardThick * 0.5f,
+                  static_cast<float>(bb.right()), static_cast<float>(-bb.top()), boardThick * 0.5f);
+    } else {
+        appendBox(boardMesh, -10.0f, -10.0f, -boardThick * 0.5f, 10.0f, 10.0f, boardThick * 0.5f);
+    }
+    meshes.push_back(std::move(boardMesh));
+
+    MeshData compsMesh{"Components", 1, {}, {}, {}};
+    for (QGraphicsItem* g : scene->items()) {
+        PCBItem* item = dynamic_cast<PCBItem*>(g);
+        if (!item || item->parentItem()) continue;
+        QRectF r = item->sceneBoundingRect();
+        if (r.isEmpty()) continue;
+        float h = (item->height() > 0.0) ? static_cast<float>(item->height()) : 2.0f;
+        appendBox(compsMesh,
+                  static_cast<float>(r.left()), static_cast<float>(-r.bottom()), boardThick * 0.5f,
+                  static_cast<float>(r.right()), static_cast<float>(-r.top()), boardThick * 0.5f + h);
+    }
+    if (!compsMesh.positions.empty()) {
+        meshes.push_back(std::move(compsMesh));
+    }
+
+    QByteArray bin;
+    QJsonArray bufferViews;
+    QJsonArray accessors;
+    QJsonArray gltfMeshes;
+    QJsonArray nodes;
+    QJsonArray rootChildren;
+
+    auto appendBytes = [&](const void* data, int byteLen, int target) -> int {
+        while (bin.size() % 4 != 0) bin.append('\0');
+        int offset = bin.size();
+        bin.append(reinterpret_cast<const char*>(data), byteLen);
+        QJsonObject bv;
+        bv["buffer"] = 0;
+        bv["byteOffset"] = offset;
+        bv["byteLength"] = byteLen;
+        bv["target"] = target;
+        int idx = bufferViews.size();
+        bufferViews.append(bv);
+        return idx;
+    };
+
+    for (size_t mi = 0; mi < meshes.size(); ++mi) {
+        const MeshData& m = meshes[mi];
+        int posBv = appendBytes(m.positions.data(), static_cast<int>(m.positions.size() * sizeof(float)), 34962);
+        int nrmBv = appendBytes(m.normals.data(), static_cast<int>(m.normals.size() * sizeof(float)), 34962);
+        int idxBv = appendBytes(m.indices.data(), static_cast<int>(m.indices.size() * sizeof(uint32_t)), 34963);
+
+        float minP[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+        float maxP[3] = {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+        for (size_t i = 0; i < m.positions.size(); i += 3) {
+            for (int k = 0; k < 3; ++k) {
+                minP[k] = std::min(minP[k], m.positions[i + k]);
+                maxP[k] = std::max(maxP[k], m.positions[i + k]);
+            }
+        }
+
+        int posAcc = accessors.size();
+        accessors.append(QJsonObject{
+            {"bufferView", posBv}, {"componentType", 5126},
+            {"count", static_cast<int>(m.positions.size() / 3)}, {"type", "VEC3"},
+            {"min", QJsonArray{minP[0], minP[1], minP[2]}},
+            {"max", QJsonArray{maxP[0], maxP[1], maxP[2]}}
+        });
+        int nrmAcc = accessors.size();
+        accessors.append(QJsonObject{
+            {"bufferView", nrmBv}, {"componentType", 5126},
+            {"count", static_cast<int>(m.normals.size() / 3)}, {"type", "VEC3"}
+        });
+        int idxAcc = accessors.size();
+        accessors.append(QJsonObject{
+            {"bufferView", idxBv}, {"componentType", 5125},
+            {"count", static_cast<int>(m.indices.size())}, {"type", "SCALAR"}
+        });
+
+        QJsonObject prim;
+        prim["attributes"] = QJsonObject{{"POSITION", posAcc}, {"NORMAL", nrmAcc}};
+        prim["indices"] = idxAcc;
+        prim["material"] = m.materialIndex;
+
+        int meshIdx = gltfMeshes.size();
+        gltfMeshes.append(QJsonObject{{"name", m.name}, {"primitives", QJsonArray{prim}}});
+
+        int nodeIdx = nodes.size() + 1; // node 0 is PCB_Assembly root
+        rootChildren.append(nodeIdx);
+        nodes.append(QJsonObject{{"name", m.name}, {"mesh", meshIdx}});
+    }
+
+    QJsonArray allNodes;
+    allNodes.append(QJsonObject{{"name", "PCB_Assembly"}, {"children", rootChildren}});
+    for (const QJsonValue& n : nodes) allNodes.append(n);
+
+    QJsonArray materials;
+    materials.append(QJsonObject{
+        {"name", "FR4_Green"},
+        {"pbrMetallicRoughness", QJsonObject{
+            {"baseColorFactor", QJsonArray{0.06, 0.28, 0.12, 1.0}},
+            {"metallicFactor", 0.05}, {"roughnessFactor", 0.6}
+        }}
+    });
+    materials.append(QJsonObject{
+        {"name", "Component_Body"},
+        {"pbrMetallicRoughness", QJsonObject{
+            {"baseColorFactor", QJsonArray{0.18, 0.18, 0.22, 1.0}},
+            {"metallicFactor", 0.1}, {"roughnessFactor", 0.5}
+        }}
+    });
+
+    QJsonObject bufferObj;
+    bufferObj["byteLength"] = bin.size();
+    bufferObj["uri"] = QString("data:application/octet-stream;base64,") + QString::fromLatin1(bin.toBase64());
+
+    QJsonObject root;
+    root["asset"] = QJsonObject{{"version", "2.0"}, {"generator", "Viora EDA 3D GLTF Exporter"}};
+    root["scene"] = 0;
+    root["scenes"] = QJsonArray{QJsonObject{{"nodes", QJsonArray{0}}}};
+    root["nodes"] = allNodes;
+    root["meshes"] = gltfMeshes;
+    root["materials"] = materials;
+    root["buffers"] = QJsonArray{bufferObj};
+    root["bufferViews"] = bufferViews;
+    root["accessors"] = accessors;
+
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
     return true;
 }

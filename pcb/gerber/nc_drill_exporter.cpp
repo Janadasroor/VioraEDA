@@ -50,10 +50,34 @@ NCDrillExporter::DrillExportResult NCDrillExporter::exportDrills(QGraphicsScene*
 
     // Collect holes and build tool tables
     QList<DrillHole> pthHoles = collectHoles(scene, true);
-    QList<DrillHole> npthHoles = options.separatePTH ? collectHoles(scene, false) : QList<DrillHole>();
+    QList<DrillHole> npthHoles;
+    QMap<double, int> pthTools;
+    QMap<double, int> npthTools;
 
-    QMap<double, int> pthTools = collectToolTable(scene, true);
-    QMap<double, int> npthTools = options.separatePTH ? collectToolTable(scene, false) : QMap<double, int>();
+    if (options.separatePTH) {
+        npthHoles = collectHoles(scene, false);
+        pthTools = collectToolTable(scene, true);
+        npthTools = collectToolTable(scene, false);
+    } else {
+        // Merge non-plated holes into the single combined drill file
+        pthHoles.append(collectHoles(scene, false));
+        QSet<double> allSizes;
+        for (const DrillHole& h : pthHoles) {
+            if (h.diameter > 0.001) allSizes.insert(h.diameter);
+        }
+        QList<double> sortedSizes = allSizes.values();
+        std::sort(sortedSizes.begin(), sortedSizes.end());
+        int toolCode = 1;
+        for (double sz : sortedSizes) {
+            pthTools[sz] = toolCode++;
+        }
+        std::sort(pthHoles.begin(), pthHoles.end(), [&pthTools](const DrillHole& a, const DrillHole& b) {
+            int ta = pthTools.value(a.diameter, 999);
+            int tb = pthTools.value(b.diameter, 999);
+            if (ta != tb) return ta < tb;
+            return a.diameter < b.diameter;
+        });
+    }
 
     // Write PTH file
     {
@@ -467,17 +491,18 @@ void NCDrillExporter::writeHoles(QTextStream& out, const QList<DrillHole>& holes
             QPointF startPos = offsetPos - dir * halfLen;
             QPointF endPos = offsetPos + dir * halfLen;
 
+            // Negate Y to align Qt scene Y-down with Gerber/Excellon Y-up
             out << QString("X%1Y%2G85X%3Y%4\n")
                 .arg(formatCoordinate(startPos.x(), options))
-                .arg(formatCoordinate(startPos.y(), options))
+                .arg(formatCoordinate(-startPos.y(), options))
                 .arg(formatCoordinate(endPos.x(), options))
-                .arg(formatCoordinate(endPos.y(), options));
+                .arg(formatCoordinate(-endPos.y(), options));
             out << "G05\n"; // Back to drill mode
         } else {
-            // Standard drill
+            // Standard drill (Y negated for Gerber/Excellon Y-up alignment)
             out << QString("X%1Y%2\n")
                 .arg(formatCoordinate(offsetPos.x(), options))
-                .arg(formatCoordinate(offsetPos.y(), options));
+                .arg(formatCoordinate(-offsetPos.y(), options));
         }
     }
 }
