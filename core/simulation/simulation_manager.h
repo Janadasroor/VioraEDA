@@ -199,6 +199,7 @@ private:
     
     std::atomic<int> m_autoResumeCounter{0};
     QString m_currentNetlist;
+    QStringList m_postRunCommands;
     std::mutex m_netlistMutex;
     SimControl* m_streamingControl = nullptr;
     

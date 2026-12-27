@@ -47,7 +47,7 @@ NetlistProcessor::Result NetlistProcessor::process(const QString& netlistPath) {
     resolveWavPaths(result.lines, baseDir);
     commentOutAppDirectives(result.lines);
     QStringList liftedAnalyses;
-    stripControlBlocks(result.lines, &liftedAnalyses);
+    stripControlBlocks(result.lines, &liftedAnalyses, &result.postRunCommands);
     // A deck whose analysis lives only in .control would otherwise simulate
     // nothing after stripping; re-inject it as directives when none exist.
     if (!liftedAnalyses.isEmpty() && !hasAnalysisDirective(result.lines)) {
@@ -100,10 +100,15 @@ QString NetlistProcessor::resolveCaseInsensitiveFilePath(const QString& path) {
     return path;
 }
 
-void NetlistProcessor::stripControlBlocks(QStringList& lines, QStringList* liftedAnalyses) {
+void NetlistProcessor::stripControlBlocks(QStringList& lines, QStringList* liftedAnalyses,
+                                          QStringList* postRunCommands) {
     // Bare analysis commands valid both as control lines and as directives.
     static const QRegularExpression analysisRe(
         QStringLiteral("^\\s*(tran|ac|dc|op|noise)\\b(.*)$"),
+        QRegularExpression::CaseInsensitiveOption);
+    // Safe post-analysis commands executed on the shared ngspice backend after bg_run completes.
+    static const QRegularExpression postRunRe(
+        QStringLiteral("^\\s*(meas|measure|wrdata|print)\\b"),
         QRegularExpression::CaseInsensitiveOption);
     QStringList filtered;
     bool inControl = false;
@@ -113,11 +118,15 @@ void NetlistProcessor::stripControlBlocks(QStringList& lines, QStringList* lifte
         if (lowered.startsWith(".control")) { inControl = true; continue; }
         if (inControl) {
             if (lowered.startsWith(".endc")) { inControl = false; continue; }
-            if (liftedAnalyses && !trimmed.isEmpty()
+            if (!trimmed.isEmpty()
                 && trimmed[0] != '*' && trimmed[0] != '#' && trimmed[0] != ';') {
                 const auto m = analysisRe.match(trimmed);
-                if (m.hasMatch())
-                    liftedAnalyses->append(QStringLiteral(".%1%2").arg(m.captured(1).toLower(), m.captured(2)));
+                if (m.hasMatch()) {
+                    if (liftedAnalyses)
+                        liftedAnalyses->append(QStringLiteral(".%1%2").arg(m.captured(1).toLower(), m.captured(2)));
+                } else if (postRunCommands && postRunRe.match(trimmed).hasMatch()) {
+                    postRunCommands->append(trimmed);
+                }
             }
             continue;
         }

@@ -678,6 +678,10 @@ bool SimulationManager::loadNetlistInternal(const QString& netlist, bool keepSto
     
     auto processResult = NetlistProcessor::process(netlist);
     if (!processResult.success) { if (errorOut) *errorOut = processResult.error; return false; }
+    {
+        std::lock_guard<std::mutex> lock(m_netlistMutex);
+        m_postRunCommands = processResult.postRunCommands;
+    }
 
     m_circStorage.clear(); m_circPtrs.clear();
     m_circStorage.reserve(processResult.lines.size() + 1);
@@ -1298,6 +1302,11 @@ void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64
             if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("v-sweep"));
             if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("i-sweep"));
             bool wrote = false;
+            QStringList postRunCmds;
+            {
+                std::lock_guard<std::mutex> lock(m_netlistMutex);
+                postRunCmds = m_postRunCommands;
+            }
             if (vecInfo && vecInfo->v_length > 0) {
                 SpiceBackend::instance().execute("write " + rawPath);
                 bool exists = QFile::exists(rawPath);
@@ -1309,9 +1318,14 @@ void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64
                         Q_EMIT rawResultsReady(rawPath);
                     }, Qt::QueuedConnection);
                 }
+                for (const QString& cmd : postRunCmds) {
+                    if (runGen != m_runGeneration.load()) return;
+                    SpiceBackend::instance().execute(cmd);
+                }
             }
             QMetaObject::invokeMethod(this, [this, wrote, runGen]() {
                 if (runGen != m_runGeneration.load()) return; // superseded by a newer run
+                processBufferedData(runGen);
                 if (!wrote) {
                     // Nothing ran (e.g. netlist without analysis): say so instead
                     // of finishing silently and leaving stale dock waveforms up.
