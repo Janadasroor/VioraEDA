@@ -123,11 +123,15 @@ void NetlistProcessor::stripControlBlocks(QStringList& lines, QStringList* lifte
                                           QStringList* postRunCommands) {
     // Bare analysis commands valid both as control lines and as directives.
     static const QRegularExpression analysisRe(
-        QStringLiteral("^\\s*(tran|ac|dc|op|noise)\\b(.*)$"),
+        QStringLiteral("^\\s*(tran|ac|dc|op|noise|disto|sens|tf|pz)\\b(.*)$"),
         QRegularExpression::CaseInsensitiveOption);
     // Safe post-analysis commands executed on the shared ngspice backend after bg_run completes.
     static const QRegularExpression postRunRe(
-        QStringLiteral("^\\s*(meas|measure|wrdata|print)\\b"),
+        QStringLiteral("^\\s*(meas|measure|wrdata|print|four|fourier|fft)\\b"),
+        QRegularExpression::CaseInsensitiveOption);
+    // Top-level .four card (bg_run suppresses its automatic print; replay post-run as "fourier ...").
+    static const QRegularExpression dotFourRe(
+        QStringLiteral("^\\s*\\.four\\b(.*)$"),
         QRegularExpression::CaseInsensitiveOption);
     QStringList filtered;
     bool inControl = false;
@@ -148,6 +152,12 @@ void NetlistProcessor::stripControlBlocks(QStringList& lines, QStringList* lifte
                 }
             }
             continue;
+        }
+        if (postRunCommands) {
+            const auto fm = dotFourRe.match(trimmed);
+            if (fm.hasMatch()) {
+                postRunCommands->append(QStringLiteral("fourier%1").arg(fm.captured(1)));
+            }
         }
         filtered << line;
     }

@@ -1296,18 +1296,46 @@ void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64
             // touching vectors, or we would `write` the NEW circuit's vectors
             // into the OLD run's raw file.
             if (runGen != m_runGeneration.load()) return; // superseded
-            pvector_info vecInfo = ngGet_Vec_Info(const_cast<char*>("all"));
-            if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("time"));
-            if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("frequency"));
-            if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("v-sweep"));
-            if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("i-sweep"));
+            const char* curPlotC = ngSpice_CurPlot();
+            const QString curPlot = curPlotC ? QString::fromLatin1(curPlotC).trimmed().toLower() : QString();
+            const bool isBogusConstantsPlot = curPlot.isEmpty() || curPlot == QStringLiteral("const") || curPlot == QStringLiteral("constants");
+            bool switchedNoiseSpectrum = false;
+            if (!isBogusConstantsPlot && curPlot.startsWith(QStringLiteral("noise"))) {
+                // For .noise runs, ngspice leaves the 1-row Integrated Noise plot (noise2)
+                // active while the frequency spectrum lives in noise1. Log the totals,
+                // then switch to the spectrum plot before writing <rawPath>.
+                if (char** plots = ngSpice_AllPlots()) {
+                    bool hasNoise1 = false;
+                    for (int pi = 0; plots[pi]; ++pi) {
+                        if (QString::fromLatin1(plots[pi]).trimmed().toLower() == QStringLiteral("noise1")) {
+                            hasNoise1 = true;
+                            break;
+                        }
+                    }
+                    if (hasNoise1 && curPlot != QStringLiteral("noise1")) {
+                        SpiceBackend::instance().execute(QStringLiteral("print all"));
+                        SpiceBackend::instance().execute(QStringLiteral("setplot noise1"));
+                        switchedNoiseSpectrum = true;
+                    }
+                }
+            }
+            (void)switchedNoiseSpectrum;
+            pvector_info vecInfo = nullptr;
+            if (!isBogusConstantsPlot) {
+                vecInfo = ngGet_Vec_Info(const_cast<char*>("all"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("time"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("frequency"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("v-sweep"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("i-sweep"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("onoise_spectrum"));
+            }
             bool wrote = false;
             QStringList postRunCmds;
             {
                 std::lock_guard<std::mutex> lock(m_netlistMutex);
                 postRunCmds = m_postRunCommands;
             }
-            if (vecInfo && vecInfo->v_length > 0) {
+            if (!isBogusConstantsPlot && vecInfo && vecInfo->v_length > 0) {
                 SpiceBackend::instance().execute("write " + rawPath);
                 bool exists = QFile::exists(rawPath);
                 qint64 size = exists ? QFileInfo(rawPath).size() : 0;
@@ -1327,14 +1355,18 @@ void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64
                 if (runGen != m_runGeneration.load()) return; // superseded by a newer run
                 processBufferedData(runGen);
                 if (!wrote) {
-                    // Nothing ran (e.g. netlist without analysis): say so instead
-                    // of finishing silently and leaving stale dock waveforms up.
-                    std::lock_guard<std::mutex> lock(m_logMutex);
-                    m_logBuffer.push_back(QStringLiteral(
+                    // Nothing ran (e.g. netlist without analysis, or only 'constants' plot):
+                    // report an error so CLI exits non-zero instead of writing bogus data.
+                    const QString msg = QStringLiteral(
                         "Ngspice: no simulation data was produced. The netlist contains "
-                        "no analysis (.tran/.ac/.dc/.op); analyses inside .control blocks "
-                        "are lifted automatically, otherwise add a directive."));
+                        "no valid analysis (.tran/.ac/.dc/.op/.noise/.tf/.sens/.pz); "
+                        "analyses inside .control blocks are lifted automatically, otherwise add a directive.");
+                    {
+                        std::lock_guard<std::mutex> lock(m_logMutex);
+                        m_logBuffer.push_back(msg);
+                    }
                     processBufferedData(runGen);
+                    reportError(msg);
                 }
                 Q_EMIT simulationFinished();
             }, Qt::QueuedConnection);

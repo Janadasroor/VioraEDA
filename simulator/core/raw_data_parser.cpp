@@ -42,18 +42,21 @@ std::string normalizeWaveformName(const std::string& rawName) {
     std::string name = trim(rawName);
     if (name.empty()) return rawName;
 
-    // Handle v1#branch -> I(V1)
-    size_t hashPos = name.find('#');
-    if (hashPos != std::string::npos) {
-        std::string before = name.substr(0, hashPos);
-        return "I(" + toUpper(before) + ")";
-    }
-
-    // Handle V(net) or I(net) wrappers
+    // Handle V(net) or I(net) wrappers first so v(v1#input_impedance) stays V(V1#INPUT_IMPEDANCE)
     if (name.size() >= 4 && (name[1] == '(') && name.back() == ')') {
         char type = std::toupper(static_cast<unsigned char>(name[0]));
         std::string inner = toUpper(name.substr(2, name.size() - 3));
         return std::string(1, type) + "(" + inner + ")";
+    }
+
+    // Handle v1#branch -> I(V1) only when the suffix after '#' is literally "branch"
+    size_t hashPos = name.find('#');
+    if (hashPos != std::string::npos) {
+        std::string before = name.substr(0, hashPos);
+        std::string after = toLower(name.substr(hashPos + 1));
+        if (after == "branch") {
+            return "I(" + toUpper(before) + ")";
+        }
     }
 
     // Handle @ref[param] -> I(REF) for common current parameters
