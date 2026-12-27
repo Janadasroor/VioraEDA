@@ -51,9 +51,10 @@ NetlistProcessor::Result NetlistProcessor::process(const QString& netlistPath) {
     // A deck whose analysis lives only in .control would otherwise simulate
     // nothing after stripping; re-inject it as directives when none exist.
     if (!liftedAnalyses.isEmpty() && !hasAnalysisDirective(result.lines)) {
+        static const QRegularExpression exactEndRe(QStringLiteral("^\\s*\\.end(?:\\s|$)"), QRegularExpression::CaseInsensitiveOption);
         int endIdx = -1;
         for (int i = result.lines.size() - 1; i >= 0; --i) {
-            if (result.lines.at(i).trimmed().toLower().startsWith(".end")) { endIdx = i; break; }
+            if (exactEndRe.match(result.lines.at(i)).hasMatch()) { endIdx = i; break; }
         }
         if (endIdx < 0) { result.lines << ".end"; endIdx = result.lines.size() - 1; }
         for (int i = liftedAnalyses.size() - 1; i >= 0; --i)
@@ -237,11 +238,12 @@ void NetlistProcessor::ensureHeaderAndEnd(QStringList& lines) {
         lines << "Viospice Netlist";
     }
 
+    static const QRegularExpression exactEndRe(QStringLiteral("^\\s*\\.end(?:\\s|$)"), QRegularExpression::CaseInsensitiveOption);
     bool hasEnd = false;
     for (int i = lines.size() - 1; i >= 0; --i) {
         const QString trimmed = lines.at(i).trimmed();
         if (trimmed.isEmpty()) continue;
-        hasEnd = trimmed.toLower().startsWith(".end");
+        hasEnd = exactEndRe.match(trimmed).hasMatch();
         break;
     }
     if (!hasEnd) lines << ".end";

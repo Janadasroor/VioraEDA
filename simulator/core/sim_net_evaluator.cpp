@@ -281,7 +281,11 @@ NetEvaluation SimNetEvaluator::evaluate(const std::vector<NetStatement>& stateme
             continue;
         }
 
-        const size_t count = std::min({current->xData.size(), current->yData.size(), vp->yData.size()});
+        size_t count = std::min({current->xData.size(), current->yData.size(), vp->yData.size()});
+        if (vn) count = std::min(count, vn->yData.size());
+        if (outputPos) count = std::min(count, outputPos->yData.size());
+        if (outputNeg) count = std::min(count, outputNeg->yData.size());
+        if (outputCurrent) count = std::min(count, outputCurrent->yData.size());
         for (size_t i = 0; i < count; ++i) {
             std::complex<double> vin = sampleComplex(*vp, i);
             if (vn) vin -= sampleComplex(*vn, i);
@@ -304,7 +308,7 @@ NetEvaluation SimNetEvaluator::evaluate(const std::vector<NetStatement>& stateme
                 continue;
             }
             const std::complex<double> z = vin / iin;
-            const std::complex<double> y = std::complex<double>(1.0, 0.0) / z;
+            const std::complex<double> y = (std::abs(z) < 1e-30) ? std::complex<double>(0.0, 0.0) : (std::complex<double>(1.0, 0.0) / z);
             appendComplexSample(zin, z);
             appendComplexSample(yin, y);
 
