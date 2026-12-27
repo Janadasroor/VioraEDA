@@ -144,7 +144,7 @@ function(vioraeda_setup_rpath target)
     set(_rpath "${CMAKE_BINARY_DIR};${VIOSPICE_PREFERRED_ENGINE_DIR};${CMAKE_BINARY_DIR}/_deps/viomatrixc-src/src/.libs;${CMAKE_BINARY_DIR}/viomatrixc-prebuilt/lib")
     set_target_properties(${target} PROPERTIES
         BUILD_RPATH "${_rpath}"
-        INSTALL_RPATH "${_origin};${_rpath}"
+        INSTALL_RPATH "${_origin};${_origin}/../lib"
     )
 endfunction()
 

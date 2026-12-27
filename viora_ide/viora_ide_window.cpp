@@ -1032,18 +1032,19 @@ void VioraIdeWindow::onOpenDirectory() {
 }
 
 void VioraIdeWindow::onSave() {
-    if (m_tabWidget->saveCurrentFile()) {
+    if (m_tabWidget && m_tabWidget->saveCurrentFile()) {
         statusBar()->showMessage("Saved.", 3000);
     }
 }
 
 void VioraIdeWindow::onSaveAs() {
-    if (m_tabWidget->saveFileAs(m_tabWidget->currentIndex())) {
+    if (m_tabWidget && m_tabWidget->saveFileAs(m_tabWidget->currentIndex())) {
         statusBar()->showMessage("Saved.", 3000);
     }
 }
 
 void VioraIdeWindow::onSaveAll() {
+    if (!m_tabWidget) return;
     int count = 0;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto* editor = m_tabWidget->editorAt(i);
@@ -1461,10 +1462,6 @@ void VioraIdeWindow::restoreWindowState() {
 }
 
 void VioraIdeWindow::closeEvent(QCloseEvent* event) {
-    if (m_runner && m_runner->isRunning()) {
-        m_runner->stop();
-    }
-
     if (m_tabWidget && m_tabWidget->hasUnsavedChanges()) {
         QMessageBox::StandardButton reply = QMessageBox::question(this,
             "Unsaved Changes",
@@ -1477,7 +1474,15 @@ void VioraIdeWindow::closeEvent(QCloseEvent* event) {
         }
         if (reply == QMessageBox::Save) {
             onSaveAll();
+            if (m_tabWidget->hasUnsavedChanges()) {
+                event->ignore();
+                return;
+            }
         }
+    }
+
+    if (m_runner && m_runner->isRunning()) {
+        m_runner->stop();
     }
 
     saveWindowState();
