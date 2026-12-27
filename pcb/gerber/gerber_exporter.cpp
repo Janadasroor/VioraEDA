@@ -72,18 +72,19 @@ QString formatCoordLocal(double val, int decimals) {
 }
 
 void writeMove(QTextStream& out, double x, double y, int decimals) {
+    // Convert Qt scene Y-down coordinates to standard Gerber Y-up coordinates
     out << "X" << formatCoordLocal(x, decimals)
-        << "Y" << formatCoordLocal(y, decimals) << "D02*\n";
+        << "Y" << formatCoordLocal(-y, decimals) << "D02*\n";
 }
 
 void writeDraw(QTextStream& out, double x, double y, int decimals) {
     out << "X" << formatCoordLocal(x, decimals)
-        << "Y" << formatCoordLocal(y, decimals) << "D01*\n";
+        << "Y" << formatCoordLocal(-y, decimals) << "D01*\n";
 }
 
 void writeFlash(QTextStream& out, double x, double y, int decimals) {
     out << "X" << formatCoordLocal(x, decimals)
-        << "Y" << formatCoordLocal(y, decimals) << "D03*\n";
+        << "Y" << formatCoordLocal(-y, decimals) << "D03*\n";
 }
 
 void writePolygonRegion(QTextStream& out, const QPolygonF& poly, int decimals) {
@@ -542,6 +543,7 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
 
         if (isTopPaste || isBottomPaste) {
             if (auto* pad = dynamic_cast<PadItem*>(item)) {
+                if (pad->drillSize() > 0.001) continue; // Exclude through-hole pads from solder paste stencil
                 const PCBLayer* l = PCBLayerManager::instance().layer(pad->layer());
                 if (!l) continue;
                 if (isTopPaste && l->side() != PCBLayer::Top) continue;
