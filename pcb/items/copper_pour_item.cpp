@@ -101,8 +101,8 @@ void CopperPourItem::updatePath() {
                     stroker.setJoinStyle(Qt::RoundJoin);
 
                     QPainterPath linePath;
-                    linePath.moveTo(trace->startPoint());
-                    linePath.lineTo(trace->endPoint());
+                    linePath.moveTo(trace->mapToScene(trace->startPoint()));
+                    linePath.lineTo(trace->mapToScene(trace->endPoint()));
 
                     keepoutPath.addPath(stroker.createStroke(linePath));
                 }

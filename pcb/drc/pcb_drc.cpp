@@ -188,24 +188,39 @@ bool PCBDRC::checkItemClearance(PCBItem* item1, PCBItem* item2, double minCleara
             return lay && lay->isCopperLayer();
         }
 
-        // Check if either is a through-hole item (spans all copper)
+        // Check through-hole pads (all copper layers) and via spans (respecting blind/buried vias)
         const PadItem* padA = dynamic_cast<const PadItem*>(a);
         const PadItem* padB = dynamic_cast<const PadItem*>(b);
         const ViaItem* viaA = dynamic_cast<const ViaItem*>(a);
         const ViaItem* viaB = dynamic_cast<const ViaItem*>(b);
 
-        bool aIsTH = (viaA || (padA && padA->drillSize() > 0.001));
-        bool bIsTH = (viaB || (padB && padB->drillSize() > 0.001));
+        const bool aIsTHPad = (padA && padA->drillSize() > 0.001);
+        const bool bIsTHPad = (padB && padB->drillSize() > 0.001);
 
-        if (aIsTH && bIsTH) return true; // Both through-hole, they always overlap in Z
-
-        if (aIsTH) {
+        if (aIsTHPad && bIsTHPad) return true;
+        if (aIsTHPad) {
+            if (viaB) return true;
             const PCBLayer* layerB = PCBLayerManager::instance().layer(b->layer());
             return layerB && layerB->isCopperLayer();
         }
-        if (bIsTH) {
+        if (bIsTHPad) {
+            if (viaA) return true;
             const PCBLayer* layerA = PCBLayerManager::instance().layer(a->layer());
             return layerA && layerA->isCopperLayer();
+        }
+        if (viaA && viaB) {
+            return viaA->spansLayer(viaB->startLayer()) ||
+                   viaA->spansLayer(viaB->endLayer()) ||
+                   viaB->spansLayer(viaA->startLayer()) ||
+                   viaB->spansLayer(viaA->endLayer());
+        }
+        if (viaA) {
+            const PCBLayer* layerB = PCBLayerManager::instance().layer(b->layer());
+            return layerB && layerB->isCopperLayer() && viaA->spansLayer(b->layer());
+        }
+        if (viaB) {
+            const PCBLayer* layerA = PCBLayerManager::instance().layer(a->layer());
+            return layerA && layerA->isCopperLayer() && viaB->spansLayer(a->layer());
         }
 
         return false;
@@ -279,11 +294,16 @@ void PCBDRC::checkClearances(QGraphicsScene* scene) {
     }
 
     double globalMinClearance = m_rules.minClearance();
+    double maxClearance = globalMinClearance;
 
-    // Build Spatial Hash Grid once in O(N)
+    // Build Spatial Hash Grid once in O(N) and track max net-class clearance for symmetric queries
     SpatialHashGrid<PCBItem*> spatialGrid(5.0);
     for (PCBItem* item : copperItems) {
         spatialGrid.insertBox(item->sceneBoundingRect(), item);
+        if (!item->netName().isEmpty()) {
+            maxClearance = std::max(maxClearance,
+                NetClassManager::instance().getClassForNet(item->netName()).clearance);
+        }
     }
 
     for (int i = 0; i < copperItems.size(); ++i) {
@@ -295,8 +315,8 @@ void PCBDRC::checkClearances(QGraphicsScene* scene) {
             itemClearance = NetClassManager::instance().getClassForNet(item1->netName()).clearance;
         }
         
-        // Spatial search via fast hash grid
-        QRectF searchRect = item1->sceneBoundingRect().adjusted(-itemClearance, -itemClearance, itemClearance, itemClearance);
+        // Spatial search expanded by maxClearance so asymmetric higher-clearance neighbors are not missed
+        QRectF searchRect = item1->sceneBoundingRect().adjusted(-maxClearance, -maxClearance, maxClearance, maxClearance);
         QList<PCBItem*> neighbors = spatialGrid.queryBox(searchRect);
 
         for (PCBItem* item2 : neighbors) {
@@ -433,16 +453,29 @@ void PCBDRC::checkUnconnectedNets(QGraphicsScene* scene) {
     
     for (QGraphicsItem* item : scene->items()) {
         if (RatsnestItem* rats = dynamic_cast<RatsnestItem*>(item)) {
-            // Find which net this airwire belongs to by looking at its endpoints
-            // (Simple heuristic: find nearest pad at endpoint p1)
-            QList<QGraphicsItem*> candidates = scene->items(rats->boundingRect().center());
-            for (auto* cand : candidates) {
-                 if (PCBItem* pcb = dynamic_cast<PCBItem*>(cand)) {
-                     if (!pcb->netName().isEmpty() && pcb->netName() != "No Net") {
-                         airwireCount[pcb->netName()]++;
-                         break;
-                     }
-                 }
+            QString foundNet = rats->netName();
+            if (foundNet.isEmpty() || foundNet == "No Net") {
+                const QPointF probePoints[3] = {
+                    rats->mapToScene(rats->p1()),
+                    rats->mapToScene(rats->p2()),
+                    rats->sceneBoundingRect().center()
+                };
+                for (const QPointF& pt : probePoints) {
+                    const QRectF probe(pt.x() - 0.5, pt.y() - 0.5, 1.0, 1.0);
+                    for (auto* cand : scene->items(probe)) {
+                        if (cand == rats) continue;
+                        if (PCBItem* pcb = dynamic_cast<PCBItem*>(cand)) {
+                            if (!pcb->netName().isEmpty() && pcb->netName() != "No Net") {
+                                foundNet = pcb->netName();
+                                break;
+                            }
+                        }
+                    }
+                    if (!foundNet.isEmpty() && foundNet != "No Net") break;
+                }
+            }
+            if (!foundNet.isEmpty() && foundNet != "No Net") {
+                airwireCount[foundNet]++;
             }
         }
     }
@@ -595,15 +628,20 @@ void PCBDRC::checkManufacturingRules(QGraphicsScene* scene) {
             const QSizeF s = pad->size();
             runAnnularRingCheck(pad, std::min(s.width(), s.height()), pad->drillSize());
 
-            PCBLayer* l = PCBLayerManager::instance().layer(pad->layer());
-            if (!l) continue;
-            if (l->side() == PCBLayer::Top) {
+            if (pad->drillSize() > 0.001) {
                 addMaskOpening(pad, PCBLayerManager::TopSoldermask);
-            } else if (l->side() == PCBLayer::Bottom) {
                 addMaskOpening(pad, PCBLayerManager::BottomSoldermask);
             } else {
-                addMaskOpening(pad, PCBLayerManager::TopSoldermask);
-                addMaskOpening(pad, PCBLayerManager::BottomSoldermask);
+                PCBLayer* l = PCBLayerManager::instance().layer(pad->layer());
+                if (!l) continue;
+                if (l->side() == PCBLayer::Top) {
+                    addMaskOpening(pad, PCBLayerManager::TopSoldermask);
+                } else if (l->side() == PCBLayer::Bottom) {
+                    addMaskOpening(pad, PCBLayerManager::BottomSoldermask);
+                } else {
+                    addMaskOpening(pad, PCBLayerManager::TopSoldermask);
+                    addMaskOpening(pad, PCBLayerManager::BottomSoldermask);
+                }
             }
             continue;
         }
@@ -915,9 +953,9 @@ void PCBDRC::checkBoardEdge(QGraphicsScene* scene) {
         PCBItem* pcbItem = dynamic_cast<PCBItem*>(item);
         if (!pcbItem || pcbItem->layer() == PCBLayerManager::EdgeCuts || pcbItem->itemType() == PCBItem::RatsnestType) continue;
 
-        // Skip non-copper mechanical, drawing, and user documentation layers for edge clearance
+        // Skip unknown or non-copper/non-courtyard layers for edge clearance
         PCBLayer* l = PCBLayerManager::instance().layer(pcbItem->layer());
-        if (l && l->type() != PCBLayer::Copper && l->type() != PCBLayer::Courtyard) continue;
+        if (!l || (l->type() != PCBLayer::Copper && l->type() != PCBLayer::Courtyard)) continue;
 
         QPainterPath itemPath = pcbItem->sceneTransform().map(pcbItem->shape());
         
@@ -984,8 +1022,8 @@ void PCBDRC::checkAcuteAngles(QGraphicsScene* scene) {
 
     for (int i = 0; i < traces.size(); ++i) {
         TraceItem* t1 = traces[i];
-        QPointF p1_s = t1->startPoint();
-        QPointF p1_e = t1->endPoint();
+        QPointF p1_s = t1->mapToScene(t1->startPoint());
+        QPointF p1_e = t1->mapToScene(t1->endPoint());
 
         // Check both ends for other traces
         auto checkEnd = [&](const QPointF& common, const QPointF& other) {
@@ -1006,8 +1044,8 @@ void PCBDRC::checkAcuteAngles(QGraphicsScene* scene) {
                 if (checkedPairs.contains(pairKey)) continue;
 
                 // Find the other point of t2
-                QPointF p2_s = t2->startPoint();
-                QPointF p2_e = t2->endPoint();
+                QPointF p2_s = t2->mapToScene(t2->startPoint());
+                QPointF p2_e = t2->mapToScene(t2->endPoint());
                 QPointF p2_other;
                 
                 // Fuzzy point comparison
@@ -1058,7 +1096,10 @@ void PCBDRC::checkStubs(QGraphicsScene* scene) {
 
     for (int i = 0; i < traces.size(); ++i) {
         TraceItem* t1 = traces[i];
-        QPointF ends[2] = { t1->startPoint(), t1->endPoint() };
+        QPointF ends[2] = {
+            t1->mapToScene(t1->startPoint()),
+            t1->mapToScene(t1->endPoint())
+        };
 
         for (int e = 0; e < 2; ++e) {
             const QPointF& pt = ends[e];

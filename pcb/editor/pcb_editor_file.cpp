@@ -120,10 +120,14 @@ bool MainWindow::openFile(const QString& filePath) {
     if (filePath.isEmpty()) return false;
 
     if (filePath.endsWith(".kicad_pcb", Qt::CaseInsensitive)) {
+        PCBRatsnestManager::instance().clearRatsnest();
+        if (m_undoStack) m_undoStack->clear();
         m_scene->clear();
         auto stats = KiCadPCBImporter::importKiCadPCB(filePath, m_scene);
         if (stats.success) {
             m_currentFilePath = filePath;
+            setProperty("currentFilePath", m_currentFilePath);
+            setProperty("unsavedChanges", false);
             setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(filePath).fileName() + "]");
             statusBar()->showMessage(QString("Imported KiCad PCB: %1 (%2 traces, %3 vias, %4 footprints)")
                 .arg(filePath).arg(stats.tracesCount).arg(stats.viasCount).arg(stats.footprintsCount), 5000);
@@ -132,6 +136,11 @@ bool MainWindow::openFile(const QString& filePath) {
             statusBar()->showMessage("Error importing KiCad PCB: " + stats.error, 5000);
             return false;
         }
+    }
+
+    if (QFileInfo::exists(filePath)) {
+        PCBRatsnestManager::instance().clearRatsnest();
+        if (m_undoStack) m_undoStack->clear();
     }
 
     if (PCBFileIO::loadPCB(m_scene, filePath)) {
