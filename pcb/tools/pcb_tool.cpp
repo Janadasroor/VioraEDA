@@ -11,3 +11,21 @@ PCBTool::PCBTool(const QString& name, QObject* parent)
     , m_name(name)
     , m_view(nullptr) {
 }
+
+PCBTool::~PCBTool() = default;
+
+void PCBTool::activate(PCBView* view) {
+    m_view = view;
+}
+
+void PCBTool::deactivate() {
+    m_view = nullptr;
+}
+
+PCBView* PCBTool::view() const {
+    return m_view.data();
+}
+
+void PCBTool::setView(PCBView* view) {
+    m_view = view;
+}

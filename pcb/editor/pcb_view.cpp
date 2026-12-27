@@ -77,7 +77,10 @@ PCBView::PCBView(QWidget *parent)
 }
 
 PCBView::~PCBView() {
-    // Tool will be cleaned up by registry
+    if (m_currentTool) {
+        m_currentTool->deactivate();
+        m_currentTool = nullptr;
+    }
 }
 
 void PCBView::setCurrentTool(const QString& toolName) {

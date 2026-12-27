@@ -7,6 +7,7 @@
 #define PCB_ZOOM_AREA_TOOL_H
 
 #include "pcb_tool.h"
+#include <QPointer>
 #include <QRubberBand>
 
 class PCBZoomAreaTool : public PCBTool {
@@ -27,7 +28,7 @@ public:
     virtual QString tooltip() const override { return "Zoom Area (Z)"; }
 
 private:
-    QRubberBand* m_rubberBand;
+    QPointer<QRubberBand> m_rubberBand;
     QPoint m_origin;
 };
 

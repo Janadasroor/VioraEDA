@@ -25,6 +25,20 @@ PCBLengthTuningTool::PCBLengthTuningTool(QObject* parent)
 }
 
 PCBLengthTuningTool::~PCBLengthTuningTool() {
+    deactivate();
+}
+
+void PCBLengthTuningTool::deactivate() {
+    if (m_previewPath) {
+        if (m_previewPath->scene()) {
+            m_previewPath->scene()->removeItem(m_previewPath);
+        }
+        delete m_previewPath;
+        m_previewPath = nullptr;
+    }
+    m_targetTrace = nullptr;
+    m_isActive = false;
+    PCBTool::deactivate();
 }
 
 void PCBLengthTuningTool::mousePressEvent(QMouseEvent* event) {

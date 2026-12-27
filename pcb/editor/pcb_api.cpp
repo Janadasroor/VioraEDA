@@ -7,6 +7,7 @@
 #include "pcb_commands.h"
 #include "../factories/pcb_item_factory.h"
 #include "../io/pcb_file_io.h"
+#include "../analysis/pcb_ratsnest_manager.h"
 #include "../drc/pcb_drc.h"
 #include "../items/trace_item.h"
 #include "../items/via_item.h"
@@ -150,6 +151,8 @@ QJsonArray PCBAPI::runDRC() {
 }
 
 bool PCBAPI::load(const QString& path) {
+    PCBRatsnestManager::instance().clearRatsnest();
+    if (m_undoStack) m_undoStack->clear();
     return PCBFileIO::loadPCB(m_scene, path);
 }
 

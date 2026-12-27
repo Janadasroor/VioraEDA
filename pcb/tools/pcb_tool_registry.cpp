@@ -18,6 +18,17 @@ void PCBToolRegistry::registerTool(const QString& toolName, ToolCreator creator)
     m_toolCreators[toolName] = creator;
 }
 
+void PCBToolRegistry::unregisterTool(const QString& toolName) {
+    if (auto it = m_toolInstances.find(toolName); it != m_toolInstances.end()) {
+        if (it.value()) {
+            it.value()->deactivate();
+            delete it.value();
+        }
+        m_toolInstances.erase(it);
+    }
+    m_toolCreators.remove(toolName);
+}
+
 PCBTool* PCBToolRegistry::createTool(const QString& toolName) {
     if (m_toolInstances.contains(toolName)) {
         return m_toolInstances[toolName];

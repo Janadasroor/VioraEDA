@@ -466,13 +466,24 @@ PCB3DView::~PCB3DView() {
         m_spnavClose();
         m_spaceMouseConnected = false;
     }
-    makeCurrent();
-    if (m_staticVbo.isCreated()) m_staticVbo.destroy();
-    delete m_pickFbo;
-    m_pickFbo = nullptr;
-    delete m_shadowFbo;
-    m_shadowFbo = nullptr;
-    doneCurrent();
+    if (context() && context()->isValid()) {
+        makeCurrent();
+        if (m_vao.isCreated()) m_vao.destroy();
+        if (m_staticVbo.isCreated()) m_staticVbo.destroy();
+        m_shader.removeAllShaders();
+        m_pickShader.removeAllShaders();
+        m_shadowShader.removeAllShaders();
+        delete m_pickFbo;
+        m_pickFbo = nullptr;
+        delete m_shadowFbo;
+        m_shadowFbo = nullptr;
+        doneCurrent();
+    } else {
+        delete m_pickFbo;
+        m_pickFbo = nullptr;
+        delete m_shadowFbo;
+        m_shadowFbo = nullptr;
+    }
 }
 
 void PCB3DView::setScene(QGraphicsScene* scene) {
@@ -722,6 +733,7 @@ void PCB3DView::initializeGL() {
     initPickShader();
     initShadowMap();
 
+    m_vao.create();
     m_staticVbo.create();
     m_staticVbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
     checkGl("initializeGL");
@@ -790,8 +802,8 @@ void PCB3DView::paintGL() {
     // Flush any stale GL errors from Qt window/context state transitions
     while (glGetError() != GL_NO_ERROR);
 
-    // Frame pacing / adaptive quality
-    const float intervalMs = std::clamp(float(m_frameTimer.restart()) / 1e6f, 0.1f, 100.0f);
+    // Frame pacing / adaptive quality (QElapsedTimer::restart() returns milliseconds)
+    const float intervalMs = std::clamp(float(m_frameTimer.restart()), 0.1f, 100.0f);
     m_frameEmaMs = m_frameEmaMs * 0.9f + intervalMs * 0.1f;
     if (m_frameEmaMs > 33.0f) m_quality = 1;
     else if (m_frameEmaMs < 20.0f) m_quality = 0;
@@ -811,13 +823,14 @@ void PCB3DView::paintGL() {
     // Pass 1: shadow map (static VBO, no re-upload)
     if (m_shadowFbo && m_shadowFbo->isValid()) {
         m_shadowFbo->bind();
-        glViewport(0, 0, 2048, 2048);
+        glViewport(0, 0, m_shadowFbo->width(), m_shadowFbo->height());
         glClear(GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
         glCullFace(GL_FRONT);
         m_shadowShader.bind();
         m_shadowShader.setUniformValue("uShadowViewProj", shadowVP);
+        QOpenGLVertexArrayObject::Binder vaoBinder(&m_vao);
         if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind()) {
             m_shadowShader.enableAttributeArray(0);
             m_shadowShader.setAttributeBuffer(0, GL_FLOAT, 0, 3, sizeof(Vertex));
@@ -863,6 +876,7 @@ void PCB3DView::paintGL() {
         m_shader.setUniformValue("uShadowMap", 0);
     }
 
+    QOpenGLVertexArrayObject::Binder mainVaoBinder(&m_vao);
     if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind()) {
         m_shader.enableAttributeArray(0);
         m_shader.enableAttributeArray(1);
@@ -1225,9 +1239,10 @@ void PCB3DView::rebuildSceneCache() {
     if (m_meshBakeCache.size() > 400) m_meshBakeCache.clear();
 
     if (!m_scene) {
-        m_staticVbo.bind();
-        m_staticVbo.allocate(nullptr, 0);
-        m_staticVbo.release();
+        if (context() && context()->isValid() && m_staticVbo.isCreated() && m_staticVbo.bind()) {
+            m_staticVbo.allocate(nullptr, 0);
+            m_staticVbo.release();
+        }
         m_totalTriangles = 0;
         m_sceneDirty = false;
         return;
@@ -1794,10 +1809,11 @@ void PCB3DView::rebuildSceneCache() {
                      });
 
     // Single upload per rebuild (no per-frame re-upload anymore)
-    m_staticVbo.bind();
-    if (verts.isEmpty()) m_staticVbo.allocate(nullptr, 0);
-    else m_staticVbo.allocate(verts.constData(), int(verts.size() * sizeof(Vertex)));
-    m_staticVbo.release();
+    if (context() && context()->isValid() && m_staticVbo.isCreated() && m_staticVbo.bind()) {
+        if (verts.isEmpty()) m_staticVbo.allocate(nullptr, 0);
+        else m_staticVbo.allocate(verts.constData(), int(verts.size() * sizeof(Vertex)));
+        m_staticVbo.release();
+    }
 
     m_totalTriangles = int(verts.size()) / 3;
 
@@ -1868,11 +1884,8 @@ const PCB3DView::MeshBake& PCB3DView::bakeMesh(const QString& key, const QString
     bake.bmin = QVector3D(0, 0, 0);
     bake.bmax = QVector3D(0, 0, 0);
     const ObjMesh mesh = loadOBJ(path);
+    Q_UNUSED(rotDeg)
     if (!mesh.vertices.isEmpty()) {
-        QMatrix4x4 rot;
-        rot.rotate(rotDeg.z(), 0, 0, 1);
-        rot.rotate(rotDeg.y(), 0, 1, 0);
-        rot.rotate(rotDeg.x(), 1, 0, 0);
         const float sx = std::max(1e-4f, scale.x());
         const float sy = std::max(1e-4f, scale.y());
         const float sz = std::max(1e-4f, scale.z());
@@ -1883,8 +1896,8 @@ const PCB3DView::MeshBake& PCB3DView::bakeMesh(const QString& key, const QString
             if (!isFinite3(v.pos)) continue;
             Vertex t;
             t.pos = QVector3D(v.pos.x() * sx, v.pos.y() * sy, v.pos.z() * sz);
+            // Rotation is applied uniformly to pos & nrm via uModel in makePlacement()
             QVector3D nrm(v.nrm.x() / sx, v.nrm.y() / sy, v.nrm.z() / sz);
-            nrm = rot.mapVector(nrm);
             if (nrm.lengthSquared() < 1e-12f) nrm = QVector3D(0, 0, 1);
             t.nrm = nrm.normalized();
             bake.vertices.push_back(t);
@@ -2833,6 +2846,7 @@ bool PCB3DView::gpuPickAt(const QPoint& pos, QUuid& outId) {
     m_pickShader.bind();
     m_pickShader.setUniformValue("uView", currentViewMatrix());
     m_pickShader.setUniformValue("uProj", m_projection);
+    QOpenGLVertexArrayObject::Binder pickVaoBinder(&m_vao);
     m_staticVbo.bind();
     m_pickShader.enableAttributeArray(0);
     m_pickShader.setAttributeBuffer(0, GL_FLOAT, 0, 3, sizeof(Vertex));
@@ -3059,9 +3073,7 @@ void PCB3DView::drawVignetteOverlay(QPainter& p) {
 void PCB3DView::checkGl(const char* what) {
     GLenum err = glGetError();
     while (err != GL_NO_ERROR) {
-        if (err != 1282) { // 1282 is Mesa software rasterizer non-fatal state notification
-            qWarning() << "PCB3DView: GL error in" << what << ":" << err;
-        }
+        qWarning() << "PCB3DView: GL error in" << what << ":" << err;
         err = glGetError();
     }
 }

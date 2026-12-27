@@ -25,9 +25,9 @@
 namespace {
 int copperLayerOrderIndex(int layerId) {
     if (layerId == PCBLayerManager::TopCopper) return 0;
-    if (layerId >= 100) return 1 + (layerId - 100);
+    if (layerId >= 101 && layerId <= 130) return layerId - 100;
     if (layerId == PCBLayerManager::BottomCopper) return 1000;
-    return layerId;
+    return -1;
 }
 
 template <typename T>

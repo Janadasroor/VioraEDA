@@ -119,21 +119,31 @@ int mapKiCadLayer(const QString& layerName) {
     if (l == "F.Mask" || l == "39" || l == "1") return PCBLayerManager::TopSoldermask;
     if (l == "B.Mask" || l == "38" || l == "3") return PCBLayerManager::BottomSoldermask;
 
-    // Inner copper layers e.g. "In1.Cu", "In2.Cu", "In7.Cu"
+    // Inner copper layers e.g. "In1.Cu" -> 101, "In2.Cu" -> 102, ..., "In30.Cu" -> 130
     if (l.startsWith("In", Qt::CaseInsensitive)) {
         int idxDot = l.indexOf('.');
         QString numStr = (idxDot != -1) ? l.mid(2, idxDot - 2) : l.mid(2);
         bool ok;
         int n = numStr.toInt(&ok);
-        if (ok && n >= 1) return 1 + n; // In1 -> 2, In2 -> 3, In3 -> 4...
+        if (ok && n >= 1 && n <= 30) {
+            const int neededCopper = n + 2;
+            if (PCBLayerManager::instance().copperLayerCount() < neededCopper) {
+                PCBLayerManager::instance().setCopperLayerCount(neededCopper);
+            }
+            return 100 + n;
+        }
     }
 
-    // Check integer IDs e.g. 4 -> In1 (2), 6 -> In2 (3), 8 -> In3 (4)...
+    // KiCad numeric inner copper IDs 1..30 -> 101..130
     bool isInt;
     int layerInt = l.toInt(&isInt);
     if (isInt) {
-        if (layerInt >= 4 && layerInt <= 60 && (layerInt % 2 == 0)) {
-            return 1 + (layerInt / 2);
+        if (layerInt >= 1 && layerInt <= 30) {
+            const int neededCopper = layerInt + 2;
+            if (PCBLayerManager::instance().copperLayerCount() < neededCopper) {
+                PCBLayerManager::instance().setCopperLayerCount(neededCopper);
+            }
+            return 100 + layerInt;
         }
     }
 

@@ -319,13 +319,8 @@ void PCBAutoRouter::markObstacles() {
             }
         }
 
-        // Vias are obstacles on the layers they span
+        // Vias are obstacles on all active copper layers they span (including inner layers >= 101)
         if (auto* via = dynamic_cast<ViaItem*>(item)) {
-            int startL = via->startLayer();
-            int endL = via->endLayer();
-            int minL = qMin(startL, endL);
-            int maxL = qMax(startL, endL);
-
             double cl = NetClassManager::instance().getClassForNet(via->netName()).clearance;
             QRectF sceneRect = via->sceneBoundingRect();
             sceneRect.adjust(-cl, -cl, cl, cl);
@@ -338,9 +333,8 @@ void PCBAutoRouter::markObstacles() {
             int yMin = qBound(0, qMin(gMin.y(), gMax.y()), m_gridHeight - 1);
             int yMax = qBound(0, qMax(gMin.y(), gMax.y()), m_gridHeight - 1);
 
-            for (int l = minL; l <= maxL; ++l) {
-                int layerIdx = gridLayerIndex(l);
-                if (layerIdx < 0) continue;
+            for (int layerIdx = 0; layerIdx < m_gridLayers && layerIdx < m_activeLayers.size(); ++layerIdx) {
+                if (!via->spansLayer(m_activeLayers[layerIdx])) continue;
                 for (int y = yMin; y <= yMax; ++y) {
                     for (int x = xMin; x <= xMax; ++x) {
                         markCellOccupied(x, y, layerIdx, via->netName());

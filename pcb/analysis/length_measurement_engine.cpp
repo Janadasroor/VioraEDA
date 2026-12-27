@@ -8,6 +8,7 @@
 #include "../items/via_item.h"
 #include "../items/pad_item.h"
 #include "../items/pcb_item.h"
+#include "../layers/pcb_layer.h"
 #include <QGraphicsScene>
 #include <QtMath>
 
@@ -183,16 +184,24 @@ double LengthMeasurementEngine::computePropagationDelay(double lengthMm, double 
 }
 
 double LengthMeasurementEngine::computeViaLength(double boardThicknessMm, int startLayer, int endLayer) {
-    // Simplified: assume through-hole via spans entire board
-    // For blind/buried vias, compute fraction based on layer indices
-    if (startLayer == endLayer) return 0.0;
+    if (startLayer == endLayer || boardThicknessMm <= 0.0) return 0.0;
 
-    // Standard 2-layer: via spans full thickness
-    // Multi-layer: compute fraction based on layer order
-    int layerSpan = qAbs(endLayer - startLayer);
-    // Assume layers are evenly spaced
-    double fraction = static_cast<double>(layerSpan) / 1000.0; // Normalize (arbitrary layer spacing)
-    return boardThicknessMm * qMin(fraction, 1.0);
+    const int totalCopper = qMax(2, PCBLayerManager::instance().copperLayerCount());
+    auto layerPos = [totalCopper](int layerId) -> int {
+        if (layerId == PCBLayerManager::TopCopper) return 0;
+        if (layerId == PCBLayerManager::BottomCopper) return totalCopper - 1;
+        if (layerId >= 101 && layerId <= 130) {
+            return qBound(1, layerId - 100, totalCopper - 2);
+        }
+        return -1;
+    };
+
+    const int a = layerPos(startLayer);
+    const int b = layerPos(endLayer);
+    if (a < 0 || b < 0) return boardThicknessMm;
+
+    const double fraction = static_cast<double>(qAbs(b - a)) / static_cast<double>(totalCopper - 1);
+    return boardThicknessMm * qBound(0.0, fraction, 1.0);
 }
 
 double LengthMeasurementEngine::computeSkew(double len1, double len2) {

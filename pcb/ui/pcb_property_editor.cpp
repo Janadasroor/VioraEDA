@@ -386,8 +386,9 @@ void PCBPropertyEditor::populateProperties() {
 
         addL(PCBLayerManager::TopCopper, "F.Cu (Top Copper)");
         addL(PCBLayerManager::BottomCopper, "B.Cu (Bottom Copper)");
-        for (int i = 1; i <= 4; ++i) {
-            addL(1 + i, QString("In%1.Cu (Inner %1)").arg(i));
+        const int innerCount = qMax(4, PCBLayerManager::instance().copperLayerCount() - 2);
+        for (int i = 1; i <= innerCount && i <= 30; ++i) {
+            addL(100 + i, QString("In%1.Cu (Inner %1)").arg(i));
         }
         addL(PCBLayerManager::TopSilkscreen, "F.SilkS (Top Silk)");
         addL(PCBLayerManager::BottomSilkscreen, "B.SilkS (Bottom Silk)");
