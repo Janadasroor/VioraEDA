@@ -503,7 +503,30 @@ QList<PCBAutoRouter::UnroutedConnection> PCBAutoRouter::findUnroutedConnections(
         seenNets.insert(it.key());
     }
 
+    auto isPowerOrGroundNet = [](const QString& name) {
+        const QString up = name.trimmed().toUpper();
+        if (up.isEmpty()) return false;
+        static const QStringList kPwrTokens = {
+            "GND", "AGND", "DGND", "PGND", "VSS", "AVSS", "DVSS",
+            "VCC", "VDD", "AVDD", "DVDD", "VBUS", "VBAT", "VIN", "VOUT",
+            "PWR", "POWER", "3V3", "3.3V", "5V", "12V", "24V", "+3V3", "+5V", "+12V"
+        };
+        for (const QString& tok : kPwrTokens) {
+            if (up == tok || up.startsWith(tok + "_") || up.endsWith("_" + tok) ||
+                up.startsWith("+" + tok) || up.startsWith("-" + tok)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     for (const QString& netName : seenNets) {
+        if (m_config.netScope == RouterConfig::NetScope::SignalOnly && isPowerOrGroundNet(netName)) {
+            continue;
+        }
+        if (m_config.netScope == RouterConfig::NetScope::PowerGroundOnly && !isPowerOrGroundNet(netName)) {
+            continue;
+        }
         auto pads = netPads.values(netName);
         if (pads.size() < 2) continue; // Need at least 2 pads for a connection
 

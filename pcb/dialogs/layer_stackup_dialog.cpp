@@ -4,6 +4,7 @@
  */
 
 #include "layer_stackup_dialog.h"
+#include "../analysis/signal_integrity_engine.h"
 #include <QHeaderView>
 #include <QFormLayout>
 #include <QTabWidget>
@@ -316,7 +317,28 @@ void LayerStackupDialog::onLayerCountChanged(int count) {
 }
 
 void LayerStackupDialog::onPresetSelected(const QString& presetName) {
-    if (presetName.contains("2-Layer")) {
+    if (presetName.contains("Polyimide")) {
+        m_layerCountCombo->blockSignals(true);
+        m_layerCountCombo->setCurrentIndex(0);
+        m_layerCountCombo->blockSignals(false);
+        loadDefaultStackup(2);
+        for (int r = 0; r < m_layers.size(); ++r) {
+            if (m_layers[r].type == "Dielectric") {
+                m_layers[r].material = "Polyimide (Kapton)";
+                m_layers[r].thicknessMm = 0.100;
+                m_layers[r].dielectricEr = 3.4;
+                m_layers[r].lossTangent = 0.002;
+                m_table->blockSignals(true);
+                if (m_table->item(r, 2)) m_table->item(r, 2)->setText(m_layers[r].material);
+                if (m_table->item(r, 3)) m_table->item(r, 3)->setText(QString::number(m_layers[r].thicknessMm, 'f', 3));
+                if (m_table->item(r, 5)) m_table->item(r, 5)->setText(QString::number(m_layers[r].dielectricEr, 'f', 1));
+                if (m_table->item(r, 6)) m_table->item(r, 6)->setText(QString::number(m_layers[r].lossTangent, 'f', 3));
+                m_table->blockSignals(false);
+            }
+        }
+        updateGraphicPreview();
+        calculateImpedance();
+    } else if (presetName.contains("2-Layer")) {
         m_layerCountCombo->setCurrentIndex(0);
     } else if (presetName.contains("4-Layer")) {
         m_layerCountCombo->setCurrentIndex(1);
@@ -340,6 +362,46 @@ void LayerStackupDialog::onTableDataChanged() {
     calculateImpedance();
 }
 
+int LayerStackupDialog::copperLayerCount() const {
+    int count = 0;
+    for (const auto& l : m_layers) {
+        if (l.isCopper) ++count;
+    }
+    return std::max(2, count);
+}
+
+PCBLayerManager::BoardStackup LayerStackupDialog::toBoardStackup() const {
+    PCBLayerManager::BoardStackup bs = PCBLayerManager::instance().stackup();
+    bs.stack.clear();
+    bs.finishThickness = totalBoardThicknessMm();
+
+    const int totalCu = copperLayerCount();
+    int cuSeen = 0;
+    for (const auto& l : m_layers) {
+        PCBLayerManager::StackupLayer sl;
+        sl.name = l.name;
+        sl.type = l.type;
+        sl.thickness = std::max(0.001, l.thicknessMm);
+        sl.dielectricConstant = l.dielectricEr;
+        sl.material = l.material;
+        sl.copperWeightOz = l.isCopper ? (l.thicknessMm / 0.035) : 0.0;
+        if (l.isCopper) {
+            if (cuSeen == 0) {
+                sl.layerId = PCBLayerManager::TopCopper;
+            } else if (cuSeen == totalCu - 1) {
+                sl.layerId = PCBLayerManager::BottomCopper;
+            } else {
+                sl.layerId = 100 + cuSeen; // Canonical In1.Cu..In30.Cu (101..130)
+            }
+            ++cuSeen;
+        } else {
+            sl.layerId = -1;
+        }
+        bs.stack.append(sl);
+    }
+    return bs;
+}
+
 double LayerStackupDialog::totalBoardThicknessMm() const {
     double total = 0.0;
     for (const auto& l : m_layers) {
@@ -359,36 +421,55 @@ void LayerStackupDialog::updateGraphicPreview() {
 }
 
 void LayerStackupDialog::calculateImpedance() {
-    double w = m_traceWidthSpin ? m_traceWidthSpin->value() : 0.25;
-    double s = m_diffGapSpin ? m_diffGapSpin->value() : 0.18;
+    const double targetZ0 = m_targetImpedanceSpin ? m_targetImpedanceSpin->value() : 50.0;
+    const double w = m_traceWidthSpin ? m_traceWidthSpin->value() : 0.25;
+    const double s = m_diffGapSpin ? m_diffGapSpin->value() : 0.18;
 
-    // Find first dielectric layer thickness (h) and Er
-    double h = 0.200; // default prepreg thickness in mm
-    double er = 4.3;  // default FR-4 Er
+    // Find first dielectric layer thickness (h), Er, and top copper thickness (t)
+    double h = 0.200;
+    double er = 4.3;
+    double t = 0.035;
 
     for (const auto& l : m_layers) {
-        if (l.type == "Dielectric") {
+        if (l.isCopper && l.thicknessMm > 0.0) {
+            t = l.thicknessMm;
+            break;
+        }
+    }
+    for (const auto& l : m_layers) {
+        if (l.type == "Dielectric" && l.thicknessMm > 0.0) {
             h = l.thicknessMm;
-            er = l.dielectricEr;
+            er = std::max(1.0, l.dielectricEr);
             break;
         }
     }
 
-    double t = 0.035; // 1oz copper thickness
+    double z0 = Flux::Analysis::SignalIntegrityEngine::calculateCharacteristicImpedance(w, h, er, t);
+    z0 = std::clamp(z0, 5.0, 300.0);
 
-    // Microstrip Impedance Formula: Z0 = (87 / sqrt(Er + 1.41)) * ln(5.98*h / (0.8*w + t))
-    double z0 = (87.0 / std::sqrt(er + 1.41)) * std::log((5.98 * h) / (0.8 * w + t));
-    if (z0 < 10.0) z0 = 10.0;
-    if (z0 > 300.0) z0 = 300.0;
+    // Solve recommended trace width for targetZ0 via monotone binary search (Z0 decreases with width)
+    double lo = 0.02, hi = 10.0;
+    for (int iter = 0; iter < 32; ++iter) {
+        const double mid = 0.5 * (lo + hi);
+        const double zMid = Flux::Analysis::SignalIntegrityEngine::calculateCharacteristicImpedance(mid, h, er, t);
+        if (zMid > targetZ0) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    const double recW = 0.5 * (lo + hi);
 
     // Differential Pair Impedance Formula: Zdiff = 2 * Z0 * (1 - 0.48 * exp(-0.96 * s / h))
     double zdiff = 2.0 * z0 * (1.0 - 0.48 * std::exp(-0.96 * (s / h)));
 
     if (m_calcResultLabel) {
-        m_calcResultLabel->setText(QString("Single-Ended Impedance (Z₀): %1 Ω (h=%2mm, w=%3mm)")
+        m_calcResultLabel->setText(QString("Single-Ended Impedance (Z₀): %1 Ω (h=%2mm, w=%3mm | %4Ω target → w≈%5mm)")
             .arg(z0, 0, 'f', 1)
             .arg(h, 0, 'f', 2)
-            .arg(w, 0, 'f', 2));
+            .arg(w, 0, 'f', 2)
+            .arg(targetZ0, 0, 'f', 0)
+            .arg(recW, 0, 'f', 2));
     }
 
     if (m_calcDiffResultLabel) {

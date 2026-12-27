@@ -130,6 +130,14 @@ void LengthMatchingDialog::setupUI() {
     m_targetLengthSpin->setSuffix(" mm");
     m_targetLengthSpin->setEnabled(false);
     settingsLayout->addWidget(m_targetLengthSpin, 1, 1);
+    connect(m_targetLengthSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this](double value) {
+                if (m_currentGroupId.isEmpty() || m_autoTargetCheck->isChecked()) return;
+                LengthMatchManager::instance().setGroupTarget(m_currentGroupId, value, false);
+                LengthMatchManager::instance().measureAll(m_scene);
+                updateNetTable();
+                updateStatus();
+            });
 
     m_autoTargetCheck = new QCheckBox("Auto (longest net)");
     m_autoTargetCheck->setChecked(true);
@@ -143,6 +151,13 @@ void LengthMatchingDialog::setupUI() {
     m_serpAmplitudeSpin->setValue(1.5);
     m_serpAmplitudeSpin->setSuffix(" mm");
     settingsLayout->addWidget(m_serpAmplitudeSpin, 2, 1);
+    connect(m_serpAmplitudeSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this](double value) {
+                if (m_currentGroupId.isEmpty()) return;
+                if (auto* group = LengthMatchManager::instance().getGroup(m_currentGroupId)) {
+                    group->serpentineAmplitude = value;
+                }
+            });
 
     settingsLayout->addWidget(new QLabel("Serpentine Spacing:"), 2, 2);
     m_serpSpacingSpin = new QDoubleSpinBox();
@@ -151,6 +166,13 @@ void LengthMatchingDialog::setupUI() {
     m_serpSpacingSpin->setValue(0.3);
     m_serpSpacingSpin->setSuffix(" mm");
     settingsLayout->addWidget(m_serpSpacingSpin, 2, 3);
+    connect(m_serpSpacingSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this](double value) {
+                if (m_currentGroupId.isEmpty()) return;
+                if (auto* group = LengthMatchManager::instance().getGroup(m_currentGroupId)) {
+                    group->serpentineSpacing = value;
+                }
+            });
 
     mainLayout->addWidget(settingsGroup);
 
@@ -460,8 +482,13 @@ void LengthMatchingDialog::onGroupSelected(const QString& groupId) {
     m_targetLengthSpin->setValue(group->targetLength);
     m_targetLengthSpin->blockSignals(false);
 
+    m_serpAmplitudeSpin->blockSignals(true);
     m_serpAmplitudeSpin->setValue(group->serpentineAmplitude);
+    m_serpAmplitudeSpin->blockSignals(false);
+
+    m_serpSpacingSpin->blockSignals(true);
     m_serpSpacingSpin->setValue(group->serpentineSpacing);
+    m_serpSpacingSpin->blockSignals(false);
 
     updateNetTable();
     updateDiffPairTable();
