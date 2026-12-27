@@ -550,11 +550,12 @@ public:
         const bool applyCompat = parser.isSet("compat");
         
         sim.initialize();
+        QObject connGuard;
         
-        QObject::connect(&SimManager::instance(), &SimManager::logMessage, &sim, [&](const QString& msg) {
+        QObject::connect(&SimManager::instance(), &SimManager::logMessage, &connGuard, [](const QString& msg) {
             if (!g_quiet) std::cout << "[Simulator] " << msg.toStdString() << std::endl;
         });
-        QObject::connect(&SimManager::instance(), &SimManager::errorOccurred, &sim, [&](const QString& msg) {
+        QObject::connect(&SimManager::instance(), &SimManager::errorOccurred, &connGuard, [](const QString& msg) {
             std::cerr << "[Simulator Error] " << msg.toStdString() << std::endl;
         });
         
@@ -674,15 +675,15 @@ public:
         QString errorMsg;
         bool finished = false;
 
-        QObject::connect(&sim, &SimulationManager::outputReceived, &sim, [&](const QString& msg) {
+        QObject::connect(&sim, &SimulationManager::outputReceived, &connGuard, [&](const QString& msg) {
             const QString trimmed = msg.trimmed();
             outputs << trimmed;
             if (isWarningLine(trimmed)) warnings << trimmed;
         });
-        QObject::connect(&sim, &SimulationManager::errorOccurred, &sim, [&](const QString& msg) {
+        QObject::connect(&sim, &SimulationManager::errorOccurred, &connGuard, [&](const QString& msg) {
             errorMsg = msg;
         });
-        QObject::connect(&sim, qOverload<>(&SimulationManager::simulationFinished), &sim, [&]() {
+        QObject::connect(&sim, qOverload<>(&SimulationManager::simulationFinished), &connGuard, [&]() {
             finished = true;
         });
 
@@ -1412,12 +1413,13 @@ public:
         QStringList outputs;
         QStringList warnings;
         QString errorMsg;
-        QObject::connect(&sim, &SimulationManager::outputReceived, &sim, [&](const QString& msg) {
+        QObject connGuard;
+        QObject::connect(&sim, &SimulationManager::outputReceived, &connGuard, [&](const QString& msg) {
             const QString trimmed = msg.trimmed();
             outputs << trimmed;
             if (isWarningLine(trimmed)) warnings << trimmed;
         });
-        QObject::connect(&sim, &SimulationManager::errorOccurred, &sim, [&](const QString& msg) {
+        QObject::connect(&sim, &SimulationManager::errorOccurred, &connGuard, [&](const QString& msg) {
             errorMsg = msg;
         });
 
