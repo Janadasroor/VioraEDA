@@ -152,6 +152,21 @@ def open_panel() {
 )").arg(displayName);
 }
 
+static bool isValidExtensionId(const QString& id) {
+    if (id.isEmpty() || id.size() > 64) return false;
+    if (id.contains(QStringLiteral("..")) || id.contains(QLatin1Char('/')) || id.contains(QLatin1Char('\\'))) {
+        return false;
+    }
+    const QChar first = id.at(0);
+    if (!first.isLetterOrNumber()) return false;
+    for (const QChar ch : id) {
+        if (!ch.isLetterOrNumber() && ch != QLatin1Char('.') && ch != QLatin1Char('_') && ch != QLatin1Char('-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int cmdExtensionInit(const QStringList& args) {
     if (args.size() < 1) {
         std::cerr << "Usage: viora extension init <id> [--name NAME] [--desc DESC] [--author AUTHOR] [--version VER] [--template TYPE]\n";
@@ -160,6 +175,11 @@ int cmdExtensionInit(const QStringList& args) {
     }
 
     QString id = args[0];
+    if (!isValidExtensionId(id)) {
+        std::cerr << "Error: invalid extension id '" << id.toStdString()
+                  << "' (use alphanumeric, '.', '_', '-' only)\n";
+        return 1;
+    }
     QString name, desc, author, version, templateType;
 
     // Parse optional flags
@@ -273,12 +293,18 @@ int cmdExtensionInstall(const QStringList& args) {
     }
     QString id = QJsonDocument::fromJson(mf.readAll()).object()["id"].toString();
     mf.close();
-    if (id.isEmpty()) {
-        std::cerr << "Error: manifest.json missing 'id'\n";
+    if (id.isEmpty() || !isValidExtensionId(id)) {
+        std::cerr << "Error: manifest.json has missing or invalid 'id'\n";
         return 1;
     }
 
-    QDir dst(configDir() + "/" + id);
+    const QString baseDir = QDir::cleanPath(QDir(configDir()).absolutePath());
+    const QString dstPath = QDir::cleanPath(QDir(baseDir).filePath(id));
+    if (!dstPath.startsWith(baseDir + QLatin1Char('/'))) {
+        std::cerr << "Error: invalid destination path for extension '" << id.toStdString() << "'\n";
+        return 1;
+    }
+    QDir dst(dstPath);
     if (dst.exists()) {
         std::cerr << "Error: extension '" << id.toStdString()
                   << "' already installed at " << dst.absolutePath().toStdString() << "\n";

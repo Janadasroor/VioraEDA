@@ -10,6 +10,8 @@
 #include <QList>
 #include <QMap>
 #include <memory>
+#include <mutex>
+#include <shared_mutex>
 #include <vector>
 #include <cstdint>
 
@@ -146,6 +148,7 @@ struct DffNode : EvalNode {
     int rstIndex;           // -1 = no reset
     int edgeType;           // 0=PosEdge, 1=NegEdge
     double threshold;
+    mutable std::mutex m_stateMutex;
     mutable double savedClk;    // clock voltage from last eval (any call)
     mutable double savedRst;    // reset voltage from last eval
     mutable double capturedQ;   // current Q value
@@ -227,12 +230,16 @@ public:
     // Free a trampoline by its function pointer.
     void free(double (*func)(double, const double*));
 
-    int count() const { return m_count; }
+    int count() const {
+        std::shared_lock<std::shared_mutex> lock(m_mutex);
+        return m_count;
+    }
 
 private:
     TrampolineManager() = default;
     ~TrampolineManager() = default;
 
+    mutable std::shared_mutex m_mutex;
     int m_count = 0;
 
     struct Slot {

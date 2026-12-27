@@ -36,6 +36,10 @@ public:
 
 private:
     void ensureLoaded() const;
+    void loadLocked();
+    static bool isSafeFootprintName(const QString& name);
+    QString safeFootprintFilePath(const QString& name) const;
+    mutable QReadWriteLock m_lock;
     QString m_name;
     QString m_path;
     bool m_builtIn;
@@ -53,8 +57,8 @@ public:
     void initialize();
     void loadBuiltInLibrary(); // Added
 
-    // Librariy Management
-    QList<FootprintLibrary*> libraries() const { return m_libraries; }
+    // Library Management
+    QList<FootprintLibrary*> libraries() const { QReadLocker locker(&m_lock); return m_libraries; }
     FootprintLibrary* createLibrary(const QString& name);
     void addLibrary(const QString& path);
     FootprintLibrary* findLibrary(const QString& name);
@@ -79,6 +83,7 @@ private:
     FootprintLibraryManager(const FootprintLibraryManager&) = delete;
     FootprintLibraryManager& operator=(const FootprintLibraryManager&) = delete;
 
+    void addLibraryLocked(const QString& path);
     QList<FootprintLibrary*> m_libraries;
     mutable QReadWriteLock m_lock;
 };

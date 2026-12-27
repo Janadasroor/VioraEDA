@@ -48,15 +48,16 @@
 #include <atomic>
 #include <ctime>
 
+#include <chrono>
 #ifdef _WIN32
+#include <windows.h>
 #include <io.h>
-#define POPEN _popen
-#define PCLOSE _pclose
 #else
 #include <unistd.h>
 #include <sys/wait.h>
-#define POPEN popen
-#define PCLOSE pclose
+#include <poll.h>
+#include <signal.h>
+#include <fcntl.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -868,31 +869,104 @@ Returns (ok: bool, diagnostics: list[SimParseDiagnostic]).
                   args.push_back("--ac");
               }
 
-              // Execute without shell to prevent injection
+              // Execute without shell to prevent injection, enforcing timeout_seconds
               std::string output;
               int rc = -1;
+              bool timed_out = false;
+              const int effective_timeout = timeout_seconds > 0 ? timeout_seconds : 30;
 #ifdef _WIN32
-              // Windows: use _popen with fully validated arguments
-              // (all args validated above, no shell metacharacters possible)
+              // Windows: use CreateProcessA directly (no cmd.exe shell) with quoted args
+              auto quoteWinArg = [](const std::string& arg) -> std::string {
+                  std::string q = "\"";
+                  size_t backslashes = 0;
+                  for (char c : arg) {
+                      if (c == '\\') {
+                          ++backslashes;
+                      } else if (c == '"') {
+                          q.append(backslashes * 2 + 1, '\\');
+                          q.push_back('"');
+                          backslashes = 0;
+                      } else {
+                          q.append(backslashes, '\\');
+                          backslashes = 0;
+                          q.push_back(c);
+                      }
+                  }
+                  q.append(backslashes * 2, '\\');
+                  q.push_back('"');
+                  return q;
+              };
               std::string run_cmd;
               for (size_t i = 0; i < args.size(); ++i) {
                   if (i > 0) run_cmd += ' ';
-                  run_cmd += '"' + args[i] + '"';
+                  run_cmd += quoteWinArg(args[i]);
               }
-              FILE* pipe = POPEN((run_cmd + " 2>&1").c_str(), "r");
-              if (!pipe) {
+              SECURITY_ATTRIBUTES sa{};
+              sa.nLength = sizeof(sa);
+              sa.bInheritHandle = TRUE;
+              HANDLE hReadPipe = nullptr, hWritePipe = nullptr;
+              if (!CreatePipe(&hReadPipe, &hWritePipe, &sa, 0)) {
+                  fs::remove(tmpfile, ec);
+                  result["ok"] = false;
+                  result["error"] = "Failed to create pipe";
+                  return result;
+              }
+              SetHandleInformation(hReadPipe, HANDLE_FLAG_INHERIT, 0);
+              STARTUPINFOA si{};
+              si.cb = sizeof(si);
+              si.dwFlags = STARTF_USESTDHANDLES;
+              si.hStdOutput = hWritePipe;
+              si.hStdError = hWritePipe;
+              PROCESS_INFORMATION pi{};
+              std::vector<char> cmdBuf(run_cmd.begin(), run_cmd.end());
+              cmdBuf.push_back('\0');
+              BOOL ok = CreateProcessA(cmd.c_str(), cmdBuf.data(), nullptr, nullptr, TRUE,
+                                       CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+              CloseHandle(hWritePipe);
+              if (!ok) {
+                  CloseHandle(hReadPipe);
                   fs::remove(tmpfile, ec);
                   result["ok"] = false;
                   result["error"] = "Failed to start viora process";
                   return result;
               }
+              auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(effective_timeout);
               char buf[4096];
-              while (fgets(buf, sizeof(buf), pipe)) {
-                  output += buf;
+              while (true) {
+                  DWORD avail = 0;
+                  if (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                      DWORD bytesRead = 0;
+                      if (ReadFile(hReadPipe, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
+                          buf[bytesRead] = '\0';
+                          output += buf;
+                      }
+                  } else {
+                      DWORD waitRes = WaitForSingleObject(pi.hProcess, 50);
+                      if (waitRes == WAIT_OBJECT_0) {
+                          while (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                              DWORD bytesRead = 0;
+                              if (ReadFile(hReadPipe, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
+                                  buf[bytesRead] = '\0';
+                                  output += buf;
+                              } else break;
+                          }
+                          break;
+                      }
+                      if (std::chrono::steady_clock::now() >= deadline) {
+                          timed_out = true;
+                          TerminateProcess(pi.hProcess, 1);
+                          WaitForSingleObject(pi.hProcess, 2000);
+                          break;
+                      }
+                  }
               }
-              rc = PCLOSE(pipe);
+              DWORD exitCode = 1;
+              if (GetExitCodeProcess(pi.hProcess, &exitCode)) rc = static_cast<int>(exitCode);
+              CloseHandle(hReadPipe);
+              CloseHandle(pi.hProcess);
+              CloseHandle(pi.hThread);
 #else
-              // POSIX: use pipe+fork+execvp — no shell involved
+              // POSIX: use pipe+fork+execvp — no shell involved, with poll() timeout
               int pipefd[2];
               if (::pipe(pipefd) != 0) {
                   fs::remove(tmpfile, ec);
@@ -925,13 +999,36 @@ Returns (ok: bool, diagnostics: list[SimParseDiagnostic]).
                   _exit(127); // exec failed
               }
 
-              // Parent: read output from pipe
+              // Parent: read output from pipe with deadline
               ::close(pipefd[1]);
+              int flags = ::fcntl(pipefd[0], F_GETFL, 0);
+              if (flags >= 0) ::fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+
+              auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(effective_timeout);
               char buf[4096];
-              ssize_t n;
-              while ((n = ::read(pipefd[0], buf, sizeof(buf) - 1)) > 0) {
-                  buf[n] = '\0';
-                  output += buf;
+              while (true) {
+                  auto now = std::chrono::steady_clock::now();
+                  if (now >= deadline) {
+                      timed_out = true;
+                      ::kill(pid, SIGKILL);
+                      break;
+                  }
+                  auto remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+                  struct pollfd pfd{};
+                  pfd.fd = pipefd[0];
+                  pfd.events = POLLIN;
+                  int pr = ::poll(&pfd, 1, static_cast<int>(std::min<long long>(remaining_ms, 250)));
+                  if (pr > 0) {
+                      ssize_t n = ::read(pipefd[0], buf, sizeof(buf) - 1);
+                      if (n > 0) {
+                          buf[n] = '\0';
+                          output += buf;
+                      } else if (n == 0) {
+                          break; // EOF
+                      }
+                  } else if (pr < 0 && errno != EINTR) {
+                      break;
+                  }
               }
               ::close(pipefd[0]);
 
@@ -939,6 +1036,14 @@ Returns (ok: bool, diagnostics: list[SimParseDiagnostic]).
               waitpid(pid, &status, 0);
               rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
+              if (timed_out) {
+                  fs::remove(tmpfile, ec);
+                  fs::remove(raw_path, ec);
+                  result["ok"] = false;
+                  result["error"] = "Simulation timed out after " + std::to_string(effective_timeout) + " seconds";
+                  result["output"] = output;
+                  return result;
+              }
 
               // Parse results
               if (fs::exists(raw_path)) {
@@ -1011,12 +1116,16 @@ Example:
 
     m.def("invoke_callback",
           [](const std::string& name, nb::tuple args, nb::dict kwargs) -> nb::object {
-              std::lock_guard<std::mutex> lock(g_cb_mutex);
-              auto it = g_callbacks.find(name);
-              if (it == g_callbacks.end()) {
-                  throw std::runtime_error("Callback not found: " + name);
+              nb::callable cb;
+              {
+                  std::lock_guard<std::mutex> lock(g_cb_mutex);
+                  auto it = g_callbacks.find(name);
+                  if (it == g_callbacks.end()) {
+                      throw std::runtime_error("Callback not found: " + name);
+                  }
+                  cb = it->second;
               }
-              return it->second(*args, **kwargs);
+              return cb(*args, **kwargs);
           },
           nb::arg("name"), nb::arg("args") = nb::make_tuple(), nb::arg("kwargs") = nb::dict(),
           R"(Invoke a registered Python callback by name.
@@ -1044,12 +1153,16 @@ triggers). But you can also call it manually.
             return g_callbacks.find(name) != g_callbacks.end();
         }
         nb::object operator()(nb::tuple args, nb::dict kwargs) const {
-            std::lock_guard<std::mutex> lock(g_cb_mutex);
-            auto it = g_callbacks.find(name);
-            if (it == g_callbacks.end()) {
-                throw std::runtime_error("Callback not found: " + name);
+            nb::callable cb;
+            {
+                std::lock_guard<std::mutex> lock(g_cb_mutex);
+                auto it = g_callbacks.find(name);
+                if (it == g_callbacks.end()) {
+                    throw std::runtime_error("Callback not found: " + name);
+                }
+                cb = it->second;
             }
-            return it->second(*args, **kwargs);
+            return cb(*args, **kwargs);
         }
     };
 

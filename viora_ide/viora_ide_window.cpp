@@ -58,19 +58,17 @@ static IdeTheme tc;
 
 static void loadThemeColors() { tc = currentTheme(); }
 
-static const char* C(const QString& s) { return s.toLocal8Bit().constData(); }
-
-#define kBgDarkest    C(tc.bgDarkest)
-#define kBgPanel      C(tc.bgPanel)
-#define kBgEditor     C(tc.bgEditor)
-#define kTextPrimary  C(tc.textPrimary)
-#define kTextSecondary C(tc.textSecondary)
-#define kAccentBlue   C(tc.accentBlue)
-#define kGreen        C(tc.green)
-#define kRed          C(tc.red)
-#define kBorder       C(tc.border)
-#define kBgTabActive  C(tc.bgTabActive)
-#define kBgTabInactive C(tc.bgTabInactive)
+#define kBgDarkest     (tc.bgDarkest)
+#define kBgPanel       (tc.bgPanel)
+#define kBgEditor      (tc.bgEditor)
+#define kTextPrimary   (tc.textPrimary)
+#define kTextSecondary (tc.textSecondary)
+#define kAccentBlue    (tc.accentBlue)
+#define kGreen         (tc.green)
+#define kRed           (tc.red)
+#define kBorder        (tc.border)
+#define kBgTabActive   (tc.bgTabActive)
+#define kBgTabInactive (tc.bgTabInactive)
 
 VioraIdeWindow::VioraIdeWindow(QWidget* parent)
     : QMainWindow(parent) {
@@ -290,7 +288,7 @@ void VioraIdeWindow::setupToolbar() {
         auto* btn = new QToolButton();
         btn->setText(text);
         btn->setToolTip(tip);
-        QString textColor = whiteText ? "white" : kTextPrimary;
+        QString textColor = whiteText ? QStringLiteral("white") : kTextPrimary;
         btn->setStyleSheet(QString(
             "QToolButton { background: %1; color: %2; border: none; "
             "padding: 4px 12px; border-radius: 14px; font-size: 9pt; font-weight: 600; }"
