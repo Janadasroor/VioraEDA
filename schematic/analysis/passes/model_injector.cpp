@@ -233,6 +233,9 @@ QString ModelInjector::sanitizeModelIncludeForNgspice(const QString& path) {
     if (!cacheDir.exists()) cacheDir.mkpath(".");
 
     const QString outPath = cacheDir.filePath(hash + "_" + fi.fileName());
+    if (QFileInfo::exists(outPath)) {
+        return outPath;
+    }
     QFile out(outPath);
     if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         out.write(sanitized.toUtf8());

@@ -115,8 +115,10 @@ ComponentExtractor::ExtractionResult ComponentExtractor::extract(
             swTypeLower == "voltage controlled switch" || swTypeLower == "csw" ||
             comp.reference.startsWith("SW", Qt::CaseInsensitive);
         if (isInteractiveSwitch) continue;
-        QString modelName = comp.value.trimmed();
+        QString modelName = comp.spiceModel.trimmed().isEmpty() ? comp.value.trimmed() : comp.spiceModel.trimmed();
         const QString typeLower = comp.typeName.trimmed().toLower();
+        const bool isDiode = (comp.type == SchematicItem::DiodeType || typeLower.contains("diode") ||
+                              comp.reference.startsWith("D", Qt::CaseInsensitive));
         const bool isJfet = (typeLower == "njf" || typeLower == "pjf") ||
                             comp.reference.startsWith("J", Qt::CaseInsensitive);
         const bool isMos = (typeLower == "transistor_nmos" || typeLower == "transistor_pmos" ||
@@ -163,7 +165,7 @@ ComponentExtractor::ExtractionResult ComponentExtractor::extract(
                        return sym && !sym->spiceNodeMapping().isEmpty();
                    }()) ||
                    // Standalone .viosym symbols with spiceNodeMapping (e.g. LT1221 from project)
-                   (!modelName.isEmpty() && !isJfet && !isMos && !isBjt)) {
+                   (!modelName.isEmpty() && !isJfet && !isMos && !isBjt && !isDiode)) {
             // If it's a subcircuit, we MUST ensure we have its pin names/order from the model library
             const SimSubcircuit* sub = ModelLibraryManager::instance().findSubcircuit(modelName);
             QString subLib = ModelLibraryManager::instance().findLibraryPath(modelName);
@@ -335,7 +337,7 @@ ComponentExtractor::ExtractionResult ComponentExtractor::extract(
                 for (auto it = pe.begin(); it != pe.end(); ++it) {
                     const QString& key = it.key().toLower();
                     const QString& val = it.value();
-                    if (key == "mos.type" || key == "mos.level" || key == "mos.raw") continue;
+                    if (key == "mos.type" || key == "mos.level" || key == "mos.pickedlevel" || key == "mos.raw") continue;
                     if (val.trimmed().isEmpty()) continue;
 
                     if (key.startsWith("mos.", Qt::CaseInsensitive)) {

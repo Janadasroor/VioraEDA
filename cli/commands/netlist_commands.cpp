@@ -615,8 +615,16 @@ public:
 
             QString netlistText = result.netlist;
             if (parser.isSet("robust")) {
-                netlistText += "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n";
-                netlistText += ".options rshunt=10Meg\n";
+                const QString robustOpts =
+                    "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n"
+                    ".options rshunt=10Meg\n";
+                static const QRegularExpression endCardRe(QStringLiteral(R"((^|\n)\s*\.end\b)"), QRegularExpression::CaseInsensitiveOption);
+                const QRegularExpressionMatch endMatch = endCardRe.match(netlistText);
+                if (endMatch.hasMatch()) {
+                    netlistText.insert(endMatch.capturedStart(), robustOpts);
+                } else {
+                    netlistText += robustOpts;
+                }
             }
 
             const QString baseName = QFileInfo(filePath).completeBaseName();
@@ -640,8 +648,16 @@ public:
 
             QString finalNetlist = applyCompat ? SpiceNetlistGenerator::generateCompatibilityLayer(rawNetlist) : rawNetlist;
             if (parser.isSet("robust")) {
-                finalNetlist += "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n";
-                finalNetlist += ".options rshunt=10Meg\n";
+                const QString robustOpts =
+                    "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n"
+                    ".options rshunt=10Meg\n";
+                static const QRegularExpression endCardRe(QStringLiteral(R"((^|\n)\s*\.end\b)"), QRegularExpression::CaseInsensitiveOption);
+                const QRegularExpressionMatch endMatch = endCardRe.match(finalNetlist);
+                if (endMatch.hasMatch()) {
+                    finalNetlist.insert(endMatch.capturedStart(), robustOpts);
+                } else {
+                    finalNetlist += robustOpts;
+                }
             }
 
             const QString baseName = QFileInfo(filePath).completeBaseName();
@@ -2124,8 +2140,16 @@ public:
 
         QString netlistText = result.netlist;
         if (parser.isSet("robust")) {
-            netlistText += "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n";
-            netlistText += ".options rshunt=10Meg\n";
+            const QString robustOpts =
+                "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n"
+                ".options rshunt=10Meg\n";
+            static const QRegularExpression endCardRe(QStringLiteral(R"((^|\n)\s*\.end\b)"), QRegularExpression::CaseInsensitiveOption);
+            const QRegularExpressionMatch endMatch = endCardRe.match(netlistText);
+            if (endMatch.hasMatch()) {
+                netlistText.insert(endMatch.capturedStart(), robustOpts);
+            } else {
+                netlistText += robustOpts;
+            }
         }
         
         QTemporaryFile tempNetlist(QDir::tempPath() + "/viospice_cli_XXXXXX.cir");

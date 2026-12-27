@@ -41,6 +41,12 @@ QString exportRefForItem(const SchematicItem* item, const QString& prefix) {
 
 struct StringDSU {
     QMap<QString, QString> parent;
+    static int priority(const QString& key) {
+        if (key.compare("GLOBAL:GND", Qt::CaseInsensitive) == 0 || key == "GLOBAL:0") return 4;
+        if (key.startsWith("GLOBAL:")) return 3;
+        if (key.startsWith("PORT:")) return 2;
+        return 1;
+    }
     QString find(QString i) {
         if (!parent.contains(i)) return parent[i] = i;
         if (parent[i] == i) return i;
@@ -49,14 +55,20 @@ struct StringDSU {
     void unite(QString i, QString j) {
         QString root_i = find(i);
         QString root_j = find(j);
-        if (root_i != root_j) parent[root_i] = root_j;
+        if (root_i == root_j) return;
+        // Prefer higher-priority canonical root (GLOBAL:GND > GLOBAL:* > PORT:* > NET:*)
+        if (priority(root_i) > priority(root_j)) {
+            parent[root_j] = root_i;
+        } else {
+            parent[root_i] = root_j;
+        }
     }
 };
 
 QString NetlistGenerator::generate(QGraphicsScene* scene, const QString& projectDir, Format format, NetManager* netManager) {
     if (!scene) return QString();
     
-    QList<NetlistNet> nets = buildConnectivity(scene, projectDir, netManager);
+    QList<NetlistNet> nets = buildConnectivity(scene, projectDir, netManager, false);
     
     // Filter components marked for PCB exclusion
     QSet<QString> excludedRefs;
@@ -248,11 +260,20 @@ ECOPackage NetlistGenerator::generateECOPackage(QGraphicsScene* scene, const QSt
     return pkg;
 }
 
-QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, const QString& projectDir, NetManager* /*netManager*/) {
+QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, const QString& projectDir, NetManager* /*netManager*/, bool forSimulation) {
     if (!scene) return {};
 
     StringDSU dsu;
     QMap<QString, QList<NetlistPin>> netToPins;
+    QMap<QString, QString> globalDisplayNames;
+    auto registerGlobal = [&](const QString& rawName) -> QString {
+        const QString trimmed = rawName.trimmed();
+        const QString key = "GLOBAL:" + trimmed.toUpper();
+        if (!globalDisplayNames.contains(key) && !trimmed.isEmpty()) {
+            globalDisplayNames.insert(key, trimmed);
+        }
+        return key;
+    };
     
     std::function<void(QGraphicsScene*, const QString&, const QString&, int)> traverse;
     QSet<QString> activeSheetStack;
@@ -292,13 +313,13 @@ QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, con
                 if (type == SchematicItem::NetLabelType) {
                     auto* lbl = static_cast<NetLabelItem*>(conn.item);
                     if (lbl->labelScope() == NetLabelItem::Global) {
-                        dsu.unite(gNetId, "GLOBAL:" + lbl->label());
+                        dsu.unite(gNetId, registerGlobal(lbl->label()));
                     }
                 } else if (type == SchematicItem::PowerType) {
-                    // Power symbols are global by name
-                    QString globalName = conn.item->value();
-                    if (globalName.isEmpty()) globalName = conn.item->name(); // Fallback to default name
-                    dsu.unite(gNetId, "GLOBAL:" + globalName);
+                    // Power symbols are global by name (case-insensitive to match SPICE)
+                    QString globalName = conn.item->value().trimmed();
+                    if (globalName.isEmpty()) globalName = conn.item->name().trimmed(); // Fallback to default name
+                    dsu.unite(gNetId, registerGlobal(globalName));
                     
                     // Register as a pin so bridge finds it
                     NetlistPin pin;
@@ -333,7 +354,7 @@ QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, con
                            type != SchematicItem::NoConnectType &&
                            conn.item->itemTypeName() != "BusEntry") {
                     
-                    if (conn.item->excludeFromSimulation()) continue;
+                    if (forSimulation && conn.item->excludeFromSimulation()) continue;
 
                     NetlistPin pin;
                     pin.componentRef = exportRefForItem(conn.item, prefix);
@@ -370,7 +391,7 @@ QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, con
         // and connect them to global nets matching their name.
         for (auto* item : s->items()) {
             if (auto* generic = dynamic_cast<GenericComponentItem*>(item)) {
-                if (generic->excludeFromSimulation()) continue;
+                if (forSimulation && generic->excludeFromSimulation()) continue;
 
                 // Filter by unit: only process pins for this instance's unit (or shared)
                 int instanceUnit = generic->unit();
@@ -385,7 +406,7 @@ QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, con
                             if (pinName.isEmpty()) continue;
 
                             // Connect this hidden pin to a global net of the same name
-                            QString globalNetId = "GLOBAL:" + pinName;
+                            QString globalNetId = registerGlobal(pinName);
                             dsu.unite(globalNetId, globalNetId); // Ensure net exists
 
                             NetlistPin p;
@@ -416,13 +437,12 @@ QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, con
         // Second pass over the local items to find pins in the same jumper group
         // and unite their nets in the DSU.
         
-        // Find nets connected to each pin (only need to do this ONCE for the scene!)
-        localManager.updateNets(s);
-        QStringList localNets = localManager.netNames();
+        // Reuse localManager nets computed above
+        const QStringList& localNets = netNames;
 
         for (auto* item : s->items()) {
             if (auto* generic = dynamic_cast<GenericComponentItem*>(item)) {
-                if (generic->excludeFromSimulation()) continue;
+                if (forSimulation && generic->excludeFromSimulation()) continue;
 
                 QMap<int, QString> groupToNet; // jumperGroupId -> globalNetId
 
@@ -494,7 +514,7 @@ QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, con
         QString root = dsu.find(it.key());
         if (!finalNets.contains(root)) {
             QString displayName = root;
-            if (root.startsWith("GLOBAL:")) displayName = root.mid(7);
+            if (root.startsWith("GLOBAL:")) displayName = globalDisplayNames.value(root, root.mid(7));
             else if (root.startsWith("PORT:")) displayName = root.mid(5).replace("/", "_");
             else if (root.startsWith("NET:")) displayName = root.mid(4).replace("/", "_");
             
