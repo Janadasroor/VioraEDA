@@ -22,8 +22,19 @@
 #include "../pcb/mcad/mcad_exporter.h"
 #include "../pcb/tools/pcb_diff_pair_tool.h"
 #include "../pcb/tools/pcb_length_tuning_tool.h"
+#include "../pcb/analysis/pcb_teardrop_generator.h"
+#include "../pcb/analysis/signal_integrity_engine.h"
+#include "../pcb/analysis/length_match_manager.h"
+#include "../pcb/dialogs/layer_stackup_dialog.h"
+#include "../pcb/items/teardrop_item.h"
+#include "../core/design_rules/net_class.h"
 
 #include <QTemporaryFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <cmath>
+#include <limits>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QGraphicsTextItem>
@@ -100,13 +111,28 @@ void TestPCBSystem::testViaItemLayerRange() {
 }
 
 void TestPCBSystem::testPadRotationMatrix() {
+    QGraphicsScene scene;
+    ComponentItem* comp = new ComponentItem(QPointF(10.0, 20.0), "R_0805");
+    comp->setRotation(90.0);
+    scene.addItem(comp);
+
     Flux::Model::PadModel model;
     model.setPos(QPointF(2.0, 0.0));
     model.setSize(QSizeF(1.0, 2.0));
     model.setShape("Rect");
 
-    PadItem pad(&model);
-    QCOMPARE(pad.pos(), QPointF(2.0, 0.0));
+    PadItem* pad = new PadItem(&model, comp);
+    QCOMPARE(pad->pos(), QPointF(2.0, 0.0));
+
+    // Rotating parent component +90 deg maps local (2, 0) -> (0, 2) around (10, 20)
+    const QPointF sp = pad->scenePos();
+    QVERIFY(std::abs(sp.x() - 10.0) < 1e-4);
+    QVERIFY(std::abs(sp.y() - 22.0) < 1e-4);
+
+    // 1x2 rectangle rotated 90 deg becomes 2x1 in scene coordinates
+    const QRectF sceneRect = pad->sceneTransform().map(pad->shape()).boundingRect();
+    QVERIFY(std::abs(sceneRect.width() - 2.0) < 1e-3);
+    QVERIFY(std::abs(sceneRect.height() - 1.0) < 1e-3);
 }
 
 void TestPCBSystem::testCopperPourItemPolygon() {
@@ -426,7 +452,21 @@ void TestPCBSystem::testMCADIGESExport() {
     QFile file(tempFile.fileName());
     QVERIFY(file.open(QIODevice::ReadOnly));
     QString igesContent = QString::fromUtf8(file.readAll());
-    QVERIFY(igesContent.contains("S") || igesContent.contains("G"));
+    const QStringList lines = igesContent.split('\n', Qt::SkipEmptyParts);
+    QVERIFY(lines.size() >= 6);
+    bool hasS = false, hasG = false, hasD = false, hasP = false, hasT = false;
+    for (const QString& rawLine : lines) {
+        QString line = rawLine;
+        if (line.endsWith('\r')) line.chop(1);
+        QCOMPARE(line.length(), 80);
+        const QChar sec = line.at(72);
+        if (sec == 'S') hasS = true;
+        else if (sec == 'G') hasG = true;
+        else if (sec == 'D') hasD = true;
+        else if (sec == 'P') hasP = true;
+        else if (sec == 'T') hasT = true;
+    }
+    QVERIFY(hasS && hasG && hasD && hasP && hasT);
 }
 
 void TestPCBSystem::testMCADSTL3DExport() {
@@ -489,7 +529,15 @@ void TestPCBSystem::testMCADglTF3DExport() {
     QFile file(tempFile.fileName());
     QVERIFY(file.open(QIODevice::ReadOnly));
     QString gltfContent = QString::fromUtf8(file.readAll());
-    QVERIFY(gltfContent.contains("asset") || gltfContent.contains("nodes"));
+    QJsonParseError parseErr;
+    const QJsonDocument doc = QJsonDocument::fromJson(gltfContent.toUtf8(), &parseErr);
+    QVERIFY2(parseErr.error == QJsonParseError::NoError, qPrintable(parseErr.errorString()));
+    QVERIFY(doc.isObject());
+    const QJsonObject root = doc.object();
+    QCOMPARE(root["asset"].toObject()["version"].toString(), QString("2.0"));
+    QVERIFY(root["meshes"].toArray().size() >= 1);
+    QVERIFY(root["buffers"].toArray().size() >= 1);
+    QVERIFY(root["accessors"].toArray().size() >= 3);
 }
 
 void TestPCBSystem::testTeardropFilletGeneration() {
@@ -505,25 +553,84 @@ void TestPCBSystem::testTeardropFilletGeneration() {
     v->setNetName("TEARDROP_NET");
     scene.addItem(v);
 
-    // Verify teardrop calculation logic creates smooth filleting
-    QVERIFY(t->startPoint() != t->endPoint());
-    QCOMPARE(v->pos(), QPointF(20, 0));
+    PCBTeardropGenerator::Options opts;
+    opts.includeVias = true;
+    opts.includePads = true;
+    PCBTeardropGenerator::Report rep = PCBTeardropGenerator::addTeardrops(&scene, opts);
+
+    QVERIFY(rep.viaTeardropsAdded >= 1);
+    QVERIFY(rep.totalTeardropsAdded() >= 1);
+
+    int teardropItems = 0;
+    for (auto* item : scene.items()) {
+        if (dynamic_cast<TeardropItem*>(item)) teardropItems++;
+    }
+    QVERIFY(teardropItems >= 1);
+
+    int removed = PCBTeardropGenerator::removeTeardrops(&scene);
+    QCOMPARE(removed, teardropItems);
 }
 
 void TestPCBSystem::testDifferentialPairRoutingGap() {
     PCBDiffPairTool tool;
-    tool.setGap(0.15); // 0.15mm target gap
-
+    tool.setGap(0.15);
     QCOMPARE(tool.gap(), 0.15);
+
+    // Verify property map round-trip used by Tool Properties panel
+    QMap<QString, QVariant> props = tool.toolProperties();
+    QVERIFY(props.contains("Pair Gap") || props.contains("Gap") || !props.isEmpty());
+    for (auto it = props.cbegin(); it != props.cend(); ++it) {
+        if (it.key().contains("Gap", Qt::CaseInsensitive)) {
+            QCOMPARE(it.value().toDouble(), 0.15);
+            tool.setToolProperty(it.key(), 0.25);
+            QCOMPARE(tool.gap(), 0.25);
+        }
+    }
 }
 
 void TestPCBSystem::testLengthTuningMeanderGenerator() {
     PCBLengthTuningTool tool;
     tool.setTargetLength(45.0);
     tool.setAmplitude(1.2);
-
     QCOMPARE(tool.targetLength(), 45.0);
     QCOMPARE(tool.amplitude(), 1.2);
+
+    // Verify real LengthMatchManager measurement and serpentine auto-tuning on a scene
+    QGraphicsScene scene;
+    TraceItem* shortTrace = new TraceItem(QPointF(0, 0), QPointF(20, 0));
+    shortTrace->setWidth(0.2);
+    shortTrace->setNetName("DDR_D0");
+    shortTrace->setLayer(PCBLayerManager::TopCopper);
+    scene.addItem(shortTrace);
+
+    TraceItem* longTrace = new TraceItem(QPointF(0, 10), QPointF(30, 10));
+    longTrace->setWidth(0.2);
+    longTrace->setNetName("DDR_D1");
+    longTrace->setLayer(PCBLayerManager::TopCopper);
+    scene.addItem(longTrace);
+
+    auto& mgr = LengthMatchManager::instance();
+    mgr.clear();
+    const QString gid = mgr.createGroup("DDR_BUS");
+    mgr.addNetToGroup(gid, "DDR_D0");
+    mgr.addNetToGroup(gid, "DDR_D1");
+    mgr.setGroupTolerance(gid, 0.5);
+    mgr.measureAll(&scene);
+
+    auto* grp = mgr.getGroup(gid);
+    QVERIFY(grp != nullptr);
+    QCOMPARE(grp->entries.size(), 2);
+    QVERIFY(!grp->allWithinTolerance);
+
+    int tuned = mgr.autoTuneGroup(gid, &scene);
+    QVERIFY(tuned >= 1);
+    mgr.measureAll(&scene);
+    double d0Len = 0.0;
+    for (const auto& e : grp->entries) {
+        if (e.netName == "DDR_D0") d0Len = e.length;
+    }
+    QVERIFY(d0Len > 20.5);
+    mgr.clear();
 }
 
 void TestPCBSystem::testECOSuggestFootprints() {
@@ -607,6 +714,216 @@ void TestPCBSystem::testECOPlacementInsideBoard() {
         }
     }
     QCOMPARE(found, 4);
+}
+
+void TestPCBSystem::testCopperPourLocalSceneRotationAndViaSpan() {
+    QGraphicsScene scene;
+
+    // 1. Copper pour with non-zero scene offset (local poly [0,0..20,20] placed at scene (10,10))
+    CopperPourItem* pour = new CopperPourItem();
+    QPolygonF poly;
+    poly << QPointF(0, 0) << QPointF(20, 0) << QPointF(20, 20) << QPointF(0, 20);
+    pour->setPolygon(poly);
+    pour->setPos(QPointF(10, 10));
+    pour->setNetName("GND");
+    pour->setLayer(PCBLayerManager::TopCopper);
+    pour->setClearance(0.5);
+    scene.addItem(pour);
+
+    // 2. Rotated rectangular pad (1mm x 4mm rotated 90 deg -> 4mm x 1mm) at scene (20, 20) = local (10, 10)
+    Flux::Model::PadModel padModel;
+    padModel.setPos(QPointF(20, 20));
+    padModel.setSize(QSizeF(1.0, 4.0));
+    padModel.setShape("Rect");
+    padModel.setNetName("SIG_A");
+    padModel.setLayer(PCBLayerManager::TopCopper);
+    PadItem* pad = new PadItem(&padModel);
+    pad->setRotation(90.0);
+    scene.addItem(pad);
+
+    // 3. Buried via spanning In1.Cu..In2.Cu (does NOT span TopCopper!) at scene (15, 15) = local (5, 5)
+    ViaItem* buriedVia = new ViaItem(QPointF(15, 15), 1.0);
+    buriedVia->setStartLayer(101);
+    buriedVia->setEndLayer(102);
+    buriedVia->setNetName("SIG_B");
+    scene.addItem(buriedVia);
+
+    pour->rebuild();
+    const QPainterPath pourShape = pour->shape();
+
+    // Local (10, 10) corresponds to scene (20, 20) -> must be cleared out by rotated pad!
+    // Rotated pad extends +/-2.0mm in X (plus 0.5mm clearance) -> local (11.8, 10.0) must be cleared!
+    QVERIFY(!pourShape.contains(QPointF(10.0, 10.0)));
+    QVERIFY(!pourShape.contains(QPointF(11.8, 10.0)));
+    // And +/-0.5mm in Y (plus 0.5mm clearance = 1.0mm) -> local (10.0, 11.8) must remain solid copper!
+    QVERIFY(pourShape.contains(QPointF(10.0, 11.8)));
+
+    // Local (5, 5) corresponds to scene (15, 15) -> buried via does NOT span TopCopper, so pour must stay solid!
+    QVERIFY(pourShape.contains(QPointF(5.0, 5.0)));
+}
+
+void TestPCBSystem::testDRCNonRectangularEdgeMaxWidthAndCustomClearance() {
+    // 1. L-shaped Edge.Cuts polygon: (0,0)-(40,0)-(40,20)-(20,20)-(20,40)-(0,40)-(0,0)
+    //    Notch region x in (20,40), y in (20,40) is inside boundingRect but OUTSIDE the actual board!
+    {
+        QGraphicsScene scene;
+        auto addEdge = [&](QPointF a, QPointF b) {
+            TraceItem* e = new TraceItem(a, b);
+            e->setWidth(0.1);
+            e->setLayer(PCBLayerManager::EdgeCuts);
+            scene.addItem(e);
+        };
+        addEdge(QPointF(0, 0), QPointF(40, 0));
+        addEdge(QPointF(40, 0), QPointF(40, 20));
+        addEdge(QPointF(40, 20), QPointF(20, 20));
+        addEdge(QPointF(20, 20), QPointF(20, 40));
+        addEdge(QPointF(20, 40), QPointF(0, 40));
+        addEdge(QPointF(0, 40), QPointF(0, 0));
+
+        // Via placed inside the notch (30, 30) -> must be flagged as outside board!
+        ViaItem* notchVia = new ViaItem(QPointF(30, 30), 0.8);
+        notchVia->setNetName("NET_OUT");
+        scene.addItem(notchVia);
+
+        PCBDRC drc;
+        drc.checkBoardEdge(&scene);
+        bool foundOutside = false;
+        for (const auto& v : drc.violations()) {
+            if (v.type() == DRCViolation::BoardEdgeClearance && v.message().contains("outside")) {
+                foundOutside = true;
+            }
+        }
+        QVERIFY(foundOutside);
+    }
+
+    // 2. maxTraceWidth enforcement
+    {
+        QGraphicsScene scene;
+        TraceItem* wide = new TraceItem(QPointF(0, 0), QPointF(10, 0));
+        wide->setWidth(12.5);
+        wide->setNetName("PWR");
+        wide->setLayer(PCBLayerManager::TopCopper);
+        scene.addItem(wide);
+
+        PCBDRC drc;
+        drc.rules().setMaxTraceWidth(10.0);
+        drc.checkTraceWidths(&scene);
+        bool foundMaxWidth = false;
+        for (const auto& v : drc.violations()) {
+            if (v.message().contains("exceeds maximum")) foundMaxWidth = true;
+        }
+        QVERIFY(foundMaxWidth);
+    }
+
+    // 3. Custom clearance rule larger than default NetClass clearance
+    {
+        auto& ncm = NetClassManager::instance();
+        const auto savedRules = ncm.clearanceRules();
+        ClearanceRule hvRule;
+        hvRule.lhs = "HV_BUS";
+        hvRule.rhs = "GND_LV";
+        hvRule.clearance = 2.0; // Much larger than 0.2mm default
+        ncm.setClearanceRules({hvRule});
+
+        QGraphicsScene scene;
+        TraceItem* t1 = new TraceItem(QPointF(0, 0), QPointF(10, 0));
+        t1->setWidth(0.2);
+        t1->setNetName("HV_BUS");
+        t1->setLayer(PCBLayerManager::TopCopper);
+        scene.addItem(t1);
+
+        // Edge-to-edge distance = 1.0mm (< 2.0mm custom rule, > 0.2mm default)
+        TraceItem* t2 = new TraceItem(QPointF(0, 1.2), QPointF(10, 1.2));
+        t2->setWidth(0.2);
+        t2->setNetName("GND_LV");
+        t2->setLayer(PCBLayerManager::TopCopper);
+        scene.addItem(t2);
+
+        PCBDRC drc;
+        drc.rules().setMinClearance(0.15);
+        drc.checkClearances(&scene);
+        ncm.setClearanceRules(savedRules);
+
+        QVERIFY(!drc.violations().isEmpty());
+    }
+
+    // 4. Large mounting hole drill-to-drill clearance (radius > 1.0mm)
+    {
+        QGraphicsScene scene;
+        Flux::Model::PadModel m1;
+        m1.setPos(QPointF(0, 0));
+        m1.setSize(QSizeF(5.0, 5.0));
+        m1.setDrillSize(3.2); // radius 1.6mm
+        PadItem* hole1 = new PadItem(&m1);
+        scene.addItem(hole1);
+
+        Flux::Model::PadModel m2;
+        m2.setPos(QPointF(3.3, 0)); // edge-to-edge drill gap = 3.3 - 3.2 = 0.1mm (< 0.25mm)
+        m2.setSize(QSizeF(5.0, 5.0));
+        m2.setDrillSize(3.2); // radius 1.6mm
+        PadItem* hole2 = new PadItem(&m2);
+        scene.addItem(hole2);
+
+        PCBDRC drc;
+        drc.checkDrillClearance(&scene);
+        QVERIFY(!drc.violations().isEmpty());
+    }
+}
+
+void TestPCBSystem::testSignalIntegrityWideTraceStriplineAndNaNGuards() {
+    using Flux::Analysis::SignalIntegrityEngine;
+
+    // 1. Wide microstrip monotonicity: Z0 must strictly decrease as w/h grows from 0.5 -> 2.0 -> 10.0
+    const double zNarrow = SignalIntegrityEngine::calculateCharacteristicImpedance(0.1, 0.2, 4.2, 0.035);
+    const double zMed    = SignalIntegrityEngine::calculateCharacteristicImpedance(0.4, 0.2, 4.2, 0.035);
+    const double zWide   = SignalIntegrityEngine::calculateCharacteristicImpedance(2.0, 0.2, 4.2, 0.035);
+    QVERIFY(std::isfinite(zNarrow) && std::isfinite(zMed) && std::isfinite(zWide));
+    QVERIFY(zNarrow > zMed && zMed > zWide && zWide > 0.0);
+
+    // 2. Stripline impedance: positive, finite, and monotonically decreasing with width
+    const double zs1 = SignalIntegrityEngine::calculateStriplineImpedance(0.15, 0.6, 4.2, 0.035);
+    const double zs2 = SignalIntegrityEngine::calculateStriplineImpedance(1.0, 0.6, 4.2, 0.035);
+    QVERIFY(std::isfinite(zs1) && std::isfinite(zs2));
+    QVERIFY(zs1 > zs2 && zs2 > 0.0);
+
+    // 3. NaN / zero / invalid input guards
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+    QCOMPARE(SignalIntegrityEngine::calculateCharacteristicImpedance(0.0, 0.2, 4.2, 0.035), 0.0);
+    QCOMPARE(SignalIntegrityEngine::calculateCharacteristicImpedance(qnan, 0.2, 4.2, 0.035), 0.0);
+    QCOMPARE(SignalIntegrityEngine::calculateStriplineImpedance(0.2, 0.01, 4.2, 0.035), 0.0);
+
+    PCBLayerManager::BoardStackup stackup;
+    stackup.stack.append({PCBLayerManager::TopCopper, "F.Cu", "Copper", 0.035, 1.0, "Cu", 1.0});
+    stackup.stack.append({-1, "Prepreg1", "Prepreg", 0.200, 4.3, "FR4", 0.0});
+    stackup.stack.append({101, "In1.Cu", "Copper", 0.035, 1.0, "Cu", 1.0});
+    stackup.stack.append({-1, "Core", "Core", 1.000, 4.5, "FR4", 0.0});
+    stackup.stack.append({PCBLayerManager::BottomCopper, "B.Cu", "Copper", 0.035, 1.0, "Cu", 1.0});
+
+    // Zero width -> valid=false, no NaN
+    auto badRes = SignalIntegrityEngine::analyzeLive(nullptr, QPointF(0, 0), 0.0, PCBLayerManager::TopCopper, stackup, "NET1");
+    QVERIFY(!badRes.valid);
+    QVERIFY(std::isfinite(badRes.characteristicImpedance));
+
+    // Inner layer -> stripline, BottomCopper -> microstrip referencing Core above (not default 0.2mm)
+    auto innerRes = SignalIntegrityEngine::analyzeLive(nullptr, QPointF(0, 0), 0.2, 101, stackup, "NET1");
+    auto botRes   = SignalIntegrityEngine::analyzeLive(nullptr, QPointF(0, 0), 0.2, PCBLayerManager::BottomCopper, stackup, "NET1");
+    QVERIFY(innerRes.valid && std::isfinite(innerRes.characteristicImpedance) && innerRes.characteristicImpedance > 0.0);
+    QVERIFY(botRes.valid && std::isfinite(botRes.characteristicImpedance) && botRes.characteristicImpedance > 90.0);
+}
+
+void TestPCBSystem::testLayerStackupDialogBoardStackupConversion() {
+    LayerStackupDialog dlg;
+    QCOMPARE(dlg.copperLayerCount(), 4);
+    PCBLayerManager::BoardStackup bs = dlg.toBoardStackup();
+    QVERIFY(bs.finishThickness > 1.0);
+    QVERIFY(bs.stack.size() >= 7);
+
+    // Verify canonical copper layer IDs (Top=0, In1=101, In2=102, Bottom=1)
+    QList<int> cuIds;
+    for (const auto& sl : bs.stack) {
+        if (sl.type == "Copper") cuIds.append(sl.layerId);
+    }
+    QCOMPARE(cuIds, (QList<int>{PCBLayerManager::TopCopper, 101, 102, PCBLayerManager::BottomCopper}));
 }
 
 QTEST_MAIN(TestPCBSystem)

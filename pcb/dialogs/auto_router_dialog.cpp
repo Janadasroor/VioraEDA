@@ -291,6 +291,14 @@ PCBAutoRouter::RouterConfig AutoRouterDialog::collectConfig() {
         }
     }
 
+    if (m_netFilterCombo) {
+        switch (m_netFilterCombo->currentIndex()) {
+            case 1: config.netScope = PCBAutoRouter::RouterConfig::NetScope::SignalOnly; break;
+            case 2: config.netScope = PCBAutoRouter::RouterConfig::NetScope::PowerGroundOnly; break;
+            default: config.netScope = PCBAutoRouter::RouterConfig::NetScope::AllNets; break;
+        }
+    }
+
     return config;
 }
 
@@ -322,6 +330,11 @@ void AutoRouterDialog::onStartRouting() {
     m_logEdit->clear();
     m_statusLabel->setText("Routing in progress...");
 
+    if (m_router) {
+        m_router->disconnect(this);
+        m_router->deleteLater();
+        m_router = nullptr;
+    }
     m_router = new PCBAutoRouter(m_scene, this);
 
     connect(m_router, &PCBAutoRouter::connectionRouted, this, &AutoRouterDialog::onConnectionRouted);
@@ -338,6 +351,9 @@ void AutoRouterDialog::onStartRouting() {
 }
 
 void AutoRouterDialog::onStopRouting() {
+    if (m_router) {
+        m_router->requestStop();
+    }
     m_logEdit->append("[" + QDateTime::currentDateTime().toString("hh:mm:ss") + "] Auto-routing cancelled by user.");
     m_statusLabel->setText("Routing cancelled.");
     m_startBtn->setEnabled(true);

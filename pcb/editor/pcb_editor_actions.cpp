@@ -1073,8 +1073,12 @@ void MainWindow::onToggleRightSidebar() {
 void MainWindow::onLayerStackup() {
     LayerStackupDialog dlg(this);
     if (dlg.exec() == QDialog::Accepted) {
-        double thickness = dlg.totalBoardThicknessMm();
-        statusBar()->showMessage(QString("Applied Board Stackup: %1 layers, %2 mm total thickness")
+        const int cuCount = dlg.copperLayerCount();
+        PCBLayerManager::instance().setCopperLayerCount(cuCount);
+        PCBLayerManager::instance().setStackup(dlg.toBoardStackup());
+        const double thickness = dlg.totalBoardThicknessMm();
+        statusBar()->showMessage(QString("Applied Board Stackup: %1 copper layers (%2 total), %3 mm thickness")
+            .arg(cuCount)
             .arg(dlg.stackupLayers().size())
             .arg(thickness, 0, 'f', 2), 4000);
     }

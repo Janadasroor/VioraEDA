@@ -40,6 +40,15 @@ public:
     static double calculateCharacteristicImpedance(double width, double h, double er, double t);
 
     /**
+     * @brief Calculate characteristic impedance for a symmetric stripline (inner copper layer).
+     * @param width Trace width in mm
+     * @param b Total dielectric plane-to-plane spacing (h_above + h_below + t) in mm
+     * @param er Dielectric constant
+     * @param t Copper thickness in mm (e.g. 0.035 for 1oz)
+     */
+    static double calculateStriplineImpedance(double width, double b, double er, double t);
+
+    /**
      * @brief Estimate crosstalk coupling between two parallel traces.
      * @param s Separation (edge-to-edge) in mm
      * @param w Trace width in mm

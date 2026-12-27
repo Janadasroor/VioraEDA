@@ -66,6 +66,12 @@ private slots:
     // 11. ECO Footprint Suggestion & On-Board Placement Tests
     void testECOSuggestFootprints();
     void testECOPlacementInsideBoard();
+
+    // 12. Wave D Verification Tests (CopperPour, Non-Rect DRC, SI, Stackup)
+    void testCopperPourLocalSceneRotationAndViaSpan();
+    void testDRCNonRectangularEdgeMaxWidthAndCustomClearance();
+    void testSignalIntegrityWideTraceStriplineAndNaNGuards();
+    void testLayerStackupDialogBoardStackupConversion();
 };
 
 #endif // TEST_PCB_SYSTEM_H

@@ -88,7 +88,7 @@ void CopperPourItem::updatePath() {
     if (clearanceVal < 0.05) clearanceVal = 0.3;
 
     if (scene()) {
-        QPainterPath keepoutPath;
+        QPainterPath keepoutScenePath;
         
         for (auto* item : scene()->items()) {
             if (!item || item == this) continue;
@@ -104,32 +104,39 @@ void CopperPourItem::updatePath() {
                     linePath.moveTo(trace->mapToScene(trace->startPoint()));
                     linePath.lineTo(trace->mapToScene(trace->endPoint()));
 
-                    keepoutPath.addPath(stroker.createStroke(linePath));
+                    keepoutScenePath.addPath(stroker.createStroke(linePath));
                 }
             } else if (auto* pad = dynamic_cast<PadItem*>(item)) {
                 bool padOnLayer = (pad->layer() == layer() || pad->drillSize() > 0.001);
                 if (padOnLayer) {
-                    QPointF padPos = pad->scenePos();
-                    QSizeF sz = pad->size();
-                    double rW = (sz.width() > 0.01 ? sz.width() : 1.5) / 2.0 + clearanceVal;
-                    double rH = (sz.height() > 0.01 ? sz.height() : 1.5) / 2.0 + clearanceVal;
-                    QRectF bounds(padPos.x() - rW, padPos.y() - rH, rW * 2.0, rH * 2.0);
-                    
-                    QPainterPath padKeepout;
+                    const QSizeF sz = pad->size();
+                    const double rW = (sz.width() > 0.01 ? sz.width() : 1.5) / 2.0 + clearanceVal;
+                    const double rH = (sz.height() > 0.01 ? sz.height() : 1.5) / 2.0 + clearanceVal;
+                    const QRectF localBounds(-rW, -rH, rW * 2.0, rH * 2.0);
+
+                    // Build pad keepout in pad-local coordinates and map via sceneTransform()
+                    // so rotated pads and rotated parent components are handled accurately.
+                    QPainterPath localPadKeepout;
                     if (pad->padShape() == "Round" || pad->padShape() == "Circle" || pad->drillSize() > 0.001) {
-                        padKeepout.addEllipse(bounds);
+                        localPadKeepout.addEllipse(localBounds);
+                    } else if (pad->padShape() == "Oval" || pad->padShape() == "RoundRect") {
+                        const double rad = std::min(rW, rH);
+                        localPadKeepout.addRoundedRect(localBounds, rad, rad);
                     } else {
-                        padKeepout.addRect(bounds);
+                        localPadKeepout.addRect(localBounds);
                     }
 
+                    const QTransform padSceneTf = pad->sceneTransform();
+                    const QPainterPath padKeepout = padSceneTf.map(localPadKeepout);
+
                     if (pad->netName() == netName() && !netName().isEmpty() && m_model->useThermalReliefs()) {
-                        // KiCad 4-Spoke Thermal Relief Generation
+                        // KiCad 4-Spoke Thermal Relief Generation in pad-local space
                         double spokeW = m_model->thermalSpokeWidth() > 0.01 ? m_model->thermalSpokeWidth() : 0.5;
                         double baseAngleRad = m_model->thermalSpokeAngleDeg() * M_PI / 180.0;
                         int spokeCount = m_model->thermalSpokeCount() > 0 ? m_model->thermalSpokeCount() : 4;
                         double angleStep = 2.0 * M_PI / spokeCount;
 
-                        QPainterPath spokesPath;
+                        QPainterPath localSpokesPath;
                         for (int k = 0; k < spokeCount; ++k) {
                             double ang = baseAngleRad + k * angleStep;
                             QPointF dir(std::cos(ang), std::sin(ang));
@@ -137,36 +144,39 @@ void CopperPourItem::updatePath() {
 
                             double reach = std::max(rW, rH) * 2.5;
                             QPolygonF spokePoly;
-                            spokePoly << (padPos + norm * (spokeW * 0.5));
-                            spokePoly << (padPos + norm * (spokeW * 0.5) + dir * reach);
-                            spokePoly << (padPos - norm * (spokeW * 0.5) + dir * reach);
-                            spokePoly << (padPos - norm * (spokeW * 0.5));
+                            spokePoly << (norm * (spokeW * 0.5));
+                            spokePoly << (norm * (spokeW * 0.5) + dir * reach);
+                            spokePoly << (-norm * (spokeW * 0.5) + dir * reach);
+                            spokePoly << (-norm * (spokeW * 0.5));
 
                             QPainterPath spokePath;
                             spokePath.addPolygon(spokePoly);
-                            spokesPath.addPath(spokePath);
+                            localSpokesPath.addPath(spokePath);
                         }
 
-                        // Thermal relief moat = pad keepout moat minus the 4 spoke bridges!
-                        QPainterPath thermalMoat = padKeepout.subtracted(spokesPath);
-                        keepoutPath.addPath(thermalMoat);
+                        // Thermal relief moat = pad keepout moat minus the spoke bridges
+                        QPainterPath thermalMoat = padKeepout.subtracted(padSceneTf.map(localSpokesPath));
+                        keepoutScenePath.addPath(thermalMoat);
                     } else if (pad->netName() != netName()) {
-                        keepoutPath.addPath(padKeepout);
+                        keepoutScenePath.addPath(padKeepout);
                     }
                 }
             } else if (auto* via = dynamic_cast<ViaItem*>(item)) {
-                if (via->netName() != netName()) {
+                if (via->spansLayer(layer()) && via->netName() != netName()) {
                     QPointF viaPos = via->scenePos();
                     double r = (via->diameter() > 0.01 ? via->diameter() : 0.8) / 2.0 + clearanceVal;
                     QRectF bounds(viaPos.x() - r, viaPos.y() - r, r * 2.0, r * 2.0);
                     QPainterPath viaKeepout;
                     viaKeepout.addEllipse(bounds);
-                    keepoutPath.addPath(viaKeepout);
+                    keepoutScenePath.addPath(viaKeepout);
                 }
             }
         }
 
-        m_path = rawPath.subtracted(keepoutPath);
+        // Convert scene-space keepouts into CopperPourItem's local coordinate system
+        // so moved or rotated pours subtract keepouts in the same coordinate frame.
+        const QPainterPath localKeepout = mapFromScene(keepoutScenePath);
+        m_path = rawPath.subtracted(localKeepout);
     } else {
         m_path = rawPath;
     }

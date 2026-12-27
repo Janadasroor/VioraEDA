@@ -106,6 +106,14 @@ public:
         double minStubAngleDeg = 45.0;            // Minimum allowed trace-to-trace angle for stubs
         bool useLegalAngleEscapeStubs = true;     // Replace direct pad-to-grid snap traces
 
+        // Net target filtering
+        enum class NetScope {
+            AllNets = 0,
+            SignalOnly = 1,
+            PowerGroundOnly = 2
+        };
+        NetScope netScope = NetScope::AllNets;
+
         // Progress
         bool reportProgress = true;
         int progressInterval = 100;       // Report progress every N connections
