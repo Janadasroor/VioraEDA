@@ -34,8 +34,9 @@ void NetlistFormatter::format(const SpiceNetlistGenerator::SimulationParams& par
         netlist += "\n";
     }
 
-    if (!hasUserElementCards && !powerNetVoltages.isEmpty()) {
-        netlist += "\n* Power Supply Rails\n";
+    (void)hasUserElementCards;
+    if (!powerNetVoltages.isEmpty()) {
+        QString railLines;
         for (auto it = powerNetVoltages.constBegin(); it != powerNetVoltages.constEnd(); ++it) {
             QString net = it.key();
             QString voltage = it.value();
@@ -46,7 +47,10 @@ void NetlistFormatter::format(const SpiceNetlistGenerator::SimulationParams& par
             }
             
             QString spiceNet = QString(net).replace(" ", "_");
-            netlist += QString("V_%1 %2 0 DC %3\n").arg(spiceNet).arg(spiceNet).arg(voltage);
+            railLines += QString("V_%1 %2 0 DC %3\n").arg(spiceNet).arg(spiceNet).arg(voltage);
+        }
+        if (!railLines.isEmpty()) {
+            netlist += "\n* Power Supply Rails\n" + railLines;
         }
     }
 
@@ -144,7 +148,10 @@ void NetlistFormatter::format(const SpiceNetlistGenerator::SimulationParams& par
                     const QString pts = safeNumber(params.step, 10.0);
                     const QString start = safeNumber(params.start, 10.0);
                     const QString stop = safeNumber(params.stop, 1e6);
-                    netlist += QString(".ac dec %1 %2 %3\n").arg(pts, start, stop);
+                    QString sweepType = "dec";
+                    if (params.acSweepType == SimAcSweepType::Octave) sweepType = "oct";
+                    else if (params.acSweepType == SimAcSweepType::Linear) sweepType = "lin";
+                    netlist += QString(".ac %1 %2 %3 %4\n").arg(sweepType, pts, start, stop);
                 }
                 break;
             case SpiceNetlistGenerator::OP:
@@ -157,7 +164,10 @@ void NetlistFormatter::format(const SpiceNetlistGenerator::SimulationParams& par
                     const QString pts = params.step.isEmpty() ? "10" : params.step;
                     const QString fstart = params.start.isEmpty() ? "1" : params.start;
                     const QString fstop = params.stop.isEmpty() ? "1Meg" : params.stop;
-                    netlist += QString(".noise %1 %2 %3 %4 %5\n").arg(output, source, pts, fstart, fstop);
+                    QString sweepType = "dec";
+                    if (params.acSweepType == SimAcSweepType::Octave) sweepType = "oct";
+                    else if (params.acSweepType == SimAcSweepType::Linear) sweepType = "lin";
+                    netlist += QString(".noise %1 %2 %3 %4 %5 %6\n").arg(output, source, sweepType, pts, fstart, fstop);
                 }
                 break;
             case SpiceNetlistGenerator::Fourier:
@@ -180,10 +190,13 @@ void NetlistFormatter::format(const SpiceNetlistGenerator::SimulationParams& par
                     const QString pts = params.step.isEmpty() ? "10" : params.step;
                     const QString fstart = params.start.isEmpty() ? "1" : params.start;
                     const QString fstop = params.stop.isEmpty() ? "1Meg" : params.stop;
+                    QString sweepType = "dec";
+                    if (params.acSweepType == SimAcSweepType::Octave) sweepType = "oct";
+                    else if (params.acSweepType == SimAcSweepType::Linear) sweepType = "lin";
                     if (!params.distoF2OverF1.isEmpty()) {
-                        netlist += QString(".disto %1 %2 %3 %4\n").arg(pts, fstart, fstop, params.distoF2OverF1);
+                        netlist += QString(".disto %1 %2 %3 %4 %5\n").arg(sweepType, pts, fstart, fstop, params.distoF2OverF1);
                     } else {
-                        netlist += QString(".disto %1 %2 %3\n").arg(pts, fstart, fstop);
+                        netlist += QString(".disto %1 %2 %3 %4\n").arg(sweepType, pts, fstart, fstop);
                     }
                 }
                 break;
@@ -209,7 +222,7 @@ void NetlistFormatter::format(const SpiceNetlistGenerator::SimulationParams& par
         }
     }
 
-    if (!hasExplicitSaveDirective) {
+    if (!hasExplicitSaveDirective && params.type != SpiceNetlistGenerator::AC) {
         if (!savedCurrentVectors.isEmpty()) {
             netlist += QString(".save all %1\n").arg(savedCurrentVectors.join(" "));
         } else {

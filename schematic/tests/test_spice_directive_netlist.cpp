@@ -90,6 +90,7 @@ private Q_SLOTS:
     void builtInGateAliasesMapToExpectedXspiceModels();
     void xspiceBusPinsCollapseIntoVectorTokens();
     void xspiceGateInputsCollapseIntoArrayToken();
+    void verifiesPhase2NetlistGeneratorFixes();
 };
 
 void SpiceDirectiveNetlistTest::generatesWarningsAndHonorsManualDirectives() {
@@ -2087,6 +2088,93 @@ void SpiceDirectiveNetlistTest::xspiceGateInputsCollapseIntoArrayToken() {
     QCOMPARE(tokens.size(), 2);
     QCOMPARE(tokens.at(0), QString("[__mm_adc_u1_1 __mm_adc_u1_2]"));
     QCOMPARE(tokens.at(1), QString("net3"));
+}
+
+void SpiceDirectiveNetlistTest::verifiesPhase2NetlistGeneratorFixes() {
+    // 1. buildCommand includes sweep type for Noise, Disto, and AC
+    {
+        SpiceNetlistGenerator::SimulationParams p;
+        p.type = SpiceNetlistGenerator::Noise;
+        p.acSweepType = SimAcSweepType::Octave;
+        p.noiseOutput = "V(out)";
+        p.noiseSource = "V1";
+        p.step = "20";
+        p.start = "10";
+        p.stop = "100k";
+        QCOMPARE(SpiceNetlistGenerator::buildCommand(p), QString(".noise V(out) V1 oct 20 10 100k"));
+
+        p.type = SpiceNetlistGenerator::Disto;
+        p.acSweepType = SimAcSweepType::Linear;
+        p.distoF2OverF1 = "0.9";
+        QCOMPARE(SpiceNetlistGenerator::buildCommand(p), QString(".disto lin 20 10 100k 0.9"));
+    }
+
+    // 2. Power rails (+24V, -12V, +15V, 3V3) preserved alongside unrelated B1 element & .meas does not suppress .tran
+    {
+        QGraphicsScene scene;
+        auto* dir = new SchematicSpiceDirectiveItem(
+            ".meas tran v_avg AVG V(+24V)\n"
+            "B1 aux 0 V=1",
+            QPointF(0, 0));
+        scene.addItem(dir);
+
+        auto addRail = [&](const QString& name, qreal x) {
+            auto* pwr = new PowerItem(QPointF(x, 0), PowerItem::VCC);
+            pwr->setValue(name);
+            scene.addItem(pwr);
+        };
+        addRail("+24V", 100);
+        addRail("-12V", 200);
+        addRail("+15V", 300);
+        addRail("3V3", 400);
+
+        SpiceNetlistGenerator::SimulationParams params;
+        params.type = SpiceNetlistGenerator::Transient;
+        params.step = "1u";
+        params.stop = "1m";
+
+        const QString net = SpiceNetlistGenerator::generate(&scene, QString(), nullptr, params).netlist;
+        QVERIFY2(net.contains(".tran 1u 1m"), qPrintable(net));
+        QVERIFY2(net.contains("V_+24V +24V 0 DC +24"), qPrintable(net));
+        QVERIFY2(net.contains("V_-12V -12V 0 DC -12"), qPrintable(net));
+        QVERIFY2(net.contains("V_+15V +15V 0 DC +15"), qPrintable(net));
+        QVERIFY2(net.contains("V_3V3 3V3 0 DC 3.3"), qPrintable(net));
+    }
+
+    // 3. AC honors acSweepType (Linear) and emits only a single .save line without @dev[i]
+    {
+        QGraphicsScene scene;
+        auto* pwr = new PowerItem(QPointF(100, 0), PowerItem::VCC);
+        pwr->setValue("5V");
+        scene.addItem(pwr);
+
+        SpiceNetlistGenerator::SimulationParams params;
+        params.type = SpiceNetlistGenerator::AC;
+        params.acSweepType = SimAcSweepType::Linear;
+        params.step = "50";
+        params.start = "100";
+        params.stop = "10k";
+
+        const QString net = SpiceNetlistGenerator::generate(&scene, QString(), nullptr, params).netlist;
+        QVERIFY2(net.contains(".ac lin 50 100 10k"), qPrintable(net));
+        QCOMPARE(net.count(".save "), 1);
+    }
+
+    // 4. Noise generated via generate() includes sweep type
+    {
+        QGraphicsScene scene;
+        SpiceNetlistGenerator::SimulationParams params;
+        params.type = SpiceNetlistGenerator::Noise;
+        params.acSweepType = SimAcSweepType::Decade;
+        params.noiseOutput = "V(out)";
+        params.noiseSource = "V1";
+        params.step = "10";
+        params.start = "10";
+        params.stop = "100k";
+
+        const QString net = SpiceNetlistGenerator::generate(&scene, QString(), nullptr, params).netlist;
+        QVERIFY2(net.contains(".noise V(out) V1 dec 10 10 100k"), qPrintable(net));
+    }
 }
 
 QTEST_MAIN(SpiceDirectiveNetlistTest)

@@ -133,6 +133,36 @@ QString ConnectivityEvaluator::inferPowerVoltage(const QString& netName, const Q
         if (m.hasMatch()) return m.captured(1);
     }
 
+    auto extractRailVoltage = [](const QString& text) -> QString {
+        if (text.isEmpty()) return QString();
+        // Match shorthand like +3V3, -3V3, 1V8, 2V5
+        static const QRegularExpression shorthandRe(
+            QStringLiteral(R"((?:^|[^0-9A-Za-z_])([+-]?)(\d+)V(\d+)(?:$|[^0-9A-Za-z_]))"),
+            QRegularExpression::CaseInsensitiveOption);
+        const QRegularExpressionMatch sm = shorthandRe.match(text);
+        if (sm.hasMatch()) {
+            const QString sign = (sm.captured(1) == "-") ? QStringLiteral("-") : QString();
+            return sign + sm.captured(2) + "." + sm.captured(3);
+        }
+        // Match explicit signed/unsigned voltages like +24V, -12V, +15V, 3.3V, 5V
+        static const QRegularExpression voltRe(
+            QStringLiteral(R"((?:^|[^0-9A-Za-z_])([+-]?)(\d+(?:\.\d+)?)\s*V(?:$|[^0-9A-Za-z_]))"),
+            QRegularExpression::CaseInsensitiveOption);
+        const QRegularExpressionMatch vm = voltRe.match(text);
+        if (vm.hasMatch()) {
+            const QString sign = (vm.captured(1) == "-") ? QStringLiteral("-") : QString();
+            return sign + vm.captured(2);
+        }
+        return QString();
+    };
+
+    if (const QString vFromVal = extractRailVoltage(valueText); !vFromVal.isEmpty()) {
+        return vFromVal;
+    }
+    if (const QString vFromNet = extractRailVoltage(netName); !vFromNet.isEmpty()) {
+        return vFromNet;
+    }
+
     const QString upperNet = netName.toUpper();
     const QString upperVal = valueText.toUpper();
     
@@ -142,11 +172,6 @@ QString ConnectivityEvaluator::inferPowerVoltage(const QString& netName, const Q
         return "-5"; // Fallback to a negative value to trigger VEE mapping
     }
 
-    if (upperNet.contains("12V")) return "12";
-    if (upperNet.contains("9V")) return "9";
-    if (upperNet.contains("5V")) return "5";
-    if (upperNet.contains("3.3V") || upperNet.contains("3V3")) return "3.3";
-    if (upperNet.contains("1.8V") || upperNet.contains("1V8")) return "1.8";
     if (upperNet.contains("VBAT") || upperNet.contains("BAT")) return "3.7";
     return "5";
 }
