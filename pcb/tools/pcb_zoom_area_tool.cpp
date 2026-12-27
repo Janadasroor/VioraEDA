@@ -14,7 +14,9 @@ PCBZoomAreaTool::PCBZoomAreaTool(QObject* parent)
 }
 
 PCBZoomAreaTool::~PCBZoomAreaTool() {
-    if (m_rubberBand) delete m_rubberBand;
+    if (m_rubberBand) {
+        delete m_rubberBand.data();
+    }
 }
 
 void PCBZoomAreaTool::activate(PCBView* view) {
@@ -24,6 +26,7 @@ void PCBZoomAreaTool::activate(PCBView* view) {
 void PCBZoomAreaTool::deactivate() {
     if (m_rubberBand) {
         m_rubberBand->hide();
+        delete m_rubberBand.data();
     }
     PCBTool::deactivate();
 }

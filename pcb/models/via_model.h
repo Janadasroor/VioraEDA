@@ -25,7 +25,7 @@ public:
         , m_diameter(0.8)
         , m_drillSize(0.3)
         , m_startLayer(0) // TopCopper
-        , m_endLayer(31)  // BottomCopper (assuming 32 layers max for now or specific enum)
+        , m_endLayer(1)   // BottomCopper
         , m_microvia(false)
         , m_maskExpansionOverride(false)
         , m_maskExpansion(0.0)

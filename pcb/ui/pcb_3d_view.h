@@ -9,7 +9,9 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLBuffer>
+#include <QOpenGLVertexArrayObject>
 #include <QOpenGLFramebufferObject>
+#include <QPointer>
 #include <QMatrix4x4>
 #include <QQuaternion>
 #include <QMouseEvent>
@@ -216,10 +218,11 @@ private:
                                  int first, int count,
                                  QVector3D& bmin, QVector3D& bmax);
 
-    QGraphicsScene* m_scene = nullptr;
+    QPointer<QGraphicsScene> m_scene;
     QOpenGLShaderProgram m_shader;
     QOpenGLShaderProgram m_pickShader;
     QOpenGLShaderProgram m_shadowShader;
+    QOpenGLVertexArrayObject m_vao;
     QOpenGLBuffer m_staticVbo{QOpenGLBuffer::VertexBuffer};
     mutable QOpenGLFramebufferObject* m_pickFbo = nullptr;
     mutable QOpenGLFramebufferObject* m_shadowFbo = nullptr;

@@ -16,6 +16,7 @@
 #include <QMap>
 #include <QSet>
 #include <QtMath>
+#include <algorithm>
 
 namespace {
 
@@ -28,12 +29,9 @@ QString formatKiCadLayer(int layerId) {
     if (layerId == PCBLayerManager::BottomSoldermask) return "B.Mask";
     if (layerId == PCBLayerManager::EdgeCuts) return "Edge.Cuts";
 
-    // Inner copper layers (VioraEDA assigns inner copper IDs starting at 100)
-    if (layerId >= 100) {
-        return QString("In%1.Cu").arg(layerId - 99);
-    }
-    if (layerId >= 2 && layerId <= 31) {
-        return QString("In%1.Cu").arg(layerId - 1);
+    // Inner copper layers (VioraEDA assigns In1.Cu..In30.Cu to 101..130)
+    if (layerId >= 101 && layerId <= 130) {
+        return QString("In%1.Cu").arg(layerId - 100);
     }
 
     return "F.Cu";
@@ -88,9 +86,36 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
 
     out << "  (paper \"A4\")\n";
 
+    // Collect active inner copper layer indices (1..30) from stackup and scene items
+    QSet<int> innerCopperIndices;
+    const int stackCopper = PCBLayerManager::instance().copperLayerCount();
+    for (int idx = 1; idx <= stackCopper - 2 && idx <= 30; ++idx) {
+        innerCopperIndices.insert(idx);
+    }
+    for (QGraphicsItem* item : scene->items()) {
+        if (auto* pi = dynamic_cast<PCBItem*>(item)) {
+            if (pi->layer() >= 101 && pi->layer() <= 130) {
+                innerCopperIndices.insert(pi->layer() - 100);
+            }
+        }
+        if (auto* via = dynamic_cast<ViaItem*>(item)) {
+            if (via->startLayer() >= 101 && via->startLayer() <= 130) {
+                innerCopperIndices.insert(via->startLayer() - 100);
+            }
+            if (via->endLayer() >= 101 && via->endLayer() <= 130) {
+                innerCopperIndices.insert(via->endLayer() - 100);
+            }
+        }
+    }
+    QList<int> sortedInner = innerCopperIndices.values();
+    std::sort(sortedInner.begin(), sortedInner.end());
+
     // Layers definition
     out << "  (layers\n";
     out << "    (0 \"F.Cu\" signal)\n";
+    for (int idx : sortedInner) {
+        out << QString("    (%1 \"In%1.Cu\" signal)\n").arg(idx);
+    }
     out << "    (31 \"B.Cu\" signal)\n";
     out << "    (36 \"B.SilkS\" user \"B.Silkscreen\")\n";
     out << "    (37 \"F.SilkS\" user \"F.Silkscreen\")\n";

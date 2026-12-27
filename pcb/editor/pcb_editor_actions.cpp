@@ -489,10 +489,17 @@ void MainWindow::onOpenCommandPalette() {
                 res.title = QString("%1 (%2)").arg(comp->name(), comp->componentType());
                 res.description = QString("Footprint: %1 on Layer %2").arg(comp->componentType()).arg(comp->layer());
                 res.icon = getThemeIcon(":/icons/comp_ic.svg");
-                res.action = [this, comp]() {
-                    m_view->centerOn(comp);
-                    m_scene->clearSelection();
-                    comp->setSelected(true);
+                const QUuid targetId = comp->id();
+                res.action = [this, targetId]() {
+                    if (!m_scene || !m_view) return;
+                    for (auto* it : m_scene->items()) {
+                        if (auto* pi = dynamic_cast<PCBItem*>(it); pi && pi->id() == targetId) {
+                            m_view->centerOn(pi);
+                            m_scene->clearSelection();
+                            pi->setSelected(true);
+                            break;
+                        }
+                    }
                 };
                 palette->addResult(res);
             } else if (auto trace = dynamic_cast<TraceItem*>(pItem)) {
@@ -501,10 +508,17 @@ void MainWindow::onOpenCommandPalette() {
                     res.title = QString("Net: %1").arg(trace->netName());
                     res.description = QString("Trace on Layer %1").arg(trace->layer());
                     res.icon = getThemeIcon(":/icons/tool_trace.svg");
-                    res.action = [this, trace]() {
-                        m_view->centerOn(trace);
-                        m_scene->clearSelection();
-                        trace->setSelected(true);
+                    const QUuid targetId = trace->id();
+                    res.action = [this, targetId]() {
+                        if (!m_scene || !m_view) return;
+                        for (auto* it : m_scene->items()) {
+                            if (auto* pi = dynamic_cast<PCBItem*>(it); pi && pi->id() == targetId) {
+                                m_view->centerOn(pi);
+                                m_scene->clearSelection();
+                                pi->setSelected(true);
+                                break;
+                            }
+                        }
                     };
                     palette->addResult(res);
                 }

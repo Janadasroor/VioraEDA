@@ -38,7 +38,7 @@ public:
     QStringList netNames() const { return m_netItems.keys(); }
 
 private slots:
-    void onSceneDestroyed() { m_scene = nullptr; }
+    void onSceneDestroyed() { m_scene = nullptr; m_netItems.clear(); }
 
 private:
     explicit PCBRatsnestManager(QObject* parent = nullptr);

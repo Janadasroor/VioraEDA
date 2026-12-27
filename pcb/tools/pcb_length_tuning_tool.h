@@ -23,6 +23,8 @@ public:
     QString iconName() const { return "tool_meander"; }
     QString tooltip() const { return "Interactive Length Tuning: Drag along a trace to add meanders (U/I adjust amplitude)"; }
 
+    void deactivate() override;
+
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;

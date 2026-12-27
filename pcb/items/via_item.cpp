@@ -18,9 +18,8 @@ namespace {
 int copperLayerOrderIndex(int layerId) {
     if (layerId == PCBLayerManager::TopCopper) return 0;
     if (layerId == PCBLayerManager::BottomCopper) return 1000;
-    if (layerId >= 2 && layerId <= 31) return layerId - 1; // 2->1 (In1), 3->2 (In2)...
-    if (layerId >= 100) return 1 + (layerId - 100);
-    return layerId;
+    if (layerId >= 101 && layerId <= 130) return layerId - 100; // 101->1 (In1.Cu)..130->30 (In30.Cu)
+    return -1; // Non-copper layer
 }
 }
 
@@ -113,6 +112,7 @@ bool ViaItem::spansLayer(int layerId) const {
     const int a = copperLayerOrderIndex(m_model->startLayer());
     const int b = copperLayerOrderIndex(m_model->endLayer());
     const int x = copperLayerOrderIndex(layerId);
+    if (a < 0 || b < 0 || x < 0) return false;
     const int lo = std::min(a, b);
     const int hi = std::max(a, b);
     return x >= lo && x <= hi;

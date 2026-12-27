@@ -4,8 +4,11 @@
  */
 
 #include "pcb_plugin_manager.h"
+#include "../factories/pcb_item_factory.h"
+#include "../tools/pcb_tool_registry.h"
 #include <QDir>
 #include <QDebug>
+#include <QSet>
 
 PCBPluginManager& PCBPluginManager::instance() {
     static PCBPluginManager instance;
@@ -49,13 +52,37 @@ bool PCBPluginManager::loadPlugin(const QString& pluginPath) {
         return false;
     }
 
+    QString pluginName = plugin->name();
+    if (m_plugins.contains(pluginName)) {
+        qWarning() << "Plugin" << pluginName << "is already loaded; skipping duplicate.";
+        plugin->shutdown();
+        loader->unload();
+        delete loader;
+        return false;
+    }
+
+    const QStringList itemsBefore = PCBItemFactory::instance().registeredTypes();
+    const QStringList toolsBefore = PCBToolRegistry::instance().registeredTools();
+
     // Register plugin items and tools
     plugin->registerItems();
     plugin->registerTools();
 
-    QString pluginName = plugin->name();
+    const QSet<QString> prevItems(itemsBefore.begin(), itemsBefore.end());
+    const QSet<QString> prevTools(toolsBefore.begin(), toolsBefore.end());
+    QStringList addedItems;
+    for (const QString& t : PCBItemFactory::instance().registeredTypes()) {
+        if (!prevItems.contains(t)) addedItems.append(t);
+    }
+    QStringList addedTools;
+    for (const QString& t : PCBToolRegistry::instance().registeredTools()) {
+        if (!prevTools.contains(t)) addedTools.append(t);
+    }
+
     m_plugins[pluginName] = plugin;
     m_loaders[pluginName] = loader;
+    m_pluginItems[pluginName] = addedItems;
+    m_pluginTools[pluginName] = addedTools;
 
     qDebug() << "Loaded plugin:" << pluginName << "v" << plugin->version();
     emit pluginLoaded(pluginName);
@@ -70,6 +97,14 @@ bool PCBPluginManager::unloadPlugin(const QString& pluginName) {
 
     PCBPlugin* plugin = m_plugins[pluginName];
     QPluginLoader* loader = m_loaders[pluginName];
+
+    // Unregister plugin items and tools before unloading library code
+    for (const QString& itemType : m_pluginItems.take(pluginName)) {
+        PCBItemFactory::instance().unregisterItemType(itemType);
+    }
+    for (const QString& toolName : m_pluginTools.take(pluginName)) {
+        PCBToolRegistry::instance().unregisterTool(toolName);
+    }
 
     // Shutdown plugin
     if (!plugin->shutdown()) {

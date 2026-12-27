@@ -108,9 +108,12 @@ void MainWindow::onNewProject() {
     
     // Check for unsaved changes (omitted for brevity, assume user confirmed)
     
+    PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
+    if (activeTool) activeTool->deactivate();
     PCBRatsnestManager::instance().clearRatsnest();
     m_scene->clear();
     m_undoStack->clear();
+    if (activeTool && m_view) activeTool->activate(m_view);
     m_currentFilePath.clear();
     setWindowTitle("Viora EDA - PCB Editor [untitled.pcb]");
     statusBar()->showMessage("New PCB Project Created", 5000);
@@ -120,9 +123,12 @@ bool MainWindow::openFile(const QString& filePath) {
     if (filePath.isEmpty()) return false;
 
     if (filePath.endsWith(".kicad_pcb", Qt::CaseInsensitive)) {
+        PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
+        if (activeTool) activeTool->deactivate();
         PCBRatsnestManager::instance().clearRatsnest();
         if (m_undoStack) m_undoStack->clear();
         m_scene->clear();
+        if (activeTool && m_view) activeTool->activate(m_view);
         auto stats = KiCadPCBImporter::importKiCadPCB(filePath, m_scene);
         if (stats.success) {
             m_currentFilePath = filePath;
@@ -139,8 +145,11 @@ bool MainWindow::openFile(const QString& filePath) {
     }
 
     if (QFileInfo::exists(filePath)) {
+        PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
+        if (activeTool) activeTool->deactivate();
         PCBRatsnestManager::instance().clearRatsnest();
         if (m_undoStack) m_undoStack->clear();
+        if (activeTool && m_view) activeTool->activate(m_view);
     }
 
     if (PCBFileIO::loadPCB(m_scene, filePath)) {
