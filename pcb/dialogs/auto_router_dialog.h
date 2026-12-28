@@ -21,16 +21,25 @@
 #include "pcb_auto_router.h"
 
 class QGraphicsScene;
+class QUndoStack;
+class TestPCBSystem;
 
 /**
  * @brief Professional Dialog for configuring and running the PCB multi-layer auto-router.
  */
 class AutoRouterDialog : public QDialog {
     Q_OBJECT
+    friend class TestPCBSystem;
 
 public:
-    explicit AutoRouterDialog(QGraphicsScene* scene, QWidget* parent = nullptr);
+    explicit AutoRouterDialog(QGraphicsScene* scene, QWidget* parent = nullptr,
+                              QUndoStack* undoStack = nullptr);
     ~AutoRouterDialog();
+
+    void setUndoStack(QUndoStack* undoStack) { m_undoStack = undoStack; }
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private slots:
     void onStartRouting();
@@ -49,6 +58,7 @@ private:
     void displayResults(const PCBAutoRouter::RouteStats& stats);
 
     QGraphicsScene* m_scene;
+    QUndoStack* m_undoStack = nullptr;
     QTabWidget* m_tabs;
 
     // Execution & Net Filtering Options
@@ -58,7 +68,7 @@ private:
     // Grid & Geometry Options
     QDoubleSpinBox* m_gridSpacingSpin;
     QDoubleSpinBox* m_clearanceSpin;
-    QDoubleSpinBox* m_traceWidthSpin;
+    QDoubleSpinBox* m_traceWidthSpin = nullptr;
     QSpinBox* m_maxIterSpin;
     QSpinBox* m_maxRipUpRoundsSpin;
 
@@ -86,7 +96,9 @@ private:
     QPushButton* m_closeBtn;
 
     PCBAutoRouter* m_router = nullptr;
+    PCBAutoRouter::RouterConfig m_lastConfig;
     bool m_routingComplete = false;
+    bool m_wasCancelled = false;
 };
 
 #endif // AUTO_ROUTER_DIALOG_H

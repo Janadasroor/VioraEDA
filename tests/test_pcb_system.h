@@ -78,6 +78,7 @@ private slots:
     void testKiCadModelParsingAnd3DLoader();
     void testAutoRouterDeduplicationConnectivityAndMST();
     void testAutoRouterClearanceEdgeCutsMaxViasAndDRC();
+    void testAutoRouterDialogUndoAndDRCResults();
 };
 
 #endif // TEST_PCB_SYSTEM_H
