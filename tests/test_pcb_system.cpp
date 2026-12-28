@@ -17,6 +17,7 @@
 #include "../footprints/footprint_library.h"
 #include "../pcb/drc/pcb_drc.h"
 #include "../pcb/ui/pcb_3d_view.h"
+#include "../pcb/analysis/pcb_auto_router.h"
 #include "../pcb/analysis/design_report_generator.h"
 #include "../pcb/manufacturing/manufacturing_exporter.h"
 #include "../pcb/editor/pcb_export_manager.h"
@@ -1205,6 +1206,167 @@ Shape {
     view.setDrcViolations(drc);
     view.setShowDrcMarkers(true);
     QCOMPARE(view.m_showDrcMarkers, true);
+}
+
+
+void TestPCBSystem::testAutoRouterDeduplicationConnectivityAndMST() {
+    QGraphicsScene scene;
+
+    // Create two ComponentItems with child PadItems to verify no double-counting
+    auto* c1 = new ComponentItem();
+    c1->setPos(5.0, 5.0);
+    auto* p1 = new PadItem(QPointF(0.0, 0.0), 1.0, c1);
+    p1->setDrillSize(0.0);
+    p1->setLayer(PCBLayerManager::TopCopper);
+    p1->setNetName("NET_BUS");
+    auto* p2 = new PadItem(QPointF(5.0, 0.0), 1.0, c1);
+    p2->setDrillSize(0.0);
+    p2->setLayer(PCBLayerManager::TopCopper);
+    p2->setNetName("NET_BUS");
+    scene.addItem(c1);
+
+    auto* c2 = new ComponentItem();
+    c2->setPos(15.0, 12.0);
+    auto* p3 = new PadItem(QPointF(0.0, 0.0), 1.0, c2);
+    p3->setDrillSize(0.0);
+    p3->setLayer(PCBLayerManager::TopCopper);
+    p3->setNetName("NET_BUS");
+    auto* p4 = new PadItem(QPointF(5.0, 0.0), 1.0, c2);
+    p4->setDrillSize(0.0);
+    p4->setLayer(PCBLayerManager::TopCopper);
+    p4->setNetName("NET_BUS");
+    scene.addItem(c2);
+
+    // Pre-route two disconnected islands: {p1, p2} and {p3, p4}
+    auto* pre1 = new TraceItem(p1->scenePos(), p2->scenePos());
+    pre1->setLayer(PCBLayerManager::TopCopper);
+    pre1->setWidth(0.25);
+    pre1->setNetName("NET_BUS");
+    scene.addItem(pre1);
+
+    auto* pre2 = new TraceItem(p3->scenePos(), p4->scenePos());
+    pre2->setLayer(PCBLayerManager::TopCopper);
+    pre2->setWidth(0.25);
+    pre2->setNetName("NET_BUS");
+    scene.addItem(pre2);
+
+    PCBAutoRouter router(&scene);
+    PCBAutoRouter::RouterConfig cfg;
+    cfg.gridSpacing = 0.5;
+    cfg.clearance = 0.2;
+    cfg.reportProgress = false;
+
+    // 1. Pad deduplication: 4 pads total, NOT 8
+    const auto grouped = router.groupPadsByNet();
+    QCOMPARE(grouped.values("NET_BUS").size(), 4);
+
+    // 2. Real DSU connectivity: islands connected internally, NOT across islands
+    QVERIFY(router.arePadsConnected(p1->scenePos(), p2->scenePos(), "NET_BUS"));
+    QVERIFY(router.arePadsConnected(p3->scenePos(), p4->scenePos(), "NET_BUS"));
+    QVERIFY(!router.arePadsConnected(p2->scenePos(), p3->scenePos(), "NET_BUS"));
+
+    // 3. Route: should discover exactly 1 MST bridge connection and preserve pre-existing traces
+    const auto stats = router.routeAll(cfg);
+    QCOMPARE(stats.totalConnections, 1);
+    QCOMPARE(stats.routedConnections, 1);
+    QCOMPARE(stats.failedConnections, 0);
+    QVERIFY(stats.failedNets.isEmpty());
+    QVERIFY(pre1->scene() == &scene);
+    QVERIFY(pre2->scene() == &scene);
+    QVERIFY(router.arePadsConnected(p1->scenePos(), p4->scenePos(), "NET_BUS"));
+}
+
+void TestPCBSystem::testAutoRouterClearanceEdgeCutsMaxViasAndDRC() {
+    QGraphicsScene scene;
+
+    // Closed Edge.Cuts board outline: 30mm x 20mm
+    auto addEdge = [&](QPointF a, QPointF b) {
+        auto* e = new TraceItem(a, b);
+        e->setLayer(PCBLayerManager::EdgeCuts);
+        e->setWidth(0.15);
+        scene.addItem(e);
+    };
+    addEdge(QPointF(0, 0), QPointF(30, 0));
+    addEdge(QPointF(30, 0), QPointF(30, 20));
+    addEdge(QPointF(30, 20), QPointF(0, 20));
+    addEdge(QPointF(0, 20), QPointF(0, 0));
+
+    auto addSmdPad = [&](QPointF pos, const QString& net, int layer = PCBLayerManager::TopCopper) {
+        auto* p = new PadItem(pos, 1.2);
+        p->setDrillSize(0.0);
+        p->setLayer(layer);
+        p->setNetName(net);
+        scene.addItem(p);
+        return p;
+    };
+
+    // Crossing nets + parallel net + un-netted NPTH obstacle in the center
+    addSmdPad(QPointF(4.0, 5.0), "NET_A");
+    addSmdPad(QPointF(26.0, 15.0), "NET_A");
+
+    addSmdPad(QPointF(4.0, 15.0), "NET_B");
+    addSmdPad(QPointF(26.0, 5.0), "NET_B");
+
+    addSmdPad(QPointF(8.0, 3.0), "NET_C");
+    addSmdPad(QPointF(22.0, 3.0), "NET_C");
+
+    // Anonymous un-netted NPTH mounting hole right in the middle
+    auto* npth = new PadItem(QPointF(15.0, 10.0), 2.0);
+    npth->setDrillSize(1.5);
+    npth->setLayer(PCBLayerManager::TopCopper);
+    npth->setNetName("");
+    scene.addItem(npth);
+
+    PCBAutoRouter router(&scene);
+    PCBAutoRouter::RouterConfig cfg;
+    cfg.gridSpacing = 0.25;
+    cfg.clearance = 0.25;
+    cfg.viaClearance = 0.30;
+    cfg.maxViasPerNet = 2;
+    cfg.maxRipUpRounds = 2;
+    cfg.reportProgress = false;
+
+    const auto stats = router.routeAll(cfg);
+    QCOMPARE(stats.totalConnections, 3);
+    QCOMPARE(stats.routedConnections, 3);
+    QCOMPARE(stats.failedConnections, 0);
+    QVERIFY(stats.failedNets.isEmpty());
+
+    // Verify all routed traces stay strictly inside Edge.Cuts [0, 30] x [0, 20]
+    QMap<QString, int> viasPerNet;
+    for (auto* item : scene.items()) {
+        if (auto* trace = dynamic_cast<TraceItem*>(item)) {
+            if (trace->layer() == PCBLayerManager::EdgeCuts) continue;
+            const QPointF s = trace->mapToScene(trace->startPoint());
+            const QPointF e = trace->mapToScene(trace->endPoint());
+            QVERIFY2(s.x() >= 0.0 && s.x() <= 30.0 && s.y() >= 0.0 && s.y() <= 20.0,
+                     "Trace start went outside Edge.Cuts");
+            QVERIFY2(e.x() >= 0.0 && e.x() <= 30.0 && e.y() >= 0.0 && e.y() <= 20.0,
+                     "Trace end went outside Edge.Cuts");
+        } else if (auto* via = dynamic_cast<ViaItem*>(item)) {
+            viasPerNet[via->netName()]++;
+        }
+    }
+    for (auto it = viasPerNet.cbegin(); it != viasPerNet.cend(); ++it) {
+        QVERIFY2(it.value() <= cfg.maxViasPerNet, "Exceeded maxViasPerNet limit");
+    }
+
+    // Verify with PCBDRC: 0 clearance, 0 short-circuit, 0 board-edge, 0 unconnected-net errors
+    PCBDRC drc;
+    drc.rules().setMinClearance(0.20);
+    drc.rules().setCopperToEdge(0.25);
+    drc.runQuickCheck(&scene);
+    int severeErrors = 0;
+    for (const auto& v : drc.violations()) {
+        if (v.type() == DRCViolation::ClearanceViolation ||
+            v.type() == DRCViolation::ShortCircuit ||
+            v.type() == DRCViolation::BoardEdgeClearance ||
+            v.type() == DRCViolation::UnconnectedNet) {
+            severeErrors++;
+            qWarning() << "AutoRouter DRC violation:" << v.message() << v.location();
+        }
+    }
+    QCOMPARE(severeErrors, 0);
 }
 
 QTEST_MAIN(TestPCBSystem)
