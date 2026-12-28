@@ -245,6 +245,7 @@ private:
     int m_totalTriangles = 0;
 
     bool m_sceneDirty = true;
+    bool m_shadowDirty = true;
     bool m_showSubstrate = true;
     bool m_showCopperTop = true;
     bool m_showCopperBottom = true;
