@@ -689,8 +689,10 @@ void PCB3DView::fitBoard() {
         resetCamera();
         return;
     }
-    const float half = std::max(dx, dy) * 0.5f + 10.0f;
-    const float dist = std::clamp(half / 0.4142f * 1.15f, 40.0f, 2000.0f);
+    const float aspect = float(std::max(1, width())) / float(std::max(1, height()));
+    const float distV = (dy * 0.5f + 4.0f) / 0.4142f;
+    const float distH = (dx * 0.5f + 4.0f) / (0.4142f * std::max(0.6f, aspect));
+    const float dist = std::clamp(std::max(distV, distH) * 0.92f, 35.0f, 2000.0f);
     const QVector3D center = (m_boundsMin + m_boundsMax) * 0.5f;
     const QVector3D rc = m_rotation.rotatedVector(center);
     const QVector3D targetPan(-rc.x(), -rc.y(), -rc.z());
@@ -722,8 +724,11 @@ void PCB3DView::setViewPreset(const QString& preset) {
     const float bdy = m_boundsMax.y() - m_boundsMin.y();
     const bool hasBounds = (bdx > 1e-3f || bdy > 1e-3f);
     const QVector3D center = hasBounds ? ((m_boundsMin + m_boundsMax) * 0.5f) : QVector3D(0, 0, 0);
+    const float vpAspect = float(std::max(1, width())) / float(std::max(1, height()));
     const float fitDist = hasBounds
-        ? std::clamp((std::max(bdx, bdy) * 0.5f + 10.0f) / 0.4142f * 1.15f, 40.0f, 2000.0f)
+        ? std::clamp(std::max((bdy * 0.5f + 4.0f) / 0.4142f,
+                              (bdx * 0.5f + 4.0f) / (0.4142f * std::max(0.6f, vpAspect))) * 0.95f,
+                     35.0f, 2000.0f)
         : 260.0f;
     auto panFor = [&](const QQuaternion& q) -> QVector3D {
         if (!hasBounds) return m_pan;
@@ -1219,10 +1224,10 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uSpecularStrength", 1.05f);
         break;
     case MaterialKind::Plating:
-        m_shader.setUniformValue("uAlbedo", QVector3D(0.95f, 0.68f, 0.28f));
-        m_shader.setUniformValue("uMetallic", 0.98f);
-        m_shader.setUniformValue("uRoughness", 0.15f);
-        m_shader.setUniformValue("uSpecularStrength", 1.2f);
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.93f, 0.76f, 0.34f));
+        m_shader.setUniformValue("uMetallic", 0.97f);
+        m_shader.setUniformValue("uRoughness", 0.16f);
+        m_shader.setUniformValue("uSpecularStrength", 1.28f);
         break;
     case MaterialKind::Silkscreen:
         m_shader.setUniformValue("uAlbedo", QVector3D(0.96f, 0.96f, 0.96f));
@@ -1429,14 +1434,33 @@ void PCB3DView::rebuildSceneCache() {
 
         if (TraceItem* trace = dynamic_cast<TraceItem*>(pcb)) {
             const int lay = pcb->layer();
+            const bool isSilk = (lay == PCBLayerManager::TopSilkscreen ||
+                                 lay == PCBLayerManager::BottomSilkscreen);
             const bool isCopper = (lay == PCBLayerManager::TopCopper ||
                                    lay == PCBLayerManager::BottomCopper ||
                                    lay >= 100);
-            if (!isCopper) continue;
+            if (!isCopper && !isSilk) continue;
             QPointF s2 = trace->mapToScene(trace->startPoint());
             QPointF e2 = trace->mapToScene(trace->endPoint());
             QVector2D d(float(e2.x() - s2.x()), float(-(e2.y() - s2.y())));
-            if (d.lengthSquared() < 1e-9f) continue;
+            const float lenSq = d.lengthSquared();
+            if (lenSq < 1e-9f) continue;
+            if (isSilk) {
+                const bool topSilk = (lay == PCBLayerManager::TopSilkscreen);
+                const float silkZ = topSilk
+                    ? (kCopperZTop + kCopperThickness + 0.018f)
+                    : (kCopperZBottom - kCopperThickness - 0.018f);
+                const float halfW = std::max(0.07f, float(trace->width()) * 0.5f);
+                const float invLen = 1.0f / std::sqrt(lenSq);
+                const QVector2D n(-d.y() * invLen * halfW, d.x() * invLen * halfW);
+                const QVector3D a(float(s2.x()) + n.x(), float(-s2.y()) + n.y(), silkZ);
+                const QVector3D b(float(e2.x()) + n.x(), float(-e2.y()) + n.y(), silkZ);
+                const QVector3D c(float(e2.x()) - n.x(), float(-e2.y()) - n.y(), silkZ);
+                const QVector3D e(float(s2.x()) - n.x(), float(-s2.y()) - n.y(), silkZ);
+                if (topSilk) appendQuad(silkV, a, e, c, b, {0, 0, 1.0f});
+                else appendQuad(silkV, a, b, c, e, {0, 0, -1.0f});
+                continue;
+            }
             includePoint(float(s2.x()), float(-s2.y()));
             includePoint(float(e2.x()), float(-e2.y()));
             if (faceZ > 0) appendCopperTrace(copperTopV, s2, e2, float(trace->width()), faceZ, kCopperZTop, true);
@@ -1446,28 +1470,34 @@ void PCB3DView::rebuildSceneCache() {
 
         if (PadItem* pad = dynamic_cast<PadItem*>(pcb)) {
             QRectF r = pad->boundingRect();
-            QPointF c1 = pad->mapToScene(r.topLeft());
-            QPointF c2 = pad->mapToScene(r.topRight());
-            QPointF c3 = pad->mapToScene(r.bottomRight());
-            QPointF c4 = pad->mapToScene(r.bottomLeft());
-            QVector3D a(float(c1.x()), float(-c1.y()), faceZ);
-            QVector3D b(float(c2.x()), float(-c2.y()), faceZ);
-            QVector3D c(float(c3.x()), float(-c3.y()), faceZ);
-            QVector3D d(float(c4.x()), float(-c4.y()), faceZ);
-            includePoint(a.x(), a.y());
-            includePoint(c.x(), c.y());
-            if (faceZ > 0) appendQuad(copperTopV, a, d, c, b, {0, 0, 1.0f});
-            else appendQuad(copperBottomV, a, b, c, d, {0, 0, -1.0f});
             const float drill = float(pad->drillSize());
+            const float padZTop = kCopperZTop + kCopperThickness + 0.008f;
+            const float padZBot = kCopperZBottom - kCopperThickness - 0.008f;
             if (drill > 0.01f) {
                 const QPointF sc = pad->mapToScene(0, 0);
                 const float px = float(sc.x());
                 const float py = float(-sc.y());
                 const float rIn = std::max(0.01f, drill * 0.5f);
                 const float rOut = std::max(rIn + 0.015f, std::min(float(r.width()), float(r.height())) * 0.5f);
-                appendRing(copperTopV, px, py, rIn, rOut, kCopperZTop + kCopperThickness, true);
-                appendRing(copperBottomV, px, py, rIn, rOut, kCopperZBottom - kCopperThickness, false);
-                appendCylinder(platingV, px, py, rIn + 0.008f, kCopperZTop + kCopperThickness, kCopperZBottom - kCopperThickness);
+                includePoint(px - rOut, py - rOut);
+                includePoint(px + rOut, py + rOut);
+                appendRing(platingV, px, py, rIn, rOut, padZTop, true);
+                appendRing(platingV, px, py, rIn, rOut, padZBot, false);
+                appendCylinder(platingV, px, py, rIn + 0.008f, padZTop, padZBot);
+            } else {
+                const float padZ = (faceZ > 0) ? padZTop : padZBot;
+                QPointF c1 = pad->mapToScene(r.topLeft());
+                QPointF c2 = pad->mapToScene(r.topRight());
+                QPointF c3 = pad->mapToScene(r.bottomRight());
+                QPointF c4 = pad->mapToScene(r.bottomLeft());
+                QVector3D a(float(c1.x()), float(-c1.y()), padZ);
+                QVector3D b(float(c2.x()), float(-c2.y()), padZ);
+                QVector3D c(float(c3.x()), float(-c3.y()), padZ);
+                QVector3D d(float(c4.x()), float(-c4.y()), padZ);
+                includePoint(a.x(), a.y());
+                includePoint(c.x(), c.y());
+                if (faceZ > 0) appendQuad(platingV, a, d, c, b, {0, 0, 1.0f});
+                else appendQuad(platingV, a, b, c, d, {0, 0, -1.0f});
             }
             continue;
         }
@@ -1478,9 +1508,11 @@ void PCB3DView::rebuildSceneCache() {
             const float py = float(-sp.y());
             const float outer = std::max(0.02f, float(via->diameter()) * 0.5f);
             const float drill = std::max(0.01f, float(via->drillSize()) * 0.5f);
-            appendRing(copperTopV, px, py, drill, outer, kCopperZTop + kCopperThickness, true);
-            appendRing(copperBottomV, px, py, drill, outer, kCopperZBottom - kCopperThickness, false);
-            appendCylinder(platingV, px, py, drill + 0.008f, kCopperZTop + kCopperThickness, kCopperZBottom - kCopperThickness);
+            const float viaZTop = kCopperZTop + kCopperThickness + 0.006f;
+            const float viaZBot = kCopperZBottom - kCopperThickness - 0.006f;
+            appendRing(platingV, px, py, drill, outer, viaZTop, true);
+            appendRing(platingV, px, py, drill, outer, viaZBot, false);
+            appendCylinder(platingV, px, py, drill + 0.008f, viaZTop, viaZBot);
             includePoint(px - outer, py - outer);
             includePoint(px + outer, py + outer);
             continue;
@@ -2992,7 +3024,8 @@ void PCB3DView::startCameraTransition(const QQuaternion& targetRot, float target
 }
 
 void PCB3DView::tickCameraAnimation() {
-    m_cameraAnimT = std::min(1.0f, m_cameraAnimT + 0.06f);
+    const float step = std::clamp(m_frameEmaMs / 320.0f, 0.06f, 0.35f);
+    m_cameraAnimT = std::min(1.0f, m_cameraAnimT + step);
     const float s = m_cameraAnimT * m_cameraAnimT * (3.0f - 2.0f * m_cameraAnimT);
     m_rotation = QQuaternion::slerp(m_rotFrom, m_rotTo, s);
     m_zoom = m_zoomFrom + (m_zoomTo - m_zoomFrom) * s;
