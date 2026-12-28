@@ -33,6 +33,7 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
@@ -885,6 +886,29 @@ void PCB3DView::setHighlightedNet(const QString& netName) {
     m_highlightedNet = netName;
     update();
 }
+
+void PCB3DView::setClipPlane(int axis, float normalizedPos, bool invert) {
+    const int clampedAxis = std::clamp(axis, 0, 3);
+    const float clampedPos = std::clamp(normalizedPos, 0.0f, 1.0f);
+    if (m_clipAxis == clampedAxis && std::abs(m_clipPos - clampedPos) < 1e-5f && m_clipInvert == invert)
+        return;
+    m_clipAxis = clampedAxis;
+    m_clipPos = clampedPos;
+    m_clipInvert = invert;
+    m_shadowDirty = true;
+    update();
+}
+
+void PCB3DView::setDrcViolations(const QList<DRCViolation>& violations) {
+    m_drcViolations = violations;
+    update();
+}
+
+void PCB3DView::setShowDrcMarkers(bool show) {
+    if (m_showDrcMarkers == show) return;
+    m_showDrcMarkers = show;
+    update();
+}
 void PCB3DView::setEnhancedLighting(bool enabled) { m_enhancedLighting = enabled; update(); }
 
 void PCB3DView::setOrthographic(bool enabled) {
@@ -1148,9 +1172,11 @@ void PCB3DView::initShadowMap() {
         uniform mat4 uModel;
         uniform mat4 uShadowViewProj;
         uniform float uExplodeOffset;
+        uniform vec4 uClipPlane;
         void main() {
             vec4 wp = uModel * vec4(aPos, 1.0);
             wp.z += uExplodeOffset;
+            gl_ClipDistance[0] = dot(wp.xyz, uClipPlane.xyz) + uClipPlane.w;
             gl_Position = uShadowViewProj * wp;
         }
     )")) {
@@ -1242,7 +1268,26 @@ void PCB3DView::paintGL() {
     const QMatrix4x4 shadowVP = currentShadowMatrix();
     const Frustum lightFrustum = extractFrustum(shadowVP);
 
-    // Pass 1: cached shadow map (only re-rendered when geometry, explode, or layer visibility changes)
+    QVector4D clipPlane(0.0f, 0.0f, 0.0f, 1.0f);
+    if (m_clipAxis >= 1 && m_clipAxis <= 3) {
+        const float sign = m_clipInvert ? 1.0f : -1.0f;
+        if (m_clipAxis == 1) {
+            const float cutX = m_boundsMin.x() + (m_boundsMax.x() - m_boundsMin.x()) * m_clipPos;
+            clipPlane = QVector4D(sign, 0.0f, 0.0f, -sign * cutX);
+        } else if (m_clipAxis == 2) {
+            const float cutY = m_boundsMin.y() + (m_boundsMax.y() - m_boundsMin.y()) * m_clipPos;
+            clipPlane = QVector4D(0.0f, sign, 0.0f, -sign * cutY);
+        } else {
+            const float zLo = m_boundsMin.z() - m_explodeAmount;
+            const float zHi = m_boundsMax.z() + m_explodeAmount;
+            const float cutZ = zLo + (zHi - zLo) * m_clipPos;
+            clipPlane = QVector4D(0.0f, 0.0f, sign, -sign * cutZ);
+        }
+    }
+    if (m_clipAxis != 0) glEnable(GL_CLIP_DISTANCE0);
+    else glDisable(GL_CLIP_DISTANCE0);
+
+    // Pass 1: cached shadow map (only re-rendered when geometry, explode, clip, or layer visibility changes)
     if (m_shadowDirty && m_shadowFbo && m_shadowFbo->isValid()) {
         m_shadowFbo->bind();
         glViewport(0, 0, m_shadowFbo->width(), m_shadowFbo->height());
@@ -1253,6 +1298,7 @@ void PCB3DView::paintGL() {
         glCullFace(GL_FRONT);
         m_shadowShader.bind();
         m_shadowShader.setUniformValue("uShadowViewProj", shadowVP);
+        m_shadowShader.setUniformValue("uClipPlane", clipPlane);
         QOpenGLVertexArrayObject::Binder vaoBinder(&m_vao);
         if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind() && m_staticEbo.bind()) {
             m_shadowShader.enableAttributeArray(0);
@@ -1294,6 +1340,7 @@ void PCB3DView::paintGL() {
     m_shader.setUniformValue("uView", view);
     m_shader.setUniformValue("uProj", m_projection);
     m_shader.setUniformValue("uShadowVP", shadowVP);
+    m_shader.setUniformValue("uClipPlane", clipPlane);
     m_shader.setUniformValue("uLightPos", QVector3D(260.0f, -180.0f, 520.0f));
     m_shader.setUniformValue("uCamPos", QVector3D(0.0f, 0.0f, -m_zoom));
     m_shader.setUniformValue("uEnhanced", m_enhancedLighting ? 1 : 0);
@@ -1364,6 +1411,7 @@ void PCB3DView::paintGL() {
         m_staticVbo.release();
     }
     m_shader.release();
+    if (m_clipAxis != 0) glDisable(GL_CLIP_DISTANCE0);
     checkGl("paintGL");
 
     // Overlays (single QPainter pass)
@@ -1393,12 +1441,14 @@ void PCB3DView::initShaders() {
         uniform mat4 uProj;
         uniform mat4 uShadowVP;
         uniform float uExplodeOffset;
+        uniform vec4 uClipPlane;
         out vec3 vWorldPos;
         out vec3 vNormal;
         out vec4 vShadowPos;
         void main() {
             vec4 wp = uModel * vec4(aPos, 1.0);
             wp.z += uExplodeOffset;
+            gl_ClipDistance[0] = dot(wp.xyz, uClipPlane.xyz) + uClipPlane.w;
             vWorldPos = wp.xyz;
             vNormal = uNormalMatrix * aNrm;
             vShadowPos = uShadowVP * wp;
@@ -2086,14 +2136,17 @@ void PCB3DView::rebuildSceneCache() {
                     .arg(comp->modelPath())
                     .arg(scale.x(), 0, 'g', 5).arg(scale.y(), 0, 'g', 5).arg(scale.z(), 0, 'g', 5)
                     .arg(mrot.x(), 0, 'g', 5).arg(mrot.y(), 0, 'g', 5).arg(mrot.z(), 0, 'g', 5);
-                bakeMesh(key, comp->modelPath(), scale, mrot);
-                LocalPart p;
-                p.key = key;
-                p.placement = makePlacement(comp->modelOffset(), mrot);
-                p.alpha = 1.0f;
-                p.material = compMat;
-                parts.push_back(p);
-            } else if (FootprintLibraryManager::instance().hasFootprint(comp->componentType())) {
+                const MeshBake& baked = bakeMesh(key, comp->modelPath(), scale, mrot);
+                if (!baked.vertices.isEmpty()) {
+                    LocalPart p;
+                    p.key = key;
+                    p.placement = makePlacement(comp->modelOffset(), mrot);
+                    p.alpha = 1.0f;
+                    p.material = compMat;
+                    parts.push_back(p);
+                }
+            }
+            if (parts.isEmpty() && FootprintLibraryManager::instance().hasFootprint(comp->componentType())) {
                 const FootprintDefinition def = FootprintLibraryManager::instance().findFootprint(comp->componentType());
                 QList<Footprint3DModel> models = def.models3D();
                 if (models.isEmpty() && !def.model3D().filename.trimmed().isEmpty())
@@ -2106,13 +2159,15 @@ void PCB3DView::rebuildSceneCache() {
                         .arg(m3.filename).arg(mi)
                         .arg(m3.scale.x(), 0, 'g', 5).arg(m3.scale.y(), 0, 'g', 5).arg(m3.scale.z(), 0, 'g', 5)
                         .arg(m3.rotation.x(), 0, 'g', 5).arg(m3.rotation.y(), 0, 'g', 5).arg(m3.rotation.z(), 0, 'g', 5);
-                    bakeMesh(key, m3.filename, m3.scale, m3.rotation);
-                    LocalPart p;
-                    p.key = key;
-                    p.placement = makePlacement(m3.offset, m3.rotation);
-                    p.alpha = m3.opacity;
-                    p.material = compMat;
-                    parts.push_back(p);
+                    const MeshBake& baked = bakeMesh(key, m3.filename, m3.scale, m3.rotation);
+                    if (!baked.vertices.isEmpty()) {
+                        LocalPart p;
+                        p.key = key;
+                        p.placement = makePlacement(m3.offset, m3.rotation);
+                        p.alpha = m3.opacity;
+                        p.material = compMat;
+                        parts.push_back(p);
+                    }
                 }
             }
         }
@@ -3098,8 +3153,163 @@ bool PCB3DView::projectWorldToScreen(const QVector3D& worldPos, QPointF& outScre
 }
 
 void PCB3DView::drawHoverOverlay(QPainter& p) {
-    if (!m_showHoverInfo && m_selectedId.isNull() && m_highlightedNet.isEmpty()) return;
+    const bool hasDrc = m_showDrcMarkers && !m_drcViolations.isEmpty();
+    if (!m_showHoverInfo && m_selectedId.isNull() && m_highlightedNet.isEmpty() && m_clipAxis == 0 && !hasDrc)
+        return;
     p.setRenderHint(QPainter::Antialiasing, true);
+
+    // 0. Cross-section clipping plane visual frame
+    if (m_clipAxis >= 1 && m_clipAxis <= 3) {
+        QVector3D q[4];
+        const float zLo = m_boundsMin.z() - m_explodeAmount - 1.5f;
+        const float zHi = m_boundsMax.z() + m_explodeAmount + 1.5f;
+        if (m_clipAxis == 1) {
+            const float x = m_boundsMin.x() + (m_boundsMax.x() - m_boundsMin.x()) * m_clipPos;
+            q[0] = {x, m_boundsMin.y() - 2.0f, zLo};
+            q[1] = {x, m_boundsMax.y() + 2.0f, zLo};
+            q[2] = {x, m_boundsMax.y() + 2.0f, zHi};
+            q[3] = {x, m_boundsMin.y() - 2.0f, zHi};
+        } else if (m_clipAxis == 2) {
+            const float y = m_boundsMin.y() + (m_boundsMax.y() - m_boundsMin.y()) * m_clipPos;
+            q[0] = {m_boundsMin.x() - 2.0f, y, zLo};
+            q[1] = {m_boundsMax.x() + 2.0f, y, zLo};
+            q[2] = {m_boundsMax.x() + 2.0f, y, zHi};
+            q[3] = {m_boundsMin.x() - 2.0f, y, zHi};
+        } else {
+            const float z = (m_boundsMin.z() - m_explodeAmount) +
+                            ((m_boundsMax.z() + m_explodeAmount) - (m_boundsMin.z() - m_explodeAmount)) * m_clipPos;
+            q[0] = {m_boundsMin.x() - 2.0f, m_boundsMin.y() - 2.0f, z};
+            q[1] = {m_boundsMax.x() + 2.0f, m_boundsMin.y() - 2.0f, z};
+            q[2] = {m_boundsMax.x() + 2.0f, m_boundsMax.y() + 2.0f, z};
+            q[3] = {m_boundsMin.x() - 2.0f, m_boundsMax.y() + 2.0f, z};
+        }
+        QPolygonF poly;
+        for (int i = 0; i < 4; ++i) {
+            QPointF sp;
+            if (projectWorldToScreen(q[i], sp)) poly.append(sp);
+        }
+        if (poly.size() == 4) {
+            p.setPen(QPen(QColor(0, 225, 255, 210), 1.6, Qt::DashLine));
+            p.setBrush(QColor(0, 225, 255, 18));
+            p.drawPolygon(poly);
+        }
+    }
+
+    // 0b. 3D DRC Violation Markers (spatially clustered for crisp readability & 60fps)
+    if (hasDrc) {
+        int errCount = 0, warnCount = 0;
+        const bool hasBounds = (m_boundsMax.x() > m_boundsMin.x() + 1.0f &&
+                                m_boundsMax.y() > m_boundsMin.y() + 1.0f);
+        struct DrcCluster {
+            const DRCViolation* rep = nullptr;
+            int count = 0;
+            bool hasErr = false;
+        };
+        constexpr float kCellMm = 4.5f;
+        QHash<quint64, DrcCluster> clusters;
+        clusters.reserve(std::min<int>(m_drcViolations.size(), 256));
+        for (const DRCViolation& v : m_drcViolations) {
+            const bool isErr = (v.severity() == DRCViolation::Error);
+            if (isErr) ++errCount; else ++warnCount;
+            const QPointF loc = v.location();
+            const float wx = float(loc.x());
+            const float wy = float(-loc.y());
+            if (hasBounds) {
+                if (wx < m_boundsMin.x() - 4.0f || wx > m_boundsMax.x() + 4.0f ||
+                    wy < m_boundsMin.y() - 4.0f || wy > m_boundsMax.y() + 4.0f) {
+                    continue;
+                }
+            }
+            const qint32 gx = qint32(std::floor(wx / kCellMm));
+            const qint32 gy = qint32(std::floor(wy / kCellMm));
+            const quint64 key = (quint64(quint32(gx)) << 32) | quint64(quint32(gy));
+            auto it = clusters.find(key);
+            if (it == clusters.end()) {
+                clusters.insert(key, DrcCluster{&v, 1, isErr});
+            } else {
+                ++it->count;
+                if (isErr && !it->hasErr) {
+                    it->hasErr = true;
+                    it->rep = &v;
+                }
+            }
+        }
+
+        // Prioritize error clusters first, then larger clusters, capped at 64 pins
+        QVector<DrcCluster> ordered;
+        ordered.reserve(clusters.size());
+        for (auto it = clusters.constBegin(); it != clusters.constEnd(); ++it)
+            ordered.push_back(it.value());
+        std::sort(ordered.begin(), ordered.end(), [](const DrcCluster& a, const DrcCluster& b) {
+            if (a.hasErr != b.hasErr) return a.hasErr > b.hasErr;
+            return a.count > b.count;
+        });
+        constexpr int kMaxPins = 64;
+        if (ordered.size() > kMaxPins) ordered.resize(kMaxPins);
+
+        const QString summary = QStringLiteral("DRC: %1 err · %2 warn").arg(errCount).arg(warnCount);
+        QRectF sr = p.fontMetrics().boundingRect(summary).adjusted(-10, -5, 10, 5);
+        sr.moveTopRight(QPointF(width() - 92.0, 14.0));
+
+        QVector<QRectF> placedLabels;
+        placedLabels.push_back(sr.adjusted(-8, -8, 8, 8));
+        QSet<QString> labeledTypes;
+        const float zBase = kCopperZTop + kCopperThickness + 0.08f + 0.46f * m_explodeAmount;
+        const float zPin = zBase + 4.2f;
+
+        for (const DrcCluster& cl : ordered) {
+            const DRCViolation& v = *cl.rep;
+            const bool isErr = cl.hasErr;
+            const QPointF loc = v.location();
+            QPointF sBase, sPin;
+            if (!projectWorldToScreen(QVector3D(float(loc.x()), float(-loc.y()), zBase), sBase) ||
+                !projectWorldToScreen(QVector3D(float(loc.x()), float(-loc.y()), zPin), sPin)) {
+                continue;
+            }
+            const QColor col = isErr ? QColor(255, 72, 72, 240) : QColor(255, 195, 55, 235);
+            const QColor glow = isErr ? QColor(255, 72, 72, 70) : QColor(255, 195, 55, 65);
+            p.setPen(Qt::NoPen);
+            p.setBrush(glow);
+            p.drawEllipse(sBase, 8.5, 8.5);
+            p.setPen(QPen(col, 1.8));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(sBase, 4.8, 4.8);
+            p.drawLine(sBase, sPin);
+            p.setBrush(col);
+            p.drawEllipse(sPin, 3.6, 3.6);
+
+            // Non-overlapping callout pills (up to 6, preferring distinct types first)
+            if (placedLabels.size() < 7) {
+                const QString baseTag = v.typeString();
+                if (placedLabels.size() >= 4 && labeledTypes.contains(baseTag)) continue;
+                const QString tag = (cl.count > 1)
+                    ? QStringLiteral("%1 (×%2)").arg(baseTag).arg(cl.count)
+                    : baseTag;
+                QRectF tr = p.fontMetrics().boundingRect(tag).adjusted(-6, -2, 6, 2);
+                tr.moveBottomLeft(QPointF(sPin.x() + 6.0, sPin.y() - 2.0));
+                if (tr.left() < 8 || tr.right() > width() - 8 || tr.top() < 8 || tr.bottom() > height() - 40)
+                    continue;
+                bool overlaps = false;
+                for (const QRectF& ex : placedLabels) {
+                    if (ex.adjusted(-6, -6, 6, 6).intersects(tr)) { overlaps = true; break; }
+                }
+                if (!overlaps) {
+                    placedLabels.push_back(tr);
+                    labeledTypes.insert(baseTag);
+                    p.setPen(QPen(col, 1.0));
+                    p.setBrush(QColor(18, 16, 22, 224));
+                    p.drawRoundedRect(tr, 3.0, 3.0);
+                    p.setPen(QColor(255, 235, 235));
+                    p.drawText(tr, Qt::AlignCenter, tag);
+                }
+            }
+        }
+        p.setPen(QPen(errCount > 0 ? QColor(255, 85, 85, 220) : QColor(255, 195, 60, 220), 1.2));
+        p.setBrush(QColor(22, 18, 26, 228));
+        p.drawRoundedRect(sr, 5.0, 5.0);
+        p.setPen(errCount > 0 ? QColor(255, 160, 160) : QColor(255, 225, 140));
+        p.drawText(sr, Qt::AlignCenter, summary);
+    }
 
     // 1. 3D Net Highlight (zero-rebuild projected overlay for traces & pads on m_highlightedNet)
     if (!m_highlightedNet.isEmpty()) {
@@ -3217,20 +3427,24 @@ PCB3DView::ObjMesh PCB3DView::loadOBJ(const QString& path) {
     if (m_objCache.contains(path)) return m_objCache[path];
 
     QFile file(finalPath);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!file.open(QIODevice::ReadOnly)) {
         ObjMesh out;
         m_objCache[finalPath] = out;
         m_objCache[path] = out;
         return out;
     }
-    const QString text = QString::fromUtf8(file.readAll());
+    const QByteArray rawBytes = file.readAll();
     const QString ext = QFileInfo(finalPath).suffix().toLower();
     ObjMesh out;
-    if (ext == "obj") out = loadObjMeshFromText(text);
-    else if (ext == "wrl" || ext == "vrml") out = loadVrmlMeshFromText(text);
-    else if (ext == "step" || ext == "stp") out = loadStepMeshFromText(text);
-    else if (ext == "igs" || ext == "iges") out = loadIgesMeshFromText(text);
-    else out = loadObjMeshFromText(text);
+    if (ext == "stl") out = loadStlMeshFromBytes(rawBytes);
+    else {
+        const QString text = QString::fromUtf8(rawBytes);
+        if (ext == "obj") out = loadObjMeshFromText(text);
+        else if (ext == "wrl" || ext == "vrml") out = loadVrmlMeshFromText(text);
+        else if (ext == "step" || ext == "stp") out = loadStepMeshFromText(text);
+        else if (ext == "igs" || ext == "iges") out = loadIgesMeshFromText(text);
+        else out = loadObjMeshFromText(text);
+    }
     m_objCache[finalPath] = out;
     m_objCache[path] = out;
     return out;
@@ -3266,67 +3480,133 @@ PCB3DView::ObjMesh PCB3DView::loadObjMeshFromText(const QString& text) const {
 
 PCB3DView::ObjMesh PCB3DView::loadVrmlMeshFromText(const QString& text) const {
     ObjMesh out;
+    // KiCad VRML 2.0 models are authored in 0.1-inch units (1 VRML unit = 2.54 mm).
+    const bool isKiCadVrml = text.contains("VRML V2.0", Qt::CaseInsensitive);
+    const float unitScale = isKiCadVrml ? 2.54f : 1.0f;
+
     static const QRegularExpression pointBlockRe(
         "point\\s*\\[([^\\]]+)\\]",
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
     static const QRegularExpression coordIndexRe(
         "coordIndex\\s*\\[([^\\]]+)\\]",
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
-    const QRegularExpressionMatch pm = pointBlockRe.match(text);
-    if (!pm.hasMatch()) return out;
-    QVector<QVector3D> points;
-    const QString pointBlock = pm.captured(1);
     static const QRegularExpression numRe("([\\-+]?\\d+(?:\\.\\d+)?(?:[EeDd][\\-+]?\\d+)?)");
-    QRegularExpressionMatchIterator it = numRe.globalMatch(pointBlock);
-    QVector<double> nums;
-    while (it.hasNext()) {
-        const QString tok = it.next().captured(1);
-        bool ok = false;
-        const double v = tok.toDouble(&ok);
-        if (ok && std::isfinite(v)) nums.push_back(v);
-    }
-    for (int i = 0; i + 2 < nums.size(); i += 3)
-        points.push_back(QVector3D(float(nums[i]), float(nums[i + 1]), float(nums[i + 2])));
-    if (points.isEmpty()) return out;
-
-    const QRegularExpressionMatch cm = coordIndexRe.match(text);
-    if (!cm.hasMatch()) {
-        for (int i = 0; i + 2 < points.size(); i += 3) {
-            const QVector3D n = QVector3D::normal(points[i], points[i + 1], points[i + 2]);
-            out.vertices.push_back({points[i], n});
-            out.vertices.push_back({points[i + 1], n});
-            out.vertices.push_back({points[i + 2], n});
-        }
-        return out;
-    }
-    QVector<int> indices;
     static const QRegularExpression idxRe("-?\\d+");
-    it = idxRe.globalMatch(cm.captured(1));
-    while (it.hasNext()) indices.push_back(it.next().captured(0).toInt());
-    QVector<int> face;
-    auto emitFace = [&]() {
-        if (face.size() < 3) return;
-        const int i0 = face[0];
-        for (int k = 1; k + 1 < face.size(); ++k) {
-            const int i1 = face[k];
-            const int i2 = face[k + 1];
-            if (i0 < 0 || i1 < 0 || i2 < 0) continue;
-            if (i0 >= points.size() || i1 >= points.size() || i2 >= points.size()) continue;
-            const QVector3D n = QVector3D::normal(points[i0], points[i1], points[i2]);
-            out.vertices.push_back({points[i0], n});
-            out.vertices.push_back({points[i1], n});
-            out.vertices.push_back({points[i2], n});
+
+    QVector<QRegularExpressionMatch> pointMatches;
+    QRegularExpressionMatchIterator pit = pointBlockRe.globalMatch(text);
+    while (pit.hasNext()) pointMatches.push_back(pit.next());
+    if (pointMatches.isEmpty()) return out;
+
+    QVector<QRegularExpressionMatch> idxMatches;
+    QRegularExpressionMatchIterator cit = coordIndexRe.globalMatch(text);
+    while (cit.hasNext()) idxMatches.push_back(cit.next());
+
+    for (int s = 0; s < pointMatches.size(); ++s) {
+        QVector<QVector3D> points;
+        QRegularExpressionMatchIterator nit = numRe.globalMatch(pointMatches[s].captured(1));
+        QVector<float> nums;
+        while (nit.hasNext()) {
+            bool ok = false;
+            const double v = nit.next().captured(1).toDouble(&ok);
+            if (ok && std::isfinite(v)) nums.push_back(float(v * unitScale));
         }
-    };
-    for (int idx : indices) {
-        if (idx == -1) {
-            emitFace();
-            face.clear();
+        points.reserve(nums.size() / 3);
+        for (int i = 0; i + 2 < nums.size(); i += 3)
+            points.push_back(QVector3D(nums[i], nums[i + 1], nums[i + 2]));
+        if (points.isEmpty()) continue;
+
+        if (s >= idxMatches.size()) {
+            for (int i = 0; i + 2 < points.size(); i += 3) {
+                const QVector3D n = QVector3D::normal(points[i], points[i + 1], points[i + 2]);
+                out.vertices.push_back({points[i], n});
+                out.vertices.push_back({points[i + 1], n});
+                out.vertices.push_back({points[i + 2], n});
+            }
             continue;
         }
-        face.push_back(idx);
+        QVector<int> face;
+        auto emitFace = [&]() {
+            if (face.size() < 3) return;
+            const int i0 = face[0];
+            for (int k = 1; k + 1 < face.size(); ++k) {
+                const int i1 = face[k];
+                const int i2 = face[k + 1];
+                if (i0 < 0 || i1 < 0 || i2 < 0 ||
+                    i0 >= points.size() || i1 >= points.size() || i2 >= points.size()) continue;
+                const QVector3D n = QVector3D::normal(points[i0], points[i1], points[i2]);
+                out.vertices.push_back({points[i0], n});
+                out.vertices.push_back({points[i1], n});
+                out.vertices.push_back({points[i2], n});
+            }
+        };
+        QRegularExpressionMatchIterator iit = idxRe.globalMatch(idxMatches[s].captured(1));
+        while (iit.hasNext()) {
+            const int idx = iit.next().captured(0).toInt();
+            if (idx == -1) {
+                emitFace();
+                face.clear();
+            } else {
+                face.push_back(idx);
+            }
+        }
+        emitFace();
     }
-    emitFace();
+    return out;
+}
+
+PCB3DView::ObjMesh PCB3DView::loadStlMeshFromBytes(const QByteArray& bytes) const {
+    ObjMesh out;
+    if (bytes.size() < 15) return out;
+    // Detect binary STL: 80-byte header + uint32 triCount + 50 bytes/tri
+    bool isBinary = false;
+    if (bytes.size() >= 84) {
+        uint32_t triCount = 0;
+        std::memcpy(&triCount, bytes.constData() + 80, sizeof(uint32_t));
+        if (triCount > 0 && triCount < 2000000 &&
+            qint64(84) + qint64(triCount) * 50 == bytes.size()) {
+            isBinary = true;
+            out.vertices.reserve(int(triCount) * 3);
+            const char* ptr = bytes.constData() + 84;
+            for (uint32_t t = 0; t < triCount; ++t, ptr += 50) {
+                float f[12];
+                std::memcpy(f, ptr, 48);
+                const QVector3D a(f[3], f[4], f[5]);
+                const QVector3D b(f[6], f[7], f[8]);
+                const QVector3D c(f[9], f[10], f[11]);
+                if (!isFinite3(a) || !isFinite3(b) || !isFinite3(c)) continue;
+                QVector3D n(f[0], f[1], f[2]);
+                if (!isFinite3(n) || n.lengthSquared() < 1e-8f) n = QVector3D::normal(a, b, c);
+                else n.normalize();
+                out.vertices.push_back({a, n});
+                out.vertices.push_back({b, n});
+                out.vertices.push_back({c, n});
+            }
+        }
+    }
+    if (isBinary) return out;
+
+    // ASCII STL fallback
+    const QString text = QString::fromUtf8(bytes);
+    const QStringList lines = text.split('\n');
+    QVector3D tri[3];
+    int vIdx = 0;
+    for (const QString& raw : lines) {
+        const QString line = raw.trimmed();
+        if (!line.startsWith("vertex ", Qt::CaseInsensitive)) continue;
+        const QStringList p = line.split(' ', Qt::SkipEmptyParts);
+        if (p.size() < 4) continue;
+        tri[vIdx++] = QVector3D(p[1].toFloat(), p[2].toFloat(), p[3].toFloat());
+        if (vIdx == 3) {
+            if (isFinite3(tri[0]) && isFinite3(tri[1]) && isFinite3(tri[2])) {
+                const QVector3D n = QVector3D::normal(tri[0], tri[1], tri[2]);
+                out.vertices.push_back({tri[0], n});
+                out.vertices.push_back({tri[1], n});
+                out.vertices.push_back({tri[2], n});
+            }
+            vIdx = 0;
+        }
+    }
     return out;
 }
 
@@ -3496,6 +3776,8 @@ QStringList PCB3DView::modelSearchRoots() const {
     appendRoot(qEnvironmentVariable("KISYS3DMOD"));
     for (int v = 5; v <= 9; ++v)
         appendRoot(qEnvironmentVariable(QString("KICAD%1_3DMODEL_DIR").arg(v).toUtf8().constData()));
+    appendRoot(QStringLiteral("/usr/share/kicad/3dmodels"));
+    appendRoot(QStringLiteral("/usr/local/share/kicad/3dmodels"));
     return roots;
 }
 
@@ -3507,10 +3789,12 @@ QString PCB3DView::resolveModelPath(const QString& rawPath) const {
         QFileInfo fi(clean);
         if (fi.exists() && fi.isFile()) return fi.absoluteFilePath();
         const QString suffix = fi.suffix().toLower();
-        if (suffix == "wrl" || suffix == "step" || suffix == "stp") {
-            const QString objPath = fi.path() + "/" + fi.completeBaseName() + ".obj";
-            QFileInfo objFi(objPath);
-            if (objFi.exists() && objFi.isFile()) return objFi.absoluteFilePath();
+        if (suffix == "wrl" || suffix == "step" || suffix == "stp" || suffix == "stl") {
+            for (const char* altExt : {".wrl", ".stl", ".obj", ".step", ".stp"}) {
+                const QString altPath = fi.path() + "/" + fi.completeBaseName() + QString::fromLatin1(altExt);
+                QFileInfo altFi(altPath);
+                if (altFi.exists() && altFi.isFile()) return altFi.absoluteFilePath();
+            }
         }
         return QString();
     };

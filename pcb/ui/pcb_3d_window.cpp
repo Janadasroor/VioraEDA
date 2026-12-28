@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "pcb_3d_window.h"
+#include "../drc/pcb_drc.h"
 #include "../mcad/mcad_exporter.h"
 #include "config_manager.h"
 #include "../items/component_item.h"
@@ -186,6 +187,39 @@ PCB3DWindow::PCB3DWindow(QGraphicsScene* scene, QWidget* parent)
         const int pct = std::clamp(v, 0, 100);
         ConfigManager::instance().setToolProperty("PCB3DView", "ExplodePercent", pct);
         m_view->setExplodeAmount(float(pct) * 0.30f);
+    });
+    toolbar->addSeparator();
+
+    toolbar->addWidget(new QLabel("Clip"));
+    QComboBox* clipAxisBox = new QComboBox(this);
+    clipAxisBox->addItems({"Off", "X", "Y", "Z"});
+    clipAxisBox->setFixedWidth(56);
+    toolbar->addWidget(clipAxisBox);
+    QSlider* clipSlider = new QSlider(Qt::Horizontal, this);
+    clipSlider->setRange(0, 100);
+    clipSlider->setValue(50);
+    clipSlider->setFixedWidth(90);
+    clipSlider->setEnabled(false);
+    toolbar->addWidget(clipSlider);
+    connect(clipAxisBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, clipSlider](int idx) {
+        clipSlider->setEnabled(idx > 0);
+        m_view->setClipPlane(idx, float(clipSlider->value()) / 100.0f);
+    });
+    connect(clipSlider, &QSlider::valueChanged, this, [this, clipAxisBox](int v) {
+        m_view->setClipPlane(clipAxisBox->currentIndex(), float(v) / 100.0f);
+    });
+
+    QAction* drcToggle = toolbar->addAction("DRC");
+    drcToggle->setCheckable(true);
+    connect(drcToggle, &QAction::toggled, this, [this, scene](bool on) {
+        if (on && scene) {
+            PCBDRC drc;
+            drc.runQuickCheck(scene);
+            m_view->setDrcViolations(drc.violations());
+            m_view->setShowDrcMarkers(true);
+        } else {
+            m_view->setShowDrcMarkers(false);
+        }
     });
     toolbar->addSeparator();
 
