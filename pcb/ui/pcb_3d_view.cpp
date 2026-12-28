@@ -182,6 +182,111 @@ void appendCappedCylinder(QVector<PCB3DView::Vertex>& out,
     }
 }
 
+void appendSilkSegment(QVector<PCB3DView::Vertex>& out,
+                       float x0, float y0, float x1, float y1,
+                       float halfW, float z, bool topFace) {
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    const float lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-8f) return;
+    const float inv = halfW / std::sqrt(lenSq);
+    const float nx = -dy * inv;
+    const float ny = dx * inv;
+    const QVector3D a(x0 + nx, y0 + ny, z);
+    const QVector3D b(x1 + nx, y1 + ny, z);
+    const QVector3D c(x1 - nx, y1 - ny, z);
+    const QVector3D d(x0 - nx, y0 - ny, z);
+    if (topFace) appendQuad(out, a, d, c, b, {0, 0, 1.0f});
+    else appendQuad(out, a, b, c, d, {0, 0, -1.0f});
+}
+
+void appendSilkStrokeText(QVector<PCB3DView::Vertex>& out,
+                          const QString& text,
+                          float cx, float cy, float rotDeg3D,
+                          float charH, float z, bool topFace) {
+    // Compact single-stroke PCB vector font (coordinates in 0..4 X, 0..6 Y)
+    struct Seg { float x0, y0, x1, y1; };
+    auto glyphStrokes = [](QChar ch) -> QVector<Seg> {
+        switch (ch.toUpper().unicode()) {
+        case '0': return {{0,1,0,5},{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1},{0.5f,1.5f,3.5f,4.5f}};
+        case '1': return {{1,4.5f,2.5f,6},{2.5f,6,2.5f,0},{1,0,4,0}};
+        case '2': return {{0,4.8f,1,6},{1,6,3,6},{3,6,4,4.8f},{4,4.8f,4,3.8f},{4,3.8f,0,0},{0,0,4,0}};
+        case '3': return {{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,3.8f},{4,3.8f,3,3},{1.5f,3,3,3},{3,3,4,2.2f},{4,2.2f,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1}};
+        case '4': return {{3.2f,0,3.2f,6},{3.2f,6,0,2},{0,2,4,2}};
+        case '5': return {{4,6,0,6},{0,6,0,3.3f},{0,3.3f,3,3.3f},{3,3.3f,4,2.3f},{4,2.3f,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1}};
+        case '6': return {{3.5f,6,1,6},{1,6,0,4.8f},{0,4.8f,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1},{4,1,4,2.5f},{4,2.5f,3,3.3f},{3,3.3f,0,3.3f}};
+        case '7': return {{0,6,4,6},{4,6,1.2f,0}};
+        case '8': return {{1,3,0,4},{0,4,0,5},{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,4},{4,4,3,3},{1,3,3,3},{1,3,0,2},{0,2,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1},{4,1,4,2},{4,2,3,3}};
+        case '9': return {{0.5f,0,3,0},{3,0,4,1.2f},{4,1.2f,4,5},{4,5,3,6},{3,6,1,6},{1,6,0,5},{0,5,0,3.8f},{0,3.8f,1,3},{1,3,4,3}};
+        case 'A': return {{0,0,2,6},{2,6,4,0},{0.8f,2.2f,3.2f,2.2f}};
+        case 'B': return {{0,0,0,6},{0,6,3,6},{3,6,4,5},{4,5,4,4},{4,4,3,3.2f},{0,3.2f,3,3.2f},{3,3.2f,4,2.4f},{4,2.4f,4,1},{4,1,3,0},{3,0,0,0}};
+        case 'C': return {{4,5,3,6},{3,6,1,6},{1,6,0,5},{0,5,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1}};
+        case 'D': return {{0,0,0,6},{0,6,2.5f,6},{2.5f,6,4,4.5f},{4,4.5f,4,1.5f},{4,1.5f,2.5f,0},{2.5f,0,0,0}};
+        case 'E': return {{4,6,0,6},{0,6,0,0},{0,0,4,0},{0,3.2f,3,3.2f}};
+        case 'F': return {{4,6,0,6},{0,6,0,0},{0,3.2f,3,3.2f}};
+        case 'G': return {{4,5,3,6},{3,6,1,6},{1,6,0,5},{0,5,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1},{4,1,4,3},{4,3,2.2f,3}};
+        case 'H': return {{0,0,0,6},{4,0,4,6},{0,3,4,3}};
+        case 'I': return {{1,6,3,6},{2,6,2,0},{1,0,3,0}};
+        case 'J': return {{1,6,4,6},{3,6,3,1},{3,1,2,0},{2,0,1,0},{1,0,0,1}};
+        case 'K': return {{0,0,0,6},{4,6,0,2.8f},{1.2f,3.7f,4,0}};
+        case 'L': return {{0,6,0,0},{0,0,4,0}};
+        case 'M': return {{0,0,0,6},{0,6,2,2.5f},{2,2.5f,4,6},{4,6,4,0}};
+        case 'N': return {{0,0,0,6},{0,6,4,0},{4,0,4,6}};
+        case 'O': return {{0,1,0,5},{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1}};
+        case 'P': return {{0,0,0,6},{0,6,3,6},{3,6,4,5},{4,5,4,3.8f},{4,3.8f,3,2.8f},{3,2.8f,0,2.8f}};
+        case 'Q': return {{0,1,0,5},{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1},{2.5f,1.5f,4.2f,-0.2f}};
+        case 'R': return {{0,0,0,6},{0,6,3,6},{3,6,4,5},{4,5,4,3.8f},{4,3.8f,3,2.8f},{3,2.8f,0,2.8f},{2.2f,2.8f,4,0}};
+        case 'S': return {{4,5,3,6},{3,6,1,6},{1,6,0,5},{0,5,0,4},{0,4,1,3.2f},{1,3.2f,3,2.8f},{3,2.8f,4,2},{4,2,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1}};
+        case 'T': return {{0,6,4,6},{2,6,2,0}};
+        case 'U': return {{0,6,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1},{4,1,4,6}};
+        case 'V': return {{0,6,2,0},{2,0,4,6}};
+        case 'W': return {{0,6,0.8f,0},{0.8f,0,2,3.2f},{2,3.2f,3.2f,0},{3.2f,0,4,6}};
+        case 'X': return {{0,6,4,0},{0,0,4,6}};
+        case 'Y': return {{0,6,2,3},{4,6,2,3},{2,3,2,0}};
+        case 'Z': return {{0,6,4,6},{4,6,0,0},{0,0,4,0}};
+        case '-': return {{0.5f,3,3.5f,3}};
+        case '_': return {{0,0,4,0}};
+        case '+': return {{0.5f,3,3.5f,3},{2,1.5f,2,4.5f}};
+        case '.': return {{1.7f,0,2.3f,0},{2.3f,0,2.3f,0.6f},{2.3f,0.6f,1.7f,0.6f}};
+        case '/': return {{0.5f,0,3.5f,6}};
+        case ':': return {{1.8f,1.2f,2.2f,1.2f},{1.8f,4.5f,2.2f,4.5f}};
+        case '(': return {{3,6,1.5f,4.5f},{1.5f,4.5f,1.5f,1.5f},{1.5f,1.5f,3,0}};
+        case ')': return {{1,6,2.5f,4.5f},{2.5f,4.5f,2.5f,1.5f},{2.5f,1.5f,1,0}};
+        default: return {};
+        }
+    };
+
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) return;
+    const float scale = std::clamp(charH, 0.55f, 2.4f) / 6.0f;
+    const float adv = 5.4f * scale;
+    const float totalW = (trimmed.size() - 1) * adv + 4.0f * scale;
+    const float startX = -totalW * 0.5f;
+    const float startY = -3.0f * scale;
+    const float strokeHalf = std::clamp(charH * 0.085f, 0.045f, 0.14f);
+    const float rad = rotDeg3D * float(M_PI / 180.0);
+    const float cs = std::cos(rad);
+    const float sn = std::sin(rad);
+    const float xMirror = topFace ? 1.0f : -1.0f;
+
+    auto xf = [&](float lx, float ly, float& ox, float& oy) {
+        const float mx = lx * xMirror;
+        ox = cx + mx * cs - ly * sn;
+        oy = cy + mx * sn + ly * cs;
+    };
+
+    for (int i = 0; i < trimmed.size(); ++i) {
+        const QVector<Seg> segs = glyphStrokes(trimmed[i]);
+        const float gx = startX + i * adv;
+        for (const Seg& s : segs) {
+            float x0, y0, x1, y1;
+            xf(gx + s.x0 * scale, startY + s.y0 * scale, x0, y0);
+            xf(gx + s.x1 * scale, startY + s.y1 * scale, x1, y1);
+            appendSilkSegment(out, x0, y0, x1, y1, strokeHalf, z, topFace);
+        }
+    }
+}
+
 void appendThickSegment(QVector<PCB3DView::Vertex>& out,
                         const QPointF& a, const QPointF& b,
                         float width, float z, const QVector3D& normal) {
@@ -1234,18 +1339,29 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uRoughness", 0.92f);
         m_shader.setUniformValue("uSpecularStrength", 0.06f);
         break;
-    case MaterialKind::CopperTop:
-        m_shader.setUniformValue("uAlbedo", colorToVec3(m_copperTopColor));
-        m_shader.setUniformValue("uMetallic", 0.95f);
-        m_shader.setUniformValue("uRoughness", 0.18f);
-        m_shader.setUniformValue("uSpecularStrength", 1.15f);
+    case MaterialKind::CopperTop: {
+        // Traces under green/colored soldermask read as slightly brighter raised metallic ridges
+        const QVector3D maskCol = colorToVec3(m_soldermaskColor);
+        const QVector3D covered(std::min(1.0f, maskCol.x() * 1.40f + 0.03f),
+                                std::min(1.0f, maskCol.y() * 1.38f + 0.08f),
+                                std::min(1.0f, maskCol.z() * 1.35f + 0.04f));
+        m_shader.setUniformValue("uAlbedo", covered);
+        m_shader.setUniformValue("uMetallic", 0.25f);
+        m_shader.setUniformValue("uRoughness", 0.36f);
+        m_shader.setUniformValue("uSpecularStrength", 0.58f);
         break;
-    case MaterialKind::CopperBottom:
-        m_shader.setUniformValue("uAlbedo", colorToVec3(m_copperBottomColor));
-        m_shader.setUniformValue("uMetallic", 0.95f);
-        m_shader.setUniformValue("uRoughness", 0.18f);
-        m_shader.setUniformValue("uSpecularStrength", 1.15f);
+    }
+    case MaterialKind::CopperBottom: {
+        const QVector3D maskCol = colorToVec3(m_soldermaskColor);
+        const QVector3D covered(std::min(1.0f, maskCol.x() * 1.32f + 0.02f),
+                                std::min(1.0f, maskCol.y() * 1.32f + 0.06f),
+                                std::min(1.0f, maskCol.z() * 1.30f + 0.03f));
+        m_shader.setUniformValue("uAlbedo", covered);
+        m_shader.setUniformValue("uMetallic", 0.25f);
+        m_shader.setUniformValue("uRoughness", 0.38f);
+        m_shader.setUniformValue("uSpecularStrength", 0.52f);
         break;
+    }
     case MaterialKind::CopperInner:
         m_shader.setUniformValue("uAlbedo", QVector3D(0.92f, 0.58f, 0.22f));
         m_shader.setUniformValue("uMetallic", 0.95f);
@@ -2126,6 +2242,30 @@ void PCB3DView::rebuildSceneCache() {
         computeBatchAabb(verts, m_batches.last().first, m_batches.last().count,
                          m_batches.last().bmin, m_batches.last().bmax);
     };
+
+    // Vector stroke silkscreen text (board gr_text & visible footprint refdes on F.SilkS / B.SilkS)
+    for (QGraphicsItem* item : m_scene->items()) {
+        auto* txt = dynamic_cast<QGraphicsTextItem*>(item);
+        if (!txt || txt->parentItem()) continue;
+        const QVariant layVar = txt->data(0x534C4B4C);
+        if (!layVar.isValid()) continue;
+        const int lay = layVar.toInt();
+        if (lay != PCBLayerManager::TopSilkscreen && lay != PCBLayerManager::BottomSilkscreen) continue;
+        const QPointF sp = txt->scenePos();
+        const float tx = float(sp.x());
+        const float ty = float(-sp.y());
+        if (hasEdgeCuts) {
+            if (tx < ecMinX - 1.0f || tx > ecMaxX + 1.0f || ty < ecMinY - 1.0f || ty > ecMaxY + 1.0f) continue;
+        }
+        const bool topSilk = (lay == PCBLayerManager::TopSilkscreen);
+        const float silkZ = topSilk
+            ? (kCopperZTop + kCopperThickness + 0.020f)
+            : (kCopperZBottom - kCopperThickness - 0.020f);
+        const float charH = txt->data(0x534C4B48).isValid()
+            ? float(txt->data(0x534C4B48).toDouble())
+            : 0.9f;
+        appendSilkStrokeText(silkV, txt->toPlainText(), tx, ty, float(-txt->rotation()), charH, silkZ, topSilk);
+    }
 
     flushLayer(copperTopV, LayerFlag::CopperTop, MaterialKind::CopperTop, false);
     flushLayer(copperBottomV, LayerFlag::CopperBottom, MaterialKind::CopperBottom, false);

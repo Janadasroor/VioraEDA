@@ -525,10 +525,21 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     double rot = (atPts.size() >= 3) ? atPts[2].toDouble() : 0.0;
                     int lay = layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::TopSilkscreen;
 
+                    double textH = 1.2;
+                    if (const SExp* eff = child.child("effects")) {
+                        if (const SExp* fnt = eff->child("font")) {
+                            if (const SExp* sz = fnt->child("size")) {
+                                const QStringList sp = sz->value.split(' ', Qt::SkipEmptyParts);
+                                if (!sp.isEmpty() && sp[0].toDouble() > 0.1) textH = sp[0].toDouble();
+                            }
+                        }
+                    }
                     QGraphicsTextItem* textItem = scene->addText(txtVal);
                     scaleBoardTextItem(textItem, &child, 1.2);
                     textItem->setPos(pos);
                     if (std::abs(rot) > 1e-3) textItem->setRotation(-rot);
+                    textItem->setData(0x534C4B4C, lay);
+                    textItem->setData(0x534C4B48, textH);
                     PCBLayer* pLayer = PCBLayerManager::instance().layer(lay);
                     if (pLayer) textItem->setDefaultTextColor(pLayer->color());
                     else textItem->setDefaultTextColor(Qt::white);
@@ -760,33 +771,156 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     scene->addItem(seg);
                 };
                 for (const auto& sub : child.children) {
-                    const bool isLine = (sub.name.compare("fp_line", Qt::CaseInsensitive) == 0);
-                    const bool isRect = (sub.name.compare("fp_rect", Qt::CaseInsensitive) == 0);
-                    if (!isLine && !isRect) continue;
+                    const QString snLower = sub.name.toLower();
+                    // Visible footprint Reference silkscreen text
+                    if ((snLower == "property" || snLower == "fp_text") && sub.values.size() >= 2 &&
+                        sub.values[0].compare("reference", Qt::CaseInsensitive) == 0 && !sub.values[1].isEmpty()) {
+                        bool isHidden = sub.values.contains("hide", Qt::CaseInsensitive);
+                        if (const SExp* hNode = sub.child("hide")) {
+                            if (hNode->value.compare("no", Qt::CaseInsensitive) != 0) isHidden = true;
+                        }
+                        if (const SExp* eff = sub.child("effects")) {
+                            if (const SExp* hNode = eff->child("hide")) {
+                                if (hNode->value.compare("no", Qt::CaseInsensitive) != 0) isHidden = true;
+                            }
+                            if (eff->values.contains("hide", Qt::CaseInsensitive)) isHidden = true;
+                        }
+                        const SExp* lNode = sub.child("layer");
+                        const SExp* tAt = sub.child("at");
+                        if (!isHidden && lNode && tAt) {
+                            const int lay = mapKiCadLayer(lNode->value);
+                            if (lay == PCBLayerManager::TopSilkscreen || lay == PCBLayerManager::BottomSilkscreen) {
+                                const QStringList ap = tAt->value.split(' ', Qt::SkipEmptyParts);
+                                if (ap.size() >= 2) {
+                                    const QPointF wPos = fpToWorld(ap[0].toDouble(), ap[1].toDouble());
+                                    const double tRot = (ap.size() >= 3) ? ap[2].toDouble() : compRot;
+                                    double textH = 0.9;
+                                    if (const SExp* eff = sub.child("effects")) {
+                                        if (const SExp* fnt = eff->child("font")) {
+                                            if (const SExp* sz = fnt->child("size")) {
+                                                const QStringList sp = sz->value.split(' ', Qt::SkipEmptyParts);
+                                                if (!sp.isEmpty() && sp[0].toDouble() > 0.1) textH = sp[0].toDouble();
+                                            }
+                                        }
+                                    }
+                                    QGraphicsTextItem* refTxt = scene->addText(sub.values[1]);
+                                    scaleBoardTextItem(refTxt, &sub, textH);
+                                    refTxt->setPos(wPos);
+                                    if (std::abs(tRot) > 1e-3) refTxt->setRotation(-tRot);
+                                    refTxt->setData(0x534C4B4C, lay);
+                                    refTxt->setData(0x534C4B48, textH);
+                                    refTxt->setData(0x534C4B46, true); // mark as footprint silkscreen refdes
+                                    PCBLayer* pLayer = PCBLayerManager::instance().layer(lay);
+                                    refTxt->setDefaultTextColor(pLayer ? pLayer->color() : Qt::white);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    const bool isLine = (snLower == "fp_line");
+                    const bool isRect = (snLower == "fp_rect");
+                    const bool isCircle = (snLower == "fp_circle");
+                    const bool isArc = (snLower == "fp_arc");
+                    const bool isPoly = (snLower == "fp_poly");
+                    if (!isLine && !isRect && !isCircle && !isArc && !isPoly) continue;
                     const SExp* lNode = sub.child("layer");
                     if (!lNode) continue;
                     const int lay = mapKiCadLayer(lNode->value);
                     if (lay != PCBLayerManager::TopSilkscreen && lay != PCBLayerManager::BottomSilkscreen) continue;
-                    const SExp* stNode = sub.child("start");
-                    const SExp* enNode = sub.child("end");
-                    if (!stNode || !enNode) continue;
-                    const QStringList sp = stNode->value.split(' ', Qt::SkipEmptyParts);
-                    const QStringList ep = enNode->value.split(' ', Qt::SkipEmptyParts);
-                    if (sp.size() < 2 || ep.size() < 2) continue;
-                    const double x1 = sp[0].toDouble(), y1 = sp[1].toDouble();
-                    const double x2 = ep[0].toDouble(), y2 = ep[1].toDouble();
                     const double w = readStrokeWidth(sub);
-                    if (isLine) {
-                        addSilkSeg(fpToWorld(x1, y1), fpToWorld(x2, y2), lay, w);
-                    } else {
-                        const QPointF p0 = fpToWorld(x1, y1);
-                        const QPointF p1 = fpToWorld(x2, y1);
-                        const QPointF p2 = fpToWorld(x2, y2);
-                        const QPointF p3 = fpToWorld(x1, y2);
-                        addSilkSeg(p0, p1, lay, w);
-                        addSilkSeg(p1, p2, lay, w);
-                        addSilkSeg(p2, p3, lay, w);
-                        addSilkSeg(p3, p0, lay, w);
+
+                    if (isLine || isRect) {
+                        const SExp* stNode = sub.child("start");
+                        const SExp* enNode = sub.child("end");
+                        if (!stNode || !enNode) continue;
+                        const QStringList sp = stNode->value.split(' ', Qt::SkipEmptyParts);
+                        const QStringList ep = enNode->value.split(' ', Qt::SkipEmptyParts);
+                        if (sp.size() < 2 || ep.size() < 2) continue;
+                        const double x1 = sp[0].toDouble(), y1 = sp[1].toDouble();
+                        const double x2 = ep[0].toDouble(), y2 = ep[1].toDouble();
+                        if (isLine) {
+                            addSilkSeg(fpToWorld(x1, y1), fpToWorld(x2, y2), lay, w);
+                        } else {
+                            const QPointF p0 = fpToWorld(x1, y1);
+                            const QPointF p1 = fpToWorld(x2, y1);
+                            const QPointF p2 = fpToWorld(x2, y2);
+                            const QPointF p3 = fpToWorld(x1, y2);
+                            addSilkSeg(p0, p1, lay, w);
+                            addSilkSeg(p1, p2, lay, w);
+                            addSilkSeg(p2, p3, lay, w);
+                            addSilkSeg(p3, p0, lay, w);
+                        }
+                    } else if (isCircle) {
+                        const SExp* cNode = sub.child("center");
+                        const SExp* eNode = sub.child("end");
+                        if (!cNode || !eNode) continue;
+                        const QStringList cp = cNode->value.split(' ', Qt::SkipEmptyParts);
+                        const QStringList ep = eNode->value.split(' ', Qt::SkipEmptyParts);
+                        if (cp.size() < 2 || ep.size() < 2) continue;
+                        const double cx0 = cp[0].toDouble(), cy0 = cp[1].toDouble();
+                        const double rad = std::hypot(ep[0].toDouble() - cx0, ep[1].toDouble() - cy0);
+                        if (rad > 1e-3) {
+                            constexpr int kSegs = 16;
+                            for (int i = 0; i < kSegs; ++i) {
+                                const double a0 = (2.0 * M_PI * i) / kSegs;
+                                const double a1 = (2.0 * M_PI * (i + 1)) / kSegs;
+                                addSilkSeg(fpToWorld(cx0 + rad * std::cos(a0), cy0 + rad * std::sin(a0)),
+                                           fpToWorld(cx0 + rad * std::cos(a1), cy0 + rad * std::sin(a1)), lay, w);
+                            }
+                        }
+                    } else if (isArc) {
+                        const SExp* stNode = sub.child("start");
+                        const SExp* mdNode = sub.child("mid");
+                        const SExp* enNode = sub.child("end");
+                        if (!stNode || !mdNode || !enNode) continue;
+                        const QStringList sp = stNode->value.split(' ', Qt::SkipEmptyParts);
+                        const QStringList mp = mdNode->value.split(' ', Qt::SkipEmptyParts);
+                        const QStringList ep = enNode->value.split(' ', Qt::SkipEmptyParts);
+                        if (sp.size() < 2 || mp.size() < 2 || ep.size() < 2) continue;
+                        const double x1 = sp[0].toDouble(), y1 = sp[1].toDouble();
+                        const double x2 = mp[0].toDouble(), y2 = mp[1].toDouble();
+                        const double x3 = ep[0].toDouble(), y3 = ep[1].toDouble();
+                        const double d = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2));
+                        if (std::abs(d) > 1e-6) {
+                            const double ux = ((x1*x1 + y1*y1)*(y2 - y3) + (x2*x2 + y2*y2)*(y3 - y1) + (x3*x3 + y3*y3)*(y1 - y2)) / d;
+                            const double uy = ((x1*x1 + y1*y1)*(x3 - x2) + (x2*x2 + y2*y2)*(x1 - x3) + (x3*x3 + y3*y3)*(x2 - x1)) / d;
+                            const double rad = std::hypot(x1 - ux, y1 - uy);
+                            double a1 = std::atan2(y1 - uy, x1 - ux);
+                            double a2 = std::atan2(y2 - uy, x2 - ux);
+                            double a3 = std::atan2(y3 - uy, x3 - ux);
+                            auto normDiff = [](double a, double b) {
+                                double diff = std::fmod(b - a, 2.0 * M_PI);
+                                if (diff < 0) diff += 2.0 * M_PI;
+                                return diff;
+                            };
+                            double sweep = normDiff(a1, a3);
+                            if (normDiff(a1, a2) > sweep) sweep -= 2.0 * M_PI;
+                            constexpr int kArcSegs = 10;
+                            for (int i = 0; i < kArcSegs; ++i) {
+                                const double t0 = a1 + sweep * (double(i) / kArcSegs);
+                                const double t1 = a1 + sweep * (double(i + 1) / kArcSegs);
+                                addSilkSeg(fpToWorld(ux + rad * std::cos(t0), uy + rad * std::sin(t0)),
+                                           fpToWorld(ux + rad * std::cos(t1), uy + rad * std::sin(t1)), lay, w);
+                            }
+                        } else {
+                            addSilkSeg(fpToWorld(x1, y1), fpToWorld(x3, y3), lay, w);
+                        }
+                    } else if (isPoly) {
+                        const SExp* ptsNode = sub.child("pts");
+                        if (!ptsNode) continue;
+                        QVector<QPointF> polyPts;
+                        for (const auto& pt : ptsNode->children) {
+                            if (pt.name.compare("xy", Qt::CaseInsensitive) == 0) {
+                                const QStringList xy = pt.value.split(' ', Qt::SkipEmptyParts);
+                                if (xy.size() >= 2) polyPts.push_back(fpToWorld(xy[0].toDouble(), xy[1].toDouble()));
+                            }
+                        }
+                        if (polyPts.size() >= 2) {
+                            for (int i = 0; i < polyPts.size(); ++i) {
+                                addSilkSeg(polyPts[i], polyPts[(i + 1) % polyPts.size()], lay, w);
+                            }
+                        }
                     }
                 }
             }
