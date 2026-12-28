@@ -34,6 +34,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <unordered_map>
 #include <limits>
 #include <numeric>
 
@@ -580,6 +582,177 @@ void emitTriMeshFace(QVector<PCB3DView::Vertex>& out, const PCB3DView::TriMesh2D
     }
 }
 
+// Simplify dense KiCad filled_polygon rings (collapsing micro arc chords & collinear vertices)
+QPolygonF simplifyCopperPolygon(const QPolygonF& raw, qreal tolMm = 0.12) {
+    const int n0 = raw.size();
+    if (n0 < 4) return raw;
+    const qreal tol2 = tolMm * tolMm;
+    QPolygonF dedup;
+    dedup.reserve(n0);
+    dedup.append(raw[0]);
+    for (int i = 1; i < n0; ++i) {
+        const qreal dx = raw[i].x() - dedup.last().x();
+        const qreal dy = raw[i].y() - dedup.last().y();
+        if (dx * dx + dy * dy >= tol2) dedup.append(raw[i]);
+    }
+    if (dedup.size() >= 2) {
+        const qreal dx = dedup.first().x() - dedup.last().x();
+        const qreal dy = dedup.first().y() - dedup.last().y();
+        if (dx * dx + dy * dy < tol2) dedup.removeLast();
+    }
+    const int n = dedup.size();
+    if (n < 4) return dedup;
+    QPolygonF out;
+    out.reserve(n);
+    for (int i = 0; i < n; ++i) {
+        const QPointF& a = out.isEmpty() ? dedup.last() : out.last();
+        const QPointF& b = dedup[i];
+        const QPointF& c = dedup[(i + 1) % n];
+        const qreal vx = c.x() - a.x();
+        const qreal vy = c.y() - a.y();
+        const qreal l2 = vx * vx + vy * vy;
+        if (l2 < 1e-12) continue;
+        const qreal area2 = std::abs((b.x() - a.x()) * vy - (b.y() - a.y()) * vx);
+        if (area2 * area2 >= tol2 * l2) out.append(b);
+    }
+    return (out.size() >= 3) ? out : dedup;
+}
+
+// O(N) average spatial-grid accelerated ear-clipping for large KiCad copper zone polygons
+PCB3DView::TriMesh2D triangulatePolygonFast(QPolygonF poly) {
+    PCB3DView::TriMesh2D tm;
+    if (poly.size() >= 4 && pointsNear2D(poly.first(), poly.last())) poly.removeLast();
+    const int n = poly.size();
+    if (n < 3) return tm;
+    if (polygonSignedArea(poly) < 0.0) std::reverse(poly.begin(), poly.end());
+    tm.pts = poly;
+    if (n == 3) {
+        tm.idx = {0, 1, 2};
+        return tm;
+    }
+
+    qreal minX = poly[0].x(), maxX = minX, minY = poly[0].y(), maxY = minY;
+    for (int i = 1; i < n; ++i) {
+        minX = std::min(minX, poly[i].x());
+        maxX = std::max(maxX, poly[i].x());
+        minY = std::min(minY, poly[i].y());
+        maxY = std::max(maxY, poly[i].y());
+    }
+    const qreal spanX = std::max(maxX - minX, 1e-6);
+    const qreal spanY = std::max(maxY - minY, 1e-6);
+    constexpr int kGrid = 24;
+    const qreal invCellX = qreal(kGrid) / spanX;
+    const qreal invCellY = qreal(kGrid) / spanY;
+    auto cellIdx = [&](qreal x, qreal y) -> int {
+        const int cx = std::clamp(int((x - minX) * invCellX), 0, kGrid - 1);
+        const int cy = std::clamp(int((y - minY) * invCellY), 0, kGrid - 1);
+        return cy * kGrid + cx;
+    };
+
+    QVector<int> prev(n), next(n);
+    QVector<uint8_t> alive(n, 1);
+    QVector<uint8_t> isReflex(n, 0);
+    QVector<QVector<int>> grid(kGrid * kGrid);
+
+    auto cross2 = [](const QPointF& a, const QPointF& b, const QPointF& c) -> qreal {
+        return (b.x() - a.x()) * (c.y() - a.y()) - (b.y() - a.y()) * (c.x() - a.x());
+    };
+
+    for (int i = 0; i < n; ++i) {
+        prev[i] = (i == 0) ? (n - 1) : (i - 1);
+        next[i] = (i == n - 1) ? 0 : (i + 1);
+    }
+    for (int i = 0; i < n; ++i) {
+        if (cross2(poly[prev[i]], poly[i], poly[next[i]]) <= 1e-11) {
+            isReflex[i] = 1;
+            grid[cellIdx(poly[i].x(), poly[i].y())].append(i);
+        }
+    }
+
+    auto ptInTriStrict = [&](const QPointF& p, const QPointF& a, const QPointF& b, const QPointF& c) -> bool {
+        const qreal c1 = cross2(a, b, p);
+        const qreal c2 = cross2(b, c, p);
+        const qreal c3 = cross2(c, a, p);
+        return (c1 >= -1e-9 && c2 >= -1e-9 && c3 >= -1e-9) &&
+               (c1 > 1e-9 || c2 > 1e-9 || c3 > 1e-9);
+    };
+
+    auto isEar = [&](int i, bool relaxed) -> bool {
+        const int pi = prev[i], ni = next[i];
+        const QPointF& a = poly[pi];
+        const QPointF& b = poly[i];
+        const QPointF& c = poly[ni];
+        if (cross2(a, b, c) <= (relaxed ? -1e-12 : 1e-11)) return false;
+        if (relaxed) return true;
+        const int cx0 = std::clamp(int((std::min({a.x(), b.x(), c.x()}) - minX) * invCellX), 0, kGrid - 1);
+        const int cx1 = std::clamp(int((std::max({a.x(), b.x(), c.x()}) - minX) * invCellX), 0, kGrid - 1);
+        const int cy0 = std::clamp(int((std::min({a.y(), b.y(), c.y()}) - minY) * invCellY), 0, kGrid - 1);
+        const int cy1 = std::clamp(int((std::max({a.y(), b.y(), c.y()}) - minY) * invCellY), 0, kGrid - 1);
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            for (int cx = cx0; cx <= cx1; ++cx) {
+                const QVector<int>& cell = grid[cy * kGrid + cx];
+                for (int r : cell) {
+                    if (!alive[r] || !isReflex[r] || r == pi || r == i || r == ni) continue;
+                    const QPointF& p = poly[r];
+                    if (pointsNear2D(p, a) || pointsNear2D(p, b) || pointsNear2D(p, c)) continue;
+                    if (ptInTriStrict(p, a, b, c)) return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    tm.idx.reserve((n - 2) * 3);
+    int remaining = n;
+    int cur = 0;
+    int misses = 0;
+    bool relaxed = false;
+    while (remaining > 3) {
+        if (isEar(cur, relaxed)) {
+            const int pi = prev[cur];
+            const int ni = next[cur];
+            if (std::abs(cross2(poly[pi], poly[cur], poly[ni])) > 1e-10) {
+                tm.idx.append(pi);
+                tm.idx.append(cur);
+                tm.idx.append(ni);
+            }
+            alive[cur] = 0;
+            next[pi] = ni;
+            prev[ni] = pi;
+            --remaining;
+            // Re-evaluate reflex state of neighbors (reflex may become convex)
+            if (isReflex[pi] && cross2(poly[prev[pi]], poly[pi], poly[next[pi]]) > 1e-11)
+                isReflex[pi] = 0;
+            if (isReflex[ni] && cross2(poly[prev[ni]], poly[ni], poly[next[ni]]) > 1e-11)
+                isReflex[ni] = 0;
+            cur = ni;
+            misses = 0;
+            relaxed = false;
+        } else {
+            cur = next[cur];
+            ++misses;
+            if (misses > remaining) {
+                if (!relaxed) {
+                    relaxed = true;
+                    misses = 0;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    if (remaining == 3) {
+        const int pi = prev[cur];
+        const int ni = next[cur];
+        if (std::abs(cross2(poly[pi], poly[cur], poly[ni])) > 1e-10) {
+            tm.idx.append(pi);
+            tm.idx.append(cur);
+            tm.idx.append(ni);
+        }
+    }
+    return tm;
+}
+
 void transformAabb(const QMatrix4x4& m, const QVector3D& bmin, const QVector3D& bmax,
                    QVector3D& obmin, QVector3D& obmax) {
     obmin = QVector3D(1e9f, 1e9f, 1e9f);
@@ -617,11 +790,10 @@ PCB3DView::PCB3DView(QWidget* parent)
                  QQuaternion::fromAxisAndAngle(QVector3D(0, 0, 1), 45.0f);
 
     m_interactionTimer.setSingleShot(true);
-    m_interactionTimer.setInterval(200);
+    m_interactionTimer.setInterval(180);
     connect(&m_interactionTimer, &QTimer::timeout, this, [this]() {
         if (m_renderMode != RenderMode::Full) {
             m_renderMode = RenderMode::Full;
-            m_sceneDirty = true;
             update();
         }
     });
@@ -647,6 +819,7 @@ PCB3DView::~PCB3DView() {
         makeCurrent();
         if (m_vao.isCreated()) m_vao.destroy();
         if (m_staticVbo.isCreated()) m_staticVbo.destroy();
+        if (m_staticEbo.isCreated()) m_staticEbo.destroy();
         m_shader.removeAllShaders();
         m_pickShader.removeAllShaders();
         m_shadowShader.removeAllShaders();
@@ -703,7 +876,7 @@ void PCB3DView::setExplodeAmount(float mm) {
     const float clamped = std::clamp(mm, 0.0f, 50.0f);
     if (std::abs(m_explodeAmount - clamped) < 1e-6f) return;
     m_explodeAmount = clamped;
-    m_sceneDirty = true;
+    m_shadowDirty = true;
     update();
 }
 
@@ -940,6 +1113,8 @@ void PCB3DView::initializeGL() {
     m_vao.create();
     m_staticVbo.create();
     m_staticVbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+    m_staticEbo.create();
+    m_staticEbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
     checkGl("initializeGL");
 }
 
@@ -950,8 +1125,11 @@ void PCB3DView::initShadowMap() {
         layout(location = 0) in vec3 aPos;
         uniform mat4 uModel;
         uniform mat4 uShadowViewProj;
+        uniform float uExplodeOffset;
         void main() {
-            gl_Position = uShadowViewProj * uModel * vec4(aPos, 1.0);
+            vec4 wp = uModel * vec4(aPos, 1.0);
+            wp.z += uExplodeOffset;
+            gl_Position = uShadowViewProj * wp;
         }
     )")) {
         qWarning() << "PCB3DView: shadow vertex shader failed:" << m_shadowShader.log();
@@ -1054,19 +1232,25 @@ void PCB3DView::paintGL() {
         m_shadowShader.bind();
         m_shadowShader.setUniformValue("uShadowViewProj", shadowVP);
         QOpenGLVertexArrayObject::Binder vaoBinder(&m_vao);
-        if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind()) {
+        if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind() && m_staticEbo.bind()) {
             m_shadowShader.enableAttributeArray(0);
             m_shadowShader.setAttributeBuffer(0, GL_FLOAT, 0, 3, sizeof(Vertex));
             for (const GpuBatch& b : m_batches) {
-                if (!b.castShadow || b.count <= 0 || !batchVisible(b)) continue;
-                if (m_enableFrustumCulling && !lightFrustum.intersectsAabb(b.bmin, b.bmax)) continue;
+                if (!b.castShadow || b.indexCount <= 0 || !batchVisible(b)) continue;
+                const float expOff = b.explodeFactor * m_explodeAmount;
+                const QVector3D ebmin(b.bmin.x(), b.bmin.y(), b.bmin.z() + expOff);
+                const QVector3D ebmax(b.bmax.x(), b.bmax.y(), b.bmax.z() + expOff);
+                if (m_enableFrustumCulling && !lightFrustum.intersectsAabb(ebmin, ebmax)) continue;
                 QMatrix4x4 model;
                 if (b.componentIndex >= 0)
                     model = m_componentDraws[b.componentIndex].placement;
                 m_shadowShader.setUniformValue("uModel", model);
-                glDrawArrays(GL_TRIANGLES, b.first, b.count);
+                m_shadowShader.setUniformValue("uExplodeOffset", expOff);
+                glDrawElements(GL_TRIANGLES, b.indexCount, GL_UNSIGNED_INT,
+                               reinterpret_cast<const void*>(uintptr_t(b.indexFirst) * sizeof(uint32_t)));
             }
             m_shadowShader.disableAttributeArray(0);
+            m_staticEbo.release();
             m_staticVbo.release();
         }
         m_shadowShader.release();
@@ -1091,7 +1275,8 @@ void PCB3DView::paintGL() {
     m_shader.setUniformValue("uLightPos", QVector3D(260.0f, -180.0f, 520.0f));
     m_shader.setUniformValue("uCamPos", QVector3D(0.0f, 0.0f, -m_zoom));
     m_shader.setUniformValue("uEnhanced", m_enhancedLighting ? 1 : 0);
-    m_shader.setUniformValue("uQuality", m_quality);
+    const int effectiveQuality = (m_renderMode == RenderMode::Fast || m_cameraAnimTimer.isActive() || m_quality == 1) ? 1 : 0;
+    m_shader.setUniformValue("uQuality", effectiveQuality);
 
     const bool hasShadows = (m_shadowFbo && m_shadowFbo->isValid());
     m_shader.setUniformValue("uHasShadowMap", hasShadows ? 1 : 0);
@@ -1102,7 +1287,7 @@ void PCB3DView::paintGL() {
     }
 
     QOpenGLVertexArrayObject::Binder mainVaoBinder(&m_vao);
-    if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind()) {
+    if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind() && m_staticEbo.bind()) {
         m_shader.enableAttributeArray(0);
         m_shader.enableAttributeArray(1);
         m_shader.setAttributeBuffer(0, GL_FLOAT, 0, 3, sizeof(Vertex));
@@ -1110,8 +1295,11 @@ void PCB3DView::paintGL() {
         static const QMatrix3x3 kIdentityNormal;
         bool blendOn = false;
         for (const GpuBatch& b : m_batches) {
-            if (b.count <= 0 || !batchVisible(b)) continue;
-            if (m_enableFrustumCulling && !m_frustum.intersectsAabb(b.bmin, b.bmax)) continue;
+            if (b.indexCount <= 0 || !batchVisible(b)) continue;
+            const float expOff = b.explodeFactor * m_explodeAmount;
+            const QVector3D ebmin(b.bmin.x(), b.bmin.y(), b.bmin.z() + expOff);
+            const QVector3D ebmax(b.bmax.x(), b.bmax.y(), b.bmax.z() + expOff);
+            if (m_enableFrustumCulling && !m_frustum.intersectsAabb(ebmin, ebmax)) continue;
             QMatrix4x4 model;
             MaterialKind mat = b.material;
             float alpha = 1.0f;
@@ -1144,10 +1332,13 @@ void PCB3DView::paintGL() {
             m_shader.setUniformValue("uModel", model);
             m_shader.setUniformValue("uNormalMatrix",
                                      b.componentIndex >= 0 ? model.normalMatrix() : kIdentityNormal);
-            glDrawArrays(GL_TRIANGLES, b.first, b.count);
+            m_shader.setUniformValue("uExplodeOffset", expOff);
+            glDrawElements(GL_TRIANGLES, b.indexCount, GL_UNSIGNED_INT,
+                           reinterpret_cast<const void*>(uintptr_t(b.indexFirst) * sizeof(uint32_t)));
         }
         m_shader.disableAttributeArray(0);
         m_shader.disableAttributeArray(1);
+        m_staticEbo.release();
         m_staticVbo.release();
     }
     m_shader.release();
@@ -1179,11 +1370,13 @@ void PCB3DView::initShaders() {
         uniform mat4 uView;
         uniform mat4 uProj;
         uniform mat4 uShadowVP;
+        uniform float uExplodeOffset;
         out vec3 vWorldPos;
         out vec3 vNormal;
         out vec4 vShadowPos;
         void main() {
             vec4 wp = uModel * vec4(aPos, 1.0);
+            wp.z += uExplodeOffset;
             vWorldPos = wp.xyz;
             vNormal = uNormalMatrix * aNrm;
             vShadowPos = uShadowVP * wp;
@@ -1309,8 +1502,11 @@ void PCB3DView::initPickShader() {
         uniform mat4 uModel;
         uniform mat4 uView;
         uniform mat4 uProj;
+        uniform float uExplodeOffset;
         void main() {
-            gl_Position = uProj * uView * uModel * vec4(aPos, 1.0);
+            vec4 wp = uModel * vec4(aPos, 1.0);
+            wp.z += uExplodeOffset;
+            gl_Position = uProj * uView * wp;
         }
     )")) {
         qWarning() << "PCB3DView: pick vertex shader failed:" << m_pickShader.log();
@@ -1517,6 +1713,10 @@ void PCB3DView::rebuildSceneCache() {
             m_staticVbo.allocate(nullptr, 0);
             m_staticVbo.release();
         }
+        if (context() && context()->isValid() && m_staticEbo.isCreated() && m_staticEbo.bind()) {
+            m_staticEbo.allocate(nullptr, 0);
+            m_staticEbo.release();
+        }
         m_totalTriangles = 0;
         m_sceneDirty = false;
     m_shadowDirty = true;
@@ -1526,15 +1726,22 @@ void PCB3DView::rebuildSceneCache() {
     QVector<Vertex> verts;      // final GPU build buffer
     QVector<Vertex> copperTopV;
     QVector<Vertex> copperBottomV;
+    QVector<Vertex> copperIn1V;
+    QVector<Vertex> copperIn2V;
     QVector<Vertex> platingV;
     QVector<Vertex> drillHoleV;
     QVector<Vertex> silkV;
-    copperTopV.reserve(32768);
-    copperBottomV.reserve(16384);
+    QVector<Vertex> silkBotV;
+    copperTopV.reserve(65536);
+    copperBottomV.reserve(32768);
+    copperIn1V.reserve(32768);
+    copperIn2V.reserve(32768);
     platingV.reserve(65536);
     drillHoleV.reserve(32768);
     silkV.reserve(65536);
+    silkBotV.reserve(8192);
     QVector<Vertex> silkCompV;
+    QVector<Vertex> silkCompBotV;
 
     bool hasContentBounds = false;
     float minX = 0.0f, minY = 0.0f, maxX = 0.0f, maxY = 0.0f;
@@ -1608,6 +1815,46 @@ void PCB3DView::rebuildSceneCache() {
         }
         const float faceZ = (pcb->layer() == PCBLayerManager::BottomCopper) ? cz : (cz + kCopperThickness);
 
+        if (CopperPourItem* pour = dynamic_cast<CopperPourItem*>(pcb)) {
+            const int lay = pcb->layer();
+            const bool isTopCu = (lay == PCBLayerManager::TopCopper);
+            const bool isBotCu = (lay == PCBLayerManager::BottomCopper);
+            const bool isInnerCu = (lay >= 100);
+            const bool isTopSilk = (lay == PCBLayerManager::TopSilkscreen);
+            const bool isBotSilk = (lay == PCBLayerManager::BottomSilkscreen);
+            if (!isTopCu && !isBotCu && !isInnerCu && !isTopSilk && !isBotSilk) continue;
+            const QPolygonF src = pour->polygon();
+            if (src.size() < 3) continue;
+            QPolygonF scenePoly;
+            scenePoly.reserve(src.size());
+            for (const QPointF& pt : src) {
+                const QPointF sp = pour->mapToScene(pt);
+                scenePoly.append(sp);
+                if (isTopCu || isBotCu || isInnerCu)
+                    includePoint(float(sp.x()), float(-sp.y()));
+            }
+            const QPolygonF simp = simplifyCopperPolygon(scenePoly, (isTopSilk || isBotSilk) ? 0.05 : 0.12);
+            if (simp.size() < 3) continue;
+            const TriMesh2D tm = triangulatePolygonFast(simp);
+            if (tm.idx.isEmpty()) continue;
+            if (isTopCu) {
+                emitTriMeshFace(copperTopV, tm, kCopperZTop + kCopperThickness * 0.58f, true);
+            } else if (isBotCu) {
+                emitTriMeshFace(copperBottomV, tm, kCopperZBottom - kCopperThickness * 0.58f, false);
+            } else if (isInnerCu) {
+                const int internalIdx = lay - 100;
+                const float iz = (internalIdx == 1) ? ((kBoardThickness * 0.5f) * 0.34f)
+                                                    : (-(kBoardThickness * 0.5f) * 0.34f);
+                QVector<Vertex>& target = (internalIdx == 1) ? copperIn1V : copperIn2V;
+                emitTriMeshFace(target, tm, iz, internalIdx == 1);
+            } else if (isTopSilk) {
+                emitTriMeshFace(silkV, tm, kCopperZTop + kCopperThickness + 0.019f, true);
+            } else if (isBotSilk) {
+                emitTriMeshFace(silkBotV, tm, kCopperZBottom - kCopperThickness - 0.019f, false);
+            }
+            continue;
+        }
+
         if (TraceItem* trace = dynamic_cast<TraceItem*>(pcb)) {
             const int lay = pcb->layer();
             const bool isSilk = (lay == PCBLayerManager::TopSilkscreen ||
@@ -1634,7 +1881,7 @@ void PCB3DView::rebuildSceneCache() {
                 const QVector3D c(float(e2.x()) - n.x(), float(-e2.y()) - n.y(), silkZ);
                 const QVector3D e(float(s2.x()) - n.x(), float(-s2.y()) - n.y(), silkZ);
                 if (topSilk) appendQuad(silkV, a, e, c, b, {0, 0, 1.0f});
-                else appendQuad(silkV, a, b, c, e, {0, 0, -1.0f});
+                else appendQuad(silkBotV, a, b, c, e, {0, 0, -1.0f});
                 continue;
             }
             includePoint(float(s2.x()), float(-s2.y()));
@@ -1742,7 +1989,8 @@ void PCB3DView::rebuildSceneCache() {
         edgeCutPolygons.append(ensureClosedPolygon(poly));
 
     // ---- Components (shared baked meshes + material-merged world batches) -
-    QMap<int, QVector<Vertex>> mergedCompVerts;
+    QMap<int, QVector<Vertex>> mergedCompTopVerts;
+    QMap<int, QVector<Vertex>> mergedCompBotVerts;
     float compZmin = 1e9f, compZmax = -1e9f;
     for (QGraphicsItem* item : m_scene->items()) {
         ComponentItem* comp = dynamic_cast<ComponentItem*>(item);
@@ -1758,8 +2006,8 @@ void PCB3DView::rebuildSceneCache() {
         const float hz = float((comp->height() > 0.0) ? comp->height() : 2.0);
         const QPointF cp = comp->scenePos();
         const bool isBottom = (comp->layer() == PCBLayerManager::BottomCopper);
-        const float compZ = isBottom ? (kCopperZBottom - kCopperThickness - 0.02f - m_explodeAmount)
-                                     : (kCopperZTop + kCopperThickness + 0.02f + m_explodeAmount);
+        const float compZ = isBottom ? (kCopperZBottom - kCopperThickness - 0.02f)
+                                     : (kCopperZTop + kCopperThickness + 0.02f);
 
         m_componentRefs.insert(comp->id(), comp->name());
         const QString typeUpper = comp->componentType().toUpper();
@@ -2130,8 +2378,9 @@ void PCB3DView::rebuildSceneCache() {
             transformAabb(p.placement, bake.bmin, bake.bmax, cd.wbmin, cd.wbmax);
 
             if (alpha >= 0.99f) {
-                // Pre-transform into world space and merge by MaterialKind to collapse ~320 draw calls to ~8
-                QVector<Vertex>& bucket = mergedCompVerts[int(p.material)];
+                // Pre-transform into world space and merge by MaterialKind (top/bottom split for live shader explode)
+                QVector<Vertex>& bucket = isBottom ? mergedCompBotVerts[int(p.material)]
+                                                   : mergedCompTopVerts[int(p.material)];
                 bucket.reserve(bucket.size() + bake.vertices.size());
                 const QMatrix3x3 nMat = p.placement.normalMatrix();
                 for (const Vertex& lv : bake.vertices) {
@@ -2151,6 +2400,7 @@ void PCB3DView::rebuildSceneCache() {
                 b.layer = LayerFlag::Component;
                 b.material = p.material;
                 b.castShadow = true;
+                b.explodeFactor = isBottom ? -1.0f : 1.0f;
                 b.componentIndex = int(m_componentDraws.size());
                 verts.append(bake.vertices);
                 b.bmin = cd.wbmin;
@@ -2273,11 +2523,12 @@ void PCB3DView::rebuildSceneCache() {
     }
     const bool hasPolygonOutline = outerEdgeCutOutline.size() >= 4;
 
-    auto flushLayer = [&](QVector<Vertex>& src, LayerFlag layer, MaterialKind mat, bool shadow) {
+    auto flushLayer = [&](QVector<Vertex>& src, LayerFlag layer, MaterialKind mat, bool shadow, float expFactor = 0.0f) {
         if (src.isEmpty()) return;
         GpuBatch b;
         b.first = int(verts.size());
         b.count = int(src.size());
+        b.explodeFactor = expFactor;
         b.layer = layer;
         b.material = mat;
         b.castShadow = shadow;
@@ -2308,16 +2559,19 @@ void PCB3DView::rebuildSceneCache() {
         const float charH = txt->data(0x534C4B48).isValid()
             ? float(txt->data(0x534C4B48).toDouble())
             : 0.9f;
-        appendSilkStrokeText(silkV, txt->toPlainText(), tx, ty, float(-txt->rotation()), charH, silkZ, topSilk);
+        appendSilkStrokeText(topSilk ? silkV : silkBotV, txt->toPlainText(), tx, ty, float(-txt->rotation()), charH, silkZ, topSilk);
     }
 
-    for (auto it = mergedCompVerts.begin(); it != mergedCompVerts.end(); ++it) {
-        flushLayer(it.value(), LayerFlag::Component, static_cast<MaterialKind>(it.key()), true);
+    for (auto it = mergedCompTopVerts.begin(); it != mergedCompTopVerts.end(); ++it) {
+        flushLayer(it.value(), LayerFlag::Component, static_cast<MaterialKind>(it.key()), true, 1.0f);
     }
-    flushLayer(copperTopV, LayerFlag::CopperTop, MaterialKind::CopperTop, false);
-    flushLayer(copperBottomV, LayerFlag::CopperBottom, MaterialKind::CopperBottom, false);
-    flushLayer(platingV, LayerFlag::Plating, MaterialKind::Plating, false);
-    flushLayer(drillHoleV, LayerFlag::Plating, MaterialKind::DrillHole, false);
+    for (auto it = mergedCompBotVerts.begin(); it != mergedCompBotVerts.end(); ++it) {
+        flushLayer(it.value(), LayerFlag::Component, static_cast<MaterialKind>(it.key()), true, -1.0f);
+    }
+    flushLayer(copperTopV, LayerFlag::CopperTop, MaterialKind::CopperTop, false, 0.46f);
+    flushLayer(copperBottomV, LayerFlag::CopperBottom, MaterialKind::CopperBottom, false, -0.46f);
+    flushLayer(platingV, LayerFlag::Plating, MaterialKind::Plating, false, 0.0f);
+    flushLayer(drillHoleV, LayerFlag::Plating, MaterialKind::DrillHole, false, 0.0f);
 
     // Substrate
     {
@@ -2396,33 +2650,29 @@ void PCB3DView::rebuildSceneCache() {
         }
     }
 
-    // Internal copper planes
-    {
-        GpuBatch b;
-        b.first = int(verts.size());
-        b.layer = LayerFlag::CopperInner;
-        b.material = MaterialKind::CopperInner;
-        b.castShadow = false;
+    // Internal copper planes (use real imported In1.Cu/In2.Cu pours when present, else solid fallback)
+    if (!copperIn1V.isEmpty() || !copperIn2V.isEmpty()) {
+        flushLayer(copperIn1V, LayerFlag::CopperInner, MaterialKind::CopperInner, false, 0.22f);
+        flushLayer(copperIn2V, LayerFlag::CopperInner, MaterialKind::CopperInner, false, -0.22f);
+    } else {
         const float innerZ1 = z * 0.34f;
         const float innerZ2 = -z * 0.34f;
+        QVector<Vertex> fb1, fb2;
         if (hasPolygonOutline) {
-            emitTriMeshFace(verts, m_boardTri, innerZ1, true);
-            emitTriMeshFace(verts, m_boardTri, innerZ2, false);
+            emitTriMeshFace(fb1, m_boardTri, innerZ1, true);
+            emitTriMeshFace(fb2, m_boardTri, innerZ2, false);
         } else {
-            appendQuad(verts, {x1, y1, innerZ1}, {x2, y1, innerZ1}, {x2, y2, innerZ1}, {x1, y2, innerZ1}, {0, 0, 1});
-            appendQuad(verts, {x1, y2, innerZ2}, {x2, y2, innerZ2}, {x2, y1, innerZ2}, {x1, y1, innerZ2}, {0, 0, -1});
+            appendQuad(fb1, {x1, y1, innerZ1}, {x2, y1, innerZ1}, {x2, y2, innerZ1}, {x1, y2, innerZ1}, {0, 0, 1});
+            appendQuad(fb2, {x1, y2, innerZ2}, {x2, y2, innerZ2}, {x2, y1, innerZ2}, {x1, y1, innerZ2}, {0, 0, -1});
         }
-        b.count = int(verts.size()) - b.first;
-        if (b.count > 0) {
-            m_batches.push_back(b);
-            computeBatchAabb(verts, m_batches.last().first, m_batches.last().count,
-                             m_batches.last().bmin, m_batches.last().bmax);
-        }
+        flushLayer(fb1, LayerFlag::CopperInner, MaterialKind::CopperInner, false, 0.22f);
+        flushLayer(fb2, LayerFlag::CopperInner, MaterialKind::CopperInner, false, -0.22f);
     }
 
     // Silkscreen (images + component graphics)
     silkV.append(silkCompV);
-    flushLayer(silkV, LayerFlag::Silkscreen, MaterialKind::Silkscreen, false);
+    flushLayer(silkV, LayerFlag::Silkscreen, MaterialKind::Silkscreen, false, 0.56f);
+    flushLayer(silkBotV, LayerFlag::Silkscreen, MaterialKind::Silkscreen, false, -0.56f);
 
     // Draw order: board first, components last (stable within groups)
     auto layerPriority = [](LayerFlag l) {
@@ -2443,14 +2693,72 @@ void PCB3DView::rebuildSceneCache() {
                          return layerPriority(a.layer) < layerPriority(b.layer);
                      });
 
-    // Single upload per rebuild (no per-frame re-upload anymore)
+    // Deduplicate vertices per batch into an indexed VBO + EBO (glDrawElements)
+    QVector<Vertex> indexedVerts;
+    QVector<uint32_t> indices;
+    indexedVerts.reserve(verts.size() / 2);
+    indices.reserve(verts.size());
+    struct VKey {
+        int32_t px, py, pz;
+        int16_t nx, ny, nz;
+        bool operator==(const VKey& o) const {
+            return px == o.px && py == o.py && pz == o.pz &&
+                   nx == o.nx && ny == o.ny && nz == o.nz;
+        }
+    };
+    struct VKeyHash {
+        size_t operator()(const VKey& k) const noexcept {
+            uint64_t h = uint64_t(uint32_t(k.px)) * 73856093ULL ^
+                         uint64_t(uint32_t(k.py)) * 19349663ULL ^
+                         uint64_t(uint32_t(k.pz)) * 83492791ULL;
+            h ^= (uint64_t(uint16_t(k.nx)) << 32) ^ (uint64_t(uint16_t(k.ny)) << 16) ^ uint64_t(uint16_t(k.nz));
+            return size_t(h ^ (h >> 33));
+        }
+    };
+    std::unordered_map<VKey, uint32_t, VKeyHash> vmap;
+    for (GpuBatch& b : m_batches) {
+        b.indexFirst = int(indices.size());
+        b.indexCount = b.count;
+        if (b.count <= 0) continue;
+        vmap.clear();
+        vmap.reserve(size_t(b.count) / 2 + 16);
+        const int endIdx = b.first + b.count;
+        for (int i = b.first; i < endIdx; ++i) {
+            const Vertex& v = verts[i];
+            const VKey key{
+                int32_t(std::lround(v.pos.x() * 2000.0f)),
+                int32_t(std::lround(v.pos.y() * 2000.0f)),
+                int32_t(std::lround(v.pos.z() * 2000.0f)),
+                int16_t(std::lround(v.nrm.x() * 512.0f)),
+                int16_t(std::lround(v.nrm.y() * 512.0f)),
+                int16_t(std::lround(v.nrm.z() * 512.0f)),
+            };
+            auto it = vmap.find(key);
+            if (it != vmap.end()) {
+                indices.push_back(it->second);
+            } else {
+                const uint32_t newIdx = uint32_t(indexedVerts.size());
+                indexedVerts.push_back(v);
+                vmap.emplace(key, newIdx);
+                indices.push_back(newIdx);
+            }
+        }
+    }
+    m_uniqueVertices = int(indexedVerts.size());
+
+    // Single indexed VBO + EBO upload per rebuild
     if (context() && context()->isValid() && m_staticVbo.isCreated() && m_staticVbo.bind()) {
-        if (verts.isEmpty()) m_staticVbo.allocate(nullptr, 0);
-        else m_staticVbo.allocate(verts.constData(), int(verts.size() * sizeof(Vertex)));
+        if (indexedVerts.isEmpty()) m_staticVbo.allocate(nullptr, 0);
+        else m_staticVbo.allocate(indexedVerts.constData(), int(indexedVerts.size() * sizeof(Vertex)));
         m_staticVbo.release();
     }
+    if (context() && context()->isValid() && m_staticEbo.isCreated() && m_staticEbo.bind()) {
+        if (indices.isEmpty()) m_staticEbo.allocate(nullptr, 0);
+        else m_staticEbo.allocate(indices.constData(), int(indices.size() * sizeof(uint32_t)));
+        m_staticEbo.release();
+    }
 
-    m_totalTriangles = int(verts.size()) / 3;
+    m_totalTriangles = int(indices.size()) / 3;
 
     if (hasEdgeCuts && ecMaxX > ecMinX && ecMaxY > ecMinY) {
         m_boundsMin = QVector3D(ecMinX, ecMinY, -z);
@@ -3237,7 +3545,6 @@ void PCB3DView::beginInteractiveRender() {
     m_inertiaTimer.stop();
     if (m_renderMode != RenderMode::Fast) {
         m_renderMode = RenderMode::Fast;
-        m_sceneDirty = true;
     }
     m_interactionTimer.start();
 }
@@ -3489,22 +3796,26 @@ bool PCB3DView::gpuPickAt(const QPoint& pos, QUuid& outId) {
     m_pickShader.setUniformValue("uProj", m_projection);
     QOpenGLVertexArrayObject::Binder pickVaoBinder(&m_vao);
     m_staticVbo.bind();
+    m_staticEbo.bind();
     m_pickShader.enableAttributeArray(0);
     m_pickShader.setAttributeBuffer(0, GL_FLOAT, 0, 3, sizeof(Vertex));
     int id = 1;
     for (const GpuBatch& b : m_batches) {
-        if (b.componentIndex < 0 || b.count <= 0) continue;
+        if (b.componentIndex < 0 || b.indexCount <= 0) continue;
         const ComponentDraw& cd = m_componentDraws[b.componentIndex];
         const int rid = id & 0xFF;
         const int gid = (id >> 8) & 0xFF;
         const int bid = (id >> 16) & 0xFF;
         m_pickShader.setUniformValue("uIdColor", QVector3D(rid / 255.0f, gid / 255.0f, bid / 255.0f));
         m_pickShader.setUniformValue("uModel", cd.placement);
+        m_pickShader.setUniformValue("uExplodeOffset", b.explodeFactor * m_explodeAmount);
         m_pickIdToUuid[id] = cd.id;
-        glDrawArrays(GL_TRIANGLES, b.first, b.count);
+        glDrawElements(GL_TRIANGLES, b.indexCount, GL_UNSIGNED_INT,
+                       reinterpret_cast<const void*>(uintptr_t(b.indexFirst) * sizeof(uint32_t)));
         ++id;
     }
     m_pickShader.disableAttributeArray(0);
+    m_staticEbo.release();
     m_staticVbo.release();
     m_pickShader.release();
     const int px = std::clamp(int(pos.x() * devicePixelRatioF()), 0, pw - 1);

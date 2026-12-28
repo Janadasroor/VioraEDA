@@ -121,6 +121,9 @@ private:
     struct GpuBatch {
         int first = 0;
         int count = 0;
+        int indexFirst = 0;
+        int indexCount = 0;
+        float explodeFactor = 0.0f;
         MaterialKind material = MaterialKind::Plastic;
         LayerFlag layer = LayerFlag::Substrate;
         bool castShadow = false;
@@ -224,6 +227,7 @@ private:
     QOpenGLShaderProgram m_shadowShader;
     QOpenGLVertexArrayObject m_vao;
     QOpenGLBuffer m_staticVbo{QOpenGLBuffer::VertexBuffer};
+    QOpenGLBuffer m_staticEbo{QOpenGLBuffer::IndexBuffer};
     mutable QOpenGLFramebufferObject* m_pickFbo = nullptr;
     mutable QOpenGLFramebufferObject* m_shadowFbo = nullptr;
     bool m_glSupported = true;
@@ -243,6 +247,7 @@ private:
     QVector3D m_boundsMin = QVector3D(0, 0, 0);
     QVector3D m_boundsMax = QVector3D(0, 0, 0);
     int m_totalTriangles = 0;
+    int m_uniqueVertices = 0;
 
     bool m_sceneDirty = true;
     bool m_shadowDirty = true;
