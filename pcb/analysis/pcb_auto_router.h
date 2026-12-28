@@ -10,16 +10,21 @@
 #include <QGraphicsScene>
 #include <QVector>
 #include <QMap>
+#include <QHash>
 #include <QSet>
 #include <QPointF>
+#include <QRectF>
 #include <QString>
 #include <QSize>
+#include <QPainterPath>
 #include <functional>
 
 class TraceItem;
 class ViaItem;
 class PadItem;
+class CopperPourItem;
 class PCBItem;
+class TestPCBSystem;
 
 struct EdgeKey {
     qint64 x1 = 0;
@@ -50,25 +55,19 @@ inline uint qHash(const EdgeKey& key, uint seed = 0) noexcept {
  * @brief Grid-based A* auto-router with rip-up and retry strategy.
  *
  * Algorithm overview:
- * 1. Build a routing grid from the board bounding box
- * 2. Mark obstacles (pads, existing traces, keepouts) on each layer
- * 3. For each unrouted net (from ratsnest):
- *    a. Run A* pathfinding on the grid (supports layer changes via vias)
- *    b. If path found: convert grid path to trace segments + vias
- *    c. If no path: mark as failed for rip-up retry
- * 4. Rip-up failed nets, retry with more aggressive costs
- * 5. Report statistics
- *
- * Supports:
- * - Multi-layer routing with automatic via insertion
- * - DRC-aware (clearance, trace width)
- * - Existing trace preservation (routes around pre-routed traces)
- * - Progress callbacks
- * - Rip-up and retry for difficult connections
- *
+ * 1. Build a routing grid from the board outline (Edge.Cuts) or item bounding box
+ * 2. Mark obstacles (pads, copper pours, existing traces, vias, board edges)
+ * 3. Build per-net copper/via/pour connectivity (DSU) and Prim MST ratsnest
+ * 4. For each unrouted connection (shortest-first):
+ *    a. Run A* pathfinding on the grid (supports multi-layer via transitions & maxViasPerNet)
+ *    b. If path found: emit legal, clearance-checked escape stubs, traces, and vias
+ *    c. Incrementally mark newly created traces/vias on the grid
+ * 5. Rip-up blocking router-created nets (preserving pre-existing traces) and retry
+ * 6. Report accurate statistics
  */
 class PCBAutoRouter : public QObject {
     Q_OBJECT
+    friend class TestPCBSystem;
 
 public:
     struct RouterConfig {
@@ -133,7 +132,7 @@ public:
 
     enum class RoutingPass {
         Initial,        // First pass - no rip-up
-        RipUpRetry,     // Second pass - with rip-up
+        RipUpRetry,     // Subsequent passes - with rip-up
         Final           // Final aggressive pass
     };
 
@@ -184,39 +183,80 @@ signals:
 private:
     // Grid representation
     struct GridCell {
-        bool blocked = false;            // Obstacle (pad, copper pour, keepout)
+        bool blocked = false;            // Obstacle (pad, copper pour, keepout, foreign copper)
+        bool isBoardEdge = false;        // Outside Edge.Cuts or inside board-edge keepout
         bool traceOccupied = false;      // Existing trace (route around)
-        double occupancyCost = 0.0;      // Cost penalty for using this cell
+        double occupancyCost = 0.0;      // Soft cost penalty for using this cell
         int layer = 0;                   // Which copper layer this cell belongs to
-        QString netName;                 // Net name occupying this cell
+        QString netName;                 // Net name occupying this cell (empty = anonymous/multi-net)
+    };
+
+    // Cached per-net electrical rule (avoids NetClassManager lookups inside A*)
+    struct NetRule {
+        double clearance = 0.2;
+        double traceWidth = 0.25;
+    };
+
+    // Lightweight scene caches for O(N) fast via/stub checks without Qt BSP queries
+    struct CachedPad {
+        QRectF sceneRect;
+        QString netName;
+        int physicalLayer = 0;
+        bool isTH = false;
+    };
+
+    struct CachedVia {
+        QPointF scenePos;
+        double radius = 0.4;
+        QString netName;
+    };
+
+    struct PadEndpoint {
+        QPointF pos;
+        int gridLayer = 0;
+        int physicalLayer = 0;
+        bool isTH = false;
     };
 
     // A* node
     struct AStarNode {
-        int x, y;                         // Grid coordinates
-        int layer;                        // Layer index
-        double gCost = 0.0;              // Cost from start
-        double hCost = 0.0;              // Heuristic cost to goal
+        int x = 0, y = 0;                 // Grid coordinates
+        int layer = 0;                    // Grid layer index
+        double gCost = 0.0;               // Cost from start
+        double hCost = 0.0;               // Heuristic cost to goal
         double fCost() const { return gCost + hCost; }
-        int parentX = -1, parentY = -1;  // Parent node
+        int parentX = -1, parentY = -1;   // Parent node
         int parentLayer = -1;
-        int parentIdx = -1;              // Index of parent node in nodes vector
-        bool isVia = false;              // True if this node transitions layers
-        double extraCost = 0.0;          // Extra via proximity clearance penalty
+        int parentIdx = -1;               // Index of parent node in nodes vector
+        int viaCount = 0;                 // Vias used along path to this node
+        bool isVia = false;               // True if this node transitions layers
+        double extraCost = 0.0;           // Extra via proximity clearance penalty
     };
 
     struct UnroutedConnection {
         QString netName;
         QPointF start;    // Start pad position
         QPointF end;      // End pad position
+        int startLayer = 0;
+        int endLayer = 0;
+        bool startIsTH = false;
+        bool endIsTH = false;
         double startClearance = 0.2;
         double traceWidth = 0.25;
     };
 
     // Grid management
     void buildGrid();
+    void extractBoardOutline();
+    void cacheNetRules();
+    NetRule netRuleFor(const QString& netName) const;
     void markObstacles();
     void markExistingTraces();
+    void markPadOnGrid(PadItem* pad);
+    void markCopperPourOnGrid(CopperPourItem* pour);
+    void markViaOnGrid(ViaItem* via, bool appendToCache = false);
+    void markTraceOnGrid(TraceItem* trace);
+    void markBoardEdgeKeepout();
     GridCell* cellAt(int x, int y, int layer);
     const GridCell* cellAt(int x, int y, int layer) const;
     bool isValidCell(int x, int y, int layer) const;
@@ -229,7 +269,8 @@ private:
     // A* pathfinding
     bool findPath(const UnroutedConnection& conn, QVector<AStarNode>& outPath);
     double heuristic(int x1, int y1, int x2, int y2) const;
-    bool isCellPassable(int x, int y, int layer, const QString& netName) const;
+    bool isCellPassable(int x, int y, int layer, const QString& netName,
+                        QSet<QString>* blockingOut = nullptr) const;
     bool isViaPassable(int cx, int cy, const QString& netName, double* penaltyOut = nullptr) const;
     QList<AStarNode> getNeighbors(const AStarNode& node, const QString& netName) const;
 
@@ -250,7 +291,12 @@ private:
     // Escape routing and duplicate check helpers
     EdgeKey makeEdgeKey(const QPointF& a, const QPointF& b, int layer) const;
     bool stubAnglesLegal(const QVector<QPointF>& points) const;
-    QVector<QPointF> makeLegalStub(const QPointF& pad, const QPointF& gridNode, const QPointF& neighborGridPoint, bool isStart) const;
+    double stubMinForeignClearance(const QVector<QPointF>& points, int physicalLayer,
+                                   const QString& netName, double halfWidth) const;
+    QVector<QPointF> makeLegalStub(const QPointF& pad, const QPointF& gridNode,
+                                   const QPointF& neighborGridPoint, bool isStart,
+                                   int physicalLayer = -1, const QString& netName = QString(),
+                                   double clearance = 0.0, double traceWidth = 0.25) const;
     void rebuildCommittedEdgeSet();
 
     // Statistics
@@ -264,6 +310,21 @@ private:
 
     // Duplicate trace prevention committed edge set
     QSet<EdgeKey> m_committedEdges;
+
+    // Items created during the current routing run (protects pre-existing user traces during rip-up)
+    QSet<TraceItem*> m_routerCreatedTraces;
+    QSet<ViaItem*> m_routerCreatedVias;
+
+    // Board outline extracted from Edge.Cuts
+    bool m_hasBoardOutline = false;
+    QPainterPath m_boardOutlinePath;
+    QVector<QPair<QPointF, QPointF>> m_boardEdgeSegments;
+
+    // Cached rules and geometry
+    QHash<QString, NetRule> m_netRules;
+    double m_maxNetClearance = 0.2;
+    QVector<CachedPad> m_cachedPads;
+    QVector<CachedVia> m_cachedVias;
 
     // Grid
     QVector<GridCell> m_grid;             // Flat grid: [layer][y][x]
@@ -283,7 +344,7 @@ private:
     QVector<int> m_activeLayers;
     int gridLayerIndex(int physicalLayer) const;
 
-    // A* open/closed sets (using vectors for performance)
+    // A* open set entry
     struct AStarOpenEntry {
         double fCost;
         int x, y, layer;

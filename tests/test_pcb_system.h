@@ -76,6 +76,8 @@ private slots:
     void testMCADEdgeCutsAndComponentOnlyExport();
     void testKiCad9RotatedAsymmetricFootprintPlacement();
     void testKiCadModelParsingAnd3DLoader();
+    void testAutoRouterDeduplicationConnectivityAndMST();
+    void testAutoRouterClearanceEdgeCutsMaxViasAndDRC();
 };
 
 #endif // TEST_PCB_SYSTEM_H
