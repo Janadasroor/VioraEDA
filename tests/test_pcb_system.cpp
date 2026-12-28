@@ -18,6 +18,8 @@
 #include "../pcb/drc/pcb_drc.h"
 #include "../pcb/ui/pcb_3d_view.h"
 #include "../pcb/analysis/pcb_auto_router.h"
+#include "../pcb/dialogs/auto_router_dialog.h"
+#include <QUndoStack>
 #include "../pcb/analysis/design_report_generator.h"
 #include "../pcb/manufacturing/manufacturing_exporter.h"
 #include "../pcb/editor/pcb_export_manager.h"
@@ -1367,6 +1369,84 @@ void TestPCBSystem::testAutoRouterClearanceEdgeCutsMaxViasAndDRC() {
         }
     }
     QCOMPARE(severeErrors, 0);
+}
+
+
+void TestPCBSystem::testAutoRouterDialogUndoAndDRCResults() {
+    QGraphicsScene scene;
+    QUndoStack undoStack;
+
+    // Closed Edge.Cuts outline (must survive --ripup)
+    auto addEdge = [&](QPointF a, QPointF b) {
+        auto* e = new TraceItem(a, b);
+        e->setLayer(PCBLayerManager::EdgeCuts);
+        e->setWidth(0.15);
+        scene.addItem(e);
+    };
+    addEdge(QPointF(0, 0), QPointF(25, 0));
+    addEdge(QPointF(25, 0), QPointF(25, 15));
+    addEdge(QPointF(25, 15), QPointF(0, 15));
+    addEdge(QPointF(0, 15), QPointF(0, 0));
+
+    auto* p1 = new PadItem(QPointF(4.0, 7.5), 1.2);
+    p1->setDrillSize(0.0);
+    p1->setLayer(PCBLayerManager::TopCopper);
+    p1->setNetName("SIG1");
+    scene.addItem(p1);
+
+    auto* p2 = new PadItem(QPointF(20.0, 7.5), 1.2);
+    p2->setDrillSize(0.0);
+    p2->setLayer(PCBLayerManager::TopCopper);
+    p2->setNetName("SIG1");
+    scene.addItem(p2);
+
+    // Pre-existing copper trace to be ripped up under --ripup and restored on Undo
+    auto* preTrace = new TraceItem(QPointF(4.0, 4.0), QPointF(10.0, 4.0));
+    preTrace->setLayer(PCBLayerManager::TopCopper);
+    preTrace->setWidth(0.25);
+    preTrace->setNetName("OLD_NET");
+    scene.addItem(preTrace);
+
+    AutoRouterDialog dlg(&scene, nullptr, &undoStack);
+    dlg.m_ripUpCheck->setChecked(true);
+    dlg.m_gridSpacingSpin->setValue(0.5);
+    dlg.m_clearanceSpin->setValue(0.2);
+
+    dlg.onStartRouting();
+
+    // 1. Edge.Cuts must be preserved (4 segments)
+    int edgeCount = 0;
+    int copperTraceCount = 0;
+    for (auto* item : scene.items()) {
+        if (auto* t = dynamic_cast<TraceItem*>(item)) {
+            if (t->layer() == PCBLayerManager::EdgeCuts) edgeCount++;
+            else copperTraceCount++;
+        }
+    }
+    QCOMPARE(edgeCount, 4);
+    QVERIFY(copperTraceCount >= 1);
+    QVERIFY(preTrace->scene() == nullptr); // Ripped up
+
+    // 2. Single QUndoStack macro wraps rip-up + routing; Undo restores preTrace cleanly
+    QCOMPARE(undoStack.count(), 1);
+    undoStack.undo();
+    QVERIFY(preTrace->scene() == &scene);
+    int afterUndoCopper = 0;
+    for (auto* item : scene.items()) {
+        if (auto* t = dynamic_cast<TraceItem*>(item)) {
+            if (t->layer() != PCBLayerManager::EdgeCuts) afterUndoCopper++;
+        }
+    }
+    QCOMPARE(afterUndoCopper, 1);
+
+    // 3. Redo reapplies rip-up + autorouted traces
+    undoStack.redo();
+    QVERIFY(preTrace->scene() == nullptr);
+
+    // 4. Real DRC result line is populated in Results tab
+    const QString resultText = dlg.m_resultsEdit->toPlainText();
+    QVERIFY2(resultText.contains("DRC Check"), "Results tab missing real DRC Check row");
+    QVERIFY2(resultText.contains("0 errors"), qPrintable("Expected 0 DRC errors in Results tab, got: " + resultText));
 }
 
 QTEST_MAIN(TestPCBSystem)

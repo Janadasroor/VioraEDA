@@ -798,7 +798,7 @@ void MainWindow::onAutoRoute() {
         return;
     }
 
-    AutoRouterDialog dlg(m_scene, this);
+    AutoRouterDialog dlg(m_scene, this, m_undoStack);
     dlg.exec();
 }
 
