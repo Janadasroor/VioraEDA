@@ -46,6 +46,9 @@ public:
     void setShowStats(bool enabled);
     void setSelectedOnly(bool enabled);
     void setNetFilter(const QString& netName);
+    void setSelectedComponent(const QUuid& id);
+    void setHighlightedNet(const QString& netName);
+    QString highlightedNet() const { return m_highlightedNet; }
     void setSubstrateAlpha(float alpha);
     void setEnhancedLighting(bool enabled);
     void setOrthographic(bool enabled);
@@ -108,6 +111,21 @@ private:
         QUuid id;
         QVector3D bmin;
         QVector3D bmax;
+        float explodeFactor = 1.0f;
+        QString package;
+        QString primaryNet;
+    };
+    struct NetSeg {
+        QVector3D a;
+        QVector3D b;
+        float explodeFactor = 0.0f;
+        QString net;
+    };
+    struct NetPad {
+        QVector3D pos;
+        float r = 0.4f;
+        float explodeFactor = 0.0f;
+        QString net;
     };
     struct ComponentDraw {
         QUuid id;
@@ -235,6 +253,10 @@ private:
     QVector<GpuBatch> m_batches;
     QVector<ComponentDraw> m_componentDraws;
     QVector<PickProxy> m_pickProxies;
+    QVector<NetSeg> m_netSegs;
+    QVector<NetPad> m_netPads;
+    QUuid m_selectedId;
+    QString m_highlightedNet;
     QHash<QString, MeshBake> m_meshBakeCache;
     QMap<QString, ObjMesh> m_objCache;
     QSet<QUuid> m_collidedComponents;
