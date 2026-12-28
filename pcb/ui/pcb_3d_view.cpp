@@ -205,7 +205,7 @@ void appendSilkSegment(QVector<PCB3DView::Vertex>& out,
 void appendSilkStrokeText(QVector<PCB3DView::Vertex>& out,
                           const QString& text,
                           float cx, float cy, float rotDeg3D,
-                          float charH, float z, bool topFace) {
+                          float charH, float z, bool topFace, int justify = 0) {
     // Compact single-stroke PCB vector font (coordinates in 0..4 X, 0..6 Y)
     struct Seg { float x0, y0, x1, y1; };
     struct SegSlice { const Seg* data; int count; };
@@ -268,6 +268,10 @@ void appendSilkStrokeText(QVector<PCB3DView::Vertex>& out,
         case '-': RET_G(gDash); case '_': RET_G(gUnd); case '+': RET_G(gPlus);
         case '.': RET_G(gDot); case '/': RET_G(gSlash); case ':': RET_G(gColon);
         case '(': RET_G(gLP); case ')': RET_G(gRP);
+        case 0x2192: { // right arrow →
+            static constexpr Seg gArr[] = {{0,3,4,3},{2.6f,4.5f,4,3},{2.6f,1.5f,4,3}};
+            RET_G(gArr);
+        }
         default: return {nullptr, 0};
         }
         #undef RET_G
@@ -278,7 +282,7 @@ void appendSilkStrokeText(QVector<PCB3DView::Vertex>& out,
     const float scale = std::clamp(charH, 0.55f, 2.4f) / 6.0f;
     const float adv = 5.4f * scale;
     const float totalW = (trimmed.size() - 1) * adv + 4.0f * scale;
-    const float startX = -totalW * 0.5f;
+    const float startX = (justify < 0) ? 0.0f : ((justify > 0) ? -totalW : (-totalW * 0.5f));
     const float startY = -3.0f * scale;
     const float strokeHalf = std::clamp(charH * 0.085f, 0.045f, 0.14f);
     const float rad = rotDeg3D * float(M_PI / 180.0);
@@ -863,6 +867,24 @@ void PCB3DView::setShowGrid(bool enabled) { m_showGrid = enabled; update(); }
 void PCB3DView::setShowStats(bool enabled) { m_showStats = enabled; update(); }
 void PCB3DView::setSelectedOnly(bool enabled) { m_selectedOnly = enabled; m_sceneDirty = true; update(); }
 void PCB3DView::setNetFilter(const QString& netName) { m_netFilter = netName; m_sceneDirty = true; update(); }
+void PCB3DView::setSelectedComponent(const QUuid& id) {
+    if (m_selectedId == id) return;
+    m_selectedId = id;
+    if (!id.isNull()) {
+        for (const PickProxy& p : m_pickProxies) {
+            if (p.id == id) {
+                m_highlightedNet = p.primaryNet;
+                break;
+            }
+        }
+    }
+    update();
+}
+void PCB3DView::setHighlightedNet(const QString& netName) {
+    if (m_highlightedNet == netName) return;
+    m_highlightedNet = netName;
+    update();
+}
 void PCB3DView::setEnhancedLighting(bool enabled) { m_enhancedLighting = enabled; update(); }
 
 void PCB3DView::setOrthographic(bool enabled) {
@@ -1701,6 +1723,8 @@ void PCB3DView::rebuildSceneCache() {
     m_batches.clear();
     m_componentDraws.clear();
     m_pickProxies.clear();
+    m_netSegs.clear();
+    m_netPads.clear();
     m_componentRefs.clear();
     m_pickGrid = PickGrid();
     m_boardTri = TriMesh2D();
@@ -1888,6 +1912,14 @@ void PCB3DView::rebuildSceneCache() {
             includePoint(float(e2.x()), float(-e2.y()));
             if (faceZ > 0) appendCopperTrace(copperTopV, s2, e2, float(trace->width()), faceZ, kCopperZTop, true);
             else appendCopperTrace(copperBottomV, s2, e2, float(trace->width()), faceZ, kCopperZBottom, false);
+            if (!pcb->netName().isEmpty()) {
+                const float expF = (lay == PCBLayerManager::TopCopper) ? 0.46f
+                                 : (lay == PCBLayerManager::BottomCopper) ? -0.46f
+                                 : ((lay - 100) == 1 ? 0.22f : -0.22f);
+                m_netSegs.push_back({QVector3D(float(s2.x()), float(-s2.y()), faceZ),
+                                     QVector3D(float(e2.x()), float(-e2.y()), faceZ),
+                                     expF, pcb->netName()});
+            }
             continue;
         }
 
@@ -2184,14 +2216,25 @@ void PCB3DView::rebuildSceneCache() {
                             appendBoxAt(goldV, px - pinHalf, pinTipX, py - pinHalf, py + pinHalf, zBend - pinHalf, zBend + pinHalf);
                         }
                     } else if (isTerminalBlock) {
-                        // Horizontal pluggable terminal block (e.g. PhoenixContact MC)
+                        // Pluggable/screw terminal block: stepped housing + slotted screws + wire-entry cages
                         const float bodyH = 6.8f;
-                        appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, bodyH);
+                        const float stepH = bodyH * 0.76f;
+                        appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, stepH);
+                        appendBoxAt(bodyV, -hx * 0.94f, hx * 0.94f, -hy * 0.92f, hy * 0.92f, stepH, bodyH);
                         for (PadItem* pad : childPads) {
                             const QPointF lp = pad->pos();
                             const float px = isBottom ? float(-lp.x()) : float(lp.x());
                             const float py = float(-lp.y());
-                            appendCappedCylinder(metalV, px, py, 0.75f, bodyH, bodyH + 0.15f, 12);
+                            // Recessed metallic screw head + dark cross-slot on top
+                            appendCappedCylinder(metalV, px, py, 0.85f, bodyH - 0.05f, bodyH + 0.18f, 14);
+                            appendBoxAt(bodyV, px - 0.62f, px + 0.62f, py - 0.12f, py + 0.12f, bodyH + 0.14f, bodyH + 0.24f);
+                            appendBoxAt(bodyV, px - 0.12f, px + 0.12f, py - 0.62f, py + 0.62f, bodyH + 0.14f, bodyH + 0.24f);
+                            // Brass wire-entry cage visible on outward face
+                            if (xMajor) {
+                                appendBoxAt(goldV, px - 0.65f, px + 0.65f, -hy - 0.06f, -hy + 0.25f, 1.3f, 3.6f);
+                            } else {
+                                appendBoxAt(goldV, -hx - 0.06f, -hx + 0.25f, py - 0.65f, py + 0.65f, 1.3f, 3.6f);
+                            }
                         }
                     } else {
                         // Vertical pin header or pin socket
@@ -2226,15 +2269,39 @@ void PCB3DView::rebuildSceneCache() {
                     emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
                 } else if (isCap) {
                     const bool isCylCan = (hasThroughHole && minor >= 1.8f) || (minor >= 3.2f && major / std::max(0.1f, minor) < 1.35f);
+                    const bool isTantalum = !isCylCan && !hasThroughHole &&
+                                            (typeUpper.contains("TANTALUM") || typeUpper.contains("CP_") ||
+                                             (major >= 2.6f && minor >= 1.2f));
                     if (isCylCan) {
-                        // Cylindrical electrolytic / radial capacitor can
+                        // Cylindrical electrolytic / radial capacitor can with top polarity stripe
                         const float rad = std::min(hx, hy) * 0.92f;
                         const float h = std::clamp(rad * 1.9f, 4.5f, 9.0f);
                         QVector<Vertex> baseV, canV;
                         appendBoxAt(baseV, -rad, rad, -rad, rad, 0.0f, 0.55f);
                         appendCappedCylinder(canV, 0.0f, 0.0f, rad * 0.96f, 0.55f, h, 20);
+                        appendBoxAt(baseV, -rad * 0.85f, -rad * 0.35f, -rad * 0.65f, rad * 0.65f, h, h + 0.08f);
                         emitProcedural(MaterialKind::ComponentEpoxy, std::move(baseV));
                         emitProcedural(MaterialKind::ComponentMetal, std::move(canV));
+                    } else if (isTantalum) {
+                        // Molded SMD tantalum capacitor: beveled tan-amber body + anode polarity bar + J-leads
+                        const float h = std::clamp(minor * 0.95f, 1.3f, 2.6f);
+                        const float leadW = std::clamp(minor * 0.55f, 0.6f, 1.4f);
+                        const float leadLen = std::clamp(major * 0.16f, 0.4f, 1.0f);
+                        QVector<Vertex> bodyV, metalV, barV;
+                        appendBoxAt(bodyV, -hx * 0.86f, hx * 0.86f, -hy * 0.88f, hy * 0.88f, 0.12f, h * 0.82f);
+                        appendBoxAt(bodyV, -hx * 0.78f, hx * 0.78f, -hy * 0.80f, hy * 0.80f, h * 0.82f, h);
+                        if (xMajor) {
+                            appendBoxAt(barV, -hx * 0.76f, -hx * 0.48f, -hy * 0.78f, hy * 0.78f, h, h + 0.09f);
+                            appendBoxAt(metalV, -hx, -hx + leadLen, -leadW * 0.5f, leadW * 0.5f, 0.0f, h * 0.48f);
+                            appendBoxAt(metalV, hx - leadLen, hx, -leadW * 0.5f, leadW * 0.5f, 0.0f, h * 0.48f);
+                        } else {
+                            appendBoxAt(barV, -hx * 0.78f, hx * 0.78f, -hy * 0.76f, -hy * 0.48f, h, h + 0.09f);
+                            appendBoxAt(metalV, -leadW * 0.5f, leadW * 0.5f, -hy, -hy + leadLen, 0.0f, h * 0.48f);
+                            appendBoxAt(metalV, -leadW * 0.5f, leadW * 0.5f, hy - leadLen, hy, 0.0f, h * 0.48f);
+                        }
+                        emitProcedural(MaterialKind::ComponentCeramic, std::move(bodyV));
+                        emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                        emitProcedural(MaterialKind::ComponentEpoxy, std::move(barV));
                     } else {
                         // SMD MLCC: warm ceramic tan body + bright silver end-caps
                         const float h = std::clamp(minor * 1.05f, 0.55f, 1.8f);
@@ -2273,9 +2340,10 @@ void PCB3DView::rebuildSceneCache() {
                     const float capLen = std::clamp(major * 0.24f, 0.25f, 0.9f);
                     QVector<Vertex> bodyV, metalV, accentV;
                     if (isLedPkg) {
-                        // SMD LED: white base + silver terminals + glowing lens
-                        appendBoxAt(bodyV, -hx * 0.85f, hx * 0.85f, -hy * 0.88f, hy * 0.88f, 0.0f, h * 0.55f);
-                        appendBoxAt(accentV, -hx * 0.55f, hx * 0.55f, -hy * 0.65f, hy * 0.65f, h * 0.55f, h * 1.15f);
+                        // SMD LED: white ceramic base + stepped translucent dome lens + glowing die core
+                        appendBoxAt(bodyV, -hx * 0.86f, hx * 0.86f, -hy * 0.88f, hy * 0.88f, 0.0f, h * 0.52f);
+                        appendBoxAt(accentV, -hx * 0.58f, hx * 0.58f, -hy * 0.66f, hy * 0.66f, h * 0.52f, h * 0.98f);
+                        appendCappedCylinder(accentV, 0.0f, 0.0f, std::min(hx, hy) * 0.44f, h * 0.96f, h * 1.38f, 12);
                     } else {
                         // SMD diode: dark epoxy body + white cathode band
                         appendBoxAt(bodyV, -hx * 0.82f, hx * 0.82f, -hy * 0.88f, hy * 0.88f, 0.05f, h);
@@ -2417,7 +2485,26 @@ void PCB3DView::rebuildSceneCache() {
             wbmax.setZ(std::max(wbmax.z(), cd.wbmax.z()));
         }
         if (wbmin.x() < 1e8f) {
-            m_pickProxies.push_back({comp->id(), wbmin, wbmax});
+            QString primaryNet;
+            for (QGraphicsItem* child : comp->childItems()) {
+                if (auto* pad = dynamic_cast<PadItem*>(child)) {
+                    const QString pn = pad->netName();
+                    if (!pn.isEmpty()) {
+                        const QPointF sp = pad->scenePos();
+                        const float pz = isBottom ? (kCopperZBottom - kCopperThickness - 0.006f)
+                                                  : (kCopperZTop + kCopperThickness + 0.006f);
+                        m_netPads.push_back({QVector3D(float(sp.x()), float(-sp.y()), pz),
+                                             std::max(0.35f, float(std::max(pad->size().width(), pad->size().height()) * 0.5)),
+                                             0.0f, pn});
+                        if (primaryNet.isEmpty() || (primaryNet.compare("GND", Qt::CaseInsensitive) == 0 &&
+                                                     pn.compare("GND", Qt::CaseInsensitive) != 0)) {
+                            primaryNet = pn;
+                        }
+                    }
+                }
+            }
+            m_pickProxies.push_back({comp->id(), wbmin, wbmax, isBottom ? -1.0f : 1.0f,
+                                     comp->componentType(), primaryNet});
             compZmin = std::min(compZmin, wbmin.z());
             compZmax = std::max(compZmax, wbmax.z());
             includePoint(wbmin.x(), wbmin.y());
@@ -2559,7 +2646,8 @@ void PCB3DView::rebuildSceneCache() {
         const float charH = txt->data(0x534C4B48).isValid()
             ? float(txt->data(0x534C4B48).toDouble())
             : 0.9f;
-        appendSilkStrokeText(topSilk ? silkV : silkBotV, txt->toPlainText(), tx, ty, float(-txt->rotation()), charH, silkZ, topSilk);
+        const int justify = txt->data(0x534C4B4A).isValid() ? txt->data(0x534C4B4A).toInt() : 0;
+        appendSilkStrokeText(topSilk ? silkV : silkBotV, txt->toPlainText(), tx, ty, float(-txt->rotation()), charH, silkZ, topSilk, justify);
     }
 
     for (auto it = mergedCompTopVerts.begin(); it != mergedCompTopVerts.end(); ++it) {
@@ -3010,44 +3098,97 @@ bool PCB3DView::projectWorldToScreen(const QVector3D& worldPos, QPointF& outScre
 }
 
 void PCB3DView::drawHoverOverlay(QPainter& p) {
-    if (!m_showHoverInfo || m_hoverId.isNull()) return;
-    const PickProxy* target = nullptr;
-    for (const PickProxy& p : m_pickProxies) {
-        if (p.id == m_hoverId) { target = &p; break; }
-    }
-    if (!target) return;
-    QVector<QPointF> pts;
-    pts.reserve(8);
-    for (int i = 0; i < 8; ++i) {
-        const QVector3D c(
-            (i & 1) ? target->bmax.x() : target->bmin.x(),
-            (i & 2) ? target->bmax.y() : target->bmin.y(),
-            (i & 4) ? target->bmax.z() : target->bmin.z());
-        QPointF sp;
-        if (projectWorldToScreen(c, sp)) pts.push_back(sp);
-    }
-    if (pts.size() < 2) return;
-    QPointF mn = pts.first(), mx = pts.first();
-    for (const QPointF& pt : pts) {
-        mn.setX(std::min(mn.x(), pt.x()));
-        mn.setY(std::min(mn.y(), pt.y()));
-        mx.setX(std::max(mx.x(), pt.x()));
-        mx.setY(std::max(mx.y(), pt.y()));
-    }
-    QRectF box = QRectF(mn, mx).normalized().adjusted(-6.0, -6.0, 6.0, 6.0);
+    if (!m_showHoverInfo && m_selectedId.isNull() && m_highlightedNet.isEmpty()) return;
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.setPen(QPen(QColor(120, 210, 255, 220), 1.6, Qt::DashLine));
-    p.setBrush(QColor(120, 210, 255, 22));
-    p.drawRoundedRect(box, 5.0, 5.0);
-    const QString label = m_componentRefs.value(m_hoverId, QStringLiteral("Component"));
-    QRectF textRect = p.fontMetrics().boundingRect(label).adjusted(-8, -4, 8, 4);
-    textRect.moveBottomLeft(QPointF(box.left(), box.top() - 4.0));
-    if (textRect.top() < 2.0) textRect.moveTop(box.bottom() + 4.0);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(14, 20, 28, 220));
-    p.drawRoundedRect(textRect, 4.0, 4.0);
-    p.setPen(QColor(170, 230, 255));
-    p.drawText(textRect, Qt::AlignCenter, label);
+
+    // 1. 3D Net Highlight (zero-rebuild projected overlay for traces & pads on m_highlightedNet)
+    if (!m_highlightedNet.isEmpty()) {
+        p.setPen(QPen(QColor(0, 225, 255, 95), 5.0, Qt::SolidLine, Qt::RoundCap));
+        for (const NetSeg& ns : m_netSegs) {
+            if (ns.net != m_highlightedNet) continue;
+            const float dz = ns.explodeFactor * m_explodeAmount;
+            QPointF sa, sb;
+            if (projectWorldToScreen(QVector3D(ns.a.x(), ns.a.y(), ns.a.z() + dz), sa) &&
+                projectWorldToScreen(QVector3D(ns.b.x(), ns.b.y(), ns.b.z() + dz), sb)) {
+                p.drawLine(sa, sb);
+            }
+        }
+        p.setPen(QPen(QColor(160, 250, 255, 240), 2.0, Qt::SolidLine, Qt::RoundCap));
+        for (const NetSeg& ns : m_netSegs) {
+            if (ns.net != m_highlightedNet) continue;
+            const float dz = ns.explodeFactor * m_explodeAmount;
+            QPointF sa, sb;
+            if (projectWorldToScreen(QVector3D(ns.a.x(), ns.a.y(), ns.a.z() + dz), sa) &&
+                projectWorldToScreen(QVector3D(ns.b.x(), ns.b.y(), ns.b.z() + dz), sb)) {
+                p.drawLine(sa, sb);
+            }
+        }
+        p.setBrush(QColor(255, 220, 90, 210));
+        p.setPen(QPen(QColor(0, 225, 255, 235), 1.4));
+        for (const NetPad& np : m_netPads) {
+            if (np.net != m_highlightedNet) continue;
+            const float dz = np.explodeFactor * m_explodeAmount;
+            QPointF sp;
+            if (projectWorldToScreen(QVector3D(np.pos.x(), np.pos.y(), np.pos.z() + dz), sp)) {
+                p.drawEllipse(sp, 4.5, 4.5);
+            }
+        }
+    }
+
+    // 2. 3D Wireframe Highlight + HUD badge for selected (amber) & hovered (cyan) component
+    auto drawProxyHighlight = [&](const QUuid& targetId, const QColor& stroke, const QColor& textCol) {
+        if (targetId.isNull()) return;
+        const PickProxy* target = nullptr;
+        for (const PickProxy& pr : m_pickProxies) {
+            if (pr.id == targetId) { target = &pr; break; }
+        }
+        if (!target) return;
+        const float dz = target->explodeFactor * m_explodeAmount;
+        QPointF corners[8];
+        bool ok[8] = {};
+        QPointF mn(1e9, 1e9), mx(-1e9, -1e9);
+        int validCount = 0;
+        for (int i = 0; i < 8; ++i) {
+            const QVector3D c(
+                (i & 1) ? target->bmax.x() : target->bmin.x(),
+                (i & 2) ? target->bmax.y() : target->bmin.y(),
+                ((i & 4) ? target->bmax.z() : target->bmin.z()) + dz);
+            ok[i] = projectWorldToScreen(c, corners[i]);
+            if (ok[i]) {
+                mn.setX(std::min(mn.x(), corners[i].x()));
+                mn.setY(std::min(mn.y(), corners[i].y()));
+                mx.setX(std::max(mx.x(), corners[i].x()));
+                mx.setY(std::max(mx.y(), corners[i].y()));
+                ++validCount;
+            }
+        }
+        if (validCount < 2) return;
+        static constexpr int kEdges[12][2] = {
+            {0,1},{1,3},{3,2},{2,0},
+            {4,5},{5,7},{7,6},{6,4},
+            {0,4},{1,5},{2,6},{3,7}
+        };
+        p.setPen(QPen(stroke, 1.8, Qt::SolidLine));
+        for (int e = 0; e < 12; ++e) {
+            if (ok[kEdges[e][0]] && ok[kEdges[e][1]])
+                p.drawLine(corners[kEdges[e][0]], corners[kEdges[e][1]]);
+        }
+        QString label = m_componentRefs.value(targetId, QStringLiteral("Component"));
+        if (!target->primaryNet.isEmpty()) label += QStringLiteral(" · ") + target->primaryNet;
+        QRectF textRect = p.fontMetrics().boundingRect(label).adjusted(-9, -4, 9, 4);
+        textRect.moveBottomLeft(QPointF(mn.x(), mn.y() - 6.0));
+        if (textRect.top() < 4.0) textRect.moveTop(mx.y() + 6.0);
+        p.setPen(QPen(stroke, 1.0));
+        p.setBrush(QColor(14, 20, 28, 228));
+        p.drawRoundedRect(textRect, 4.0, 4.0);
+        p.setPen(textCol);
+        p.drawText(textRect, Qt::AlignCenter, label);
+    };
+
+    if (!m_selectedId.isNull())
+        drawProxyHighlight(m_selectedId, QColor(255, 195, 70, 235), QColor(255, 225, 140));
+    if (m_showHoverInfo && !m_hoverId.isNull() && m_hoverId != m_selectedId)
+        drawProxyHighlight(m_hoverId, QColor(110, 215, 255, 230), QColor(180, 238, 255));
 }
 
 void PCB3DView::saveViewBookmark(int slot) {
@@ -3468,7 +3609,38 @@ void PCB3DView::mouseReleaseEvent(QMouseEvent* event) {
                 return;
             }
             QUuid id;
-            if (pickAt(event->pos(), id)) emit componentPicked(id);
+            if (pickAt(event->pos(), id)) {
+                setSelectedComponent(id);
+                emit componentPicked(id);
+            } else {
+                // Click on bare copper/pad highlights that net; click on empty board clears selection
+                QVector3D hitPt;
+                QString pickedNet;
+                if (intersectBoardPlane(event->pos(), hitPt)) {
+                    float bestD2 = 1.44f; // 1.2 mm pick radius
+                    for (const NetPad& np : m_netPads) {
+                        const float dx = hitPt.x() - np.pos.x();
+                        const float dy = hitPt.y() - np.pos.y();
+                        const float d2 = dx * dx + dy * dy;
+                        if (d2 < bestD2) { bestD2 = d2; pickedNet = np.net; }
+                    }
+                    for (const NetSeg& ns : m_netSegs) {
+                        const float vx = ns.b.x() - ns.a.x();
+                        const float vy = ns.b.y() - ns.a.y();
+                        const float l2 = vx * vx + vy * vy;
+                        const float t = (l2 > 1e-8f)
+                            ? std::clamp(((hitPt.x() - ns.a.x()) * vx + (hitPt.y() - ns.a.y()) * vy) / l2, 0.0f, 1.0f)
+                            : 0.0f;
+                        const float px = ns.a.x() + t * vx;
+                        const float py = ns.a.y() + t * vy;
+                        const float d2 = (hitPt.x() - px) * (hitPt.x() - px) + (hitPt.y() - py) * (hitPt.y() - py);
+                        if (d2 < bestD2) { bestD2 = d2; pickedNet = ns.net; }
+                    }
+                }
+                m_selectedId = QUuid();
+                m_highlightedNet = pickedNet;
+                update();
+            }
         } else if (std::abs(m_velYaw) + std::abs(m_velPitch) > 0.6f) {
             m_inertiaTimer.start();
         } else {
@@ -3712,7 +3884,7 @@ bool PCB3DView::rayIntersectsAabb(const QVector3D& ro, const QVector3D& rd,
 }
 
 bool PCB3DView::cpuPickAt(const QPoint& pos, QUuid& outId) const {
-    if (m_pickGrid.valid && cpuPickGridAt(pos, outId)) return true;
+    if (std::abs(m_explodeAmount) < 1e-4f && m_pickGrid.valid && cpuPickGridAt(pos, outId)) return true;
     if (m_pickProxies.isEmpty()) return false;
     const QVector3D ro = unprojectToWorld(pos, -1.0f);
     const QVector3D rf = unprojectToWorld(pos, 1.0f);
@@ -3720,8 +3892,11 @@ bool PCB3DView::cpuPickAt(const QPoint& pos, QUuid& outId) const {
     float bestT = 1e30f;
     bool hit = false;
     for (const PickProxy& proxy : m_pickProxies) {
+        const float dz = proxy.explodeFactor * m_explodeAmount;
+        const QVector3D bmin(proxy.bmin.x(), proxy.bmin.y(), proxy.bmin.z() + dz);
+        const QVector3D bmax(proxy.bmax.x(), proxy.bmax.y(), proxy.bmax.z() + dz);
         float t = 0.0f;
-        if (rayIntersectsAabb(ro, rd, proxy.bmin, proxy.bmax, t) && t < bestT) {
+        if (rayIntersectsAabb(ro, rd, bmin, bmax, t) && t < bestT) {
             bestT = t;
             outId = proxy.id;
             hit = true;

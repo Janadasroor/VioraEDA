@@ -526,12 +526,18 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     int lay = layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::TopSilkscreen;
 
                     double textH = 1.2;
+                    int justify = 0; // -1 = left, 0 = center, +1 = right
                     if (const SExp* eff = child.child("effects")) {
                         if (const SExp* fnt = eff->child("font")) {
                             if (const SExp* sz = fnt->child("size")) {
                                 const QStringList sp = sz->value.split(' ', Qt::SkipEmptyParts);
                                 if (!sp.isEmpty() && sp[0].toDouble() > 0.1) textH = sp[0].toDouble();
                             }
+                        }
+                        if (const SExp* jn = eff->child("justify")) {
+                            const QString jv = jn->value.toLower();
+                            if (jv.contains("left")) justify = -1;
+                            else if (jv.contains("right")) justify = 1;
                         }
                     }
                     QGraphicsTextItem* textItem = scene->addText(txtVal);
@@ -540,6 +546,7 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     if (std::abs(rot) > 1e-3) textItem->setRotation(-rot);
                     textItem->setData(0x534C4B4C, lay);
                     textItem->setData(0x534C4B48, textH);
+                    textItem->setData(0x534C4B4A, justify);
                     PCBLayer* pLayer = PCBLayerManager::instance().layer(lay);
                     if (pLayer) textItem->setDefaultTextColor(pLayer->color());
                     else textItem->setDefaultTextColor(Qt::white);
