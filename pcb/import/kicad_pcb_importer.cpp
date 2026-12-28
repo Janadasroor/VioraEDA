@@ -730,6 +730,67 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                 }
             }
 
+            // Parse footprint silkscreen graphics (fp_line, fp_rect on F.SilkS / B.SilkS)
+            {
+                const double qtRad = qtCompRot * M_PI / 180.0;
+                const double cs = std::cos(qtRad);
+                const double sn = std::sin(qtRad);
+                auto fpToWorld = [&](double lx, double ly) -> QPointF {
+                    return QPointF(compPos.x() + lx * cs - ly * sn,
+                                   compPos.y() + lx * sn + ly * cs);
+                };
+                auto readStrokeWidth = [](const SExp& node) -> double {
+                    if (const SExp* st = node.child("stroke")) {
+                        if (const SExp* w = st->child("width")) {
+                            double v = w->value.toDouble();
+                            if (v > 0.0) return v;
+                        }
+                    }
+                    if (const SExp* w = node.child("width")) {
+                        double v = w->value.toDouble();
+                        if (v > 0.0) return v;
+                    }
+                    return 0.12;
+                };
+                auto addSilkSeg = [&](QPointF a, QPointF b, int lay, double w) {
+                    if ((a - b).manhattanLength() < 1e-4) return;
+                    TraceItem* seg = new TraceItem(a, b);
+                    seg->setWidth(w);
+                    seg->setLayer(lay);
+                    scene->addItem(seg);
+                };
+                for (const auto& sub : child.children) {
+                    const bool isLine = (sub.name.compare("fp_line", Qt::CaseInsensitive) == 0);
+                    const bool isRect = (sub.name.compare("fp_rect", Qt::CaseInsensitive) == 0);
+                    if (!isLine && !isRect) continue;
+                    const SExp* lNode = sub.child("layer");
+                    if (!lNode) continue;
+                    const int lay = mapKiCadLayer(lNode->value);
+                    if (lay != PCBLayerManager::TopSilkscreen && lay != PCBLayerManager::BottomSilkscreen) continue;
+                    const SExp* stNode = sub.child("start");
+                    const SExp* enNode = sub.child("end");
+                    if (!stNode || !enNode) continue;
+                    const QStringList sp = stNode->value.split(' ', Qt::SkipEmptyParts);
+                    const QStringList ep = enNode->value.split(' ', Qt::SkipEmptyParts);
+                    if (sp.size() < 2 || ep.size() < 2) continue;
+                    const double x1 = sp[0].toDouble(), y1 = sp[1].toDouble();
+                    const double x2 = ep[0].toDouble(), y2 = ep[1].toDouble();
+                    const double w = readStrokeWidth(sub);
+                    if (isLine) {
+                        addSilkSeg(fpToWorld(x1, y1), fpToWorld(x2, y2), lay, w);
+                    } else {
+                        const QPointF p0 = fpToWorld(x1, y1);
+                        const QPointF p1 = fpToWorld(x2, y1);
+                        const QPointF p2 = fpToWorld(x2, y2);
+                        const QPointF p3 = fpToWorld(x1, y2);
+                        addSilkSeg(p0, p1, lay, w);
+                        addSilkSeg(p1, p2, lay, w);
+                        addSilkSeg(p2, p3, lay, w);
+                        addSilkSeg(p3, p0, lay, w);
+                    }
+                }
+            }
+
             if (hasPads && localMaxX > localMinX && localMaxY > localMinY) {
                 // Re-center asymmetric footprints (e.g. pin headers with Pin 1 at local 0,0) so
                 // ComponentItem's centered body aligns with its pads while keeping exact world pad positions.
