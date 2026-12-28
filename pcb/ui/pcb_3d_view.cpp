@@ -108,6 +108,28 @@ void appendRing(QVector<PCB3DView::Vertex>& out,
     }
 }
 
+void appendDisk(QVector<PCB3DView::Vertex>& out,
+                float cx, float cy, float radius, float z, bool upNormal,
+                int segments = 20) {
+    if (radius <= 1e-6f) return;
+    const QVector3D n = upNormal ? QVector3D(0, 0, 1) : QVector3D(0, 0, -1);
+    const QVector3D center(cx, cy, z);
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = float(i) * float(2.0 * M_PI / segments);
+        const float a1 = float(i + 1) * float(2.0 * M_PI / segments);
+        const QVector3D p0(cx + radius * std::cos(a0), cy + radius * std::sin(a0), z);
+        const QVector3D p1(cx + radius * std::cos(a1), cy + radius * std::sin(a1), z);
+        out.push_back({center, n});
+        if (upNormal) {
+            out.push_back({p0, n});
+            out.push_back({p1, n});
+        } else {
+            out.push_back({p1, n});
+            out.push_back({p0, n});
+        }
+    }
+}
+
 void appendCylinder(QVector<PCB3DView::Vertex>& out,
                     float cx, float cy, float radius, float zTop, float zBot,
                     int segments = 24) {
@@ -827,8 +849,13 @@ void PCB3DView::initShadowMap() {
 
     QOpenGLFramebufferObjectFormat format;
     format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
-    format.setInternalTextureFormat(GL_RGBA16F);
+    format.setInternalTextureFormat(GL_RGBA32F);
     m_shadowFbo = new QOpenGLFramebufferObject(2048, 2048, format);
+    if (!m_shadowFbo->isValid()) {
+        format.setInternalTextureFormat(GL_RGBA16F);
+        delete m_shadowFbo;
+        m_shadowFbo = new QOpenGLFramebufferObject(2048, 2048, format);
+    }
     if (!m_shadowFbo->isValid()) {
         format.setInternalTextureFormat(GL_RGBA8);
         delete m_shadowFbo;
@@ -1050,9 +1077,11 @@ void PCB3DView::initShaders() {
             if (uHasShadowMap == 0) return 0.0;
             vec3 projCoords = vShadowPos.xyz / vShadowPos.w;
             projCoords = projCoords * 0.5 + 0.5;
-            if (projCoords.z > 1.0) return 0.0;
+            if (projCoords.x < 0.0 || projCoords.x > 1.0 ||
+                projCoords.y < 0.0 || projCoords.y > 1.0 ||
+                projCoords.z > 1.0) return 0.0;
             float currentDepth = projCoords.z;
-            float bias = max(0.005 * (1.0 - dot(normalize(vNormal), normalize(uLightPos - vWorldPos))), 0.0005);
+            float bias = max(0.006 * (1.0 - max(dot(normalize(vNormal), normalize(uLightPos - vWorldPos)), 0.0)), 0.0020);
             if (uQuality == 1) {
                 float d = texture(uShadowMap, projCoords.xy).r;
                 return currentDepth - bias > d ? 1.0 : 0.0;
@@ -1229,6 +1258,12 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uRoughness", 0.16f);
         m_shader.setUniformValue("uSpecularStrength", 1.28f);
         break;
+    case MaterialKind::DrillHole:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.045f, 0.055f, 0.070f));
+        m_shader.setUniformValue("uMetallic", 0.0f);
+        m_shader.setUniformValue("uRoughness", 0.96f);
+        m_shader.setUniformValue("uSpecularStrength", 0.02f);
+        break;
     case MaterialKind::Silkscreen:
         m_shader.setUniformValue("uAlbedo", QVector3D(0.96f, 0.96f, 0.96f));
         m_shader.setUniformValue("uMetallic", 0.0f);
@@ -1357,6 +1392,7 @@ void PCB3DView::rebuildSceneCache() {
     QVector<Vertex> copperTopV;
     QVector<Vertex> copperBottomV;
     QVector<Vertex> platingV;
+    QVector<Vertex> drillHoleV;
     QVector<Vertex> silkV;
     QVector<Vertex> silkCompV;
 
@@ -1484,6 +1520,8 @@ void PCB3DView::rebuildSceneCache() {
                 appendRing(platingV, px, py, rIn, rOut, padZTop, true);
                 appendRing(platingV, px, py, rIn, rOut, padZBot, false);
                 appendCylinder(platingV, px, py, rIn + 0.008f, padZTop, padZBot);
+                appendDisk(drillHoleV, px, py, rIn, padZTop - 0.002f, true, 20);
+                appendDisk(drillHoleV, px, py, rIn, padZBot + 0.002f, false, 20);
             } else {
                 const float padZ = (faceZ > 0) ? padZTop : padZBot;
                 QPointF c1 = pad->mapToScene(r.topLeft());
@@ -1513,6 +1551,8 @@ void PCB3DView::rebuildSceneCache() {
             appendRing(platingV, px, py, drill, outer, viaZTop, true);
             appendRing(platingV, px, py, drill, outer, viaZBot, false);
             appendCylinder(platingV, px, py, drill + 0.008f, viaZTop, viaZBot);
+            appendDisk(drillHoleV, px, py, drill, viaZTop - 0.002f, true, 16);
+            appendDisk(drillHoleV, px, py, drill, viaZBot + 0.002f, false, 16);
             includePoint(px - outer, py - outer);
             includePoint(px + outer, py + outer);
             continue;
@@ -1727,22 +1767,56 @@ void PCB3DView::rebuildSceneCache() {
                                    childPads.size() >= 4);
 
                 if (isHeader && (hasThroughHole || childPads.size() >= 2)) {
-                    // Pin header / socket: matte-black plastic housing + metallic gold pins at every pad
+                    // Pin header / socket / horizontal right-angle header / terminal block
                     const bool isHoriz = typeUpper.contains("HORIZONTAL");
                     const bool isSocket = typeUpper.contains("SOCKET");
-                    const float bodyH = isHoriz ? 3.2f : (isSocket ? 6.2f : 2.5f);
-                    const float pinTop = isHoriz ? 3.4f : (isSocket ? 6.6f : 7.8f);
+                    const bool isTerminalBlock = typeUpper.contains("PHOENIX") || typeUpper.contains("TERMINAL");
                     const float pinHalf = 0.32f;
-                    QVector<Vertex> bodyV, goldV;
-                    appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, bodyH);
-                    for (PadItem* pad : childPads) {
-                        const QPointF lp = pad->pos();
-                        const float px = isBottom ? float(-lp.x()) : float(lp.x());
-                        const float py = float(-lp.y());
-                        appendBoxAt(goldV, px - pinHalf, px + pinHalf, py - pinHalf, py + pinHalf, 0.0f, pinTop);
+                    QVector<Vertex> bodyV, goldV, metalV;
+                    if (isHoriz && !isTerminalBlock && !isSocket) {
+                        // Right-angle horizontal pin header (e.g. PinHeader_2x07_P2.54mm_Horizontal):
+                        // plastic insulator shroud on +X side + L-shaped gold pins extending horizontally in +X
+                        const float shroudX0 = hx - 0.15f;
+                        const float shroudX1 = hx + 2.45f;
+                        const float pinTipX = hx + 8.60f;
+                        const bool dualRow = (hx >= 1.5f);
+                        const float shroudH = dualRow ? 5.08f : 2.54f;
+                        appendBoxAt(bodyV, shroudX0, shroudX1, -hy, hy, 0.0f, shroudH);
+                        for (PadItem* pad : childPads) {
+                            const QPointF lp = pad->pos();
+                            const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                            const float py = float(-lp.y());
+                            const float zBend = (dualRow && px < 0.0f) ? 3.81f : 1.27f;
+                            // Vertical leg from pad up to bend height
+                            appendBoxAt(goldV, px - pinHalf, px + pinHalf, py - pinHalf, py + pinHalf, 0.0f, zBend + pinHalf);
+                            // Horizontal pin extending in +X through the shroud and past the board edge
+                            appendBoxAt(goldV, px - pinHalf, pinTipX, py - pinHalf, py + pinHalf, zBend - pinHalf, zBend + pinHalf);
+                        }
+                    } else if (isTerminalBlock) {
+                        // Horizontal pluggable terminal block (e.g. PhoenixContact MC)
+                        const float bodyH = 6.8f;
+                        appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, bodyH);
+                        for (PadItem* pad : childPads) {
+                            const QPointF lp = pad->pos();
+                            const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                            const float py = float(-lp.y());
+                            appendCappedCylinder(metalV, px, py, 0.75f, bodyH, bodyH + 0.15f, 12);
+                        }
+                    } else {
+                        // Vertical pin header or pin socket
+                        const float bodyH = isSocket ? 6.2f : 2.5f;
+                        const float pinTop = isSocket ? 6.6f : 7.8f;
+                        appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, bodyH);
+                        for (PadItem* pad : childPads) {
+                            const QPointF lp = pad->pos();
+                            const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                            const float py = float(-lp.y());
+                            appendBoxAt(goldV, px - pinHalf, px + pinHalf, py - pinHalf, py + pinHalf, 0.0f, pinTop);
+                        }
                     }
                     emitProcedural(MaterialKind::ComponentEpoxy, std::move(bodyV));
                     emitProcedural(MaterialKind::ComponentGold, std::move(goldV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
                 } else if (isResistor && !hasThroughHole) {
                     // SMD chip resistor: dark charcoal body + silver end-cap terminations
                     const float h = std::clamp(minor * 0.85f, 0.45f, 0.95f);
@@ -2053,9 +2127,10 @@ void PCB3DView::rebuildSceneCache() {
                          m_batches.last().bmin, m_batches.last().bmax);
     };
 
-    flushLayer(copperTopV, LayerFlag::CopperTop, MaterialKind::CopperTop, true);
-    flushLayer(copperBottomV, LayerFlag::CopperBottom, MaterialKind::CopperBottom, true);
+    flushLayer(copperTopV, LayerFlag::CopperTop, MaterialKind::CopperTop, false);
+    flushLayer(copperBottomV, LayerFlag::CopperBottom, MaterialKind::CopperBottom, false);
     flushLayer(platingV, LayerFlag::Plating, MaterialKind::Plating, false);
+    flushLayer(drillHoleV, LayerFlag::Plating, MaterialKind::DrillHole, false);
 
     // Substrate
     {
@@ -2063,7 +2138,7 @@ void PCB3DView::rebuildSceneCache() {
         b.first = int(verts.size());
         b.layer = LayerFlag::Substrate;
         b.material = MaterialKind::SolderMask;
-        b.castShadow = true;
+        b.castShadow = false;
         if (hasPolygonOutline) {
             QPolygonF openPoly = outerEdgeCutOutline;
             if (openPoly.first() == openPoly.last()) openPoly.removeLast();
