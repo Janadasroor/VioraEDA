@@ -24,11 +24,15 @@
 #include <QHash>
 #include <QMap>
 #include <QSet>
+#include "../models/drc_types.h"
 #include <QColor>
 #include <QLibrary>
 
+class TestPCBSystem;
+
 class PCB3DView : public QOpenGLWidget, protected QOpenGLFunctions {
     Q_OBJECT
+    friend class TestPCBSystem;
 public:
     explicit PCB3DView(QWidget* parent = nullptr);
     ~PCB3DView() override;
@@ -49,6 +53,12 @@ public:
     void setSelectedComponent(const QUuid& id);
     void setHighlightedNet(const QString& netName);
     QString highlightedNet() const { return m_highlightedNet; }
+    void setClipPlane(int axis, float normalizedPos, bool invert = false);
+    int clipAxis() const { return m_clipAxis; }
+    float clipPosition() const { return m_clipPos; }
+    void setDrcViolations(const QList<DRCViolation>& violations);
+    void setShowDrcMarkers(bool show);
+    int drcViolationCount() const { return int(m_drcViolations.size()); }
     void setSubstrateAlpha(float alpha);
     void setEnhancedLighting(bool enabled);
     void setOrthographic(bool enabled);
@@ -199,6 +209,7 @@ private:
     ObjMesh loadOBJ(const QString& path);
     ObjMesh loadObjMeshFromText(const QString& text) const;
     ObjMesh loadVrmlMeshFromText(const QString& text) const;
+    ObjMesh loadStlMeshFromBytes(const QByteArray& bytes) const;
     ObjMesh loadStepMeshFromText(const QString& text) const;
     ObjMesh loadIgesMeshFromText(const QString& text) const;
     QString expandModelEnvVars(const QString& rawPath) const;
@@ -257,6 +268,11 @@ private:
     QVector<NetPad> m_netPads;
     QUuid m_selectedId;
     QString m_highlightedNet;
+    int m_clipAxis = 0;       // 0=Off, 1=X, 2=Y, 3=Z
+    float m_clipPos = 0.5f;   // 0..1 across board bounds
+    bool m_clipInvert = false;
+    QList<DRCViolation> m_drcViolations;
+    bool m_showDrcMarkers = true;
     QHash<QString, MeshBake> m_meshBakeCache;
     QMap<QString, ObjMesh> m_objCache;
     QSet<QUuid> m_collidedComponents;

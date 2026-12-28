@@ -932,6 +932,31 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                 }
             }
 
+            // Parse optional KiCad 3D (model "<path>" (offset (xyz ...)) (scale (xyz ...)) (rotate (xyz ...)))
+            if (const SExp* mNode = child.child("model")) {
+                QString mPath = !mNode->values.isEmpty() ? mNode->values[0] : mNode->value;
+                mPath.remove('"');
+                if (!mPath.trimmed().isEmpty()) {
+                    comp->setModelPath(mPath.trimmed());
+                    auto parseXyz = [](const SExp* parent, const char* key, const QVector3D& def) -> QVector3D {
+                        if (!parent) return def;
+                        const SExp* sub = parent->child(key);
+                        if (!sub) return def;
+                        const SExp* xyz = sub->child("xyz");
+                        if (!xyz) return def;
+                        if (xyz->values.size() >= 3) {
+                            return QVector3D(xyz->values[0].toFloat(), xyz->values[1].toFloat(), xyz->values[2].toFloat());
+                        }
+                        const QStringList p = xyz->value.split(' ', Qt::SkipEmptyParts);
+                        if (p.size() >= 3) return QVector3D(p[0].toFloat(), p[1].toFloat(), p[2].toFloat());
+                        return def;
+                    };
+                    comp->setModelOffset(parseXyz(mNode, "offset", QVector3D(0, 0, 0)));
+                    comp->setModelScale3D(parseXyz(mNode, "scale", QVector3D(1, 1, 1)));
+                    comp->setModelRotation(parseXyz(mNode, "rotate", QVector3D(0, 0, 0)));
+                }
+            }
+
             if (hasPads && localMaxX > localMinX && localMaxY > localMinY) {
                 // Re-center asymmetric footprints (e.g. pin headers with Pin 1 at local 0,0) so
                 // ComponentItem's centered body aligns with its pads while keeping exact world pad positions.
@@ -942,6 +967,9 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     const double wx = compPos.x() + cx * std::cos(qtRad) - cy * std::sin(qtRad);
                     const double wy = compPos.y() + cx * std::sin(qtRad) + cy * std::cos(qtRad);
                     comp->setPos(QPointF(wx, wy));
+                    if (!comp->modelPath().isEmpty()) {
+                        comp->setModelOffset(comp->modelOffset() - QVector3D(float(cx), float(cy), 0.0f));
+                    }
                     for (PadItem* pad : importedPads) {
                         const QPointF shifted = pad->pos() - QPointF(cx, cy);
                         pad->setPos(shifted);

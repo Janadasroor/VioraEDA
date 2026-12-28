@@ -16,6 +16,7 @@
 #include "../pcb/editor/pcb_eco_resolver.h"
 #include "../footprints/footprint_library.h"
 #include "../pcb/drc/pcb_drc.h"
+#include "../pcb/ui/pcb_3d_view.h"
 #include "../pcb/analysis/design_report_generator.h"
 #include "../pcb/manufacturing/manufacturing_exporter.h"
 #include "../pcb/editor/pcb_export_manager.h"
@@ -1106,6 +1107,104 @@ void TestPCBSystem::testKiCad9RotatedAsymmetricFootprintPlacement() {
     }
     QVERIFY(sawPad1);
     QVERIFY(sawPad38);
+}
+
+
+void TestPCBSystem::testKiCadModelParsingAnd3DLoader() {
+    // 1. Verify KiCad (model ...) parsing + asymmetric footprint re-centering offset adjustment
+    const QString kicad = R"KICAD(
+(kicad_pcb (version 20241229) (generator "pcbnew")
+  (net 0 "")
+  (net 1 "VCC")
+  (footprint "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+    (layer "F.Cu")
+    (at 20.0 30.0 0)
+    (property "Reference" "J1" (at 0 0 0) (layer "F.SilkS"))
+    (property "Value" "Conn_01x02" (at 0 0 0) (layer "F.Fab"))
+    (pad "1" thru_hole rect (at 0 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 1 "VCC"))
+    (pad "2" thru_hole oval (at 0 2.54) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask"))
+    (model "${KICAD8_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x02_P2.54mm_Vertical.wrl"
+      (offset (xyz 1.0 -0.5 0.25))
+      (scale (xyz 1.0 1.5 2.0))
+      (rotate (xyz 0 0 90))
+    )
+  )
+)
+)KICAD";
+
+    QTemporaryFile tempFile;
+    QVERIFY(tempFile.open());
+    tempFile.write(kicad.toUtf8());
+    tempFile.flush();
+
+    QGraphicsScene scene;
+    auto stats = KiCadPCBImporter::importKiCadPCB(tempFile.fileName(), &scene);
+    QVERIFY2(stats.success, qPrintable(stats.error));
+    ComponentItem* j1 = nullptr;
+    for (QGraphicsItem* g : scene.items()) {
+        if (auto* c = dynamic_cast<ComponentItem*>(g)) j1 = c;
+    }
+    QVERIFY(j1 != nullptr);
+    QVERIFY(j1->modelPath().endsWith("PinHeader_1x02_P2.54mm_Vertical.wrl"));
+    // Pads at Y=0 and Y=2.54 => local center cy = +1.27 => offset.y adjusted by -1.27 (-0.5 - 1.27 = -1.77)
+    QVERIFY(std::abs(j1->modelOffset().x() - 1.0f) < 1e-3f);
+    QVERIFY(std::abs(j1->modelOffset().y() - (-1.77f)) < 1e-3f);
+    QVERIFY(std::abs(j1->modelOffset().z() - 0.25f) < 1e-3f);
+    QVERIFY(std::abs(j1->modelScale3D().y() - 1.5f) < 1e-3f);
+    QVERIFY(std::abs(j1->modelScale3D().z() - 2.0f) < 1e-3f);
+    QVERIFY(std::abs(j1->modelRotation().z() - 90.0f) < 1e-3f);
+
+    // 2. Verify multi-shape VRML 2.0 parser with KiCad 2.54 mm unit scaling
+    PCB3DView view;
+    const QString vrml = R"WRL(#VRML V2.0 utf8
+Shape {
+  geometry IndexedFaceSet {
+    coord Coordinate { point [ 0 0 0, 1 0 0, 1 1 0, 0 1 0 ] }
+    coordIndex [ 0, 1, 2, 3, -1 ]
+  }
+}
+Shape {
+  geometry IndexedFaceSet {
+    coord Coordinate { point [ 0 0 1, 1 0 1, 0 1 1 ] }
+    coordIndex [ 0, 1, 2, -1 ]
+  }
+}
+)WRL";
+    const PCB3DView::ObjMesh wrlMesh = view.loadVrmlMeshFromText(vrml);
+    // Shape 1 quad = 2 tris (6 verts), Shape 2 tri = 1 tri (3 verts) => 9 vertices total
+    QCOMPARE(wrlMesh.vertices.size(), 9);
+    bool foundScaled = false;
+    for (const auto& v : wrlMesh.vertices) {
+        if (std::abs(v.pos.z() - 2.54f) < 1e-3f) foundScaled = true;
+    }
+    QVERIFY2(foundScaled, "Expected VRML coordinates scaled by 2.54 mm");
+
+    // 3. Verify binary STL parser (1 triangle)
+    QByteArray binStl(84 + 50, '\0');
+    uint32_t triCount = 1;
+    std::memcpy(binStl.data() + 80, &triCount, 4);
+    float triData[12] = {
+        0.f, 0.f, 1.f,   // normal
+        0.f, 0.f, 0.f,   // v0
+        2.f, 0.f, 0.f,   // v1
+        0.f, 3.f, 0.f    // v2
+    };
+    std::memcpy(binStl.data() + 84, triData, sizeof(triData));
+    const PCB3DView::ObjMesh stlMesh = view.loadStlMeshFromBytes(binStl);
+    QCOMPARE(stlMesh.vertices.size(), 3);
+    QVERIFY(std::abs(stlMesh.vertices[1].pos.x() - 2.0f) < 1e-4f);
+    QVERIFY(std::abs(stlMesh.vertices[2].pos.y() - 3.0f) < 1e-4f);
+
+    // 4. Verify zero-rebuild clip plane & DRC overlay setters
+    view.setClipPlane(1, 0.45f, true);
+    QCOMPARE(view.clipAxis(), 1);
+    QVERIFY(std::abs(view.clipPosition() - 0.45f) < 1e-4f);
+    QCOMPARE(view.m_clipInvert, true);
+    QList<DRCViolation> drc;
+    drc.append(DRCViolation(DRCViolation::ClearanceViolation, DRCViolation::Error, "Clearance", QPointF(10, 10)));
+    view.setDrcViolations(drc);
+    view.setShowDrcMarkers(true);
+    QCOMPARE(view.m_showDrcMarkers, true);
 }
 
 QTEST_MAIN(TestPCBSystem)

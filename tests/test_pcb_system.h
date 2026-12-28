@@ -75,6 +75,7 @@ private slots:
     void testKiCad9PropertiesPadNetsAndLayers();
     void testMCADEdgeCutsAndComponentOnlyExport();
     void testKiCad9RotatedAsymmetricFootprintPlacement();
+    void testKiCadModelParsingAnd3DLoader();
 };
 
 #endif // TEST_PCB_SYSTEM_H
