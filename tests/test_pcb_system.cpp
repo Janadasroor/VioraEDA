@@ -1111,6 +1111,39 @@ void TestPCBSystem::testKiCad9RotatedAsymmetricFootprintPlacement() {
     }
     QVERIFY(sawPad1);
     QVERIFY(sawPad38);
+
+    // Verify KiCad omitted pad angle defaults to absolute 0 deg (not inheriting compRot=90 deg)
+    {
+        const QString rotFp = R"KICAD(
+(kicad_pcb (version 20240108) (generator "pcbnew")
+  (net 0 "")
+  (net 1 "A")
+  (net 2 "B")
+  (footprint "Test:USON_Rot90" (layer "F.Cu") (at 50 50 90)
+    (property "Reference" "U16" (at 0 0) (layer "F.SilkS"))
+    (pad "9" smd roundrect (at 0.385 -0.5) (size 0.25 0.55) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "A"))
+    (pad "10" smd roundrect (at 0.385 -1.0) (size 0.25 0.55) (layers "F.Cu" "F.Paste" "F.Mask") (net 2 "B"))
+  )
+)
+)KICAD";
+        QTemporaryFile tf;
+        QVERIFY(tf.open());
+        tf.write(rotFp.toUtf8());
+        tf.flush();
+
+        QGraphicsScene rotScene;
+        const auto rStats = KiCadPCBImporter::importKiCadPCB(tf.fileName(), &rotScene);
+        QVERIFY(rStats.success);
+
+        PCBDRC drc;
+        drc.rules().setMinClearance(0.12);
+        drc.runQuickCheck(&rotScene);
+        int shorts = 0;
+        for (const auto& v : drc.violations()) {
+            if (v.severity() == DRCViolation::Error && v.type() == DRCViolation::ShortCircuit) shorts++;
+        }
+        QCOMPARE(shorts, 0);
+    }
 }
 
 
