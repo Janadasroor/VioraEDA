@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QApplication>
 #include <QClipboard>
+#include <QFileDialog>
 #include <QMessageBox>
 #include <QLabel>
 #include <QVBoxLayout>
@@ -115,7 +116,11 @@ bool IdeTabWidget::saveCurrentFile() {
 bool IdeTabWidget::saveFileAs(int index) {
     auto* editor = editorAt(index);
     if (!editor) return false;
-    return editor->saveFile();
+    const QString target = QFileDialog::getSaveFileName(
+        this, "Save File As", editor->filePath(),
+        "FluxScript (*.flux);;JSON (*.json);;All Files (*)");
+    if (target.isEmpty()) return false;
+    return editor->saveFile(target);
 }
 
 void IdeTabWidget::closeTab(int index) {

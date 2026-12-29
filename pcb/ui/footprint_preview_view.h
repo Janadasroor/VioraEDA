@@ -18,6 +18,7 @@ public:
     explicit FootprintPreviewView(QWidget* parent = nullptr);
     void setFootprint(const FootprintDefinition& def);
     void clear();
+    void applyTheme();
 
 protected:
     void resizeEvent(QResizeEvent* event) override;

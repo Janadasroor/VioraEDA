@@ -382,22 +382,16 @@ void SchematicEditor::setupTabBarSignals() {
     // Install event filter for right-click context menu
     tabBar->installEventFilter(this);
 
-    // Track tab modifications via undo stack clean/dirty state
-    connect(m_undoStack, &QUndoStack::cleanChanged, this, [this](bool isClean) {
-        int currentIndex = m_workspaceTabs->currentIndex();
-        if (currentIndex >= 0) {
-            updateTabModifiedIndicator(currentIndex, !isClean);
-        }
-    });
-
-    // Update modified indicator when tab changes
+    // Update modified indicator when tab changes (per-tab undo stacks emit cleanChanged directly)
     connect(m_workspaceTabs, &QTabWidget::currentChanged, this, [this](int index) {
         if (index >= 0) {
             QWidget* widget = m_workspaceTabs->widget(index);
-            if (widget) {
-                QString filePath = widget->property("filePath").toString();
-                bool isModified = filePath.isEmpty() ? !m_undoStack->isClean() : m_isModified;
+            if (auto* view = qobject_cast<SchematicView*>(widget)) {
+                QUndoStack* stack = view->undoStack();
+                const bool isModified = stack ? !stack->isClean() : m_isModified;
                 updateTabModifiedIndicator(index, isModified);
+            } else if (widget) {
+                updateTabModifiedIndicator(index, widget->property("dirty").toBool());
             }
         }
     });

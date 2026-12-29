@@ -50,10 +50,34 @@ NCDrillExporter::DrillExportResult NCDrillExporter::exportDrills(QGraphicsScene*
 
     // Collect holes and build tool tables
     QList<DrillHole> pthHoles = collectHoles(scene, true);
-    QList<DrillHole> npthHoles = options.separatePTH ? collectHoles(scene, false) : QList<DrillHole>();
+    QList<DrillHole> npthHoles;
+    QMap<double, int> pthTools;
+    QMap<double, int> npthTools;
 
-    QMap<double, int> pthTools = collectToolTable(scene, true);
-    QMap<double, int> npthTools = options.separatePTH ? collectToolTable(scene, false) : QMap<double, int>();
+    if (options.separatePTH) {
+        npthHoles = collectHoles(scene, false);
+        pthTools = collectToolTable(scene, true);
+        npthTools = collectToolTable(scene, false);
+    } else {
+        // Merge non-plated holes into the single combined drill file
+        pthHoles.append(collectHoles(scene, false));
+        QSet<double> allSizes;
+        for (const DrillHole& h : pthHoles) {
+            if (h.diameter > 0.001) allSizes.insert(h.diameter);
+        }
+        QList<double> sortedSizes = allSizes.values();
+        std::sort(sortedSizes.begin(), sortedSizes.end());
+        int toolCode = 1;
+        for (double sz : sortedSizes) {
+            pthTools[sz] = toolCode++;
+        }
+        std::sort(pthHoles.begin(), pthHoles.end(), [&pthTools](const DrillHole& a, const DrillHole& b) {
+            int ta = pthTools.value(a.diameter, 999);
+            int tb = pthTools.value(b.diameter, 999);
+            if (ta != tb) return ta < tb;
+            return a.diameter < b.diameter;
+        });
+    }
 
     // Write PTH file
     {
@@ -144,25 +168,47 @@ QString NCDrillExporter::generateDrillContent(QGraphicsScene* scene, bool plated
 // Tool table collection
 // ============================================================================
 
+static constexpr int kPlatedDataKey = 0x4E50; // 'NP' — non-plated flag
+
+static bool isItemPlated(QGraphicsItem* gItem) {
+    if (!gItem) return true;
+    const QVariant platedData = gItem->data(kPlatedDataKey);
+    if (platedData.isValid() && !platedData.toBool()) {
+        return false;
+    }
+    if (auto* pad = dynamic_cast<PadItem*>(gItem)) {
+        if (auto* parent = dynamic_cast<ComponentItem*>(pad->parentItem())) {
+            const QString ref = parent->name();
+            if (ref.contains("MTG", Qt::CaseInsensitive) || ref.contains("HOLE", Qt::CaseInsensitive)) {
+                return false;
+            }
+        }
+        if (pad->padShape().compare("mountinghole", Qt::CaseInsensitive) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 QMap<double, int> NCDrillExporter::collectToolTable(QGraphicsScene* scene, bool plated) {
     QMap<double, int> toolTable;
+    if (!scene) return toolTable;
     int toolCode = 1;
 
     QSet<double> uniqueSizes;
 
     for (auto* item : scene->items()) {
         double drill = 0;
-        bool isPlated = true;
 
         if (auto* via = dynamic_cast<ViaItem*>(item)) {
             drill = via->drillSize();
-            isPlated = true; // Vias are always plated
         } else if (auto* pad = dynamic_cast<PadItem*>(item)) {
             drill = pad->drillSize();
-            // Pads with drill > 0 are through-hole; assume plated unless marked otherwise
-            isPlated = true;
+        } else {
+            continue;
         }
 
+        const bool isPlated = isItemPlated(item);
         if (drill > 0.001 && isPlated == plated) {
             uniqueSizes.insert(drill);
         }
@@ -179,36 +225,20 @@ QMap<double, int> NCDrillExporter::collectToolTable(QGraphicsScene* scene, bool 
     return toolTable;
 }
 
-static constexpr int kPlatedDataKey = 0x4E50; // 'NP' — non-plated flag
-
 bool NCDrillExporter::hasNonPlatedHoles(QGraphicsScene* scene) {
     if (!scene) return false;
 
     for (auto* gItem : scene->items()) {
-        // Check for explicit non-plated marker (data set to false)
-        QVariant platedData = gItem->data(kPlatedDataKey);
-        if (platedData.isValid() && !platedData.toBool())
-            return true;
-
-        // Non-plated vias (mechanical only)
+        double drill = 0.0;
         if (auto* via = dynamic_cast<ViaItem*>(gItem)) {
-            if (!via->netName().isEmpty()) continue;
-            // Untracked vias with non-plated marker
-            if (gItem->data(kPlatedDataKey).isValid() && !gItem->data(kPlatedDataKey).toBool())
-                return true;
+            drill = via->drillSize();
+        } else if (auto* pad = dynamic_cast<PadItem*>(gItem)) {
+            drill = pad->drillSize();
+        } else {
+            continue;
         }
-
-        // Pads: look for mounting hole patterns
-        if (auto* pad = dynamic_cast<PadItem*>(gItem)) {
-            if (pad->drillSize() <= 0.001) continue; // SMD
-            // Check parent component reference for MTG/HOLE indicators
-            if (auto* parent = dynamic_cast<ComponentItem*>(pad->parentItem())) {
-                QString ref = parent->name();
-                if (ref.contains("MTG", Qt::CaseInsensitive) || ref.contains("HOLE", Qt::CaseInsensitive))
-                    return true;
-            }
-            if (pad->padShape().toLower() == "mountinghole")
-                return true;
+        if (drill > 0.001 && !isItemPlated(gItem)) {
+            return true;
         }
     }
     return false;
@@ -237,13 +267,14 @@ QList<NCDrillExporter::DrillHole> NCDrillExporter::collectHoles(QGraphicsScene* 
 
         if (auto* via = dynamic_cast<ViaItem*>(gItem)) {
             drill = via->drillSize();
-            pos = via->pos();
+            pos = via->scenePos();
             netName = via->netName();
             itemName = "Via";
             startLayer = via->startLayer();
             endLayer = via->endLayer();
             isBlindBuried = via->viaType() != "Through";
             isMicrovia = via->isMicrovia();
+            isPlated = isItemPlated(via);
             hole.rotation = 0;
         } else if (auto* pad = dynamic_cast<PadItem*>(gItem)) {
             drill = pad->drillSize();
@@ -263,9 +294,8 @@ QList<NCDrillExporter::DrillHole> NCDrillExporter::collectHoles(QGraphicsScene* 
                 itemName = "Pad";
             }
 
-            // Check for non-plated marker
-            QVariant platedData = pad->data(kPlatedDataKey);
-            isPlated = !platedData.isValid() || platedData.toBool();
+            // Consistent PTH/NPTH classification
+            isPlated = isItemPlated(pad);
 
             // Check for oblong/slot pads
             QString shape = pad->padShape().toLower();
@@ -323,35 +353,30 @@ QString NCDrillExporter::formatCoordinate(double value, const DrillOptions& opti
         coord = value * 0.0393701; // mm to inches
     }
 
-    // Format with proper digits
-    int integerDigits = options.integerDigits;
-    int decimalDigits = options.decimalDigits;
+    const int integerDigits = qMax(1, options.integerDigits);
+    const int decimalDigits = qMax(0, options.decimalDigits);
+    const int totalDigits = integerDigits + decimalDigits;
 
-    // Split into integer and decimal parts (handle negative coordinates)
-    double absCoord = qAbs(coord);
-    double intPart;
-    double fracPart = modf(absCoord, &intPart);
+    const bool isNegative = coord < 0.0;
+    const double scale = qPow(10.0, decimalDigits);
+    const long long scaled = static_cast<long long>(std::llround(qAbs(coord) * scale));
 
-    int intVal = static_cast<int>(intPart);
-    int fracVal = qRound(fracPart * qPow(10, decimalDigits));
-
-    QString result;
+    QString result = QString("%1").arg(scaled, totalDigits, 10, QChar('0'));
     if (options.zeroSuppression == LeadingZeros) {
-        // LZ: omit leading zeros
-        result = QString("%1%2").arg(intVal).arg(fracVal, decimalDigits, 10, QChar('0'));
-        // Remove leading zeros from integer part (but keep at least one digit)
+        // LZ: omit leading zeros (keep at least one digit)
         while (result.length() > 1 && result[0] == '0') {
             result.remove(0, 1);
         }
     } else {
-        // TZ: omit trailing zeros
-        result = QString("%1%2").arg(intVal).arg(fracVal, decimalDigits, 10, QChar('0'));
-        // Remove trailing zeros
+        // TZ: omit trailing zeros after full integer+decimal padding (keep at least one digit)
         while (result.length() > 1 && result.endsWith('0')) {
             result.chop(1);
         }
     }
 
+    if (isNegative && scaled != 0) {
+        result.prepend('-');
+    }
     return result;
 }
 
@@ -374,15 +399,13 @@ QString NCDrillExporter::generateNPTHFileName(const QString& outputDirectory, co
 // ============================================================================
 
 void NCDrillExporter::writeHeader(QTextStream& out, const DrillOptions& options) {
+    const QString unitStr = (options.unit == Millimeters) ? "METRIC" : "INCH";
+    const QString zeroStr = (options.zeroSuppression == LeadingZeros) ? "LZ" : "TZ";
+
     if (!options.includeHeaderComments) {
         out << "M48\n";
-        QString unitStr = (options.unit == Millimeters) ? "METRIC" : "INCH";
-        QString zeroStr = (options.zeroSuppression == LeadingZeros) ? "LZ" : "TZ";
+        out << QString("FMAT,%1\n").arg(options.format == Excellon2 ? 2 : 1);
         out << QString("%1,%2\n").arg(unitStr, zeroStr);
-        out << "FMAT,2\n"; // Excellon-2
-        out << "%\n";
-        out << "G90\n"; // Absolute mode
-        out << "G05\n"; // Drill mode
         return;
     }
 
@@ -398,39 +421,27 @@ void NCDrillExporter::writeHeader(QTextStream& out, const DrillOptions& options)
 
     out << "M48\n";
     out << "; DRILL file for VioraEDA PCB\n";
-    out << "; FORMAT={";
-
-    // Format specification
-    QString unitStr = (options.unit == Millimeters) ? "METRIC" : "INCH";
-    QString zeroStr = (options.zeroSuppression == LeadingZeros) ? "LZ" : "TZ";
-    out << unitStr << "," << zeroStr << "}\n";
-
+    out << QString("; FORMAT={%1:%2/ absolute / %3 / %4}\n")
+        .arg(options.integerDigits)
+        .arg(options.decimalDigits)
+        .arg(options.unit == Millimeters ? "metric" : "inch")
+        .arg(options.zeroSuppression == LeadingZeros ? "suppress leading" : "suppress trailing");
     out << QString("FMAT,%1\n").arg(options.format == Excellon2 ? 2 : 1);
-
-    // Coordinate format specification
-    // FSLAX{integer}{decimal}Y{integer}{decimal}
-    out << QString("FSLAX%1%2Y%1%2\n").arg(options.integerDigits).arg(options.decimalDigits);
+    out << QString("%1,%2\n").arg(unitStr, zeroStr);
 
     if (options.programmingOrigin != QPointF(0, 0)) {
-        // G04 offset comment (not all parsers support G04, use comment)
         out << QString("; PROGRAMMING ORIGIN: X=%1 Y=%2\n")
             .arg(options.programmingOrigin.x(), 0, 'f', 3)
             .arg(options.programmingOrigin.y(), 0, 'f', 3);
     }
-
-    out << "%\n";
-    out << "G90\n"; // Absolute positioning mode
-    out << "G05\n"; // Drill mode
 }
 
 // ============================================================================
-// Tool table writing
+// Tool table writing (closes M48 header block with '%' before body commands)
 // ============================================================================
 
 void NCDrillExporter::writeToolTable(QTextStream& out, const QMap<double, int>& toolTable,
                                       const DrillOptions& options) {
-    if (toolTable.isEmpty()) return;
-
     for (auto it = toolTable.begin(); it != toolTable.end(); ++it) {
         double sizeMm = it.key();
         int toolCode = it.value();
@@ -441,9 +452,13 @@ void NCDrillExporter::writeToolTable(QTextStream& out, const QMap<double, int>& 
             displaySize = sizeMm * 0.0393701;
         }
 
-        // T{code}C{diameter} - Circular hole
+        // T{code}C{diameter} - Circular hole (must appear inside M48..% header)
         out << QString("T%1C%2\n").arg(toolCode).arg(displaySize, 0, 'f', options.decimalDigits);
     }
+
+    out << "%\n";
+    out << "G90\n"; // Absolute positioning mode
+    out << "G05\n"; // Drill mode
 }
 
 // ============================================================================
@@ -467,31 +482,27 @@ void NCDrillExporter::writeHoles(QTextStream& out, const QList<DrillHole>& holes
         // Apply programming origin offset
         QPointF offsetPos = hole.pos - options.programmingOrigin;
 
-        if (hole.isSlot && options.includeSlotRouting) {
-            // G85 slot routing for oblong holes
-            // For a slot: start point and end point along the long axis
-            double halfLen = (hole.slotLength - hole.diameter) / 2.0;
-            
-            // Calculate start and end points based on rotation
+        const double halfLen = (hole.slotLength - hole.diameter) / 2.0;
+        if (hole.isSlot && options.includeSlotRouting && halfLen > 0.001) {
+            // Standard Excellon-2 single-block G85 slot routing: X<sx>Y<sy>G85X<ex>Y<ey>
             double rad = qDegreesToRadians(hole.rotation);
             QPointF dir(cos(rad), sin(rad));
-            
+
             QPointF startPos = offsetPos - dir * halfLen;
             QPointF endPos = offsetPos + dir * halfLen;
 
-            out << "G85\n"; // Slot routing mode
-            out << QString("X%1Y%2\n")
+            // Negate Y to align Qt scene Y-down with Gerber/Excellon Y-up
+            out << QString("X%1Y%2G85X%3Y%4\n")
                 .arg(formatCoordinate(startPos.x(), options))
-                .arg(formatCoordinate(startPos.y(), options));
-            out << QString("X%1Y%2\n")
+                .arg(formatCoordinate(-startPos.y(), options))
                 .arg(formatCoordinate(endPos.x(), options))
-                .arg(formatCoordinate(endPos.y(), options));
+                .arg(formatCoordinate(-endPos.y(), options));
             out << "G05\n"; // Back to drill mode
         } else {
-            // Standard drill
+            // Standard drill (Y negated for Gerber/Excellon Y-up alignment)
             out << QString("X%1Y%2\n")
                 .arg(formatCoordinate(offsetPos.x(), options))
-                .arg(formatCoordinate(offsetPos.y(), options));
+                .arg(formatCoordinate(-offsetPos.y(), options));
         }
     }
 }

@@ -12,6 +12,8 @@
 #include <QMap>
 #include <QObject>
 
+class PCBTheme;
+
 // Represents a single PCB layer
 class PCBLayer {
 public:
@@ -137,10 +139,18 @@ public:
     // Layer colors (default scheme)
     static QColor copperTopColor() { return QColor(220, 40, 40); }      // Professional Red
     static QColor copperBottomColor() { return QColor(59, 130, 246); }  // Tech Blue
-    static QColor silkscreenColor() { return QColor(0, 255, 0, 240); }       // Neon Green
-    static QColor soldermaskColor() { return QColor(20, 150, 50, 80); }      // Translucent Green
-    static QColor edgeCutsColor() { return QColor(255, 255, 0); }            // Yellow
-    static QColor drillColor() { return QColor(100, 100, 100); }             // Grey
+    static QColor silkscreenColor() { return QColor(240, 240, 240); }   // Clean Silkscreen White
+    static QColor soldermaskColor() { return QColor(20, 100, 40, 140); }// Translucent Green
+    static QColor edgeCutsColor() { return QColor(255, 200, 0); }       // High-viz Amber/Yellow
+    static QColor drillColor() { return QColor(120, 120, 130); }        // Neutral Drill Grey
+
+    // Theme synchronization & active-layer contrast dimming
+    void syncColorsFromTheme(const PCBTheme* theme);
+    bool dimInactiveLayers() const { return m_dimInactiveLayers; }
+    void setDimInactiveLayers(bool dim);
+    double inactiveLayerOpacity() const { return m_inactiveLayerOpacity; }
+    void setInactiveLayerOpacity(double opacity) { m_inactiveLayerOpacity = qBound(0.08, opacity, 1.0); }
+    double effectiveLayerOpacity(int layerId) const;
 
     // Stackup structures
     struct StackupLayer {
@@ -181,6 +191,8 @@ private:
     QList<PCBLayer> m_layers;
     int m_activeLayerId;
     int m_copperLayerCount;  // 2 for 2-layer, 4 for 4-layer, etc.
+    bool m_dimInactiveLayers = false;
+    double m_inactiveLayerOpacity = 0.28;
     BoardStackup m_stackup;
 };
 

@@ -36,7 +36,7 @@ public:
         Protel
     };
 
-    static QList<NetlistNet> buildConnectivity(QGraphicsScene* scene, const QString& projectDir, class NetManager* netManager = nullptr);
+    static QList<NetlistNet> buildConnectivity(QGraphicsScene* scene, const QString& projectDir, class NetManager* netManager = nullptr, bool forSimulation = true);
     static QString generate(QGraphicsScene* scene, const QString& projectDir, Format format = FluxJSON, class NetManager* netManager = nullptr);
     static ECOPackage generateECOPackage(QGraphicsScene* scene, const QString& projectDir, class NetManager* netManager = nullptr);
     

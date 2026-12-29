@@ -1026,7 +1026,16 @@ std::vector<MeasResult> SimMeasEvaluator::evaluate(
                     priorMeasurements[mr.name] = mr.value;
                 }
             } else {
-                const double delta = 1e-9;
+                double delta = 1e-9;
+                for (const auto& wf : results.waveforms) {
+                    if (wf.xData.size() >= 2) {
+                        const double span = std::abs(wf.xData.back() - wf.xData.front());
+                        if (span > 0.0) {
+                            delta = std::clamp(span * 1e-5, 1e-12, 1e-3);
+                            break;
+                        }
+                    }
+                }
                 double left = 0.0, right = 0.0;
                 if (!evaluateExpression(results, stmt.expr, sampleTime - delta, true, 0, priorMeasurements, left) ||
                     !evaluateExpression(results, stmt.expr, sampleTime + delta, true, 0, priorMeasurements, right)) {
@@ -1162,22 +1171,24 @@ std::vector<MeasResult> SimMeasEvaluator::evaluate(
                 mr.valid = true;
                 break;
             case MeasFunction::MIN_AT: {
-                if (view.yData.empty() || view.xData.empty()) {
+                const size_t n = std::min(view.yData.size(), view.xData.size());
+                if (n == 0) {
                     mr.error = "Empty waveform";
                     break;
                 }
-                auto mnIt = std::min_element(view.yData.begin(), view.yData.end());
+                auto mnIt = std::min_element(view.yData.begin(), view.yData.begin() + static_cast<std::ptrdiff_t>(n));
                 size_t idx = static_cast<size_t>(std::distance(view.yData.begin(), mnIt));
                 mr.value = view.xData[idx];
                 mr.valid = true;
                 break;
             }
             case MeasFunction::MAX_AT: {
-                if (view.yData.empty() || view.xData.empty()) {
+                const size_t n = std::min(view.yData.size(), view.xData.size());
+                if (n == 0) {
                     mr.error = "Empty waveform";
                     break;
                 }
-                auto mxIt = std::max_element(view.yData.begin(), view.yData.end());
+                auto mxIt = std::max_element(view.yData.begin(), view.yData.begin() + static_cast<std::ptrdiff_t>(n));
                 size_t idx = static_cast<size_t>(std::distance(view.yData.begin(), mxIt));
                 mr.value = view.xData[idx];
                 mr.valid = true;

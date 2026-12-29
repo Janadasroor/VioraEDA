@@ -77,13 +77,16 @@ bool LspClient::startServer(const QString& serverPath) {
     connect(m_process, &QProcess::readyReadStandardOutput, this, &LspClient::onReadReady);
 
     connect(m_process, &QProcess::readyReadStandardError, this, [this]() {
+        if (!m_process) return;
         QByteArray err = m_process->readAllStandardError();
         qWarning() << "LspClient Server Stderr:" << err;
     });
 
     connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        qWarning() << "LspClient Server Error occurred:" << error << m_process->errorString();
-        emit errorOccurred(m_process->errorString());
+        if (!m_process) return;
+        const QString errStr = m_process->errorString();
+        qWarning() << "LspClient Server Error occurred:" << error << errStr;
+        emit errorOccurred(errStr);
     });
 
     m_process->start(server, QStringList() << "--stdio");
@@ -592,9 +595,12 @@ void LspClient::requestSignatureHelp(const QString& filePath, int line, int char
                         : s["documentation"].toObject()["value"].toString();
                     QJsonArray params = s["parameters"].toArray();
                     for (const QJsonValue& p : params) {
-                        sig.parameters.append(p.toObject()["label"].isString()
-                            ? p.toObject()["label"].toString()
-                            : p.toObject()["label"].toArray()[0].toString());
+                        const QJsonValue labelVal = p.toObject()["label"];
+                        if (labelVal.isString()) {
+                            sig.parameters.append(labelVal.toString());
+                        } else if (labelVal.isArray() && !labelVal.toArray().isEmpty()) {
+                            sig.parameters.append(labelVal.toArray()[0].toString());
+                        }
                     }
                     signatures.append(sig);
                 }

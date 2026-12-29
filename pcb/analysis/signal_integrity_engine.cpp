@@ -13,73 +13,154 @@ namespace Flux {
 namespace Analysis {
 
 double SignalIntegrityEngine::calculateCharacteristicImpedance(double width, double h, double er, double t) {
-    if (h <= 0 || width <= 0 || er <= 1.0) return 0.0;
+    if (!std::isfinite(width) || !std::isfinite(h) || !std::isfinite(er) || !std::isfinite(t)) return 0.0;
+    if (h <= 0.0 || width <= 0.0 || er < 1.0) return 0.0;
 
-    // --- IPC-2141 Surface Microstrip Formula ---
-    // Accurate for 0.1 < w/h < 3.0 and 1 < er < 15
-    
-    // Effective dielectric constant approximation
-    double e_eff = (er + 1.0) / 2.0 + ((er - 1.0) / 2.0) * std::pow(1.0 + 12.0 * h / width, -0.5);
-    
-    // Characteristic Impedance (Z0)
-    double z0 = (60.0 / std::sqrt(e_eff)) * std::log(8.0 * h / width + 0.25 * width / h);
-    
-    // Adjust for thickness 't' using IPC-2141 empirical correction
-    if (t > 0) {
-        double w_eff = width + (t / M_PI) * (1.0 + std::log(2.0 * h / t));
-        z0 = (60.0 / std::sqrt(e_eff)) * std::log(8.0 * h / w_eff + 0.25 * w_eff / h);
+    // Effective trace width correction for finite copper thickness t (guarded against t >= 2h)
+    double w_eff = width;
+    if (t > 0.0 && t < h) {
+        const double deltaW = (t / M_PI) * (1.0 + std::log(2.0 * h / t));
+        if (std::isfinite(deltaW) && deltaW > 0.0) {
+            w_eff = width + deltaW;
+        }
     }
 
-    return z0;
+    const double u = w_eff / h;
+    if (!std::isfinite(u) || u <= 0.0) return 0.0;
+
+    // Hammerstad-Jensen effective dielectric constant
+    double e_eff = (er + 1.0) / 2.0 + ((er - 1.0) / 2.0) * std::pow(1.0 + 12.0 / u, -0.5);
+    if (u < 1.0) {
+        e_eff += ((er - 1.0) / 2.0) * 0.04 * std::pow(1.0 - u, 2.0);
+    }
+    if (!std::isfinite(e_eff) || e_eff < 1.0) e_eff = 1.0;
+
+    // Hammerstad-Jensen / Wheeler microstrip impedance:
+    // narrow regime (w_eff/h <= 1) vs wide regime (w_eff/h > 1)
+    double z0 = 0.0;
+    if (u <= 1.0) {
+        z0 = (60.0 / std::sqrt(e_eff)) * std::log(8.0 / u + 0.25 * u);
+    } else {
+        const double denom = u + 1.393 + 0.667 * std::log(u + 1.444);
+        z0 = (denom > 0.0) ? ((120.0 * M_PI) / (std::sqrt(e_eff) * denom)) : 0.0;
+    }
+
+    return (std::isfinite(z0) && z0 > 0.0) ? z0 : 0.0;
+}
+
+double SignalIntegrityEngine::calculateStriplineImpedance(double width, double b, double er, double t) {
+    if (!std::isfinite(width) || !std::isfinite(b) || !std::isfinite(er) || !std::isfinite(t)) return 0.0;
+    if (width <= 0.0 || b <= 0.0 || er < 1.0) return 0.0;
+    if (t < 0.0) t = 0.0;
+    if (b <= t + 1e-6) return 0.0;
+
+    const double u = width / (b - t);
+    double z0 = 0.0;
+    if (u < 0.35) {
+        const double arg = (4.0 * b) / (0.67 * M_PI * (0.8 * width + t));
+        if (arg > 1.0) {
+            z0 = (60.0 / std::sqrt(er)) * std::log(arg);
+        }
+    }
+    if (z0 <= 0.0 || !std::isfinite(z0)) {
+        // Cohn wide-stripline formula (monotonically decreasing for all w / (b - t))
+        const double denom = u + (2.0 * std::log(2.0) / M_PI);
+        z0 = (denom > 0.0) ? ((30.0 * M_PI) / (std::sqrt(er) * denom)) : 0.0;
+    }
+    return (std::isfinite(z0) && z0 > 0.0) ? z0 : 0.0;
 }
 
 double SignalIntegrityEngine::estimateCrosstalk(double s, double w, double h, double length) {
-    if (s <= 0 || h <= 0) return 1.0; // Total coupling if touching
+    Q_UNUSED(w);
+    Q_UNUSED(length);
+    if (!std::isfinite(s) || !std::isfinite(h) || s <= 0.0 || h <= 0.0) return 1.0;
 
     // --- Empirical Crosstalk Coefficient (NEXT/FEXT approximation) ---
     // K = 1 / (1 + (s/h)^2)
-    // This is a simplified model for peak coupling.
-    
-    double couplingCoeff = 1.0 / (1.0 + std::pow(s / h, 2.0));
-    
-    // Factor in parallel length (crosstalk increases with length up to saturation)
-    // Critical length Lc = tr * v / 2
-    // For now, we return the coupling coefficient which is the worst-case.
-    
-    return couplingCoeff;
+    double ratio = s / h;
+    double couplingCoeff = 1.0 / (1.0 + ratio * ratio);
+    return std::isfinite(couplingCoeff) ? std::clamp(couplingCoeff, 0.0, 1.0) : 0.0;
 }
 
 SignalIntegrityEngine::SIRadarResults SignalIntegrityEngine::analyzeLive(QGraphicsScene* scene, const QPointF& pos, double width, int layerId, const PCBLayerManager::BoardStackup& stackup, const QString& currentNet) {
     SIRadarResults results;
-    
-    // 1. Identify physical parameters for this layer
-    double h = 0.2;  // Default 0.2mm dielectric
-    double er = 4.2; // Default FR4
+    results.characteristicImpedance = 0.0;
+    results.propagationDelay = 0.0;
+    results.crosstalkCoupling = 0.0;
+    if (!std::isfinite(width) || width <= 0.0) {
+        results.valid = false;
+        return results;
+    }
+
+    auto isDielectricLayer = [](const QString& type) {
+        return type.compare("Dielectric", Qt::CaseInsensitive) == 0 ||
+               type.compare("Prepreg", Qt::CaseInsensitive) == 0 ||
+               type.compare("Core", Qt::CaseInsensitive) == 0;
+    };
+
+    // 1. Identify physical parameters for this layer (microstrip vs inner stripline)
+    double h = 0.2;   // Default 0.2mm dielectric
+    double er = 4.2;  // Default FR4
     double t = 0.035; // Default 1oz copper
-    
-    bool found = false;
+    bool isStripline = false;
+    double striplineB = 0.0;
+
     for (int i = 0; i < stackup.stack.size(); ++i) {
         if (stackup.stack[i].layerId == layerId) {
-            // Find dielectric BELOW this copper layer (Microstrip reference)
-            // Note: Stackup usually alternating Copper/Dielectric
-            for (int j = i + 1; j < stackup.stack.size(); ++j) {
-                if (stackup.stack[j].type != "Copper") {
-                    h = stackup.stack[j].thickness;
-                    er = stackup.stack[j].dielectricConstant;
+            if (stackup.stack[i].thickness > 0.0 && std::isfinite(stackup.stack[i].thickness)) {
+                t = stackup.stack[i].thickness;
+            }
+            bool hasAbove = false, hasBelow = false;
+            double hAbove = 0.0, erAbove = 4.2;
+            double hBelow = 0.0, erBelow = 4.2;
+
+            for (int j = i - 1; j >= 0; --j) {
+                if (isDielectricLayer(stackup.stack[j].type) && stackup.stack[j].thickness > 0.0) {
+                    hAbove = stackup.stack[j].thickness;
+                    erAbove = (stackup.stack[j].dielectricConstant >= 1.0) ? stackup.stack[j].dielectricConstant : 4.2;
+                    hasAbove = true;
                     break;
                 }
             }
-            t = stackup.stack[i].thickness;
-            found = true;
+            for (int j = i + 1; j < stackup.stack.size(); ++j) {
+                if (isDielectricLayer(stackup.stack[j].type) && stackup.stack[j].thickness > 0.0) {
+                    hBelow = stackup.stack[j].thickness;
+                    erBelow = (stackup.stack[j].dielectricConstant >= 1.0) ? stackup.stack[j].dielectricConstant : 4.2;
+                    hasBelow = true;
+                    break;
+                }
+            }
+
+            if (hasAbove && hasBelow) {
+                // Inner copper layer sandwiched between two dielectrics -> stripline
+                isStripline = true;
+                striplineB = hAbove + hBelow + t;
+                h = std::min(hAbove, hBelow);
+                er = 0.5 * (erAbove + erBelow);
+            } else if (hasBelow) {
+                // Top outer copper layer -> surface microstrip
+                h = hBelow;
+                er = erBelow;
+            } else if (hasAbove) {
+                // Bottom outer copper layer -> surface microstrip referencing dielectric above
+                h = hAbove;
+                er = erAbove;
+            }
             break;
         }
     }
-    
-    // 2. Calculate Z0 and Delay
-    results.characteristicImpedance = calculateCharacteristicImpedance(width, h, er, t);
-    
-    double e_eff = (er + 1.0) / 2.0 + ((er - 1.0) / 2.0) * std::pow(1.0 + 12.0 * h / width, -0.5);
-    results.propagationDelay = (1000.0 / 299.79) * std::sqrt(e_eff); // ps/mm
+
+    // 2. Calculate Z0 and Propagation Delay
+    if (isStripline) {
+        results.characteristicImpedance = calculateStriplineImpedance(width, striplineB, er, t);
+        results.propagationDelay = (1000.0 / 299.79) * std::sqrt(er); // ps/mm
+    } else {
+        results.characteristicImpedance = calculateCharacteristicImpedance(width, h, er, t);
+        const double u = width / h;
+        double e_eff = (er + 1.0) / 2.0 + ((er - 1.0) / 2.0) * std::pow(1.0 + 12.0 / u, -0.5);
+        if (!std::isfinite(e_eff) || e_eff < 1.0) e_eff = 1.0;
+        results.propagationDelay = (1000.0 / 299.79) * std::sqrt(e_eff); // ps/mm
+    }
     
     // 3. Crosstalk Radar (Nearest Neighbor search)
     if (scene) {

@@ -231,8 +231,8 @@ UserSpiceContentSummary summarizeUserSpiceText(const QString& text, const QStrin
         "^\\s*\\.(lib|inc|include)\\s+(?:\"([^\"]+)\"|(\\S+))",
         QRegularExpression::CaseInsensitiveOption);
     static const QSet<QString> analysisCards = {
-        ".tran", ".ac", ".op", ".dc", ".noise", ".four", ".tf",
-        ".disto", ".meas", ".step", ".sens", ".sp", ".net"
+        ".tran", ".ac", ".op", ".dc", ".noise", ".tf",
+        ".disto", ".sens", ".sp", ".net"
     };
 
     const QStringList lines = SpiceCompatRewriter::collapseSpiceContinuationLines(text);
@@ -426,7 +426,11 @@ SpiceNetlistGenerator::GeneratedNetlist SpiceNetlistGenerator::generate(QGraphic
     // parse-time A-device rewriting and must not be relied on.
     netlist += ".options vicompat=all\n";
     if (params.type == AC || params.type == SParameter) {
-        netlist += ".options savecurrents\n";
+        // .options savecurrents hangs VioMATRIXC/ngspice shared bg_run on AC sweeps;
+        // .probe i(...) below captures branch currents safely for AC.
+        if (params.type == SParameter) {
+            netlist += ".options savecurrents\n";
+        }
         netlist += ".save all v(all)\n";
         
         // Use .probe for branch currents - much more robust in VioMATRIXC/Ngspice
@@ -754,7 +758,10 @@ QString SpiceNetlistGenerator::buildCommand(const SimulationParams& params) {
             const QString pts = params.step.isEmpty() ? "10" : params.step;
             const QString fstart = params.start.isEmpty() ? "1" : params.start;
             const QString fstop = params.stop.isEmpty() ? "1Meg" : params.stop;
-            return QString(".noise %1 %2 %3 %4 %5").arg(output, source, pts, fstart, fstop);
+            QString sweepType = "dec";
+            if (params.acSweepType == SimAcSweepType::Octave) sweepType = "oct";
+            else if (params.acSweepType == SimAcSweepType::Linear) sweepType = "lin";
+            return QString(".noise %1 %2 %3 %4 %5 %6").arg(output, source, sweepType, pts, fstart, fstop);
         }
         case Fourier: {
             const QString freq = params.fourFreq.isEmpty() ? "1k" : params.fourFreq;
@@ -771,10 +778,13 @@ QString SpiceNetlistGenerator::buildCommand(const SimulationParams& params) {
             const QString pts = params.step.isEmpty() ? "10" : params.step;
             const QString fstart = params.start.isEmpty() ? "1" : params.start;
             const QString fstop = params.stop.isEmpty() ? "1Meg" : params.stop;
+            QString sweepType = "dec";
+            if (params.acSweepType == SimAcSweepType::Octave) sweepType = "oct";
+            else if (params.acSweepType == SimAcSweepType::Linear) sweepType = "lin";
             if (!params.distoF2OverF1.isEmpty()) {
-                return QString(".disto %1 %2 %3 %4").arg(pts, fstart, fstop, params.distoF2OverF1);
+                return QString(".disto %1 %2 %3 %4 %5").arg(sweepType, pts, fstart, fstop, params.distoF2OverF1);
             }
-            return QString(".disto %1 %2 %3").arg(pts, fstart, fstop);
+            return QString(".disto %1 %2 %3 %4").arg(sweepType, pts, fstart, fstop);
         }
         case Meas:
             return params.measRaw.isEmpty() ? ".meas" : params.measRaw;
@@ -802,10 +812,11 @@ QString SpiceNetlistGenerator::buildCommand(const SimulationParams& params) {
 
 QString SpiceNetlistGenerator::formatValue(double value) {
     if (value == 0) return "0";
-    if (value < 1e-9) return QString::number(value * 1e12) + "p";
-    if (value < 1e-6) return QString::number(value * 1e9) + "n";
-    if (value < 1e-3) return QString::number(value * 1e06) + "u";
-    if (value < 1) return QString::number(value * 1e3) + "m";
+    const double a = std::abs(value);
+    if (a < 1e-9) return QString::number(value * 1e12) + "p";
+    if (a < 1e-6) return QString::number(value * 1e9) + "n";
+    if (a < 1e-3) return QString::number(value * 1e6) + "u";
+    if (a < 1.0) return QString::number(value * 1e3) + "m";
     return QString::number(value);
 }
 

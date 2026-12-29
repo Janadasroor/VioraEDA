@@ -324,6 +324,16 @@ SchematicEditor::SchematicEditor(QWidget *parent)
 
 SchematicEditor::~SchematicEditor() {
     m_isDestroying = true;
+    if (m_workspaceTabs) {
+        for (int i = 0; i < m_workspaceTabs->count(); ++i) {
+            if (auto* v = qobject_cast<SchematicView*>(m_workspaceTabs->widget(i))) {
+                if (auto* stack = v->undoStack()) {
+                    stack->disconnect(this);
+                    stack->clear();
+                }
+            }
+        }
+    }
     if (m_undoStack) {
         m_undoStack->disconnect(this);
         m_undoStack->clear(); // Ensure commands are deleted while scene and NetManager are still alive
@@ -334,14 +344,15 @@ SchematicEditor::~SchematicEditor() {
 }
 
 void SchematicEditor::closeEvent(QCloseEvent* event) {
-    if (!m_undoStack->isClean() || m_isModified) {
+    const bool hasUnsavedChanges = (m_undoStack && !m_undoStack->isClean()) || m_isModified;
+    if (hasUnsavedChanges) {
         QMessageBox::StandardButton reply = QMessageBox::question(this, "Save Changes?",
             "The schematic has unsaved changes. Do you want to save before closing?",
             QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
 
         if (reply == QMessageBox::Save) {
             onSaveSchematic();
-            if (m_isModified) {
+            if ((m_undoStack && !m_undoStack->isClean()) || m_isModified) {
                 event->ignore();
                 return;
             }
@@ -646,9 +657,17 @@ void SchematicEditor::addSchematicTab(const QString& name) {
 
     auto* netManager = new NetManager(view);
     view->setNetManager(netManager);
-    view->setUndoStack(m_undoStack);
+    auto* tabUndoStack = new QUndoStack(view);
+    view->setUndoStack(tabUndoStack);
 
-    connect(m_undoStack, &QUndoStack::indexChanged, this, &SchematicEditor::onUndoStackIndexChanged);
+    connect(tabUndoStack, &QUndoStack::indexChanged, this, &SchematicEditor::onUndoStackIndexChanged, Qt::UniqueConnection);
+    connect(tabUndoStack, &QUndoStack::cleanChanged, this, [this, view](bool isClean) {
+        if (!m_workspaceTabs) return;
+        const int idx = m_workspaceTabs->indexOf(view);
+        if (idx >= 0) {
+            updateTabModifiedIndicator(idx, !isClean);
+        }
+    });
 
     connect(view, &SchematicView::pageTitleBlockDoubleClicked, this, &SchematicEditor::onEditTitleBlock);
     connect(view, &SchematicView::coordinatesChanged, this, &SchematicEditor::updateCoordinates);
@@ -816,12 +835,17 @@ void SchematicEditor::onTabChanged(int index) {
         return;
     }
     
-    QWidget* current = m_workspaceTabs->widget(index);    if (auto* view = qobject_cast<SchematicView*>(current)) {
+    QWidget* current = m_workspaceTabs->widget(index);
+    if (auto* view = qobject_cast<SchematicView*>(current)) {
         m_view = view;
         m_scene = view->scene();
         m_netManager = view->netManager();
+        m_undoStack = view->undoStack();
         m_currentFilePath = view->property("filePath").toString();
-        if (m_api) m_api->setFilePath(m_currentFilePath);
+        if (m_api) {
+            m_api->setFilePath(m_currentFilePath);
+            m_api->setUndoStack(m_undoStack);
+        }
 
         if (m_simulationPanel) {
             m_simulationPanel->setTargetScene(m_scene, m_netManager, m_projectDir, true);
@@ -959,10 +983,14 @@ void SchematicEditor::closeTab(int index) {
 
     // LogicEditor guard: if we are closing the scene it's currently editing
     if (auto* view = qobject_cast<SchematicView*>(w)) {
-        // Global undo commands reference item pointers from this scene.
-        // Clearing prevents stale-pointer access after scene/tab teardown.
-        if (m_undoStack) {
-            m_undoStack->clear();
+        // Clear only this tab's isolated undo stack before scene teardown
+        // so other open tabs preserve their undo history.
+        if (auto* tabStack = view->undoStack()) {
+            tabStack->disconnect(this);
+            tabStack->clear();
+            if (m_undoStack == tabStack) {
+                m_undoStack = nullptr;
+            }
         }
 
         if (m_logicEditorPanel) {
@@ -1851,9 +1879,11 @@ void SchematicEditor::onRealTimeDataBatchReceived(const std::vector<double>& tim
     QMap<QString, double> nodeVoltages;
     QMap<QString, double> currents;
     
-    for (int i = 0; i < names.size(); ++i) {
+    const auto& lastRow = values.back();
+    const int safeCount = std::min<int>(names.size(), static_cast<int>(lastRow.size()));
+    for (int i = 0; i < safeCount; ++i) {
         QString name = names[i];
-        double lastVal = values.back()[i];
+        double lastVal = lastRow[i];
         
         // Parse "V(node)" or "I(branch)"
         if (name.startsWith("V(", Qt::CaseInsensitive) && name.endsWith(")")) {

@@ -4,6 +4,7 @@
  */
 
 #include "via_stitching_dialog.h"
+#include "theme_manager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -14,6 +15,7 @@
 
 ViaStitchingDialog::ViaStitchingDialog(QWidget* parent)
     : QDialog(parent) {
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
     setupUI();
 }
 

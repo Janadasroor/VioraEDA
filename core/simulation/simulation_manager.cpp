@@ -36,8 +36,16 @@ void CommandWorker::execute(const QString& cmd, quint64 runGen) {
         SpiceBackend::instance().execute(cmd);
     }
 }
-void CommandWorker::executeSequence(const QStringList& cmds, quint64 runGen) {
-    if (cmds.isEmpty() || !m_manager) return;
+void CommandWorker::executeSequence(const QStringList& cmds, quint64 runGen, int retryAttempt) {
+    static constexpr int kMaxAlterRetries = 5;
+    if (!m_manager) return;
+    auto finishSync = [this, runGen]() {
+        QMetaObject::invokeMethod(m_manager, "onFluxSyncComplete", Qt::QueuedConnection, Q_ARG(quint64, runGen));
+    };
+    if (cmds.isEmpty()) {
+        finishSync();
+        return;
+    }
     // Queued behind a newer run: the alter/resume commands below target a dead
     // circuit. Drop them — a stale `alter` on the new circuit or a stale
     // `bg_run`/`resume` wedging the new engine is worse than a lost toggle.
@@ -49,40 +57,55 @@ void CommandWorker::executeSequence(const QStringList& cmds, quint64 runGen) {
     bool needsResume = false;
 
     // Plain SPICE device alters (R/V/I/…) are rejected by the engine unless
-    // it is halted ("cannot execute alter …, type bg_halt first"), so they
-    // must gate through haltAndWait — including with the VioMATRIXC engine.
-    // Only runs that actually use native in-solver constructs (SmartSignal /
-    // JIT targets registered for this run) skip the halt cycle. Gating on
-    // engine capability instead (isNativeSmartSignalMode) silently dropped
-    // every live alter on fork-engine builds: switches, sliders and JIT
-    // updates toggled visually but never reached the engine.
+    // it is halted ("cannot execute alter …, type bg_halt first"), so any
+    // batch containing an `alter` command must gate through haltAndWait —
+    // even when SmartSignal/FluxScript targets are also present in the circuit.
+    bool hasAlterCommand = false;
+    for (const QString& c : cmds) {
+        if (c.trimmed().startsWith("alter", Qt::CaseInsensitive)) {
+            hasAlterCommand = true;
+            break;
+        }
+    }
     bool hasNativeTargets = false;
     { std::lock_guard<std::mutex> lock(m_manager->m_fluxTargetsMutex);
       hasNativeTargets = !m_manager->m_fluxScriptTargets.isEmpty(); }
-    if (m_manager->isRunning() && !hasNativeTargets) {
+
+    if (m_manager->isRunning() && (hasAlterCommand || !hasNativeTargets)) {
+        // Preserve user-initiated pause: if the engine is already halted before
+        // this alter sequence, apply the alter without auto-resuming.
+        const bool wasAlreadyHalted =
+            (m_manager->m_state == SimulationState::Halted) || m_manager->m_ngspiceIsHalted.load();
+
         qDebug() << "[SimWorker] Requesting bg_halt for alteration...";
 
         // Issue 3: Use dynamic halt budget scaled by circuit complexity
         auto budget = m_manager->dynamicHaltBudget();
         if (m_manager->haltAndWait(budget)) {
             qDebug() << "[SimWorker] Halt confirmed at sync point.";
-            needsResume = true;
+            needsResume = !wasAlreadyHalted && !m_manager->m_stopRequested.load();
         } else if (SpiceBackend::instance().isPaused()) {
             // Engine reports paused even though the sync-pause callback never fired.
             qDebug() << "[SimWorker] Engine reports paused; proceeding with alteration.";
-            needsResume = true;
+            needsResume = !wasAlreadyHalted && !m_manager->m_stopRequested.load();
         } else {
-            // Issue 2: Instead of dropping the update permanently, retry with coalescing.
-            qDebug() << "[SimWorker] Halt confirmation timed out and engine is not paused; rescheduling alter retry.";
+            // Bounded retry: keep m_jitUpdateInProgress/m_fluxSyncRequested held
+            // while retrying so concurrent sync sequences cannot interleave.
+            if (retryAttempt + 1 < kMaxAlterRetries && !superseded() && !m_manager->m_stopRequested.load()) {
+                qDebug() << "[SimWorker] Halt confirmation timed out; rescheduling alter retry"
+                         << (retryAttempt + 1) << "of" << kMaxAlterRetries;
+                m_manager->m_haltRequested = false;
+                SpiceBackend::instance().execute("bg_resume");
+                QTimer::singleShot(50, this, [this, cmds, runGen, retryAttempt]() {
+                    executeSequence(cmds, runGen, retryAttempt + 1);
+                });
+                return;
+            }
+            qWarning() << "[SimWorker] Halt confirmation timed out after" << kMaxAlterRetries
+                       << "attempts; dropping stale alter batch.";
             m_manager->m_jitUpdateInProgress = false;
-            m_manager->m_fluxSyncRequested = false;
             m_manager->m_haltRequested = false;
-            SpiceBackend::instance().execute("bg_resume");
-
-            // Re-queue the commands to retry after a brief delay so user actions (e.g. switch toggle) are not lost
-            QTimer::singleShot(50, this, [this, cmds, runGen]() {
-                executeSequence(cmds, runGen);
-            });
+            finishSync();
             return;
         }
     }
@@ -160,6 +183,7 @@ void CommandWorker::executeSequence(const QStringList& cmds, quint64 runGen) {
             }
         }
     }
+    finishSync();
 }
 void CommandWorker::loadCircuit(char** deck) { SpiceBackend::instance().loadCircuit(deck); }
 
@@ -586,8 +610,9 @@ void SimulationManager::runSimulation(const QString& netlist, SimControl* contro
 
     Q_EMIT simulationStarted();
     
-    // Apply any GUI parameters (like switch states) before starting
-    applyPendingFluxSourceUpdates();
+    // Apply any queued GUI parameters (like switch states) synchronously
+    // on the loaded circuit before bg_run starts to avoid an immediate halt/resume.
+    applyPendingUpdatesSynchronously();
     
     // Note: ".save all" is already added by SpiceNetlistGenerator to the deck.
     // Explicitly setting filetype to binary for performance.
@@ -678,6 +703,10 @@ bool SimulationManager::loadNetlistInternal(const QString& netlist, bool keepSto
     
     auto processResult = NetlistProcessor::process(netlist);
     if (!processResult.success) { if (errorOut) *errorOut = processResult.error; return false; }
+    {
+        std::lock_guard<std::mutex> lock(m_netlistMutex);
+        m_postRunCommands = processResult.postRunCommands;
+    }
 
     m_circStorage.clear(); m_circPtrs.clear();
     m_circStorage.reserve(processResult.lines.size() + 1);
@@ -753,11 +782,28 @@ void SimulationManager::shutdown() {
 #endif
 }
 
+std::vector<SimulationManager::VectorMap> SimulationManager::vectorMapSnapshot() const {
+    std::lock_guard<std::mutex> lock(m_vectorMutex);
+    return m_vectorMap;
+}
+
+QMap<QString, Flux::FluxScriptTarget> SimulationManager::fluxScriptTargetsSnapshot() const {
+    std::lock_guard<std::mutex> lock(m_fluxTargetsMutex);
+    return m_fluxScriptTargets;
+}
+
 double SimulationManager::getVectorValue(const QString& name) {
 #ifdef HAVE_NGSPICE
     if (!m_isInitialized) return 0.0;
-    pvector_info info = ngGet_Vec_Info(name.toLatin1().data());
-    if (info && info->v_realdata && info->v_length > 0) return info->v_realdata[info->v_length - 1];
+    double value = 0.0;
+    ngSpice_LockRealloc();
+    QByteArray vecName = name.toLatin1();
+    pvector_info info = ngGet_Vec_Info(vecName.data());
+    if (info && info->v_realdata && info->v_length > 0) {
+        value = info->v_realdata[info->v_length - 1];
+    }
+    ngSpice_UnlockRealloc();
+    return value;
 #endif
     return 0.0;
 }
@@ -829,11 +875,17 @@ void SimulationManager::setParameter(const QString& name, double value) {
 #ifdef HAVE_NGSPICE
     if (!m_isInitialized) return;
     QString valStr = QString::number(value, 'g', 12);
+    QString cmd;
     if (name.contains('.')) {
         QStringList parts = name.split('.');
-        SpiceBackend::instance().execute(QString("alter %1 %2 = %3").arg(parts[0], parts[1], valStr));
+        cmd = QString("alter %1 %2 = %3").arg(parts[0], parts[1], valStr);
     } else {
-        SpiceBackend::instance().execute(QString("set %1=%2").arg(name, valStr));
+        cmd = QString("set %1=%2").arg(name, valStr);
+    }
+    if (isRunning()) {
+        queueInternalCommand(cmd);
+    } else {
+        SpiceBackend::instance().execute(cmd);
     }
 #endif
 }
@@ -864,6 +916,20 @@ void SimulationManager::sendInternalCommand(const QString& command) {
           } }
     }
     SpiceBackend::instance().execute(command);
+#endif
+}
+
+void SimulationManager::sendInternalCommandAsync(const QString& command, quint64 expectedGen) {
+#ifdef HAVE_NGSPICE
+    if (!m_isInitialized) return;
+    const quint64 gen = expectedGen != 0 ? expectedGen : m_runGeneration.load();
+    QMetaObject::invokeMethod(m_worker, [this, command, gen]() {
+        if (gen != m_runGeneration.load()) return;
+        sendInternalCommand(command);
+    }, Qt::QueuedConnection);
+#else
+    Q_UNUSED(command);
+    Q_UNUSED(expectedGen);
 #endif
 }
 
@@ -911,6 +977,43 @@ void SimulationManager::requestFluxSourceSync() {
 #endif
 }
 
+void SimulationManager::applyPendingUpdatesSynchronously() {
+#ifdef HAVE_NGSPICE
+    QMap<QString, double> updates; QStringList commands;
+    { std::lock_guard<std::mutex> lock(m_jitSyncMutex);
+      updates.swap(m_pendingHighPriorityUpdates); commands.swap(m_pendingInternalCommands); }
+    if (updates.isEmpty() && commands.isEmpty()) return;
+
+    for (const QString& cmd : commands) {
+        SpiceBackend::instance().execute(cmd);
+    }
+    for (auto it = updates.constBegin(); it != updates.constEnd(); ++it) {
+        const QString target = it.key();
+        const QString valStr = QString::number(it.value(), 'g', 12);
+        if (target.startsWith('r', Qt::CaseInsensitive)) {
+            SpiceBackend::instance().execute(QString("alter @%1[resistance] %2").arg(target, valStr));
+        } else if (target.startsWith('v', Qt::CaseInsensitive) || target.startsWith('i', Qt::CaseInsensitive)) {
+            SpiceBackend::instance().execute(QString("alter %1 dc %2").arg(target, valStr));
+        } else {
+            SpiceBackend::instance().execute(QString("alter %1 %2").arg(target, valStr));
+        }
+    }
+#endif
+}
+
+void SimulationManager::onFluxSyncComplete(quint64 runGen) {
+    if (runGen != m_runGeneration.load()) return; // superseded: new run owns these flags
+    m_jitUpdateInProgress = false;
+    m_fluxSyncRequested = false;
+
+    bool hasMore = false;
+    {
+        std::lock_guard<std::mutex> lock(m_jitSyncMutex);
+        hasMore = !m_pendingHighPriorityUpdates.isEmpty() || !m_pendingInternalCommands.isEmpty();
+    }
+    if (hasMore) requestFluxSourceSync();
+}
+
 void SimulationManager::applyPendingFluxSourceUpdates() {
 #ifdef HAVE_NGSPICE
     QMap<QString, double> updates; QStringList commands;
@@ -935,21 +1038,11 @@ void SimulationManager::applyPendingFluxSourceUpdates() {
         }
     }
 
-    QMetaObject::invokeMethod(m_worker, [this, spiceCmds]() {
-        // Capture the generation at queue time so a stale sequence queued
-        // behind a newer run aborts instead of altering the new circuit.
-        const quint64 gen = m_runGeneration.load();
-        m_worker->executeSequence(spiceCmds, gen);
-
-        // Notify manager that sequence is done
-        QMetaObject::invokeMethod(this, [this, gen]() {
-            if (gen != m_runGeneration.load()) return; // superseded: new run owns these flags
-            m_fluxSyncRequested = false;
-            
-            bool hasMore = false;
-            { std::lock_guard<std::mutex> lock(m_jitSyncMutex); hasMore = !m_pendingHighPriorityUpdates.isEmpty(); }
-            if (hasMore) requestFluxSourceSync();
-        }, Qt::QueuedConnection);
+    // Capture the generation at queue time (before crossing to m_worker) so a
+    // stale sequence queued behind a newer run aborts instead of altering it.
+    const quint64 gen = m_runGeneration.load();
+    QMetaObject::invokeMethod(m_worker, [this, spiceCmds, gen]() {
+        m_worker->executeSequence(spiceCmds, gen, 0);
     }, Qt::QueuedConnection);
 #endif
 }
@@ -1084,12 +1177,13 @@ void SimulationManager::handleIncomingData(void* vecArrayPtr, int numStructs) {
     sampleValues.reserve(vecArray->veccount);
     double timeValue = 0.0; 
     bool haveScale = false;
+    const int knownScaleIdx = m_scaleVectorIndex.load();
     
     for (int i = 0; i < vecArray->veccount; ++i) {
         pvecvalues v = vecArray->vecsa[i];
         if (!v) continue; 
 
-        if (v->is_scale) {
+        if (v->is_scale || (knownScaleIdx >= 0 && i == knownScaleIdx)) {
             if (!haveScale) {
                 timeValue = v->creal;
                 haveScale = true;
@@ -1141,6 +1235,7 @@ void SimulationManager::handleAnalysisMetadata(void* initDataPtr) {
     
     std::lock_guard<std::mutex> lock(m_vectorMutex);
     m_vectorMap.clear();
+    m_scaleVectorIndex = -1;
     if (!initData->vecs) return;
 
     for (int i = 0; i < initData->veccount; ++i) {
@@ -1153,7 +1248,10 @@ void SimulationManager::handleAnalysisMetadata(void* initDataPtr) {
         vm.isVoltage = (v->is_real && !vm.name.toLower().startsWith("i("));
         vm.isScale = (v->pdvec != nullptr && v->pdvec == v->pdvecscale);
         
-        if (vm.isScale) continue;
+        if (vm.isScale) {
+            if (m_scaleVectorIndex.load() < 0) m_scaleVectorIndex = i;
+            continue;
+        }
 
         m_vectorMap.push_back(vm);
     }
@@ -1292,13 +1390,62 @@ void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64
             // touching vectors, or we would `write` the NEW circuit's vectors
             // into the OLD run's raw file.
             if (runGen != m_runGeneration.load()) return; // superseded
-            pvector_info vecInfo = ngGet_Vec_Info(const_cast<char*>("all"));
-            if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("time"));
-            if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("frequency"));
-            if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("v-sweep"));
-            if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("i-sweep"));
+            const char* curPlotC = ngSpice_CurPlot();
+            const QString curPlot = curPlotC ? QString::fromLatin1(curPlotC).trimmed().toLower() : QString();
+            const bool isBogusConstantsPlot = curPlot.isEmpty() || curPlot == QStringLiteral("const") || curPlot == QStringLiteral("constants");
+            if (!isBogusConstantsPlot && curPlot.startsWith(QStringLiteral("noise"))) {
+                // For .noise runs, ngspice leaves the 1-row Integrated Noise plot (noiseN, even N)
+                // active while the frequency spectrum lives in noise(N-1). Log the totals,
+                // then switch to the matching spectrum plot before writing <rawPath>.
+                if (char** plots = ngSpice_AllPlots()) {
+                    bool numOk = false;
+                    const int curIdx = curPlot.mid(5).toInt(&numOk);
+                    QString targetPlot;
+                    if (numOk && curIdx > 1 && (curIdx % 2 == 0)) {
+                        const QString expected = QStringLiteral("noise%1").arg(curIdx - 1);
+                        for (int pi = 0; plots[pi]; ++pi) {
+                            if (QString::fromLatin1(plots[pi]).trimmed().toLower() == expected) {
+                                targetPlot = expected;
+                                break;
+                            }
+                        }
+                    }
+                    if (targetPlot.isEmpty()) {
+                        int bestOdd = -1;
+                        for (int pi = 0; plots[pi]; ++pi) {
+                            const QString p = QString::fromLatin1(plots[pi]).trimmed().toLower();
+                            if (p.startsWith(QStringLiteral("noise"))) {
+                                bool pOk = false;
+                                const int pIdx = p.mid(5).toInt(&pOk);
+                                if (pOk && (pIdx % 2 == 1) && pIdx > bestOdd) {
+                                    bestOdd = pIdx;
+                                    targetPlot = p;
+                                }
+                            }
+                        }
+                    }
+                    if (!targetPlot.isEmpty() && curPlot != targetPlot) {
+                        SpiceBackend::instance().execute(QStringLiteral("print all"));
+                        SpiceBackend::instance().execute(QStringLiteral("setplot %1").arg(targetPlot));
+                    }
+                }
+            }
+            pvector_info vecInfo = nullptr;
+            if (!isBogusConstantsPlot) {
+                vecInfo = ngGet_Vec_Info(const_cast<char*>("all"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("time"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("frequency"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("v-sweep"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("i-sweep"));
+                if (!vecInfo) vecInfo = ngGet_Vec_Info(const_cast<char*>("onoise_spectrum"));
+            }
             bool wrote = false;
-            if (vecInfo && vecInfo->v_length > 0) {
+            QStringList postRunCmds;
+            {
+                std::lock_guard<std::mutex> lock(m_netlistMutex);
+                postRunCmds = m_postRunCommands;
+            }
+            if (!isBogusConstantsPlot && vecInfo && vecInfo->v_length > 0) {
                 SpiceBackend::instance().execute("write " + rawPath);
                 bool exists = QFile::exists(rawPath);
                 qint64 size = exists ? QFileInfo(rawPath).size() : 0;
@@ -1309,18 +1456,27 @@ void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64
                         Q_EMIT rawResultsReady(rawPath);
                     }, Qt::QueuedConnection);
                 }
+                for (const QString& cmd : postRunCmds) {
+                    if (runGen != m_runGeneration.load()) return;
+                    SpiceBackend::instance().execute(cmd);
+                }
             }
             QMetaObject::invokeMethod(this, [this, wrote, runGen]() {
                 if (runGen != m_runGeneration.load()) return; // superseded by a newer run
+                processBufferedData(runGen);
                 if (!wrote) {
-                    // Nothing ran (e.g. netlist without analysis): say so instead
-                    // of finishing silently and leaving stale dock waveforms up.
-                    std::lock_guard<std::mutex> lock(m_logMutex);
-                    m_logBuffer.push_back(QStringLiteral(
+                    // Nothing ran (e.g. netlist without analysis, or only 'constants' plot):
+                    // report an error so CLI exits non-zero instead of writing bogus data.
+                    const QString msg = QStringLiteral(
                         "Ngspice: no simulation data was produced. The netlist contains "
-                        "no analysis (.tran/.ac/.dc/.op); analyses inside .control blocks "
-                        "are lifted automatically, otherwise add a directive."));
+                        "no valid analysis (.tran/.ac/.dc/.op/.noise/.tf/.sens/.pz); "
+                        "analyses inside .control blocks are lifted automatically, otherwise add a directive.");
+                    {
+                        std::lock_guard<std::mutex> lock(m_logMutex);
+                        m_logBuffer.push_back(msg);
+                    }
                     processBufferedData(runGen);
+                    reportError(msg);
                 }
                 Q_EMIT simulationFinished();
             }, Qt::QueuedConnection);

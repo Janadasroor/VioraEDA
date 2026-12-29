@@ -105,14 +105,33 @@
 
 void MainWindow::onNewProject() {
     if (!m_scene) return;
-    
-    // Check for unsaved changes (omitted for brevity, assume user confirmed)
-    
+
+    if (m_undoStack && !m_undoStack->isClean()) {
+        QMessageBox::StandardButton reply = QMessageBox::question(this, "Save Changes?",
+            "The PCB layout has unsaved changes. Do you want to save before creating a new project?",
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+        if (reply == QMessageBox::Save) {
+            onSaveProject();
+            if (!m_undoStack->isClean()) return;
+        } else if (reply == QMessageBox::Cancel) {
+            return;
+        }
+    }
+
+    PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
+    if (activeTool) activeTool->deactivate();
     PCBRatsnestManager::instance().clearRatsnest();
     m_scene->clear();
-    m_undoStack->clear();
+    if (m_undoStack) {
+        m_undoStack->clear();
+        m_undoStack->setClean();
+    }
+    if (activeTool && m_view) activeTool->activate(m_view);
     m_currentFilePath.clear();
-    setWindowTitle("Viora EDA - PCB Editor [untitled.pcb]");
+    setProperty("currentFilePath", QString());
+    setProperty("unsavedChanges", false);
+    setWindowModified(false);
+    setWindowTitle("Viora EDA - PCB Editor [untitled.pcb][*]");
     statusBar()->showMessage("New PCB Project Created", 5000);
 }
 
@@ -120,11 +139,20 @@ bool MainWindow::openFile(const QString& filePath) {
     if (filePath.isEmpty()) return false;
 
     if (filePath.endsWith(".kicad_pcb", Qt::CaseInsensitive)) {
+        PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
+        if (activeTool) activeTool->deactivate();
+        PCBRatsnestManager::instance().clearRatsnest();
+        if (m_undoStack) m_undoStack->clear();
         m_scene->clear();
+        if (activeTool && m_view) activeTool->activate(m_view);
         auto stats = KiCadPCBImporter::importKiCadPCB(filePath, m_scene);
         if (stats.success) {
             m_currentFilePath = filePath;
-            setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(filePath).fileName() + "]");
+            if (m_undoStack) m_undoStack->setClean();
+            setProperty("currentFilePath", m_currentFilePath);
+            setProperty("unsavedChanges", false);
+            setWindowModified(false);
+            setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(filePath).fileName() + "][*]");
             statusBar()->showMessage(QString("Imported KiCad PCB: %1 (%2 traces, %3 vias, %4 footprints)")
                 .arg(filePath).arg(stats.tracesCount).arg(stats.viasCount).arg(stats.footprintsCount), 5000);
             return true;
@@ -134,11 +162,21 @@ bool MainWindow::openFile(const QString& filePath) {
         }
     }
 
+    if (QFileInfo::exists(filePath)) {
+        PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
+        if (activeTool) activeTool->deactivate();
+        PCBRatsnestManager::instance().clearRatsnest();
+        if (m_undoStack) m_undoStack->clear();
+        if (activeTool && m_view) activeTool->activate(m_view);
+    }
+
     if (PCBFileIO::loadPCB(m_scene, filePath)) {
         m_currentFilePath = filePath;
+        if (m_undoStack) m_undoStack->setClean();
         setProperty("currentFilePath", m_currentFilePath);
         setProperty("unsavedChanges", false);
-        setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(filePath).fileName() + "]");
+        setWindowModified(false);
+        setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(filePath).fileName() + "][*]");
         statusBar()->showMessage("Loaded PCB: " + filePath, 5000);
         ConfigManager::triggerSessionSave();
 
@@ -228,7 +266,11 @@ void MainWindow::onSaveProject() {
     if (m_currentFilePath.endsWith(".kicad_pcb", Qt::CaseInsensitive)) {
         auto stats = KiCadPCBExporter::exportKiCadPCB(m_currentFilePath, m_scene);
         if (stats.success) {
-            setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(m_currentFilePath).fileName() + "]");
+            if (m_undoStack) m_undoStack->setClean();
+            setProperty("currentFilePath", m_currentFilePath);
+            setProperty("unsavedChanges", false);
+            setWindowModified(false);
+            setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(m_currentFilePath).fileName() + "][*]");
             statusBar()->showMessage(QString("Exported KiCad PCB: %1 (%2 traces, %3 vias, %4 footprints)")
                 .arg(m_currentFilePath)
                 .arg(stats.tracesCount)
@@ -241,7 +283,11 @@ void MainWindow::onSaveProject() {
     }
 
     if (PCBFileIO::savePCB(m_scene, m_currentFilePath)) {
-        setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(m_currentFilePath).fileName() + "]");
+        if (m_undoStack) m_undoStack->setClean();
+        setProperty("currentFilePath", m_currentFilePath);
+        setProperty("unsavedChanges", false);
+        setWindowModified(false);
+        setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(m_currentFilePath).fileName() + "][*]");
         statusBar()->showMessage("Saved PCB: " + m_currentFilePath, 5000);
     } else {
         statusBar()->showMessage("Error saving PCB: " + PCBFileIO::lastError(), 5000);
@@ -273,13 +319,17 @@ void MainWindow::onSaveProjectAs() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (m_undoStack->index() != 0) {
+    if (m_undoStack && !m_undoStack->isClean()) {
         QMessageBox::StandardButton reply = QMessageBox::question(this, "Save Changes?",
             "The PCB layout has unsaved changes. Do you want to save before closing?",
             QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
 
         if (reply == QMessageBox::Save) {
             onSaveProject();
+            if (!m_undoStack->isClean()) {
+                event->ignore();
+                return;
+            }
             event->accept();
         } else if (reply == QMessageBox::Discard) {
             event->accept();

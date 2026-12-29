@@ -316,21 +316,29 @@ void PadItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, Q
     bool onActiveLayer = false;
 
     if (isTH) {
-        baseColor = theme->multiLayer();
+        baseColor = theme ? theme->multiLayer() : QColor(255, 255, 100);
         // Through-hole pads exist on all copper layers
         if (activeLayer && activeLayer->isCopperLayer()) {
             onActiveLayer = true;
         }
     } else {
         PCBLayer* l = layerMgr.layer(layer());
-        baseColor = l ? l->color() : theme->padFill();
+        baseColor = l ? l->color() : (theme ? theme->padFill() : QColor(217, 119, 6));
         if (layer() == activeLayerId) {
             onActiveLayer = true;
         }
     }
-    
+
+    const double effOpacity = onActiveLayer
+        ? (isTH ? 1.0 : layerMgr.effectiveLayerOpacity(layer()))
+        : (isTH ? (layerMgr.dimInactiveLayers() ? layerMgr.inactiveLayerOpacity() : 1.0)
+                : layerMgr.effectiveLayerOpacity(layer()));
+    baseColor.setAlphaF(baseColor.alphaF() * effOpacity);
+
     // Draw the main pad body
-    painter->setPen(QPen(baseColor.darker(150), 0));
+    QColor strokeColor = baseColor.darker(150);
+    strokeColor.setAlpha(baseColor.alpha());
+    painter->setPen(QPen(strokeColor, 0));
     painter->setBrush(QBrush(baseColor));
 
     QSizeF size = m_model->size();
@@ -352,10 +360,12 @@ void PadItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, Q
         painter->drawEllipse(rect);
     }
 
-    // Draw the drill hole
+    // Draw the drill hole using canvas cutout + drill rim (consistent with ViaItem in Dark & Light themes)
     if (isTH) {
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(QBrush(QColor(24, 24, 28)));
+        const QColor boreColor = theme ? theme->canvasBackground() : QColor(10, 10, 12);
+        const QColor rimColor = theme ? theme->drillHoles() : QColor(120, 120, 130);
+        painter->setPen(QPen(rimColor, 0));
+        painter->setBrush(QBrush(boreColor));
         painter->drawEllipse(QPointF(0, 0), m_model->drillSize()/2, m_model->drillSize()/2);
     }
 
@@ -369,6 +379,7 @@ QJsonObject PadItem::toJson() const {
     QJsonObject json = m_model->toJson();
     json["type"] = itemTypeName();
     json["name"] = name();
+    writeBaseMetadataToJson(json);
     return json;
 }
 
@@ -377,8 +388,9 @@ bool PadItem::fromJson(const QJsonObject& json) {
         return false;
     }
 
+    PCBItem::fromJson(json);
     m_model->fromJson(json);
-    
+
     setId(m_model->id());
     setName(json["name"].toString());
     setNetName(m_model->netName());
@@ -395,14 +407,13 @@ PCBItem* PadItem::clone() const {
     PadModel* newModel = m_model->clone();
     QUuid newId = QUuid::createUuid();
     newModel->setId(newId);
-    
+
     PadItem* newItem = new PadItem(newModel, parentItem());
     newItem->m_ownsModel = true;
     newItem->setId(newId);
     newItem->setName(name());
-    newItem->setNetName(netName());
     newItem->setLayer(layer());
-    newItem->setRotation(rotation());
+    copyBaseMetadataTo(newItem);
     newItem->m_brush = m_brush;
     newItem->m_pen = m_pen;
     return newItem;

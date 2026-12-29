@@ -244,7 +244,11 @@ bool stopDaemonNamed(const QString& name) {
     }
     socket.write("{\"stop\":true}\n");
     socket.flush();
-    socket.waitForBytesWritten(3000);
+    while (socket.bytesToWrite() > 0) {
+        if (!socket.waitForBytesWritten(3000)) {
+            break;
+        }
+    }
     return true;
 }
 
@@ -435,10 +439,16 @@ int forwardCommand(const QStringList& arguments) {
     request["cwd"] = QDir::currentPath();
     request["timeout"] = commandTimeoutMs();
 
-    socket.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + "\n");
-    socket.flush();
-    if (!socket.waitForBytesWritten(5000)) {
+    const QByteArray payload =
+        QJsonDocument(request).toJson(QJsonDocument::Compact) + "\n";
+    if (socket.write(payload) != payload.size()) {
         return -1;
+    }
+    socket.flush();
+    while (socket.bytesToWrite() > 0) {
+        if (!socket.waitForBytesWritten(5000)) {
+            return -1;
+        }
     }
 
     const qint64 deadline =
@@ -753,8 +763,24 @@ void sendResponse(ClientSession* cs, const QJsonObject& obj) {
     }
 
     cs->socket->write(out);
-    cs->socket->flush();
-    cs->socket->waitForBytesWritten(5000);
+    if (cs->socket->bytesToWrite() == 0) {
+        finishSession(cs);
+        return;
+    }
+
+    QTimer* drainTimer = new QTimer(cs);
+    drainTimer->setSingleShot(true);
+    QObject::connect(drainTimer, &QTimer::timeout, cs, [cs]() {
+        finishSession(cs);
+    });
+    QObject::connect(cs->socket, &QLocalSocket::bytesWritten, cs,
+                     [cs, drainTimer](qint64) {
+                         if (!cs->socket || cs->socket->bytesToWrite() == 0) {
+                             drainTimer->stop();
+                             finishSession(cs);
+                         }
+                     });
+    drainTimer->start(10000);
 }
 
 void onClientData(ClientSession* cs) {
@@ -765,7 +791,15 @@ void onClientData(ClientSession* cs) {
         cs->connectTimer->deleteLater();
         cs->connectTimer = nullptr;
     }
+    constexpr qint64 kMaxRequestBytes = 16 * 1024 * 1024;
     cs->buf += cs->socket ? cs->socket->readAll() : QByteArray();
+    if (cs->buf.size() > kMaxRequestBytes) {
+        QJsonObject errResp;
+        errResp["exit"] = 1;
+        errResp["stderr"] = "viora: request exceeds maximum allowed size";
+        sendResponse(cs, errResp);
+        return;
+    }
     const int nl = cs->buf.indexOf('\n');
     if (nl < 0) return;
 
@@ -783,7 +817,7 @@ void onClientData(ClientSession* cs) {
             ok["exit"] = 0;
             sendResponse(cs, ok);
             killWorker();
-            QTimer::singleShot(0, QCoreApplication::instance(),
+            QTimer::singleShot(50, QCoreApplication::instance(),
                                &QCoreApplication::quit);
             return;
         }
@@ -1086,12 +1120,10 @@ int startServer() {
     // daemon (if any) before taking over the name.
     QLocalServer::removeServer(socketName());
     QFile::remove(socketName());
-#ifdef Q_OS_WIN
-    // Restrict the named pipe to the owning user only. On Windows the default
-    // DACL lets any local account connect; without this, a colleague (or
-    // malware) could execute arbitrary viora commands as this user.
+    // Restrict the local socket / named pipe to the owning user only on all
+    // platforms so other local accounts cannot execute arbitrary viora commands
+    // as this user.
     server.setSocketOptions(QLocalServer::UserAccessOption);
-#endif
     if (!server.listen(socketName())) {
         if (server.serverError() == QAbstractSocket::AddressInUseError &&
             socketReachable(socketName())) {

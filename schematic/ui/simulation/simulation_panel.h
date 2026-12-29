@@ -158,6 +158,7 @@ public:
     void updateSchematicDirective();
     void updateSchematicDirectiveFromCommand(const QString& commandText);
     void cancelPendingRun();
+    void prepareForRealTimeRun(int maxPts);
     void setCurrentlyHoveredNet(const QString& netName);
     bool isSParameterModeSelected() const {
         return m_analysisType && m_analysisType->currentIndex() == 5;
@@ -313,6 +314,7 @@ private:
     SimNetlist m_currentNetlist;
     QMap<QString, QLineSeries*> m_realTimeSeries;
     int m_realTimePointCounter = 0;
+    int m_liveBatchCount = 0;
     QSet<QString> m_persistentCheckedSignals;
     bool m_isSimInitiator = false;
     QElapsedTimer m_liveSnapshotTimer;

@@ -66,6 +66,25 @@ private slots:
     // 11. ECO Footprint Suggestion & On-Board Placement Tests
     void testECOSuggestFootprints();
     void testECOPlacementInsideBoard();
+
+    // 12. Wave D Verification Tests (CopperPour, Non-Rect DRC, SI, Stackup)
+    void testCopperPourLocalSceneRotationAndViaSpan();
+    void testDRCNonRectangularEdgeMaxWidthAndCustomClearance();
+    void testSignalIntegrityWideTraceStriplineAndNaNGuards();
+    void testLayerStackupDialogBoardStackupConversion();
+    void testKiCad9PropertiesPadNetsAndLayers();
+    void testMCADEdgeCutsAndComponentOnlyExport();
+    void testKiCad9RotatedAsymmetricFootprintPlacement();
+    void testKiCadModelParsingAnd3DLoader();
+    void testAutoRouterDeduplicationConnectivityAndMST();
+    void testAutoRouterClearanceEdgeCutsMaxViasAndDRC();
+    void testAutoRouterDialogUndoAndDRCResults();
+    void testAutoRouterThinToBoldAndComplexEdges();
+    void testAutoRouter8LayerStackupAndBlindBuriedVias();
+    void testAutoRouterFinePitchEscapeAndNonCopperPads();
+    void testAutoRouterPathFinderAndVippo();
+    void testBoardAreaThemeColorsOpacityAndDimming();
+    void testWaveWThemeDocksChromeAndDialogs();
 };
 
 #endif // TEST_PCB_SYSTEM_H

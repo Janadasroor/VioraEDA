@@ -45,6 +45,8 @@ private:
 
     QMap<QString, PCBPlugin*> m_plugins;
     QMap<QString, QPluginLoader*> m_loaders;
+    QMap<QString, QStringList> m_pluginItems;
+    QMap<QString, QStringList> m_pluginTools;
     QStringList m_pluginDirectories;
 };
 

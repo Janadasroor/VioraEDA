@@ -551,10 +551,8 @@ NetlistImportPackage PCBNetlistImporter::loadSPICE(const QString& content, const
     pkg.sourcePath = sourcePath;
     pkg.format = "SPICE";
 
-    static const QRegularExpression compRe("^([RrCcLlVvIiDdQqMjJxX])(\\S+)\\s+(\\S+)\\s+(\\S+)\\s*(.*)$", QRegularExpression::MultilineOption);
+    static const QRegularExpression compRe("^([RrCcLlVvIiDdQqMmJjXx])(\\S+)\\s+(\\S+)\\s+(\\S+)\\s*(.*)$", QRegularExpression::MultilineOption);
     QRegularExpressionMatchIterator it = compRe.globalMatch(content);
-
-    static const QRegularExpression refRe("^[RrCcLlVvIiDdQqMjJxX]");
 
     QMap<QString, QStringList> componentNets; // ref -> list of net names
 
@@ -562,10 +560,11 @@ NetlistImportPackage PCBNetlistImporter::loadSPICE(const QString& content, const
         QRegularExpressionMatch match = it.next();
         QChar prefixChar = match.captured(1).at(0).toUpper();
         char prefix = prefixChar.toLatin1();
-        QString ref = match.captured(2);
+        QString ref = prefixChar + match.captured(2);
         QString node1 = match.captured(3);
         QString node2 = match.captured(4);
-        QString valueOrModel = match.captured(5).split(QRegularExpression("\\s+")).first();
+        QStringList tailParts = match.captured(5).split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+        QString valueOrModel = tailParts.isEmpty() ? QString() : tailParts.first();
 
         NetlistImportComponent comp;
         comp.reference = ref;

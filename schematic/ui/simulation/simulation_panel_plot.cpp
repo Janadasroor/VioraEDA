@@ -495,7 +495,7 @@ void SimulationPanel::plotBuiltinResults(const SimResults& results) {
             specSeries->setUseOpenGL(shouldUseOpenGLRendering());
             specSeries->setName(waveName);
             specSeries->setPen(QPen(waveColor, 1.5));
-            double sampleRate = (double)(specN - 1) / (wave.xData[specN - 1] - wave.xData.front());
+            double sampleRate = (double)(nfft - 1) / (wave.xData[specN - 1] - wave.xData.front());
             for (int i = 0; i < nfft / 2; ++i) {
                 double freq = i * sampleRate / nfft;
                 double mag = 2.0 * std::abs(complexOut[i]) / nfft;
@@ -628,9 +628,9 @@ double SimulationPanel::estimateFftPeakHz(const SimWaveform& wave) const {
     std::vector<std::complex<double>> complexIn(nfft);
     for (int i = 0; i < nfft; ++i) complexIn[i] = resampled[i];
     auto out = SimMath::fft(complexIn);
-    const double totalT = wave.xData.back() - wave.xData.front();
+    const double totalT = wave.xData[n - 1] - wave.xData.front();
     if (totalT <= 0.0) return 0.0;
-    const double sampleRate = static_cast<double>(n) / totalT;
+    const double sampleRate = static_cast<double>(nfft - 1) / totalT;
     int bestBin = -1; double bestMag = 0.0;
     for (int i = 1; i < nfft / 2; ++i) {
         if (std::abs(out[i]) > bestMag) { bestMag = std::abs(out[i]); bestBin = i; }

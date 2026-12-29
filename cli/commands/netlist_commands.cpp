@@ -509,9 +509,10 @@ public:
         parser.addOption(QCommandLineOption({"a", "analysis"}, "Analysis type (op, tran, ac)", "type", "op"));
         parser.addOption(QCommandLineOption({"s", "step"}, "Step size for transient", "time", "100u"));
         parser.addOption(QCommandLineOption({"t", "stop"}, "Stop time for transient", "time", "10m"));
+        parser.addOption(QCommandLineOption({"o", "out"}, "Output path for simulation .raw file", "path"));
     }
     QJsonObject inputSchema() const override {
-        return QJsonObject{{"args", QJsonArray{"file.cir|file.flxsch"}}, {"options", QJsonObject{{"json", "bool"}, {"timeout", "string"}, {"analysis", "op|tran|ac"}, {"step", "string"}, {"stop", "string"}, {"export-raw", "csv|json"}, {"signal", "name (repeatable)"}, {"max-points", "int"}, {"base-signal", "name"}, {"stats", "bool"}, {"range", "t0:t1"}, {"measure", "expr (repeatable)"}, {"assert", "expr (repeatable)"}}}};
+        return QJsonObject{{"args", QJsonArray{"file.cir|file.flxsch"}}, {"options", QJsonObject{{"json", "bool"}, {"timeout", "string"}, {"analysis", "op|tran|ac"}, {"step", "string"}, {"stop", "string"}, {"out", "path"}, {"export-raw", "csv|json"}, {"signal", "name (repeatable)"}, {"max-points", "int"}, {"base-signal", "name"}, {"stats", "bool"}, {"range", "t0:t1"}, {"measure", "expr (repeatable)"}, {"assert", "expr (repeatable)"}}}};
     }
     QJsonObject outputSchema() const override {
         return QJsonObject{{"file", "string"}, {"ok", "bool"}, {"timeout", "bool"}, {"error", "string"}, {"log", "array[string]"}, {"rawPath", "string"}};
@@ -549,11 +550,12 @@ public:
         const bool applyCompat = parser.isSet("compat");
         
         sim.initialize();
+        QObject connGuard;
         
-        QObject::connect(&SimManager::instance(), &SimManager::logMessage, &sim, [&](const QString& msg) {
+        QObject::connect(&SimManager::instance(), &SimManager::logMessage, &connGuard, [](const QString& msg) {
             if (!g_quiet) std::cout << "[Simulator] " << msg.toStdString() << std::endl;
         });
-        QObject::connect(&SimManager::instance(), &SimManager::errorOccurred, &sim, [&](const QString& msg) {
+        QObject::connect(&SimManager::instance(), &SimManager::errorOccurred, &connGuard, [](const QString& msg) {
             std::cerr << "[Simulator Error] " << msg.toStdString() << std::endl;
         });
         
@@ -613,8 +615,16 @@ public:
 
             QString netlistText = result.netlist;
             if (parser.isSet("robust")) {
-                netlistText += "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n";
-                netlistText += ".options rshunt=10Meg\n";
+                const QString robustOpts =
+                    "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n"
+                    ".options rshunt=10Meg\n";
+                static const QRegularExpression endCardRe(QStringLiteral(R"((^|\n)\s*\.end\b)"), QRegularExpression::CaseInsensitiveOption);
+                const QRegularExpressionMatch endMatch = endCardRe.match(netlistText);
+                if (endMatch.hasMatch()) {
+                    netlistText.insert(endMatch.capturedStart(), robustOpts);
+                } else {
+                    netlistText += robustOpts;
+                }
             }
 
             const QString baseName = QFileInfo(filePath).completeBaseName();
@@ -638,8 +648,16 @@ public:
 
             QString finalNetlist = applyCompat ? SpiceNetlistGenerator::generateCompatibilityLayer(rawNetlist) : rawNetlist;
             if (parser.isSet("robust")) {
-                finalNetlist += "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n";
-                finalNetlist += ".options rshunt=10Meg\n";
+                const QString robustOpts =
+                    "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n"
+                    ".options rshunt=10Meg\n";
+                static const QRegularExpression endCardRe(QStringLiteral(R"((^|\n)\s*\.end\b)"), QRegularExpression::CaseInsensitiveOption);
+                const QRegularExpressionMatch endMatch = endCardRe.match(finalNetlist);
+                if (endMatch.hasMatch()) {
+                    finalNetlist.insert(endMatch.capturedStart(), robustOpts);
+                } else {
+                    finalNetlist += robustOpts;
+                }
             }
 
             const QString baseName = QFileInfo(filePath).completeBaseName();
@@ -673,23 +691,16 @@ public:
         QString errorMsg;
         bool finished = false;
 
-        QObject::connect(&sim, &SimulationManager::outputReceived, &sim, [&](const QString& msg) {
+        QObject::connect(&sim, &SimulationManager::outputReceived, &connGuard, [&](const QString& msg) {
             const QString trimmed = msg.trimmed();
             outputs << trimmed;
             if (isWarningLine(trimmed)) warnings << trimmed;
         });
-        QObject::connect(&sim, &SimulationManager::errorOccurred, &sim, [&](const QString& msg) {
+        QObject::connect(&sim, &SimulationManager::errorOccurred, &connGuard, [&](const QString& msg) {
             errorMsg = msg;
         });
-        QObject::connect(&sim, qOverload<>(&SimulationManager::simulationFinished), &sim, [&]() {
+        QObject::connect(&sim, qOverload<>(&SimulationManager::simulationFinished), &connGuard, [&]() {
             finished = true;
-        });
-
-        QObject::connect(&SimManager::instance(), &SimManager::logMessage, &sim, [&](const QString& msg) {
-            if (!g_quiet) std::cout << "[Simulator] " << msg.toStdString() << std::endl;
-        });
-        QObject::connect(&SimManager::instance(), &SimManager::errorOccurred, &sim, [&](const QString& msg) {
-            std::cerr << "[Simulator Error] " << msg.toStdString() << std::endl;
         });
 
         {
@@ -716,7 +727,23 @@ public:
         QThread::msleep(100);
         
         const QFileInfo info(runPath);
-        const QString rawPath = info.absolutePath() + "/" + info.completeBaseName() + ".raw";
+        QString rawPath = info.absolutePath() + "/" + info.completeBaseName() + ".raw";
+        if (parser.isSet("out")) {
+            const QString requestedOut = parser.value("out").trimmed();
+            if (!requestedOut.isEmpty() && QFile::exists(rawPath)) {
+                QFileInfo outInfo(requestedOut);
+                QDir().mkpath(outInfo.absolutePath());
+                if (QFileInfo(rawPath).absoluteFilePath() != outInfo.absoluteFilePath()) {
+                    QFile::remove(outInfo.absoluteFilePath());
+                    if (QFile::copy(rawPath, outInfo.absoluteFilePath())) {
+                        QFile::remove(rawPath);
+                        rawPath = outInfo.absoluteFilePath();
+                    } else {
+                        errorMsg = "Failed to copy raw output to " + outInfo.absoluteFilePath();
+                    }
+                }
+            }
+        }
         QString exportRawFormat = parser.value("export-raw").trimmed().toLower();
         if (exportRaw && exportRawFormat.isEmpty()) exportRawFormat = "json";
         bool maxOk = false;
@@ -1402,12 +1429,13 @@ public:
         QStringList outputs;
         QStringList warnings;
         QString errorMsg;
-        QObject::connect(&sim, &SimulationManager::outputReceived, &sim, [&](const QString& msg) {
+        QObject connGuard;
+        QObject::connect(&sim, &SimulationManager::outputReceived, &connGuard, [&](const QString& msg) {
             const QString trimmed = msg.trimmed();
             outputs << trimmed;
             if (isWarningLine(trimmed)) warnings << trimmed;
         });
-        QObject::connect(&sim, &SimulationManager::errorOccurred, &sim, [&](const QString& msg) {
+        QObject::connect(&sim, &SimulationManager::errorOccurred, &connGuard, [&](const QString& msg) {
             errorMsg = msg;
         });
 
@@ -2112,8 +2140,16 @@ public:
 
         QString netlistText = result.netlist;
         if (parser.isSet("robust")) {
-            netlistText += "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n";
-            netlistText += ".options rshunt=10Meg\n";
+            const QString robustOpts =
+                "\n.options gmin=1e-9 abstol=1e-10 reltol=1e-3 chgtol=1e-13 method=gear\n"
+                ".options rshunt=10Meg\n";
+            static const QRegularExpression endCardRe(QStringLiteral(R"((^|\n)\s*\.end\b)"), QRegularExpression::CaseInsensitiveOption);
+            const QRegularExpressionMatch endMatch = endCardRe.match(netlistText);
+            if (endMatch.hasMatch()) {
+                netlistText.insert(endMatch.capturedStart(), robustOpts);
+            } else {
+                netlistText += robustOpts;
+            }
         }
         
         QTemporaryFile tempNetlist(QDir::tempPath() + "/viospice_cli_XXXXXX.cir");

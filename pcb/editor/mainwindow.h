@@ -41,6 +41,7 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
+    void applyTheme();
 
     bool openFile(const QString& filePath);
     void setProjectContext(const QString& projectName, const QString& projectDir);
@@ -65,6 +66,7 @@ private slots:
     void onCreateCircularArray();
     void onPanelizeBoard();
     void onToggle3DView();
+    void onToggleHighContrast(bool enabled);
     void onDRCViolationSelected(QPointF location);
     void onActiveLayerChanged(int layerId);
     void updateCoordinates(QPointF pos);
@@ -139,7 +141,7 @@ private:
     void createDockWidgets();
     void createStatusBar();
     void setupCanvas();
-    void applyTheme();
+    void invalidateCachedSceneItems(bool refreshComponents = false);
     void updateGrid();
     void updateLayerLabel();
     void updateSelectionQuickInfo(const QList<PCBItem*>& items);
@@ -162,22 +164,23 @@ private:
     QDockWidget *m_propertiesDock;
     QDockWidget *m_libraryDock;
     QDockWidget *m_drcDock;
-    QDockWidget *m_rulesDock;
+    QDockWidget *m_rulesDock = nullptr;
     
     // Panels
-    PCBLayerPanel *m_layerPanel;
-    PCBDRCPanel *m_drcPanel;
+    PCBLayerPanel *m_layerPanel = nullptr;
+    PCBDRCPanel *m_drcPanel = nullptr;
     class PCB3DWindow *m_3dWindow = nullptr;
-    Flux::PCBPropertyEditor *m_propertyEditor;
-    Flux::PCBDesignRulesEditor *m_rulesEditor;
-    class PCBComponentsWidget *m_componentsPanel;
+    Flux::PCBPropertyEditor *m_propertyEditor = nullptr;
+    Flux::PCBDesignRulesEditor *m_rulesEditor = nullptr;
+    class PCBComponentsWidget *m_componentsPanel = nullptr;
 
-    QDockWidget *m_geminiDock;
-    class GeminiPanel* m_geminiPanel;
-    class SelectionFilterWidget* m_selectionFilter;
+    QDockWidget *m_geminiDock = nullptr;
+    class GeminiPanel* m_geminiPanel = nullptr;
+    class SelectionFilterWidget* m_selectionFilter = nullptr;
 
     // Toolbar actions
     QMap<QString, QAction*> m_toolActions;
+    QAction *m_highContrastAction = nullptr;
 
     // Component tool reference
     PCBComponentTool* m_componentTool;

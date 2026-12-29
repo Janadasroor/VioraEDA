@@ -5,6 +5,7 @@
 
 #include "pcb_layer_panel.h"
 #include "pcb_layer.h"
+#include "theme_manager.h"
 #include <QHeaderView>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -18,6 +19,7 @@ PCBLayerPanel::PCBLayerPanel(QWidget* parent)
     : QWidget(parent)
 {
     setupUI();
+    applyTheme();
     refreshLayers();
 
     // Connect to layer manager signals
@@ -40,24 +42,14 @@ void PCBLayerPanel::setupUI() {
 
     // Search and Filter area
     QWidget* filterArea = new QWidget(this);
-    filterArea->setStyleSheet("background-color: #1a1a1a; border-bottom: 1px solid #333333;");
+    filterArea->setObjectName("LayerFilterArea");
     QVBoxLayout* filterLayout = new QVBoxLayout(filterArea);
     filterLayout->setContentsMargins(10, 10, 10, 10);
     filterLayout->setSpacing(8);
 
     m_searchEdit = new QLineEdit();
     m_searchEdit->setPlaceholderText("Filter layers...");
-    m_searchEdit->setStyleSheet(R"(
-        QLineEdit {
-            background: #121212;
-            color: #e4e4e7;
-            border: 1px solid #333333;
-            border-radius: 4px;
-            padding: 4px 8px;
-            font-size: 11px;
-        }
-        QLineEdit:focus { border-color: #6366f1; }
-    )");
+    m_searchEdit->setObjectName("LayerSearchEdit");
     filterLayout->addWidget(m_searchEdit);
 
     layout->addWidget(filterArea);
@@ -65,16 +57,7 @@ void PCBLayerPanel::setupUI() {
     // Active layer indicator (integrated into tree area or separate)
     m_activeLayerLabel = new QLabel("Active: Top Copper");
     m_activeLayerLabel->setObjectName("ActiveLayerLabel");
-    m_activeLayerLabel->setStyleSheet(R"(
-        QLabel#ActiveLayerLabel {
-            background-color: #161618;
-            border-bottom: 1px solid #27272a;
-            padding: 8px 12px;
-            font-weight: 600;
-            font-size: 11px;
-            color: #d4d4d8;
-        }
-    )");
+
     layout->addWidget(m_activeLayerLabel);
 
     // Layer tree
@@ -88,38 +71,7 @@ void PCBLayerPanel::setupUI() {
     m_layerTree->setSelectionMode(QAbstractItemView::SingleSelection);
     m_layerTree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_layerTree->setFrameShape(QFrame::NoFrame);
-    m_layerTree->setStyleSheet(R"(
-        QTreeWidget {
-            background: #121212;
-            border: none;
-            outline: none;
-            font-family: 'Inter', sans-serif;
-        }
-        QTreeWidget::item {
-            padding: 6px 4px;
-            border-bottom: 1px solid #1a1a1a;
-            color: #e4e4e7;
-            font-size: 11px;
-        }
-        QTreeWidget::item:selected {
-            background: rgba(99, 102, 241, 0.15);
-            color: #ffffff;
-            border-left: 2px solid #6366f1;
-        }
-        QTreeWidget::item:hover:!selected {
-            background: rgba(255, 255, 255, 0.02);
-        }
-        QHeaderView::section {
-            background: #1a1a1a;
-            color: #71717a;
-            border: none;
-            border-bottom: 1px solid #27272a;
-            padding: 4px;
-            font-size: 9px;
-            font-weight: 700;
-            text-transform: uppercase;
-        }
-    )");
+    m_layerTree->setObjectName("LayerTree");
 
     connect(m_layerTree, &QTreeWidget::itemClicked, this, &PCBLayerPanel::onLayerItemClicked);
     connect(m_layerTree, &QTreeWidget::itemDoubleClicked, this, &PCBLayerPanel::onLayerItemDoubleClicked);
@@ -129,36 +81,33 @@ void PCBLayerPanel::setupUI() {
 
     // Quick action buttons
     QWidget* footer = new QWidget(this);
-    footer->setStyleSheet("background: #1a1a1a; border-top: 1px solid #333333;");
+    footer->setObjectName("LayerFooter");
     QHBoxLayout* buttonLayout = new QHBoxLayout(footer);
     buttonLayout->setContentsMargins(8, 8, 8, 8);
     buttonLayout->setSpacing(6);
 
     m_showAllBtn = new QPushButton("Show All");
-    m_showAllBtn->setStyleSheet(R"(
-        QPushButton {
-            background: #27272a;
-            border: 1px solid #3f3f46;
-            border-radius: 4px;
-            padding: 4px 10px;
-            color: #d4d4d8;
-            font-size: 10px;
-            font-weight: 600;
-        }
-        QPushButton:hover {
-            background: #3f3f46;
-            border-color: #52525b;
-        }
-    )");
+    m_showAllBtn->setObjectName("LayerActionBtn");
     connect(m_showAllBtn, &QPushButton::clicked, this, &PCBLayerPanel::onShowAllLayers);
 
     m_hideAllBtn = new QPushButton("Hide All");
-    m_hideAllBtn->setStyleSheet(m_showAllBtn->styleSheet());
+    m_hideAllBtn->setObjectName("LayerActionBtn");
     connect(m_hideAllBtn, &QPushButton::clicked, this, &PCBLayerPanel::onHideAllLayers);
+
+    m_unusedToggleBtn = new QPushButton("+ Unused");
+    m_unusedToggleBtn->setObjectName("LayerActionBtn");
+    m_unusedToggleBtn->setCheckable(true);
+    m_unusedToggleBtn->setChecked(false);
+    m_unusedToggleBtn->setToolTip("Show unused inner copper layers beyond the active stackup");
+    connect(m_unusedToggleBtn, &QPushButton::toggled, this, [this](bool checked) {
+        m_showUnusedInner = checked;
+        refreshLayers();
+    });
 
     buttonLayout->addWidget(m_showAllBtn);
     buttonLayout->addWidget(m_hideAllBtn);
     buttonLayout->addStretch();
+    buttonLayout->addWidget(m_unusedToggleBtn);
 
     layout->addWidget(footer);
 
@@ -180,7 +129,14 @@ void PCBLayerPanel::refreshLayers() {
     QSignalBlocker blocker(m_layerTree);
     m_layerTree->clear();
 
+    const int maxInnerUsed = qMax(0, mgr.copperLayerCount() - 2);
     for (const PCBLayer& layer : mgr.layers()) {
+        if (!m_showUnusedInner && layer.id() != activeId && layer.id() > 100 && layer.id() <= 130) {
+            const int innerIdx = layer.id() - 100;
+            if (innerIdx > maxInnerUsed) {
+                continue;
+            }
+        }
         createLayerItem(layer.id(), layer.name(), layer.color(), 
                         layer.isVisible(), layer.id() == activeId);
     }
@@ -198,9 +154,9 @@ void PCBLayerPanel::refreshLayers() {
                 padding: 8px 12px;
                 font-weight: 600;
                 font-size: 12px;
-                color: #f0f0f0;
+                color: %4;
             }
-        )").arg(activeLayer->color().red()).arg(activeLayer->color().green()).arg(activeLayer->color().blue()));
+        )").arg(activeLayer->color().red()).arg(activeLayer->color().green()).arg(activeLayer->color().blue()).arg(ThemeManager::theme() ? ThemeManager::theme()->textColor().name() : "#f4f4f5"));
     }
 }
 
@@ -388,4 +344,37 @@ QIcon PCBLayerPanel::createColorSwatchIcon(const QColor& color) {
     painter.drawRect(1, 1, 10, 10);
 
     return QIcon(pixmap);
+}
+
+void PCBLayerPanel::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QString panelBg = theme ? theme->panelBackground().name() : "#18181b";
+    const QString winBg = theme ? theme->windowBackground().name() : "#141417";
+    const QString border = theme ? theme->panelBorder().name() : "#27272a";
+    const QString text = theme ? theme->textColor().name() : "#f4f4f5";
+    const QString textSec = theme ? theme->textSecondary().name() : "#a1a1aa";
+    const QString accent = theme ? theme->accentColor().name() : "#2563eb";
+    const QString inputBg = isLight ? "#ffffff" : winBg;
+    const QString btnBg = isLight ? "#ffffff" : (theme ? theme->panelBackground().lighter(125).name() : "#27272a");
+    const QString btnHover = isLight ? "#f1f5f9" : (theme ? theme->panelBorder().lighter(120).name() : "#3f3f46");
+    const QString itemHover = isLight ? "rgba(15, 23, 42, 0.04)" : "rgba(255, 255, 255, 0.04)";
+    const QString itemSel = isLight ? "rgba(37, 99, 235, 0.12)" : "rgba(59, 130, 246, 0.18)";
+
+    setStyleSheet(QString(
+        "QWidget#LayerFilterArea { background-color: %1; border-bottom: 1px solid %3; }"
+        "QLineEdit#LayerSearchEdit { background: %7; color: %4; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; font-size: 11px; }"
+        "QLineEdit#LayerSearchEdit:focus { border-color: %6; }"
+        "QLabel#ActiveLayerLabel { background-color: %1; border-bottom: 1px solid %3; padding: 8px 12px; font-weight: 600; font-size: 11px; color: %4; }"
+        "QTreeWidget#LayerTree { background: %2; border: none; outline: none; font-family: 'Inter', sans-serif; }"
+        "QTreeWidget#LayerTree::item { padding: 6px 4px; border-bottom: 1px solid %3; color: %4; font-size: 11px; }"
+        "QTreeWidget#LayerTree::item:selected { background: %11; color: %4; border-left: 2px solid %6; }"
+        "QTreeWidget#LayerTree::item:hover:!selected { background: %10; }"
+        "QTreeWidget#LayerTree QHeaderView::section { background: %1; color: %5; border: none; border-bottom: 1px solid %3; padding: 4px; font-size: 9px; font-weight: 700; text-transform: uppercase; }"
+        "QWidget#LayerFooter { background: %1; border-top: 1px solid %3; }"
+        "QPushButton#LayerActionBtn { background: %8; border: 1px solid %3; border-radius: 4px; padding: 4px 10px; color: %4; font-size: 10px; font-weight: 600; }"
+        "QPushButton#LayerActionBtn:hover { background: %9; border-color: %6; }"
+    ).arg(panelBg, winBg, border, text, textSec, accent, inputBg, btnBg, btnHover, itemHover, itemSel));
+
+    refreshLayers();
 }

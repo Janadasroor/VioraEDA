@@ -1375,10 +1375,10 @@ void ComponentFormatter::format(const ECOComponent& comp,
 
         const bool isVCVS = (comp.typeName.compare("e", Qt::CaseInsensitive) == 0) ||
                             (comp.typeName.compare("vcvs", Qt::CaseInsensitive) == 0) ||
-                            ref.startsWith("E", Qt::CaseInsensitive);
+                            baseRef.startsWith("E", Qt::CaseInsensitive);
         const bool isVCCS = (comp.typeName.compare("g", Qt::CaseInsensitive) == 0) ||
                             (comp.typeName.compare("vccs", Qt::CaseInsensitive) == 0) ||
-                            ref.startsWith("G", Qt::CaseInsensitive);
+                            baseRef.startsWith("G", Qt::CaseInsensitive);
 
         if ((isVCVS || isVCCS)) {
             // Build nodes from pin numbers (pins map uses numeric keys "1","2","3","4")
@@ -1406,10 +1406,10 @@ void ComponentFormatter::format(const ECOComponent& comp,
 
         const bool isCCCS = (comp.typeName.compare("f", Qt::CaseInsensitive) == 0) ||
                             (comp.typeName.compare("cccs", Qt::CaseInsensitive) == 0) ||
-                            ref.startsWith("F", Qt::CaseInsensitive);
+                            baseRef.startsWith("F", Qt::CaseInsensitive);
         const bool isCCVS = (comp.typeName.compare("h", Qt::CaseInsensitive) == 0) ||
                             (comp.typeName.compare("ccvs", Qt::CaseInsensitive) == 0) ||
-                            ref.startsWith("H", Qt::CaseInsensitive);
+                            baseRef.startsWith("H", Qt::CaseInsensitive);
 
         if ((isCCCS || isCCVS) && nodes.size() >= 2) {
             const QString n1 = nodes.at(0);
@@ -1440,9 +1440,9 @@ void ComponentFormatter::format(const ECOComponent& comp,
         }
 
         const bool isLosslessTLine = (comp.typeName.compare("tline", Qt::CaseInsensitive) == 0) ||
-                                     ref.startsWith("T", Qt::CaseInsensitive);
+                                     baseRef.startsWith("T", Qt::CaseInsensitive);
         const bool isLossyTLine = (comp.typeName.compare("ltline", Qt::CaseInsensitive) == 0) ||
-                                  ref.startsWith("O", Qt::CaseInsensitive);
+                                  baseRef.startsWith("O", Qt::CaseInsensitive);
         if ((isLosslessTLine || isLossyTLine) && nodes.size() >= 4) {
             const QString n1 = nodes.at(0);
             const QString n2 = nodes.at(1);
@@ -1495,7 +1495,10 @@ void ComponentFormatter::format(const ECOComponent& comp,
 
         const bool isNJF = (comp.typeName.compare("njf", Qt::CaseInsensitive) == 0);
         const bool isPJF = (comp.typeName.compare("pjf", Qt::CaseInsensitive) == 0);
-        const bool isJFET = isNJF || isPJF || ref.startsWith("J", Qt::CaseInsensitive);
+        const bool isConnectorLike = comp.typeName.contains("Conn", Qt::CaseInsensitive) ||
+                                     comp.typeName.contains("Header", Qt::CaseInsensitive) ||
+                                     comp.typeName.contains("Jack", Qt::CaseInsensitive);
+        const bool isJFET = isNJF || isPJF || (!isConnectorLike && baseRef.startsWith("J", Qt::CaseInsensitive));
         if (isJFET && nodes.size() >= 3) {
             QString jref = ref;
             if (!jref.startsWith("J", Qt::CaseInsensitive)) jref = "J" + ref;
@@ -1521,7 +1524,7 @@ void ComponentFormatter::format(const ECOComponent& comp,
         }
 
         const bool isMesfet = (comp.typeName.compare("mesfet", Qt::CaseInsensitive) == 0) ||
-                               ref.startsWith("Z", Qt::CaseInsensitive);
+                               baseRef.startsWith("Z", Qt::CaseInsensitive);
         if (isMesfet && nodes.size() >= 3) {
             QString zref = ref;
             if (!zref.startsWith("Z", Qt::CaseInsensitive)) zref = "Z" + ref;
@@ -1564,10 +1567,10 @@ void ComponentFormatter::format(const ECOComponent& comp,
             QString vh = comp.paramExpressions.value("switch.vh").trimmed();
             if (vh.isEmpty()) vh = "0.1";
 
-            if (!switchModelsAdded.contains(modelName)) {
+            if (!switchModelsAdded.contains(modelName.toLower())) {
                 netlist += QString(".model %1 SW(Ron=%2 Roff=%3 Vt=%4 Vh=%5)\n")
                                .arg(modelName, ron, roff, vt, vh);
-                switchModelsAdded.insert(modelName);
+                switchModelsAdded.insert(modelName.toLower());
             }
 
             QString switchRef = ref;
@@ -1632,10 +1635,10 @@ void ComponentFormatter::format(const ECOComponent& comp,
                 QString vh = comp.paramExpressions.value("switch.vh").trimmed();
                 if (vh.isEmpty()) vh = "0.1";
 
-                if (!switchModelsAdded.contains(modelName)) {
+                if (!switchModelsAdded.contains(modelName.toLower())) {
                     netlist += QString(".model %1 SW(Ron=%2 Roff=%3 Vt=%4 Vh=%5)\n")
                                    .arg(modelName, ron, roff, vt, vh);
-                    switchModelsAdded.insert(modelName);
+                    switchModelsAdded.insert(modelName.toLower());
                 }
 
                 QString switchRef = ref;
@@ -1711,10 +1714,10 @@ void ComponentFormatter::format(const ECOComponent& comp,
                 QString vh = comp.paramExpressions.value("switch.vh").trimmed();
                 if (vh.isEmpty()) vh = "0.1";
 
-                if (!switchModelsAdded.contains(modelName)) {
+                if (!switchModelsAdded.contains(modelName.toLower())) {
                     netlist += QString(".model %1 SW(Ron=%2 Roff=%3 Vt=%4 Vh=%5)\n")
                                    .arg(modelName, ron, roff, vt, vh);
-                    switchModelsAdded.insert(modelName);
+                    switchModelsAdded.insert(modelName.toLower());
                 }
 
                 QString switchRef = ref;
@@ -2081,7 +2084,8 @@ void ComponentFormatter::format(const ECOComponent& comp,
             QString refOnly = ref.trimmed().toUpper();
             QString targetSource = params.rfPort1Source.trimmed().toUpper();
             if (refOnly == targetSource || (targetSource.isEmpty() && refOnly.startsWith("V"))) {
-                if (!line.contains(" AC ", Qt::CaseInsensitive)) {
+                static const QRegularExpression acTokenRe(QStringLiteral(R"((?:^|\s)AC(?:\s|$|=))"), QRegularExpression::CaseInsensitiveOption);
+                if (!acTokenRe.match(line).hasMatch()) {
                     line += " AC 1";
                 }
             }

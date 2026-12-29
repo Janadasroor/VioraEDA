@@ -74,7 +74,20 @@ static bool sendWebSocketCommand(const QString& host, int port, const QVariantMa
         return false;
     }
 
-    QByteArray payload = QJsonDocument::fromVariant(cmd).toJson(QJsonDocument::Compact);
+    QVariantMap authedCmd = cmd;
+    if (!authedCmd.contains(QStringLiteral("token"))) {
+        QString token = qEnvironmentVariable("VIOSPICE_UI_TOKEN");
+        if (token.isEmpty()) {
+            QFile tf(QDir::homePath() + QStringLiteral("/.viospice/ui_server.token"));
+            if (tf.open(QIODevice::ReadOnly)) {
+                token = QString::fromUtf8(tf.readAll()).trimmed();
+            }
+        }
+        if (!token.isEmpty()) {
+            authedCmd[QStringLiteral("token")] = token;
+        }
+    }
+    QByteArray payload = QJsonDocument::fromVariant(authedCmd).toJson(QJsonDocument::Compact);
 
     // --- WebSocket handshake (RFC 6455) ---
     QByteArray key(16, 0);

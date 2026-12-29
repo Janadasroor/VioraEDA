@@ -18,6 +18,10 @@ void PCBItemFactory::registerItemType(const QString& typeName, CreatorFunction c
     m_creators[typeName] = creator;
 }
 
+void PCBItemFactory::unregisterItemType(const QString& typeName) {
+    m_creators.remove(typeName);
+}
+
 PCBItem* PCBItemFactory::createItem(const QString& typeName, QPointF pos,
                                    const QJsonObject& properties,
                                    QGraphicsItem* parent) {

@@ -57,13 +57,20 @@ public:
                 ++top;
                 if (top >= (int)stack.capacity()) stack.reserve(stack.capacity() * 2);
                 if (top >= (int)stack.size()) stack.resize(top + 1);
-                stack[top] = std::stod(token.value);
+                char* endPtr = nullptr;
+                double parsed = std::strtod(token.value.c_str(), &endPtr);
+                stack[top] = (endPtr != token.value.c_str() && std::isfinite(parsed)) ? parsed : 0.0;
             } else if (token.type == ExprTokenType::Variable) {
                 ++top;
                 if (top >= (int)stack.capacity()) stack.reserve(stack.capacity() * 2);
                 if (top >= (int)stack.size()) stack.resize(top + 1);
                 stack[top] = (token.varIdx >= 0 && token.varIdx < count) ? values[token.varIdx] : 0.0;
             } else if (token.type == ExprTokenType::Operator) {
+                if (token.value == "u-") {
+                    if (top < 0) { top = -1; break; }
+                    stack[top] = -stack[top];
+                    continue;
+                }
                 if (top < 1) { top = -1; break; }
                 double b = stack[top--];
                 double a = stack[top];
@@ -161,11 +168,21 @@ private:
             char c = s[i];
             if (std::isspace(c)) { i++; continue; }
 
-            if (std::isdigit(c) || c == '.') {
+            if (std::isdigit(static_cast<unsigned char>(c)) || c == '.') {
                 std::string num;
-                while (i < s.length() && (std::isdigit(s[i]) || s[i] == '.')) num += s[i++];
+                while (i < s.length() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '.')) num += s[i++];
+                // Handle scientific notation exponent (e.g. 1e-3, 2.5E+6)
+                if (i < s.length() && (s[i] == 'e' || s[i] == 'E')) {
+                    size_t expPos = i + 1;
+                    if (expPos < s.length() && (s[expPos] == '+' || s[expPos] == '-')) ++expPos;
+                    if (expPos < s.length() && std::isdigit(static_cast<unsigned char>(s[expPos]))) {
+                        num += s[i++];
+                        if (i < s.length() && (s[i] == '+' || s[i] == '-')) num += s[i++];
+                        while (i < s.length() && std::isdigit(static_cast<unsigned char>(s[i]))) num += s[i++];
+                    }
+                }
                 tokens.push_back({ ExprTokenType::Number, num });
-            } else if (std::isalpha(c)) {
+            } else if (std::isalpha(static_cast<unsigned char>(c))) {
                 std::string name;
                 while (i < s.length() && (std::isalnum(static_cast<unsigned char>(s[i])) || s[i] == '_')) {
                     name += s[i++];
@@ -191,7 +208,17 @@ private:
                 tokens.push_back({ ExprTokenType::CloseParen, ")" });
                 i++;
             } else if (c == '+' || c == '-' || c == '*' || c == '/' || c == '^') {
-                tokens.push_back({ ExprTokenType::Operator, std::string(1, c) });
+                const bool isUnaryContext = tokens.empty() ||
+                    tokens.back().type == ExprTokenType::Operator ||
+                    tokens.back().type == ExprTokenType::OpenParen ||
+                    tokens.back().type == ExprTokenType::Comma;
+                if (isUnaryContext && c == '-') {
+                    tokens.push_back({ ExprTokenType::Operator, "u-" });
+                } else if (isUnaryContext && c == '+') {
+                    // Unary '+' is a no-op
+                } else {
+                    tokens.push_back({ ExprTokenType::Operator, std::string(1, c) });
+                }
                 i++;
             } else {
                 i++; // Skip unknown
@@ -208,7 +235,11 @@ private:
             if (op == "+" || op == "-") return 1;
             if (op == "*" || op == "/") return 2;
             if (op == "^") return 3;
+            if (op == "u-") return 4;
             return 0;
+        };
+        auto isRightAssociative = [](const std::string& op) {
+            return op == "^" || op == "u-";
         };
 
         for (const auto& token : tokens) {
@@ -217,10 +248,16 @@ private:
             } else if (token.type == ExprTokenType::Function) {
                 operators.push(token);
             } else if (token.type == ExprTokenType::Operator) {
-                while (!operators.empty() && operators.top().type == ExprTokenType::Operator &&
-                       precedence(operators.top().value) >= precedence(token.value)) {
-                    output.push_back(operators.top());
-                    operators.pop();
+                const int curPrec = precedence(token.value);
+                const bool rightAssoc = isRightAssociative(token.value);
+                while (!operators.empty() && operators.top().type == ExprTokenType::Operator) {
+                    const int topPrec = precedence(operators.top().value);
+                    if ((!rightAssoc && topPrec >= curPrec) || (rightAssoc && topPrec > curPrec)) {
+                        output.push_back(operators.top());
+                        operators.pop();
+                    } else {
+                        break;
+                    }
                 }
                 operators.push(token);
             } else if (token.type == ExprTokenType::OpenParen) {

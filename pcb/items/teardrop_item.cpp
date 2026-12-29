@@ -39,13 +39,15 @@ void TeardropItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* opti
     if (!painter || m_polygon.isEmpty()) return;
 
     PCBTheme* theme = ThemeManager::theme();
-    PCBLayer* l = PCBLayerManager::instance().layer(layer());
-    QColor col = l ? l->color() : theme->trace();
-    if (isSelected()) col = col.lighter(140);
+    PCBLayerManager& layerMgr = PCBLayerManager::instance();
+    PCBLayer* l = layerMgr.layer(layer());
+    QColor col = l ? l->color() : (theme ? theme->trace() : QColor(220, 40, 40));
+    col.setAlphaF(col.alphaF() * layerMgr.effectiveLayerOpacity(layer()));
 
     painter->setPen(Qt::NoPen);
     painter->setBrush(QBrush(col));
     painter->drawPolygon(m_polygon);
+    drawSelectionGlow(painter);
 }
 
 QJsonObject TeardropItem::toJson() const {

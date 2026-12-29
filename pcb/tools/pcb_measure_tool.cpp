@@ -5,6 +5,7 @@
 
 #include "pcb_measure_tool.h"
 #include "pcb_view.h"
+#include "theme_manager.h"
 #include <QGraphicsScene>
 #include <QMouseEvent>
 #include <cmath>
@@ -50,13 +51,16 @@ void PCBMeasureTool::mousePressEvent(QMouseEvent* event) {
     m_startPos = view()->snapToGrid(view()->mapToScene(event->pos()));
     m_isMeasuring = true;
 
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = (theme && theme->type() == PCBTheme::Light);
+
     m_line = new QGraphicsLineItem();
-    m_line->setPen(QPen(Qt::cyan, 0, Qt::DashLine));
+    m_line->setPen(QPen(isLight ? QColor(37, 99, 235) : QColor(0, 225, 255), 0, Qt::DashLine));
     m_line->setZValue(5000);
     view()->scene()->addItem(m_line);
 
     m_labelBg = new QGraphicsRectItem();
-    m_labelBg->setBrush(QBrush(QColor(0, 0, 0, 180)));
+    m_labelBg->setBrush(QBrush(isLight ? QColor(15, 23, 42, 220) : QColor(0, 0, 0, 195)));
     m_labelBg->setPen(Qt::NoPen);
     m_labelBg->setZValue(5001);
     view()->scene()->addItem(m_labelBg);

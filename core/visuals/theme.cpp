@@ -133,21 +133,21 @@ void PCBTheme::setupLightTheme() {
 }
 
 void PCBTheme::setupEngineeringTheme() {
-    // Professional engineering theme - Neutral grays, minimal distraction (VS Code style)
+    // Blueprint-slate engineering theme — cool navy/slate chrome with cyan accent
 
     // Main UI colors
-    m_windowBackground = QColor(24, 24, 27);     // Zinc 900
-    m_panelBackground = QColor(18, 18, 20);      // Zinc 950 (~5% darker)
-    m_panelBorder = QColor(63, 63, 70);          // Zinc 700
-    m_textColor = QColor(244, 244, 245);         // Zinc 100
-    m_textSecondary = QColor(161, 161, 170);     // Zinc 400
-    m_accentColor = QColor(59, 130, 246);        // Blue 500
-    m_accentHover = QColor(96, 165, 250);        // Blue 400
+    m_windowBackground = QColor(11, 17, 32);     // #0b1120 Deep Navy
+    m_panelBackground = QColor(15, 23, 42);      // #0f172a Slate 900
+    m_panelBorder = QColor(30, 41, 59);          // #1e293b Slate 800
+    m_textColor = QColor(226, 232, 240);         // #e2e8f0 Slate 200
+    m_textSecondary = QColor(148, 163, 184);     // #94a3b8 Slate 400
+    m_accentColor = QColor(6, 182, 212);         // #06b6d4 Cyan 500
+    m_accentHover = QColor(34, 211, 238);        // #22d3ee Cyan 400
 
-    // Schematic canvas
-    m_canvasBackground = QColor(9, 9, 11);       // Zinc 950
-    m_gridPrimary = QColor(39, 39, 42);
-    m_gridSecondary = QColor(24, 24, 27);
+    // Canvas & grid
+    m_canvasBackground = QColor(6, 11, 22);      // #060b16 Blueprint Black
+    m_gridPrimary = QColor(30, 58, 95);          // Subtle blueprint major grid
+    m_gridSecondary = QColor(17, 32, 54);        // Subtle blueprint minor grid
 
     // PCB Layer colors (Standard Professional)
     m_topCopper = QColor(220, 40, 40);           // Red for top (industry standard)
@@ -193,22 +193,22 @@ void PCBTheme::setupEngineeringTheme() {
 QString PCBTheme::widgetStylesheet() const {
     bool isDark = (m_type != Light);
     
-    // Dynamic values based on theme
-    QString inputBg = isDark ? "#18181b" : "#ffffff";
-    QString inputText = isDark ? m_textColor.name() : "#1e293b"; // Ensure dark text in light theme
-    QString itemHover = isDark ? "#3f3f46" : "#f1f5f9";
-    QString itemSelected = isDark ? m_accentColor.name() : "#e2e8f0";
-    QString headerBg = isDark ? "#27272a" : "#f8fafc";
-    QString menuBg = isDark ? "#18181b" : "#ffffff";
-    QString btnBg = isDark ? "#27272a" : "#ffffff";
-    QString btnHover = isDark ? "#3f3f46" : "#f8fafc";
-    QString scrollHandle = isDark ? "#52525b" : "#cbd5e1";
-    QString indicatorBg = isDark ? "#18181b" : "#ffffff";
-    QString indicatorBorder = isDark ? m_panelBorder.name() : "#94a3b8";
+    // Dynamic values derived from theme tokens so Dark, Light, and Engineering stay distinct
+    QString inputBg = isDark ? m_panelBackground.name() : "#ffffff";
+    QString inputText = isDark ? m_textColor.name() : "#1e293b";
+    QString itemHover = isDark ? m_panelBorder.lighter(115).name() : "#f1f5f9";
+    QString itemSelected = isDark ? m_accentColor.name() : "#dbeafe";
+    QString headerBg = isDark ? m_panelBackground.lighter(120).name() : "#f8fafc";
+    QString menuBg = isDark ? m_panelBackground.name() : "#ffffff";
+    QString btnBg = isDark ? m_panelBackground.lighter(125).name() : "#ffffff";
+    QString btnHover = isDark ? m_panelBorder.lighter(120).name() : "#f1f5f9";
+    QString scrollHandle = isDark ? m_panelBorder.lighter(150).name() : "#cbd5e1";
+    QString indicatorBg = isDark ? m_panelBackground.name() : "#ffffff";
+    QString indicatorBorder = isDark ? m_panelBorder.lighter(130).name() : "#94a3b8";
     QString indicatorHover = m_accentColor.name();
-    QString indicatorDisabledBg = isDark ? "#27272a" : "#e2e8f0";
-    QString indicatorDisabledBorder = isDark ? "#52525b" : "#cbd5e1";
-    QString indicatorCheckedBg = isDark ? "#52525b" : "#cbd5e1";
+    QString indicatorDisabledBg = isDark ? m_panelBackground.lighter(120).name() : "#e2e8f0";
+    QString indicatorDisabledBorder = isDark ? m_panelBorder.lighter(135).name() : "#cbd5e1";
+    QString indicatorCheckedBg = m_accentColor.name();
 
     return QString(
         "QWidget {"
@@ -289,32 +289,54 @@ QString PCBTheme::widgetStylesheet() const {
         "QCheckBox, QRadioButton {"
         "   spacing: 8px;"
         "}"
-        "QCheckBox::indicator, QRadioButton::indicator {"
+        "QCheckBox::indicator, QRadioButton::indicator,"
+        "QTreeWidget::indicator, QTreeView::indicator,"
+        "QListWidget::indicator, QListView::indicator,"
+        "QTableWidget::indicator, QTableView::indicator {"
         "   width: 14px;"
         "   height: 14px;"
         "   background-color: %17;"
         "   border: 1px solid %18;"
         "}"
-        "QCheckBox::indicator {"
+        "QCheckBox::indicator,"
+        "QTreeWidget::indicator, QTreeView::indicator,"
+        "QListWidget::indicator, QListView::indicator,"
+        "QTableWidget::indicator, QTableView::indicator {"
         "   border-radius: 3px;"
         "}"
         "QRadioButton::indicator {"
         "   border-radius: 7px;"
         "}"
-        "QCheckBox::indicator:hover, QRadioButton::indicator:hover {"
+        "QCheckBox::indicator:hover, QRadioButton::indicator:hover,"
+        "QTreeWidget::indicator:hover, QTreeView::indicator:hover,"
+        "QListWidget::indicator:hover, QListView::indicator:hover,"
+        "QTableWidget::indicator:hover, QTableView::indicator:hover {"
         "   border-color: %19;"
         "}"
-        "QCheckBox::indicator:checked {"
+        "QCheckBox::indicator:checked,"
+        "QTreeWidget::indicator:checked, QTreeView::indicator:checked,"
+        "QListWidget::indicator:checked, QListView::indicator:checked,"
+        "QTableWidget::indicator:checked, QTableView::indicator:checked {"
         "   background-color: %24;"
         "   border-color: %24;"
         "   image: url(:/icons/check.svg);"
+        "}"
+        "QCheckBox::indicator:indeterminate,"
+        "QTreeWidget::indicator:indeterminate, QTreeView::indicator:indeterminate,"
+        "QListWidget::indicator:indeterminate, QListView::indicator:indeterminate,"
+        "QTableWidget::indicator:indeterminate, QTableView::indicator:indeterminate {"
+        "   background-color: %24;"
+        "   border-color: %24;"
         "}"
         "QRadioButton::indicator:checked {"
         "   background-color: %5;"
         "   border: 3px solid %17;"
         "   border-color: %5;"
         "}"
-        "QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {"
+        "QCheckBox::indicator:disabled, QRadioButton::indicator:disabled,"
+        "QTreeWidget::indicator:disabled, QTreeView::indicator:disabled,"
+        "QListWidget::indicator:disabled, QListView::indicator:disabled,"
+        "QTableWidget::indicator:disabled, QTableView::indicator:disabled {"
         "   background-color: %20;"
         "   border-color: %21;"
         "}"
@@ -444,8 +466,8 @@ QString PCBTheme::toolbarStylesheet() const {
 
 QString PCBTheme::dockStylesheet() const {
     bool isDark = (m_type != Light);
-    QString titleBg = isDark ? m_panelBackground.darker(110).name() : m_panelBackground.darker(105).name();
-    QString tabSelectedBg = isDark ? "#1a1a1c" : "#cbd5e1";
+    QString titleBg = isDark ? m_windowBackground.name() : m_panelBackground.darker(104).name();
+    QString tabSelectedBg = isDark ? m_panelBackground.lighter(115).name() : "#e2e8f0";
     
     return QString(
         "QDockWidget {"
@@ -487,7 +509,7 @@ QString PCBTheme::dockStylesheet() const {
 
 QString PCBTheme::statusBarStylesheet() const {
     bool isDark = (m_type != Light);
-    QString bg = isDark ? "#151515" : "#f8f9fa";
+    QString bg = isDark ? m_panelBackground.darker(115).name() : m_panelBackground.name();
     
     return QString(
         "QStatusBar {"
@@ -510,14 +532,14 @@ void PCBTheme::applyToWidget(QWidget* widget) const {
     QPalette palette = widget->palette();
     palette.setColor(QPalette::Window, m_windowBackground);
     palette.setColor(QPalette::WindowText, m_textColor);
-    QColor inputBgColor = (m_type == Light) ? Qt::white : QColor(24, 24, 27);
+    QColor inputBgColor = (m_type == Light) ? Qt::white : m_panelBackground;
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);
     palette.setColor(QPalette::Highlight, m_accentColor);
     palette.setColor(QPalette::HighlightedText, Qt::white);
     
     // Explicitly set disabled colors to muted grey
-    QColor disabledColor(100, 100, 100);
+    QColor disabledColor = (m_type == Light) ? QColor(148, 163, 184) : QColor(113, 113, 122);
     palette.setColor(QPalette::Disabled, QPalette::WindowText, disabledColor);
     palette.setColor(QPalette::Disabled, QPalette::Text, disabledColor);
     palette.setColor(QPalette::Disabled, QPalette::Base, inputBgColor.darker(110));
@@ -537,14 +559,14 @@ void PCBTheme::applyToApplication() const {
     QPalette palette = qApp->palette();
     palette.setColor(QPalette::Window, m_windowBackground);
     palette.setColor(QPalette::WindowText, m_textColor);
-    QColor inputBgColor = (m_type == Light) ? Qt::white : QColor(24, 24, 27);
+    QColor inputBgColor = (m_type == Light) ? Qt::white : m_panelBackground;
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);
     palette.setColor(QPalette::Highlight, m_accentColor);
     palette.setColor(QPalette::HighlightedText, Qt::white);
     
     // Explicitly set disabled colors to muted grey
-    QColor disabledColor(100, 100, 100);
+    QColor disabledColor = (m_type == Light) ? QColor(148, 163, 184) : QColor(113, 113, 122);
     palette.setColor(QPalette::Disabled, QPalette::WindowText, disabledColor);
     palette.setColor(QPalette::Disabled, QPalette::Text, disabledColor);
     palette.setColor(QPalette::Disabled, QPalette::Base, inputBgColor.darker(110));

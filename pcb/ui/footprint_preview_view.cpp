@@ -25,8 +25,14 @@ FootprintPreviewView::FootprintPreviewView(QWidget* parent)
     setDragMode(QGraphicsView::NoDrag);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    setBackgroundBrush(QBrush(QColor(12, 12, 12))); // Professional dark background
     setFrameShape(QFrame::NoFrame);
+    applyTheme();
+}
+
+void FootprintPreviewView::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    setBackgroundBrush(QBrush(theme ? theme->canvasBackground() : QColor(12, 12, 12)));
+    if (viewport()) viewport()->update();
 }
 
 void FootprintPreviewView::clear() {
@@ -38,7 +44,7 @@ void FootprintPreviewView::setFootprint(const FootprintDefinition& def) {
     if (!def.isValid()) return;
 
     PCBTheme* theme = ThemeManager::theme();
-    setBackgroundBrush(QBrush(theme ? theme->canvasBackground() : QColor(30, 30, 30)));
+    applyTheme();
     
     // Consistent with ComponentItem - use safety defaults if theme is missing
     QColor silkColor = theme ? theme->componentOutline() : Qt::yellow;

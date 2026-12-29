@@ -32,6 +32,7 @@ signals:
 public slots:
     void runCheck();
     void clearResults();
+    void applyTheme();
 
 private slots:
     void onCheckStarted();

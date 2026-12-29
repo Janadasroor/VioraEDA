@@ -22,6 +22,18 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <cmath>
+
+namespace {
+QString xmlEscape(QString s) {
+    s.replace('&', "&amp;");
+    s.replace('<', "&lt;");
+    s.replace('>', "&gt;");
+    s.replace('"', "&quot;");
+    s.replace(QChar('\''), "&apos;");
+    return s;
+}
+}
 
 bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& filePath, QString* error) {
     if (!scene) {
@@ -53,8 +65,8 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
     out << "    <LayerStackup name=\"PRIMARY_STACKUP\">\n";
     const auto stackup = PCBLayerManager::instance().stackup();
     for (const auto& layer : stackup.stack) {
-        out << "      <Layer name=\"" << layer.name << "\" type=\"" << layer.type
-            << "\" thicknessMm=\"" << QString::number(layer.thickness, 'f', 4) << "\" material=\"" << layer.material
+        out << "      <Layer name=\"" << xmlEscape(layer.name) << "\" type=\"" << xmlEscape(layer.type)
+            << "\" thicknessMm=\"" << QString::number(layer.thickness, 'f', 4) << "\" material=\"" << xmlEscape(layer.material)
             << "\" er=\"" << QString::number(layer.dielectricConstant, 'f', 2) << "\" copperWeightOz=\"" << layer.copperWeightOz
             << "\"/>\n";
     }
@@ -65,9 +77,9 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
     out << "  <Bom name=\"BOM_PRIMARY\">\n";
     for (QGraphicsItem* g : scene->items()) {
         if (ComponentItem* comp = dynamic_cast<ComponentItem*>(g)) {
-            out << "    <BomItem refDes=\"" << comp->name()
-                << "\" package=\"" << comp->componentType()
-                << "\" val=\"" << comp->value()
+            out << "    <BomItem refDes=\"" << xmlEscape(comp->name())
+                << "\" package=\"" << xmlEscape(comp->componentType())
+                << "\" val=\"" << xmlEscape(comp->value())
                 << "\"/>\n";
         }
     }
@@ -78,9 +90,9 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
     out << "    <CadHeader>\n";
     out << "      <Units>MM</Units>\n";
     out << "      <BoundingBox minX=\"" << QString::number(bb.left(), 'f', 4)
-        << "\" minY=\"" << QString::number(bb.top(), 'f', 4)
+        << "\" minY=\"" << QString::number(-bb.bottom(), 'f', 4)
         << "\" maxX=\"" << QString::number(bb.right(), 'f', 4)
-        << "\" maxY=\"" << QString::number(bb.bottom(), 'f', 4) << "\"/>\n";
+        << "\" maxY=\"" << QString::number(-bb.top(), 'f', 4) << "\"/>\n";
     out << "    </CadHeader>\n";
     out << "    <CadData>\n";
     out << "      <Step name=\"BOARD\">\n";
@@ -89,12 +101,15 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
     out << "        <Components>\n";
     for (QGraphicsItem* g : scene->items()) {
         if (ComponentItem* comp = dynamic_cast<ComponentItem*>(g)) {
-            out << "          <Component refDes=\"" << comp->name()
-                << "\" pkg=\"" << comp->componentType()
-                << "\" x=\"" << QString::number(comp->pos().x(), 'f', 4)
-                << "\" y=\"" << QString::number(comp->pos().y(), 'f', 4)
+            const PCBLayer* l = PCBLayerManager::instance().layer(comp->layer());
+            const bool isTop = (!l || l->side() != PCBLayer::Bottom);
+            const QPointF sp = comp->scenePos();
+            out << "          <Component refDes=\"" << xmlEscape(comp->name())
+                << "\" pkg=\"" << xmlEscape(comp->componentType())
+                << "\" x=\"" << QString::number(sp.x(), 'f', 4)
+                << "\" y=\"" << QString::number(-sp.y(), 'f', 4)
                 << "\" rotation=\"" << QString::number(comp->rotation(), 'f', 2)
-                << "\" layer=\"" << (comp->layer() == PCBLayer::Top ? "TOP" : "BOTTOM")
+                << "\" layer=\"" << (isTop ? "TOP" : "BOTTOM")
                 << "\"/>\n";
         }
     }
@@ -104,27 +119,31 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
     out << "        <LayerFeatures>\n";
     for (QGraphicsItem* g : scene->items()) {
         if (TraceItem* tr = dynamic_cast<TraceItem*>(g)) {
-            out << "          <Polyline net=\"" << tr->netName()
+            const QPointF s = tr->mapToScene(tr->startPoint());
+            const QPointF e = tr->mapToScene(tr->endPoint());
+            out << "          <Polyline net=\"" << xmlEscape(tr->netName())
                 << "\" layer=\"" << tr->layer()
                 << "\" width=\"" << QString::number(tr->width(), 'f', 4)
-                << "\" startX=\"" << QString::number(tr->startPoint().x(), 'f', 4)
-                << "\" startY=\"" << QString::number(tr->startPoint().y(), 'f', 4)
-                << "\" endX=\"" << QString::number(tr->endPoint().x(), 'f', 4)
-                << "\" endY=\"" << QString::number(tr->endPoint().y(), 'f', 4)
+                << "\" startX=\"" << QString::number(s.x(), 'f', 4)
+                << "\" startY=\"" << QString::number(-s.y(), 'f', 4)
+                << "\" endX=\"" << QString::number(e.x(), 'f', 4)
+                << "\" endY=\"" << QString::number(-e.y(), 'f', 4)
                 << "\"/>\n";
         } else if (ViaItem* via = dynamic_cast<ViaItem*>(g)) {
-            out << "          <Via net=\"" << via->netName()
-                << "\" x=\"" << QString::number(via->pos().x(), 'f', 4)
-                << "\" y=\"" << QString::number(via->pos().y(), 'f', 4)
+            const QPointF sp = via->scenePos();
+            out << "          <Via net=\"" << xmlEscape(via->netName())
+                << "\" x=\"" << QString::number(sp.x(), 'f', 4)
+                << "\" y=\"" << QString::number(-sp.y(), 'f', 4)
                 << "\" diameter=\"" << QString::number(via->diameter(), 'f', 4)
                 << "\" drill=\"" << QString::number(via->drillSize(), 'f', 4)
                 << "\" startLayer=\"" << via->startLayer()
                 << "\" endLayer=\"" << via->endLayer()
                 << "\"/>\n";
         } else if (PadItem* pad = dynamic_cast<PadItem*>(g)) {
-            out << "          <Pad net=\"" << pad->netName()
-                << "\" x=\"" << QString::number(pad->pos().x(), 'f', 4)
-                << "\" y=\"" << QString::number(pad->pos().y(), 'f', 4)
+            const QPointF sp = pad->scenePos();
+            out << "          <Pad net=\"" << xmlEscape(pad->netName())
+                << "\" x=\"" << QString::number(sp.x(), 'f', 4)
+                << "\" y=\"" << QString::number(-sp.y(), 'f', 4)
                 << "\" sizeX=\"" << QString::number(pad->size().width(), 'f', 4)
                 << "\" sizeY=\"" << QString::number(pad->size().height(), 'f', 4)
                 << "\" layer=\"" << pad->layer()
@@ -279,10 +298,12 @@ QString ManufacturingExporter::generatePickPlaceContent(QGraphicsScene* scene,
         // Skip test points
         if (!options.includeTestPoints && ref.startsWith("TP", Qt::CaseInsensitive)) continue;
 
-        // Position in selected units
-        double x = comp->pos().x() * unitFactor;
-        double y = comp->pos().y() * unitFactor;
-        double rot = comp->rotation();
+        // Position in selected units (Y negated to align Qt Y-down with Gerber/CPL Y-up)
+        const QPointF sp = comp->scenePos();
+        double x = sp.x() * unitFactor;
+        double y = -sp.y() * unitFactor;
+        double rot = std::fmod(360.0 - std::fmod(comp->rotation(), 360.0), 360.0);
+        if (rot < 0.0) rot += 360.0;
 
         // Layer string (Top/Bottom)
         QString sideStr = isTop ? "Top" : "Bottom";
@@ -290,8 +311,8 @@ QString ManufacturingExporter::generatePickPlaceContent(QGraphicsScene* scene,
         // For bottom-side components, mirror X and adjust rotation
         if (isBottom) {
             x = -x;
-            rot = 360.0 - rot;
-            if (rot >= 360.0) rot -= 360.0;
+            rot = std::fmod(360.0 - rot, 360.0);
+            if (rot < 0.0) rot += 360.0;
         }
 
         // Build row
@@ -329,8 +350,12 @@ QString ManufacturingExporter::generateBOMCSV(QGraphicsScene* scene) {
             QString ref = comp->name();
             if (ref.startsWith("FID", Qt::CaseInsensitive) || ref.startsWith("TP", Qt::CaseInsensitive)) continue;
 
-            QString val = comp->value().isEmpty() ? "10k" : comp->value();
-            QString fp = comp->componentType().isEmpty() ? "SMD" : comp->componentType();
+            auto csvEscape = [](QString s) {
+                return s.replace("\"", "\"\"");
+            };
+            QString val = comp->value().trimmed();
+            QString fp = comp->componentType().trimmed();
+            if (fp.isEmpty()) fp = "SMD";
             QString key = val + "___" + fp;
 
             if (!groups.contains(key)) {
@@ -341,16 +366,20 @@ QString ManufacturingExporter::generateBOMCSV(QGraphicsScene* scene) {
         }
     }
 
+    auto csvEscape = [](QString s) {
+        return s.replace("\"", "\"\"");
+    };
+
     QStringList csvLines;
     csvLines << "Comment/Value,Designator,Footprint,Quantity,LCSC Part #";
 
     for (auto it = groups.begin(); it != groups.end(); ++it) {
         it.value().designators.sort(Qt::CaseInsensitive);
-        QString desList = "\"" + it.value().designators.join(",") + "\"";
+        QString desList = "\"" + csvEscape(it.value().designators.join(",")) + "\"";
         csvLines << QString("\"%1\",%2,\"%3\",%4,\"\"")
-                       .arg(it.value().comment)
+                       .arg(csvEscape(it.value().comment))
                        .arg(desList)
-                       .arg(it.value().footprint)
+                       .arg(csvEscape(it.value().footprint))
                        .arg(it.value().designators.size());
     }
 
@@ -380,32 +409,39 @@ QString ManufacturingExporter::generateCPLCSV(QGraphicsScene* scene, FabricatorP
             bool isTop = (!layer || layer->side() != PCBLayer::Bottom);
             QString sideStr = isTop ? "Top" : "Bottom";
 
-            double x = comp->pos().x();
-            double y = comp->pos().y();
-            double rot = comp->rotation();
+            const QPointF sp = comp->scenePos();
+            double x = sp.x();
+            double y = -sp.y();
+            double rot = std::fmod(360.0 - std::fmod(comp->rotation(), 360.0), 360.0);
+            if (rot < 0.0) rot += 360.0;
 
             if (!isTop) {
                 x = -x;
                 rot = std::fmod(360.0 - rot, 360.0);
+                if (rot < 0.0) rot += 360.0;
             }
 
-            QString val = comp->value().isEmpty() ? "10k" : comp->value();
-            QString pkg = comp->componentType().isEmpty() ? "Component" : comp->componentType();
+            auto csvEscape = [](QString s) {
+                return s.replace("\"", "\"\"");
+            };
+            QString val = comp->value().trimmed();
+            QString pkg = comp->componentType().trimmed();
+            if (pkg.isEmpty()) pkg = "Component";
 
             if (preset == PCBWay) {
                 csvLines << QString("%1,\"%2\",%3,%4,%5,%6,\"%7\"")
-                               .arg(ref).arg(pkg)
+                               .arg(csvEscape(ref)).arg(csvEscape(pkg))
                                .arg(x, 0, 'f', 4).arg(y, 0, 'f', 4)
-                               .arg(sideStr).arg(rot, 0, 'f', 2).arg(val);
+                               .arg(sideStr).arg(rot, 0, 'f', 2).arg(csvEscape(val));
             } else if (preset == Eurocircuits) {
                 csvLines << QString("%1,%2,%3,%4,%5,\"%6\",\"%7\"")
-                               .arg(ref)
+                               .arg(csvEscape(ref))
                                .arg(x, 0, 'f', 4).arg(y, 0, 'f', 4)
-                               .arg(sideStr).arg(rot, 0, 'f', 2).arg(pkg).arg(val);
+                               .arg(sideStr).arg(rot, 0, 'f', 2).arg(csvEscape(pkg)).arg(csvEscape(val));
             } else {
                 // JLCPCB Standard
                 csvLines << QString("%1,\"%2\",\"%3\",%4,%5,%6,%7")
-                               .arg(ref).arg(val).arg(pkg)
+                               .arg(csvEscape(ref)).arg(csvEscape(val)).arg(csvEscape(pkg))
                                .arg(x, 0, 'f', 4).arg(y, 0, 'f', 4)
                                .arg(rot, 0, 'f', 2).arg(sideStr);
             }
@@ -528,13 +564,14 @@ bool ManufacturingExporter::exportManufacturingPackage(QGraphicsScene* scene,
         }
 
         if (!zipped) {
-            QString psPath = outputPath;
-            psPath.replace("'", "''");
             QProcess psProc;
             psProc.setWorkingDirectory(tempDir.path());
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert("VIORA_ZIP_DEST", outputPath);
+            psProc.setProcessEnvironment(env);
             psProc.start("powershell.exe", QStringList()
                 << "-NoProfile" << "-NonInteractive" << "-Command"
-                << QString("Compress-Archive -Path * -DestinationPath '%1' -Force").arg(psPath));
+                << "Compress-Archive -Path * -DestinationPath $env:VIORA_ZIP_DEST -Force");
             psProc.waitForFinished(30000);
             zipped = (psProc.exitCode() == 0 && QFile::exists(outputPath));
         }

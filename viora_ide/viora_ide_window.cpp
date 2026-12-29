@@ -58,19 +58,17 @@ static IdeTheme tc;
 
 static void loadThemeColors() { tc = currentTheme(); }
 
-static const char* C(const QString& s) { return s.toLocal8Bit().constData(); }
-
-#define kBgDarkest    C(tc.bgDarkest)
-#define kBgPanel      C(tc.bgPanel)
-#define kBgEditor     C(tc.bgEditor)
-#define kTextPrimary  C(tc.textPrimary)
-#define kTextSecondary C(tc.textSecondary)
-#define kAccentBlue   C(tc.accentBlue)
-#define kGreen        C(tc.green)
-#define kRed          C(tc.red)
-#define kBorder       C(tc.border)
-#define kBgTabActive  C(tc.bgTabActive)
-#define kBgTabInactive C(tc.bgTabInactive)
+#define kBgDarkest     (tc.bgDarkest)
+#define kBgPanel       (tc.bgPanel)
+#define kBgEditor      (tc.bgEditor)
+#define kTextPrimary   (tc.textPrimary)
+#define kTextSecondary (tc.textSecondary)
+#define kAccentBlue    (tc.accentBlue)
+#define kGreen         (tc.green)
+#define kRed           (tc.red)
+#define kBorder        (tc.border)
+#define kBgTabActive   (tc.bgTabActive)
+#define kBgTabInactive (tc.bgTabInactive)
 
 VioraIdeWindow::VioraIdeWindow(QWidget* parent)
     : QMainWindow(parent) {
@@ -290,7 +288,7 @@ void VioraIdeWindow::setupToolbar() {
         auto* btn = new QToolButton();
         btn->setText(text);
         btn->setToolTip(tip);
-        QString textColor = whiteText ? "white" : kTextPrimary;
+        QString textColor = whiteText ? QStringLiteral("white") : kTextPrimary;
         btn->setStyleSheet(QString(
             "QToolButton { background: %1; color: %2; border: none; "
             "padding: 4px 12px; border-radius: 14px; font-size: 9pt; font-weight: 600; }"
@@ -1034,18 +1032,19 @@ void VioraIdeWindow::onOpenDirectory() {
 }
 
 void VioraIdeWindow::onSave() {
-    if (m_tabWidget->saveCurrentFile()) {
+    if (m_tabWidget && m_tabWidget->saveCurrentFile()) {
         statusBar()->showMessage("Saved.", 3000);
     }
 }
 
 void VioraIdeWindow::onSaveAs() {
-    if (m_tabWidget->saveFileAs(m_tabWidget->currentIndex())) {
+    if (m_tabWidget && m_tabWidget->saveFileAs(m_tabWidget->currentIndex())) {
         statusBar()->showMessage("Saved.", 3000);
     }
 }
 
 void VioraIdeWindow::onSaveAll() {
+    if (!m_tabWidget) return;
     int count = 0;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto* editor = m_tabWidget->editorAt(i);
@@ -1463,10 +1462,6 @@ void VioraIdeWindow::restoreWindowState() {
 }
 
 void VioraIdeWindow::closeEvent(QCloseEvent* event) {
-    if (m_runner && m_runner->isRunning()) {
-        m_runner->stop();
-    }
-
     if (m_tabWidget && m_tabWidget->hasUnsavedChanges()) {
         QMessageBox::StandardButton reply = QMessageBox::question(this,
             "Unsaved Changes",
@@ -1479,7 +1474,15 @@ void VioraIdeWindow::closeEvent(QCloseEvent* event) {
         }
         if (reply == QMessageBox::Save) {
             onSaveAll();
+            if (m_tabWidget->hasUnsavedChanges()) {
+                event->ignore();
+                return;
+            }
         }
+    }
+
+    if (m_runner && m_runner->isRunning()) {
+        m_runner->stop();
     }
 
     saveWindowState();

@@ -33,7 +33,10 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
+#include <cstdint>
+#include <unordered_map>
 #include <limits>
 #include <numeric>
 
@@ -108,6 +111,28 @@ void appendRing(QVector<PCB3DView::Vertex>& out,
     }
 }
 
+void appendDisk(QVector<PCB3DView::Vertex>& out,
+                float cx, float cy, float radius, float z, bool upNormal,
+                int segments = 20) {
+    if (radius <= 1e-6f) return;
+    const QVector3D n = upNormal ? QVector3D(0, 0, 1) : QVector3D(0, 0, -1);
+    const QVector3D center(cx, cy, z);
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = float(i) * float(2.0 * M_PI / segments);
+        const float a1 = float(i + 1) * float(2.0 * M_PI / segments);
+        const QVector3D p0(cx + radius * std::cos(a0), cy + radius * std::sin(a0), z);
+        const QVector3D p1(cx + radius * std::cos(a1), cy + radius * std::sin(a1), z);
+        out.push_back({center, n});
+        if (upNormal) {
+            out.push_back({p0, n});
+            out.push_back({p1, n});
+        } else {
+            out.push_back({p1, n});
+            out.push_back({p0, n});
+        }
+    }
+}
+
 void appendCylinder(QVector<PCB3DView::Vertex>& out,
                     float cx, float cy, float radius, float zTop, float zBot,
                     int segments = 24) {
@@ -121,6 +146,167 @@ void appendCylinder(QVector<PCB3DView::Vertex>& out,
         const QVector3D p3(cx + radius * std::cos(a0), cy + radius * std::sin(a0), zBot);
         const QVector3D n(std::cos((a0 + a1) * 0.5f), std::sin((a0 + a1) * 0.5f), 0.0f);
         appendQuad(out, p0, p1, p2, p3, n);
+    }
+}
+
+void appendBoxAt(QVector<PCB3DView::Vertex>& out,
+                 float x0, float x1, float y0, float y1, float z0, float z1) {
+    if (x1 <= x0 + 1e-5f || y1 <= y0 + 1e-5f || z1 <= z0 + 1e-5f) return;
+    const QVector3D b0(x0, y0, z0), b1(x1, y0, z0), b2(x1, y1, z0), b3(x0, y1, z0);
+    const QVector3D t0(x0, y0, z1), t1(x1, y0, z1), t2(x1, y1, z1), t3(x0, y1, z1);
+    appendQuad(out, t0, t1, t2, t3, {0, 0, 1});
+    appendQuad(out, b0, b3, b2, b1, {0, 0, -1});
+    appendQuad(out, b0, b1, t1, t0, {0, -1, 0});
+    appendQuad(out, b2, b3, t3, t2, {0, 1, 0});
+    appendQuad(out, b1, b2, t2, t1, {1, 0, 0});
+    appendQuad(out, b3, b0, t0, t3, {-1, 0, 0});
+}
+
+void appendCappedCylinder(QVector<PCB3DView::Vertex>& out,
+                          float cx, float cy, float radius, float z0, float z1,
+                          int segments = 20) {
+    if (radius <= 1e-5f || z1 <= z0 + 1e-5f) return;
+    appendCylinder(out, cx, cy, radius, z1, z0, segments);
+    const QVector3D topCenter(cx, cy, z1);
+    const QVector3D botCenter(cx, cy, z0);
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = float(i) * float(2.0 * M_PI / segments);
+        const float a1 = float(i + 1) * float(2.0 * M_PI / segments);
+        const QVector3D t0(cx + radius * std::cos(a0), cy + radius * std::sin(a0), z1);
+        const QVector3D t1(cx + radius * std::cos(a1), cy + radius * std::sin(a1), z1);
+        out.push_back({topCenter, {0, 0, 1}});
+        out.push_back({t0, {0, 0, 1}});
+        out.push_back({t1, {0, 0, 1}});
+        const QVector3D b0(cx + radius * std::cos(a0), cy + radius * std::sin(a0), z0);
+        const QVector3D b1(cx + radius * std::cos(a1), cy + radius * std::sin(a1), z0);
+        out.push_back({botCenter, {0, 0, -1}});
+        out.push_back({b1, {0, 0, -1}});
+        out.push_back({b0, {0, 0, -1}});
+    }
+}
+
+void appendSilkSegment(QVector<PCB3DView::Vertex>& out,
+                       float x0, float y0, float x1, float y1,
+                       float halfW, float z, bool topFace) {
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    const float lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-8f) return;
+    const float inv = halfW / std::sqrt(lenSq);
+    const float nx = -dy * inv;
+    const float ny = dx * inv;
+    const QVector3D a(x0 + nx, y0 + ny, z);
+    const QVector3D b(x1 + nx, y1 + ny, z);
+    const QVector3D c(x1 - nx, y1 - ny, z);
+    const QVector3D d(x0 - nx, y0 - ny, z);
+    if (topFace) appendQuad(out, a, d, c, b, {0, 0, 1.0f});
+    else appendQuad(out, a, b, c, d, {0, 0, -1.0f});
+}
+
+void appendSilkStrokeText(QVector<PCB3DView::Vertex>& out,
+                          const QString& text,
+                          float cx, float cy, float rotDeg3D,
+                          float charH, float z, bool topFace, int justify = 0) {
+    // Compact single-stroke PCB vector font (coordinates in 0..4 X, 0..6 Y)
+    struct Seg { float x0, y0, x1, y1; };
+    struct SegSlice { const Seg* data; int count; };
+    auto glyphStrokes = [](QChar ch) -> SegSlice {
+        static constexpr Seg g0[] = {{0,1,0,5},{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1},{0.5f,1.5f,3.5f,4.5f}};
+        static constexpr Seg g1[] = {{1,4.5f,2.5f,6},{2.5f,6,2.5f,0},{1,0,4,0}};
+        static constexpr Seg g2[] = {{0,4.8f,1,6},{1,6,3,6},{3,6,4,4.8f},{4,4.8f,4,3.8f},{4,3.8f,0,0},{0,0,4,0}};
+        static constexpr Seg g3[] = {{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,3.8f},{4,3.8f,3,3},{1.5f,3,3,3},{3,3,4,2.2f},{4,2.2f,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1}};
+        static constexpr Seg g4[] = {{3.2f,0,3.2f,6},{3.2f,6,0,2},{0,2,4,2}};
+        static constexpr Seg g5[] = {{4,6,0,6},{0,6,0,3.3f},{0,3.3f,3,3.3f},{3,3.3f,4,2.3f},{4,2.3f,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1}};
+        static constexpr Seg g6[] = {{3.5f,6,1,6},{1,6,0,4.8f},{0,4.8f,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1},{4,1,4,2.5f},{4,2.5f,3,3.3f},{3,3.3f,0,3.3f}};
+        static constexpr Seg g7[] = {{0,6,4,6},{4,6,1.2f,0}};
+        static constexpr Seg g8[] = {{1,3,0,4},{0,4,0,5},{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,4},{4,4,3,3},{1,3,3,3},{1,3,0,2},{0,2,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1},{4,1,4,2},{4,2,3,3}};
+        static constexpr Seg g9[] = {{0.5f,0,3,0},{3,0,4,1.2f},{4,1.2f,4,5},{4,5,3,6},{3,6,1,6},{1,6,0,5},{0,5,0,3.8f},{0,3.8f,1,3},{1,3,4,3}};
+        static constexpr Seg gA[] = {{0,0,2,6},{2,6,4,0},{0.8f,2.2f,3.2f,2.2f}};
+        static constexpr Seg gB[] = {{0,0,0,6},{0,6,3,6},{3,6,4,5},{4,5,4,4},{4,4,3,3.2f},{0,3.2f,3,3.2f},{3,3.2f,4,2.4f},{4,2.4f,4,1},{4,1,3,0},{3,0,0,0}};
+        static constexpr Seg gC[] = {{4,5,3,6},{3,6,1,6},{1,6,0,5},{0,5,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1}};
+        static constexpr Seg gD[] = {{0,0,0,6},{0,6,2.5f,6},{2.5f,6,4,4.5f},{4,4.5f,4,1.5f},{4,1.5f,2.5f,0},{2.5f,0,0,0}};
+        static constexpr Seg gE[] = {{4,6,0,6},{0,6,0,0},{0,0,4,0},{0,3.2f,3,3.2f}};
+        static constexpr Seg gF[] = {{4,6,0,6},{0,6,0,0},{0,3.2f,3,3.2f}};
+        static constexpr Seg gG[] = {{4,5,3,6},{3,6,1,6},{1,6,0,5},{0,5,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1},{4,1,4,3},{4,3,2.2f,3}};
+        static constexpr Seg gH[] = {{0,0,0,6},{4,0,4,6},{0,3,4,3}};
+        static constexpr Seg gI[] = {{1,6,3,6},{2,6,2,0},{1,0,3,0}};
+        static constexpr Seg gJ[] = {{1,6,4,6},{3,6,3,1},{3,1,2,0},{2,0,1,0},{1,0,0,1}};
+        static constexpr Seg gK[] = {{0,0,0,6},{4,6,0,2.8f},{1.2f,3.7f,4,0}};
+        static constexpr Seg gL[] = {{0,6,0,0},{0,0,4,0}};
+        static constexpr Seg gM[] = {{0,0,0,6},{0,6,2,2.5f},{2,2.5f,4,6},{4,6,4,0}};
+        static constexpr Seg gN[] = {{0,0,0,6},{0,6,4,0},{4,0,4,6}};
+        static constexpr Seg gO[] = {{0,1,0,5},{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1}};
+        static constexpr Seg gP[] = {{0,0,0,6},{0,6,3,6},{3,6,4,5},{4,5,4,3.8f},{4,3.8f,3,2.8f},{3,2.8f,0,2.8f}};
+        static constexpr Seg gQ[] = {{0,1,0,5},{0,5,1,6},{1,6,3,6},{3,6,4,5},{4,5,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1},{2.5f,1.5f,4.2f,-0.2f}};
+        static constexpr Seg gR[] = {{0,0,0,6},{0,6,3,6},{3,6,4,5},{4,5,4,3.8f},{4,3.8f,3,2.8f},{3,2.8f,0,2.8f},{2.2f,2.8f,4,0}};
+        static constexpr Seg gS[] = {{4,5,3,6},{3,6,1,6},{1,6,0,5},{0,5,0,4},{0,4,1,3.2f},{1,3.2f,3,2.8f},{3,2.8f,4,2},{4,2,4,1},{4,1,3,0},{3,0,1,0},{1,0,0,1}};
+        static constexpr Seg gT[] = {{0,6,4,6},{2,6,2,0}};
+        static constexpr Seg gU[] = {{0,6,0,1},{0,1,1,0},{1,0,3,0},{3,0,4,1},{4,1,4,6}};
+        static constexpr Seg gV[] = {{0,6,2,0},{2,0,4,6}};
+        static constexpr Seg gW[] = {{0,6,0.8f,0},{0.8f,0,2,3.2f},{2,3.2f,3.2f,0},{3.2f,0,4,6}};
+        static constexpr Seg gX[] = {{0,6,4,0},{0,0,4,6}};
+        static constexpr Seg gY[] = {{0,6,2,3},{4,6,2,3},{2,3,2,0}};
+        static constexpr Seg gZ[] = {{0,6,4,6},{4,6,0,0},{0,0,4,0}};
+        static constexpr Seg gDash[] = {{0.5f,3,3.5f,3}};
+        static constexpr Seg gUnd[] = {{0,0,4,0}};
+        static constexpr Seg gPlus[] = {{0.5f,3,3.5f,3},{2,1.5f,2,4.5f}};
+        static constexpr Seg gDot[] = {{1.7f,0,2.3f,0},{2.3f,0,2.3f,0.6f},{2.3f,0.6f,1.7f,0.6f}};
+        static constexpr Seg gSlash[] = {{0.5f,0,3.5f,6}};
+        static constexpr Seg gColon[] = {{1.8f,1.2f,2.2f,1.2f},{1.8f,4.5f,2.2f,4.5f}};
+        static constexpr Seg gLP[] = {{3,6,1.5f,4.5f},{1.5f,4.5f,1.5f,1.5f},{1.5f,1.5f,3,0}};
+        static constexpr Seg gRP[] = {{1,6,2.5f,4.5f},{2.5f,4.5f,2.5f,1.5f},{2.5f,1.5f,1,0}};
+        #define RET_G(arr) return {arr, int(sizeof(arr)/sizeof(arr[0]))}
+        switch (ch.toUpper().unicode()) {
+        case '0': RET_G(g0); case '1': RET_G(g1); case '2': RET_G(g2); case '3': RET_G(g3);
+        case '4': RET_G(g4); case '5': RET_G(g5); case '6': RET_G(g6); case '7': RET_G(g7);
+        case '8': RET_G(g8); case '9': RET_G(g9); case 'A': RET_G(gA); case 'B': RET_G(gB);
+        case 'C': RET_G(gC); case 'D': RET_G(gD); case 'E': RET_G(gE); case 'F': RET_G(gF);
+        case 'G': RET_G(gG); case 'H': RET_G(gH); case 'I': RET_G(gI); case 'J': RET_G(gJ);
+        case 'K': RET_G(gK); case 'L': RET_G(gL); case 'M': RET_G(gM); case 'N': RET_G(gN);
+        case 'O': RET_G(gO); case 'P': RET_G(gP); case 'Q': RET_G(gQ); case 'R': RET_G(gR);
+        case 'S': RET_G(gS); case 'T': RET_G(gT); case 'U': RET_G(gU); case 'V': RET_G(gV);
+        case 'W': RET_G(gW); case 'X': RET_G(gX); case 'Y': RET_G(gY); case 'Z': RET_G(gZ);
+        case '-': RET_G(gDash); case '_': RET_G(gUnd); case '+': RET_G(gPlus);
+        case '.': RET_G(gDot); case '/': RET_G(gSlash); case ':': RET_G(gColon);
+        case '(': RET_G(gLP); case ')': RET_G(gRP);
+        case 0x2192: { // right arrow →
+            static constexpr Seg gArr[] = {{0,3,4,3},{2.6f,4.5f,4,3},{2.6f,1.5f,4,3}};
+            RET_G(gArr);
+        }
+        default: return {nullptr, 0};
+        }
+        #undef RET_G
+    };
+
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) return;
+    const float scale = std::clamp(charH, 0.55f, 2.4f) / 6.0f;
+    const float adv = 5.4f * scale;
+    const float totalW = (trimmed.size() - 1) * adv + 4.0f * scale;
+    const float startX = (justify < 0) ? 0.0f : ((justify > 0) ? -totalW : (-totalW * 0.5f));
+    const float startY = -3.0f * scale;
+    const float strokeHalf = std::clamp(charH * 0.085f, 0.045f, 0.14f);
+    const float rad = rotDeg3D * float(M_PI / 180.0);
+    const float cs = std::cos(rad);
+    const float sn = std::sin(rad);
+    const float xMirror = topFace ? 1.0f : -1.0f;
+
+    auto xf = [&](float lx, float ly, float& ox, float& oy) {
+        const float mx = lx * xMirror;
+        ox = cx + mx * cs - ly * sn;
+        oy = cy + mx * sn + ly * cs;
+    };
+
+    for (int i = 0; i < trimmed.size(); ++i) {
+        const SegSlice segs = glyphStrokes(trimmed[i]);
+        const float gx = startX + i * adv;
+        for (int si = 0; si < segs.count; ++si) {
+            const Seg& s = segs.data[si];
+            float x0, y0, x1, y1;
+            xf(gx + s.x0 * scale, startY + s.y0 * scale, x0, y0);
+            xf(gx + s.x1 * scale, startY + s.y1 * scale, x1, y1);
+            appendSilkSegment(out, x0, y0, x1, y1, strokeHalf, z, topFace);
+        }
     }
 }
 
@@ -193,12 +379,10 @@ void appendCopperTrace(QVector<PCB3DView::Vertex>& out,
     const QVector3D right = side * -hw;
     if (topLayer) appendQuad(out, aTop + left, bTop + left, bTop + right, aTop + right, normal);
     else appendQuad(out, aTop + left, aTop + right, bTop + right, bTop + left, normal);
-    appendTraceCapFace(out, aTop, -dir, side, hw, -float(M_PI_2), float(M_PI_2), normal);
-    appendTraceCapFace(out, bTop, dir, side, hw, -float(M_PI_2), float(M_PI_2), normal);
+    appendTraceCapFace(out, aTop, -dir, side, hw, -float(M_PI_2), float(M_PI_2), normal, 6);
+    appendTraceCapFace(out, bTop, dir, side, hw, -float(M_PI_2), float(M_PI_2), normal, 6);
     appendQuad(out, aTop + left, bTop + left, bBot + left, aBot + left, side);
     appendQuad(out, bTop + right, aTop + right, aBot + right, bBot + right, -side);
-    appendTraceCapWall(out, aTop, aBot, -dir, side, hw, -float(M_PI_2), float(M_PI_2));
-    appendTraceCapWall(out, bTop, bBot, dir, side, hw, -float(M_PI_2), float(M_PI_2));
 }
 
 void appendMappedQuad(QVector<PCB3DView::Vertex>& out,
@@ -403,6 +587,177 @@ void emitTriMeshFace(QVector<PCB3DView::Vertex>& out, const PCB3DView::TriMesh2D
     }
 }
 
+// Simplify dense KiCad filled_polygon rings (collapsing micro arc chords & collinear vertices)
+QPolygonF simplifyCopperPolygon(const QPolygonF& raw, qreal tolMm = 0.12) {
+    const int n0 = raw.size();
+    if (n0 < 4) return raw;
+    const qreal tol2 = tolMm * tolMm;
+    QPolygonF dedup;
+    dedup.reserve(n0);
+    dedup.append(raw[0]);
+    for (int i = 1; i < n0; ++i) {
+        const qreal dx = raw[i].x() - dedup.last().x();
+        const qreal dy = raw[i].y() - dedup.last().y();
+        if (dx * dx + dy * dy >= tol2) dedup.append(raw[i]);
+    }
+    if (dedup.size() >= 2) {
+        const qreal dx = dedup.first().x() - dedup.last().x();
+        const qreal dy = dedup.first().y() - dedup.last().y();
+        if (dx * dx + dy * dy < tol2) dedup.removeLast();
+    }
+    const int n = dedup.size();
+    if (n < 4) return dedup;
+    QPolygonF out;
+    out.reserve(n);
+    for (int i = 0; i < n; ++i) {
+        const QPointF& a = out.isEmpty() ? dedup.last() : out.last();
+        const QPointF& b = dedup[i];
+        const QPointF& c = dedup[(i + 1) % n];
+        const qreal vx = c.x() - a.x();
+        const qreal vy = c.y() - a.y();
+        const qreal l2 = vx * vx + vy * vy;
+        if (l2 < 1e-12) continue;
+        const qreal area2 = std::abs((b.x() - a.x()) * vy - (b.y() - a.y()) * vx);
+        if (area2 * area2 >= tol2 * l2) out.append(b);
+    }
+    return (out.size() >= 3) ? out : dedup;
+}
+
+// O(N) average spatial-grid accelerated ear-clipping for large KiCad copper zone polygons
+PCB3DView::TriMesh2D triangulatePolygonFast(QPolygonF poly) {
+    PCB3DView::TriMesh2D tm;
+    if (poly.size() >= 4 && pointsNear2D(poly.first(), poly.last())) poly.removeLast();
+    const int n = poly.size();
+    if (n < 3) return tm;
+    if (polygonSignedArea(poly) < 0.0) std::reverse(poly.begin(), poly.end());
+    tm.pts = poly;
+    if (n == 3) {
+        tm.idx = {0, 1, 2};
+        return tm;
+    }
+
+    qreal minX = poly[0].x(), maxX = minX, minY = poly[0].y(), maxY = minY;
+    for (int i = 1; i < n; ++i) {
+        minX = std::min(minX, poly[i].x());
+        maxX = std::max(maxX, poly[i].x());
+        minY = std::min(minY, poly[i].y());
+        maxY = std::max(maxY, poly[i].y());
+    }
+    const qreal spanX = std::max(maxX - minX, 1e-6);
+    const qreal spanY = std::max(maxY - minY, 1e-6);
+    constexpr int kGrid = 24;
+    const qreal invCellX = qreal(kGrid) / spanX;
+    const qreal invCellY = qreal(kGrid) / spanY;
+    auto cellIdx = [&](qreal x, qreal y) -> int {
+        const int cx = std::clamp(int((x - minX) * invCellX), 0, kGrid - 1);
+        const int cy = std::clamp(int((y - minY) * invCellY), 0, kGrid - 1);
+        return cy * kGrid + cx;
+    };
+
+    QVector<int> prev(n), next(n);
+    QVector<uint8_t> alive(n, 1);
+    QVector<uint8_t> isReflex(n, 0);
+    QVector<QVector<int>> grid(kGrid * kGrid);
+
+    auto cross2 = [](const QPointF& a, const QPointF& b, const QPointF& c) -> qreal {
+        return (b.x() - a.x()) * (c.y() - a.y()) - (b.y() - a.y()) * (c.x() - a.x());
+    };
+
+    for (int i = 0; i < n; ++i) {
+        prev[i] = (i == 0) ? (n - 1) : (i - 1);
+        next[i] = (i == n - 1) ? 0 : (i + 1);
+    }
+    for (int i = 0; i < n; ++i) {
+        if (cross2(poly[prev[i]], poly[i], poly[next[i]]) <= 1e-11) {
+            isReflex[i] = 1;
+            grid[cellIdx(poly[i].x(), poly[i].y())].append(i);
+        }
+    }
+
+    auto ptInTriStrict = [&](const QPointF& p, const QPointF& a, const QPointF& b, const QPointF& c) -> bool {
+        const qreal c1 = cross2(a, b, p);
+        const qreal c2 = cross2(b, c, p);
+        const qreal c3 = cross2(c, a, p);
+        return (c1 >= -1e-9 && c2 >= -1e-9 && c3 >= -1e-9) &&
+               (c1 > 1e-9 || c2 > 1e-9 || c3 > 1e-9);
+    };
+
+    auto isEar = [&](int i, bool relaxed) -> bool {
+        const int pi = prev[i], ni = next[i];
+        const QPointF& a = poly[pi];
+        const QPointF& b = poly[i];
+        const QPointF& c = poly[ni];
+        if (cross2(a, b, c) <= (relaxed ? -1e-12 : 1e-11)) return false;
+        if (relaxed) return true;
+        const int cx0 = std::clamp(int((std::min({a.x(), b.x(), c.x()}) - minX) * invCellX), 0, kGrid - 1);
+        const int cx1 = std::clamp(int((std::max({a.x(), b.x(), c.x()}) - minX) * invCellX), 0, kGrid - 1);
+        const int cy0 = std::clamp(int((std::min({a.y(), b.y(), c.y()}) - minY) * invCellY), 0, kGrid - 1);
+        const int cy1 = std::clamp(int((std::max({a.y(), b.y(), c.y()}) - minY) * invCellY), 0, kGrid - 1);
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            for (int cx = cx0; cx <= cx1; ++cx) {
+                const QVector<int>& cell = grid[cy * kGrid + cx];
+                for (int r : cell) {
+                    if (!alive[r] || !isReflex[r] || r == pi || r == i || r == ni) continue;
+                    const QPointF& p = poly[r];
+                    if (pointsNear2D(p, a) || pointsNear2D(p, b) || pointsNear2D(p, c)) continue;
+                    if (ptInTriStrict(p, a, b, c)) return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    tm.idx.reserve((n - 2) * 3);
+    int remaining = n;
+    int cur = 0;
+    int misses = 0;
+    bool relaxed = false;
+    while (remaining > 3) {
+        if (isEar(cur, relaxed)) {
+            const int pi = prev[cur];
+            const int ni = next[cur];
+            if (std::abs(cross2(poly[pi], poly[cur], poly[ni])) > 1e-10) {
+                tm.idx.append(pi);
+                tm.idx.append(cur);
+                tm.idx.append(ni);
+            }
+            alive[cur] = 0;
+            next[pi] = ni;
+            prev[ni] = pi;
+            --remaining;
+            // Re-evaluate reflex state of neighbors (reflex may become convex)
+            if (isReflex[pi] && cross2(poly[prev[pi]], poly[pi], poly[next[pi]]) > 1e-11)
+                isReflex[pi] = 0;
+            if (isReflex[ni] && cross2(poly[prev[ni]], poly[ni], poly[next[ni]]) > 1e-11)
+                isReflex[ni] = 0;
+            cur = ni;
+            misses = 0;
+            relaxed = false;
+        } else {
+            cur = next[cur];
+            ++misses;
+            if (misses > remaining) {
+                if (!relaxed) {
+                    relaxed = true;
+                    misses = 0;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    if (remaining == 3) {
+        const int pi = prev[cur];
+        const int ni = next[cur];
+        if (std::abs(cross2(poly[pi], poly[cur], poly[ni])) > 1e-10) {
+            tm.idx.append(pi);
+            tm.idx.append(cur);
+            tm.idx.append(ni);
+        }
+    }
+    return tm;
+}
+
 void transformAabb(const QMatrix4x4& m, const QVector3D& bmin, const QVector3D& bmax,
                    QVector3D& obmin, QVector3D& obmax) {
     obmin = QVector3D(1e9f, 1e9f, 1e9f);
@@ -440,11 +795,10 @@ PCB3DView::PCB3DView(QWidget* parent)
                  QQuaternion::fromAxisAndAngle(QVector3D(0, 0, 1), 45.0f);
 
     m_interactionTimer.setSingleShot(true);
-    m_interactionTimer.setInterval(200);
+    m_interactionTimer.setInterval(180);
     connect(&m_interactionTimer, &QTimer::timeout, this, [this]() {
         if (m_renderMode != RenderMode::Full) {
             m_renderMode = RenderMode::Full;
-            m_sceneDirty = true;
             update();
         }
     });
@@ -466,13 +820,26 @@ PCB3DView::~PCB3DView() {
         m_spnavClose();
         m_spaceMouseConnected = false;
     }
-    makeCurrent();
-    if (m_staticVbo.isCreated()) m_staticVbo.destroy();
-    delete m_pickFbo;
-    m_pickFbo = nullptr;
-    delete m_shadowFbo;
-    m_shadowFbo = nullptr;
-    doneCurrent();
+    if (context() && context()->isValid()) {
+        makeCurrent();
+        if (m_vao.isCreated()) m_vao.destroy();
+        if (m_staticVbo.isCreated()) m_staticVbo.destroy();
+        if (m_staticEbo.isCreated()) m_staticEbo.destroy();
+        m_shader.removeAllShaders();
+        m_pickShader.removeAllShaders();
+        m_shadowShader.removeAllShaders();
+        delete m_pickFbo;
+        m_pickFbo = nullptr;
+        delete m_shadowFbo;
+        m_shadowFbo = nullptr;
+        doneCurrent();
+    } else {
+        delete m_pickFbo;
+        m_pickFbo = nullptr;
+        delete m_shadowFbo;
+        m_shadowFbo = nullptr;
+    }
+    m_shadowDirty = true;
 }
 
 void PCB3DView::setScene(QGraphicsScene* scene) {
@@ -486,20 +853,62 @@ void PCB3DView::updateScene() {
     update();
 }
 
-void PCB3DView::setShowSubstrate(bool enabled) { m_showSubstrate = enabled; update(); }
+void PCB3DView::setShowSubstrate(bool enabled) { m_showSubstrate = enabled; m_shadowDirty = true; update(); }
 void PCB3DView::setShowCopper(bool enabled) {
     m_showCopperTop = enabled;
     m_showCopperBottom = enabled;
+    m_shadowDirty = true;
     update();
 }
-void PCB3DView::setShowTopCopper(bool enabled) { m_showCopperTop = enabled; update(); }
-void PCB3DView::setShowBottomCopper(bool enabled) { m_showCopperBottom = enabled; update(); }
+void PCB3DView::setShowTopCopper(bool enabled) { m_showCopperTop = enabled; m_shadowDirty = true; update(); }
+void PCB3DView::setShowBottomCopper(bool enabled) { m_showCopperBottom = enabled; m_shadowDirty = true; update(); }
 void PCB3DView::setShowSilkscreen(bool enabled) { m_showSilkscreen = enabled; update(); }
-void PCB3DView::setShowComponents(bool enabled) { m_showComponents = enabled; update(); }
+void PCB3DView::setShowComponents(bool enabled) { m_showComponents = enabled; m_shadowDirty = true; update(); }
 void PCB3DView::setShowGrid(bool enabled) { m_showGrid = enabled; update(); }
 void PCB3DView::setShowStats(bool enabled) { m_showStats = enabled; update(); }
 void PCB3DView::setSelectedOnly(bool enabled) { m_selectedOnly = enabled; m_sceneDirty = true; update(); }
 void PCB3DView::setNetFilter(const QString& netName) { m_netFilter = netName; m_sceneDirty = true; update(); }
+void PCB3DView::setSelectedComponent(const QUuid& id) {
+    if (m_selectedId == id) return;
+    m_selectedId = id;
+    if (!id.isNull()) {
+        for (const PickProxy& p : m_pickProxies) {
+            if (p.id == id) {
+                m_highlightedNet = p.primaryNet;
+                break;
+            }
+        }
+    }
+    update();
+}
+void PCB3DView::setHighlightedNet(const QString& netName) {
+    if (m_highlightedNet == netName) return;
+    m_highlightedNet = netName;
+    update();
+}
+
+void PCB3DView::setClipPlane(int axis, float normalizedPos, bool invert) {
+    const int clampedAxis = std::clamp(axis, 0, 3);
+    const float clampedPos = std::clamp(normalizedPos, 0.0f, 1.0f);
+    if (m_clipAxis == clampedAxis && std::abs(m_clipPos - clampedPos) < 1e-5f && m_clipInvert == invert)
+        return;
+    m_clipAxis = clampedAxis;
+    m_clipPos = clampedPos;
+    m_clipInvert = invert;
+    m_shadowDirty = true;
+    update();
+}
+
+void PCB3DView::setDrcViolations(const QList<DRCViolation>& violations) {
+    m_drcViolations = violations;
+    update();
+}
+
+void PCB3DView::setShowDrcMarkers(bool show) {
+    if (m_showDrcMarkers == show) return;
+    m_showDrcMarkers = show;
+    update();
+}
 void PCB3DView::setEnhancedLighting(bool enabled) { m_enhancedLighting = enabled; update(); }
 
 void PCB3DView::setOrthographic(bool enabled) {
@@ -513,7 +922,7 @@ void PCB3DView::setExplodeAmount(float mm) {
     const float clamped = std::clamp(mm, 0.0f, 50.0f);
     if (std::abs(m_explodeAmount - clamped) < 1e-6f) return;
     m_explodeAmount = clamped;
-    m_sceneDirty = true;
+    m_shadowDirty = true;
     update();
 }
 
@@ -631,17 +1040,24 @@ void PCB3DView::resetCamera() {
 }
 
 void PCB3DView::fitBoard() {
+    if (m_sceneDirty && m_scene && context() && context()->isValid()) {
+        makeCurrent();
+        rebuildSceneCache();
+        doneCurrent();
+    }
     const float dx = m_boundsMax.x() - m_boundsMin.x();
     const float dy = m_boundsMax.y() - m_boundsMin.y();
     if (dx <= 1e-3f && dy <= 1e-3f) {
         resetCamera();
         return;
     }
-    const float half = std::max(dx, dy) * 0.5f + 12.0f;
-    const float dist = std::clamp(half / 0.4142f * 1.15f, 40.0f, 2000.0f);
+    const float aspect = float(std::max(1, width())) / float(std::max(1, height()));
+    const float distV = (dy * 0.5f + 4.0f) / 0.4142f;
+    const float distH = (dx * 0.5f + 4.0f) / (0.4142f * std::max(0.6f, aspect));
+    const float dist = std::clamp(std::max(distV, distH) * 0.92f, 35.0f, 2000.0f);
     const QVector3D center = (m_boundsMin + m_boundsMax) * 0.5f;
     const QVector3D rc = m_rotation.rotatedVector(center);
-    const QVector3D targetPan(-rc.x(), -rc.y(), 0.0f);
+    const QVector3D targetPan(-rc.x(), -rc.y(), -rc.z());
     startCameraTransition(m_rotation, -dist, targetPan);
 }
 
@@ -666,22 +1082,40 @@ void PCB3DView::setViewPreset(const QString& preset) {
         m_spinTimer.stop();
         m_spinSpeedDeg = 0.0f;
     }
+    const float bdx = m_boundsMax.x() - m_boundsMin.x();
+    const float bdy = m_boundsMax.y() - m_boundsMin.y();
+    const bool hasBounds = (bdx > 1e-3f || bdy > 1e-3f);
+    const QVector3D center = hasBounds ? ((m_boundsMin + m_boundsMax) * 0.5f) : QVector3D(0, 0, 0);
+    const float vpAspect = float(std::max(1, width())) / float(std::max(1, height()));
+    const float fitDist = hasBounds
+        ? std::clamp(std::max((bdy * 0.5f + 4.0f) / 0.4142f,
+                              (bdx * 0.5f + 4.0f) / (0.4142f * std::max(0.6f, vpAspect))) * 0.95f,
+                     35.0f, 2000.0f)
+        : 260.0f;
+    auto panFor = [&](const QQuaternion& q) -> QVector3D {
+        if (!hasBounds) return m_pan;
+        const QVector3D rc = q.rotatedVector(center);
+        return QVector3D(-rc.x(), -rc.y(), -rc.z());
+    };
+
     if (p == "top") {
-        startCameraTransition(QQuaternion(), -260.0f, m_pan);
+        const QQuaternion q;
+        startCameraTransition(q, -fitDist, panFor(q));
     } else if (p == "bottom") {
-        startCameraTransition(QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 180.0f), -260.0f, m_pan);
+        const QQuaternion q = QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 180.0f);
+        startCameraTransition(q, -fitDist, panFor(q));
     } else if (p == "front") {
-        startCameraTransition(QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), -90.0f), -300.0f, m_pan);
+        const QQuaternion q = QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), -90.0f);
+        startCameraTransition(q, -fitDist * 1.1f, panFor(q));
     } else if (p == "back") {
-        startCameraTransition(
-            QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 90.0f) *
-            QQuaternion::fromAxisAndAngle(QVector3D(0, 0, 1), 180.0f),
-            -300.0f, m_pan);
+        const QQuaternion q = QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 90.0f) *
+                              QQuaternion::fromAxisAndAngle(QVector3D(0, 0, 1), 180.0f);
+        startCameraTransition(q, -fitDist * 1.1f, panFor(q));
     } else if (p == "flip board") {
         m_cameraAnimTimer.stop();
         const QQuaternion target =
             QQuaternion::fromAxisAndAngle(QVector3D(1, 0, 0), 180.0f) * m_rotation;
-        startCameraTransition(target, m_zoom, m_pan);
+        startCameraTransition(target, m_zoom, panFor(target));
     } else if (p == "spin cw") {
         m_cameraAnimTimer.stop();
         m_spinSpeedDeg = 0.7f;
@@ -722,8 +1156,11 @@ void PCB3DView::initializeGL() {
     initPickShader();
     initShadowMap();
 
+    m_vao.create();
     m_staticVbo.create();
     m_staticVbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+    m_staticEbo.create();
+    m_staticEbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
     checkGl("initializeGL");
 }
 
@@ -734,16 +1171,23 @@ void PCB3DView::initShadowMap() {
         layout(location = 0) in vec3 aPos;
         uniform mat4 uModel;
         uniform mat4 uShadowViewProj;
+        uniform float uExplodeOffset;
+        uniform vec4 uClipPlane;
         void main() {
-            gl_Position = uShadowViewProj * uModel * vec4(aPos, 1.0);
+            vec4 wp = uModel * vec4(aPos, 1.0);
+            wp.z += uExplodeOffset;
+            gl_ClipDistance[0] = dot(wp.xyz, uClipPlane.xyz) + uClipPlane.w;
+            gl_Position = uShadowViewProj * wp;
         }
     )")) {
         qWarning() << "PCB3DView: shadow vertex shader failed:" << m_shadowShader.log();
     }
     if (!m_shadowShader.addShaderFromSourceCode(QOpenGLShader::Fragment, R"(
         #version 330 core
+        out vec4 FragDepth;
         void main() {
-            // Depth is written automatically
+            float d = gl_FragCoord.z;
+            FragDepth = vec4(d, d, d, 1.0);
         }
     )")) {
         qWarning() << "PCB3DView: shadow fragment shader failed:" << m_shadowShader.log();
@@ -752,7 +1196,18 @@ void PCB3DView::initShadowMap() {
 
     QOpenGLFramebufferObjectFormat format;
     format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
-    m_shadowFbo = new QOpenGLFramebufferObject(1024, 1024, format);
+    format.setInternalTextureFormat(GL_RGBA32F);
+    m_shadowFbo = new QOpenGLFramebufferObject(2048, 2048, format);
+    if (!m_shadowFbo->isValid()) {
+        format.setInternalTextureFormat(GL_RGBA16F);
+        delete m_shadowFbo;
+        m_shadowFbo = new QOpenGLFramebufferObject(2048, 2048, format);
+    }
+    if (!m_shadowFbo->isValid()) {
+        format.setInternalTextureFormat(GL_RGBA8);
+        delete m_shadowFbo;
+        m_shadowFbo = new QOpenGLFramebufferObject(1024, 1024, format);
+    }
     if (!m_shadowFbo->isValid()) {
         qWarning() << "PCB3DView: shadow FBO incomplete; shadows disabled";
         delete m_shadowFbo;
@@ -761,12 +1216,16 @@ void PCB3DView::initShadowMap() {
 }
 
 QMatrix4x4 PCB3DView::currentShadowMatrix() const {
-    const QVector3D lightPos(350.0f, -280.0f, 450.0f);
-    const QVector3D target(0, 0, 0);
+    const float dx = m_boundsMax.x() - m_boundsMin.x();
+    const float dy = m_boundsMax.y() - m_boundsMin.y();
+    const bool hasBounds = (dx > 1e-3f || dy > 1e-3f);
+    const QVector3D target = hasBounds ? ((m_boundsMin + m_boundsMax) * 0.5f) : QVector3D(0, 0, 0);
+    const float halfExt = hasBounds ? std::max(60.0f, std::max(dx, dy) * 0.75f) : 250.0f;
+    const QVector3D lightPos = target + QVector3D(halfExt * 1.4f, -halfExt * 1.1f, halfExt * 2.2f);
     QMatrix4x4 view;
     view.lookAt(lightPos, target, QVector3D(0, 0, 1));
     QMatrix4x4 proj;
-    proj.ortho(-250, 250, -200, 200, 100, 1200);
+    proj.ortho(-halfExt, halfExt, -halfExt, halfExt, 10.0f, halfExt * 6.0f);
     return proj * view;
 }
 
@@ -790,13 +1249,14 @@ void PCB3DView::paintGL() {
     // Flush any stale GL errors from Qt window/context state transitions
     while (glGetError() != GL_NO_ERROR);
 
-    // Frame pacing / adaptive quality
-    const float intervalMs = std::clamp(float(m_frameTimer.restart()) / 1e6f, 0.1f, 100.0f);
-    m_frameEmaMs = m_frameEmaMs * 0.9f + intervalMs * 0.1f;
     if (m_frameEmaMs > 33.0f) m_quality = 1;
     else if (m_frameEmaMs < 20.0f) m_quality = 0;
 
     if (m_sceneDirty) rebuildSceneCache();
+
+    // Measure actual GPU render work time for this frame (excluding one-time scene rebuilds)
+    QElapsedTimer paintWorkTimer;
+    paintWorkTimer.start();
     updateProjectionMatrix();
 
     m_frameGraph.push_back(m_frameEmaMs);
@@ -808,40 +1268,70 @@ void PCB3DView::paintGL() {
     const QMatrix4x4 shadowVP = currentShadowMatrix();
     const Frustum lightFrustum = extractFrustum(shadowVP);
 
-    // Pass 1: shadow map (static VBO, no re-upload)
-    if (m_shadowFbo && m_shadowFbo->isValid()) {
+    QVector4D clipPlane(0.0f, 0.0f, 0.0f, 1.0f);
+    if (m_clipAxis >= 1 && m_clipAxis <= 3) {
+        const float sign = m_clipInvert ? 1.0f : -1.0f;
+        if (m_clipAxis == 1) {
+            const float cutX = m_boundsMin.x() + (m_boundsMax.x() - m_boundsMin.x()) * m_clipPos;
+            clipPlane = QVector4D(sign, 0.0f, 0.0f, -sign * cutX);
+        } else if (m_clipAxis == 2) {
+            const float cutY = m_boundsMin.y() + (m_boundsMax.y() - m_boundsMin.y()) * m_clipPos;
+            clipPlane = QVector4D(0.0f, sign, 0.0f, -sign * cutY);
+        } else {
+            const float zLo = m_boundsMin.z() - m_explodeAmount;
+            const float zHi = m_boundsMax.z() + m_explodeAmount;
+            const float cutZ = zLo + (zHi - zLo) * m_clipPos;
+            clipPlane = QVector4D(0.0f, 0.0f, sign, -sign * cutZ);
+        }
+    }
+    if (m_clipAxis != 0) glEnable(GL_CLIP_DISTANCE0);
+    else glDisable(GL_CLIP_DISTANCE0);
+
+    // Pass 1: cached shadow map (only re-rendered when geometry, explode, clip, or layer visibility changes)
+    if (m_shadowDirty && m_shadowFbo && m_shadowFbo->isValid()) {
         m_shadowFbo->bind();
-        glViewport(0, 0, 2048, 2048);
-        glClear(GL_DEPTH_BUFFER_BIT);
+        glViewport(0, 0, m_shadowFbo->width(), m_shadowFbo->height());
+        glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
         glCullFace(GL_FRONT);
         m_shadowShader.bind();
         m_shadowShader.setUniformValue("uShadowViewProj", shadowVP);
-        if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind()) {
+        m_shadowShader.setUniformValue("uClipPlane", clipPlane);
+        QOpenGLVertexArrayObject::Binder vaoBinder(&m_vao);
+        if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind() && m_staticEbo.bind()) {
             m_shadowShader.enableAttributeArray(0);
             m_shadowShader.setAttributeBuffer(0, GL_FLOAT, 0, 3, sizeof(Vertex));
             for (const GpuBatch& b : m_batches) {
-                if (!b.castShadow || b.count <= 0 || !batchVisible(b)) continue;
-                if (m_enableFrustumCulling && !lightFrustum.intersectsAabb(b.bmin, b.bmax)) continue;
+                if (!b.castShadow || b.indexCount <= 0 || !batchVisible(b)) continue;
+                const float expOff = b.explodeFactor * m_explodeAmount;
+                const QVector3D ebmin(b.bmin.x(), b.bmin.y(), b.bmin.z() + expOff);
+                const QVector3D ebmax(b.bmax.x(), b.bmax.y(), b.bmax.z() + expOff);
+                if (m_enableFrustumCulling && !lightFrustum.intersectsAabb(ebmin, ebmax)) continue;
                 QMatrix4x4 model;
                 if (b.componentIndex >= 0)
                     model = m_componentDraws[b.componentIndex].placement;
                 m_shadowShader.setUniformValue("uModel", model);
-                glDrawArrays(GL_TRIANGLES, b.first, b.count);
+                m_shadowShader.setUniformValue("uExplodeOffset", expOff);
+                glDrawElements(GL_TRIANGLES, b.indexCount, GL_UNSIGNED_INT,
+                               reinterpret_cast<const void*>(uintptr_t(b.indexFirst) * sizeof(uint32_t)));
             }
             m_shadowShader.disableAttributeArray(0);
+            m_staticEbo.release();
             m_staticVbo.release();
         }
         m_shadowShader.release();
         m_shadowFbo->release();
+        m_shadowDirty = false;
     }
 
     // Pass 2: main render
     glViewport(0, 0, std::max(1, int(width() * devicePixelRatioF())),
                std::max(1, int(height() * devicePixelRatioF())));
+    glClearColor(0.11f, 0.14f, 0.18f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glEnable(GL_BLEND);
+    glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
 
@@ -850,10 +1340,12 @@ void PCB3DView::paintGL() {
     m_shader.setUniformValue("uView", view);
     m_shader.setUniformValue("uProj", m_projection);
     m_shader.setUniformValue("uShadowVP", shadowVP);
+    m_shader.setUniformValue("uClipPlane", clipPlane);
     m_shader.setUniformValue("uLightPos", QVector3D(260.0f, -180.0f, 520.0f));
     m_shader.setUniformValue("uCamPos", QVector3D(0.0f, 0.0f, -m_zoom));
     m_shader.setUniformValue("uEnhanced", m_enhancedLighting ? 1 : 0);
-    m_shader.setUniformValue("uQuality", m_quality);
+    const int effectiveQuality = (m_renderMode == RenderMode::Fast || m_cameraAnimTimer.isActive() || m_quality == 1) ? 1 : 0;
+    m_shader.setUniformValue("uQuality", effectiveQuality);
 
     const bool hasShadows = (m_shadowFbo && m_shadowFbo->isValid());
     m_shader.setUniformValue("uHasShadowMap", hasShadows ? 1 : 0);
@@ -863,14 +1355,20 @@ void PCB3DView::paintGL() {
         m_shader.setUniformValue("uShadowMap", 0);
     }
 
-    if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind()) {
+    QOpenGLVertexArrayObject::Binder mainVaoBinder(&m_vao);
+    if (!m_batches.isEmpty() && m_totalTriangles > 0 && m_staticVbo.bind() && m_staticEbo.bind()) {
         m_shader.enableAttributeArray(0);
         m_shader.enableAttributeArray(1);
         m_shader.setAttributeBuffer(0, GL_FLOAT, 0, 3, sizeof(Vertex));
         m_shader.setAttributeBuffer(1, GL_FLOAT, offsetof(Vertex, nrm), 3, sizeof(Vertex));
+        static const QMatrix3x3 kIdentityNormal;
+        bool blendOn = false;
         for (const GpuBatch& b : m_batches) {
-            if (b.count <= 0 || !batchVisible(b)) continue;
-            if (m_enableFrustumCulling && !m_frustum.intersectsAabb(b.bmin, b.bmax)) continue;
+            if (b.indexCount <= 0 || !batchVisible(b)) continue;
+            const float expOff = b.explodeFactor * m_explodeAmount;
+            const QVector3D ebmin(b.bmin.x(), b.bmin.y(), b.bmin.z() + expOff);
+            const QVector3D ebmax(b.bmax.x(), b.bmax.y(), b.bmax.z() + expOff);
+            if (m_enableFrustumCulling && !m_frustum.intersectsAabb(ebmin, ebmax)) continue;
             QMatrix4x4 model;
             MaterialKind mat = b.material;
             float alpha = 1.0f;
@@ -879,6 +1377,7 @@ void PCB3DView::paintGL() {
             case LayerFlag::Substrate: alpha = m_soldermaskAlpha; break;
             case LayerFlag::Dielectric: alpha = std::clamp(m_substrateAlpha * 0.85f, 0.2f, 0.95f); break;
             case LayerFlag::CopperInner: alpha = 0.95f; break;
+            case LayerFlag::Component: alpha = std::clamp(m_componentAlpha, 0.0f, 1.0f); break;
             default: break;
             }
             if (b.componentIndex >= 0) {
@@ -892,15 +1391,27 @@ void PCB3DView::paintGL() {
                     alpha = std::clamp(cd.alpha * m_componentAlpha, 0.0f, 1.0f);
                 }
             }
+            const bool needBlend = (alpha < 0.999f);
+            if (needBlend != blendOn) {
+                if (needBlend) glEnable(GL_BLEND);
+                else glDisable(GL_BLEND);
+                blendOn = needBlend;
+            }
             applyMaterial(mat, alpha, hovered);
             m_shader.setUniformValue("uModel", model);
-            glDrawArrays(GL_TRIANGLES, b.first, b.count);
+            m_shader.setUniformValue("uNormalMatrix",
+                                     b.componentIndex >= 0 ? model.normalMatrix() : kIdentityNormal);
+            m_shader.setUniformValue("uExplodeOffset", expOff);
+            glDrawElements(GL_TRIANGLES, b.indexCount, GL_UNSIGNED_INT,
+                           reinterpret_cast<const void*>(uintptr_t(b.indexFirst) * sizeof(uint32_t)));
         }
         m_shader.disableAttributeArray(0);
         m_shader.disableAttributeArray(1);
+        m_staticEbo.release();
         m_staticVbo.release();
     }
     m_shader.release();
+    if (m_clipAxis != 0) glDisable(GL_CLIP_DISTANCE0);
     checkGl("paintGL");
 
     // Overlays (single QPainter pass)
@@ -911,6 +1422,9 @@ void PCB3DView::paintGL() {
         drawAxisTriadOverlay(p);
         drawMeasurementOverlay(p);
         drawHoverOverlay(p);
+        const float workMs = std::clamp(float(paintWorkTimer.nsecsElapsed()) * 1e-6f, 0.05f, 250.0f);
+        m_frameEmaMs = (m_frameGraph.size() <= 1) ? workMs : (m_frameEmaMs * 0.85f + workMs * 0.15f);
+        if (!m_frameGraph.isEmpty()) m_frameGraph.last() = m_frameEmaMs;
         if (m_showStats) drawStatsOverlay(p);
     }
 }
@@ -922,16 +1436,21 @@ void PCB3DView::initShaders() {
         layout(location = 0) in vec3 aPos;
         layout(location = 1) in vec3 aNrm;
         uniform mat4 uModel;
+        uniform mat3 uNormalMatrix;
         uniform mat4 uView;
         uniform mat4 uProj;
         uniform mat4 uShadowVP;
+        uniform float uExplodeOffset;
+        uniform vec4 uClipPlane;
         out vec3 vWorldPos;
         out vec3 vNormal;
         out vec4 vShadowPos;
         void main() {
             vec4 wp = uModel * vec4(aPos, 1.0);
+            wp.z += uExplodeOffset;
+            gl_ClipDistance[0] = dot(wp.xyz, uClipPlane.xyz) + uClipPlane.w;
             vWorldPos = wp.xyz;
-            vNormal = mat3(transpose(inverse(uModel))) * aNrm;
+            vNormal = uNormalMatrix * aNrm;
             vShadowPos = uShadowVP * wp;
             gl_Position = uProj * uView * wp;
         }
@@ -957,40 +1476,33 @@ void PCB3DView::initShaders() {
         uniform sampler2D uShadowMap;
         out vec4 FragColor;
 
-        float calculateShadow() {
+        float calculateShadow(float ndl) {
             if (uHasShadowMap == 0) return 0.0;
-            vec3 projCoords = vShadowPos.xyz / vShadowPos.w;
-            projCoords = projCoords * 0.5 + 0.5;
-            if (projCoords.z > 1.0) return 0.0;
-            float currentDepth = projCoords.z;
-            float bias = max(0.005 * (1.0 - dot(normalize(vNormal), normalize(uLightPos - vWorldPos))), 0.0005);
+            vec3 projCoords = (vShadowPos.xyz / vShadowPos.w) * 0.5 + 0.5;
+            if (projCoords.x < 0.0 || projCoords.x > 1.0 ||
+                projCoords.y < 0.0 || projCoords.y > 1.0 ||
+                projCoords.z > 1.0) return 0.0;
+            float bias = max(0.006 * (1.0 - ndl), 0.0020);
+            float cmpDepth = projCoords.z - bias;
             if (uQuality == 1) {
-                float d = texture(uShadowMap, projCoords.xy).r;
-                return currentDepth - bias > d ? 1.0 : 0.0;
+                return cmpDepth > texture(uShadowMap, projCoords.xy).r ? 1.0 : 0.0;
             }
+            vec2 t = 0.75 / vec2(textureSize(uShadowMap, 0));
             float shadow = 0.0;
-            vec2 texelSize = 1.0 / textureSize(uShadowMap, 0);
-            for (int x = -1; x <= 1; ++x) {
-                for (int y = -1; y <= 1; ++y) {
-                    float d = texture(uShadowMap, projCoords.xy + vec2(x, y) * texelSize).r;
-                    shadow += currentDepth - bias > d ? 1.0 : 0.0;
-                }
-            }
-            return shadow / 9.0;
+            shadow += cmpDepth > texture(uShadowMap, projCoords.xy + vec2(-t.x, -t.y)).r ? 0.25 : 0.0;
+            shadow += cmpDepth > texture(uShadowMap, projCoords.xy + vec2( t.x, -t.y)).r ? 0.25 : 0.0;
+            shadow += cmpDepth > texture(uShadowMap, projCoords.xy + vec2(-t.x,  t.y)).r ? 0.25 : 0.0;
+            shadow += cmpDepth > texture(uShadowMap, projCoords.xy + vec2( t.x,  t.y)).r ? 0.25 : 0.0;
+            return shadow;
         }
 
-        vec3 environmentColor(vec3 dir) {
-            vec3 d = normalize(dir);
-            float up = clamp(d.z * 0.5 + 0.5, 0.0, 1.0);
-            vec3 skyHorizon = vec3(0.42, 0.52, 0.62);
-            vec3 skyZenith = vec3(0.13, 0.20, 0.32);
-            vec3 ground = vec3(0.16, 0.13, 0.10);
-            vec3 sky = mix(skyHorizon, skyZenith, smoothstep(0.45, 1.0, up));
-            return mix(ground, sky, smoothstep(0.25, 0.75, up));
+        vec3 envFromZ(float dz) {
+            float up = clamp(dz * 0.5 + 0.5, 0.0, 1.0);
+            vec3 sky = mix(vec3(0.42, 0.52, 0.62), vec3(0.13, 0.20, 0.32), smoothstep(0.45, 1.0, up));
+            return mix(vec3(0.16, 0.13, 0.10), sky, smoothstep(0.25, 0.75, up));
         }
 
-        float approxSSAO(vec3 N) {
-            vec3 n = normalize(N);
+        float approxSSAO(vec3 n) {
             float normalVar = clamp(length(fwidth(n)), 0.0, 1.0);
             float depthVar = clamp(length(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z))) * 220.0, 0.0, 1.0);
             float cavity = clamp(normalVar * 0.85 + depthVar * 0.55, 0.0, 1.0);
@@ -1003,20 +1515,22 @@ void PCB3DView::initShaders() {
             vec3 V = normalize(uCamPos - vWorldPos);
             vec3 H = normalize(L + V);
             float ndl = max(dot(N, L), 0.0);
+            float ndv = max(dot(N, V), 0.0);
             float shininess = mix(128.0, 8.0, clamp(uRoughness, 0.0, 1.0));
             float specTerm = pow(max(dot(N, H), 0.0), shininess) * uSpecularStrength;
             vec3 F0 = mix(vec3(0.04), uAlbedo, uMetallic);
             vec3 specular = mix(vec3(specTerm), F0 * specTerm, uMetallic);
-            float shadow = calculateShadow();
-            float lit = 1.0 - shadow;
+            float lit = 1.0 - calculateShadow(ndl);
             float hemi = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
             vec3 ambient = (0.20 + 0.10 * hemi) * uAlbedo;
             vec3 diffuse = ndl * uAlbedo * (1.0 - 0.2 * uMetallic) * lit;
             vec3 color = ambient + diffuse + specular * lit + uEmissive;
 
             vec3 R = reflect(-V, N);
-            vec3 env = environmentColor(R);
-            float fresnelEnv = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+            vec3 env = envFromZ(R.z);
+            float om = 1.0 - ndv;
+            float f2 = om * om;
+            float fresnelEnv = f2 * f2;
             color += env * mix(0.04, 0.36, uMetallic) * (0.35 + 0.65 * fresnelEnv) * lit;
 
             if (uQuality == 0) color *= approxSSAO(N);
@@ -1026,29 +1540,21 @@ void PCB3DView::initShaders() {
                 vec3 H2 = normalize(L2 + V);
                 float ndl2 = max(dot(N, L2), 0.0);
                 float spec2 = pow(max(dot(N, H2), 0.0), max(12.0, shininess * 0.65)) * (uSpecularStrength * 0.65);
-                float fresnel = pow(1.0 - max(dot(N, V), 0.0), 5.0);
+                float fresnel = fresnelEnv * om;
                 float horizon = smoothstep(-0.2, 0.8, N.z);
+                float smoothFactor = 1.0 - uRoughness;
                 vec3 bounce = 0.08 * uAlbedo * vec3(0.88, 0.92, 1.0) * (1.0 - horizon);
-                vec3 skyBounce = environmentColor(N) * (0.10 + 0.12 * (1.0 - uRoughness));
-                vec3 groundBounce = environmentColor(-N) * (0.06 + 0.06 * horizon);
-                vec3 bentNormal = normalize(mix(N, R, 0.35));
-                vec3 indirectProbe = environmentColor(bentNormal) * (0.07 + 0.10 * (1.0 - uRoughness));
-                vec3 gi = (skyBounce + groundBounce + indirectProbe) * uAlbedo;
-                vec3 reflDir = reflect(-V, N);
-                vec3 reflCol = environmentColor(reflDir);
-                float eta = 1.0 / 1.32;
-                vec3 refrDir = refract(-V, N, eta);
-                vec3 refrCol = environmentColor(refrDir);
-                vec3 transmissionTint = mix(vec3(1.0), uAlbedo, 0.35);
-                vec3 glassCol = refrCol * transmissionTint;
-                vec3 rrMix = mix(glassCol, reflCol, clamp(fresnel * 1.15, 0.0, 1.0));
+                vec3 skyBounce = envFromZ(N.z) * (0.14 + 0.18 * smoothFactor);
+                vec3 groundBounce = envFromZ(-N.z) * (0.06 + 0.06 * horizon);
+                vec3 gi = (skyBounce + groundBounce) * uAlbedo;
+                vec3 rrMix = mix(env * mix(vec3(1.0), uAlbedo, 0.35), env, clamp(fresnel * 1.15, 0.0, 1.0));
                 color = color
                       + 0.35 * ndl2 * uAlbedo * lit
                       + spec2 * mix(vec3(0.55), F0, 0.7) * lit
                       + fresnel * (0.25 + 0.35 * uMetallic)
                       + bounce
                       + gi
-                      + rrMix * (0.10 + 0.22 * (1.0 - uRoughness))
+                      + rrMix * (0.10 + 0.22 * smoothFactor)
                       + uEmissive * 0.55;
                 color = color / (color + vec3(1.0));
             }
@@ -1068,8 +1574,11 @@ void PCB3DView::initPickShader() {
         uniform mat4 uModel;
         uniform mat4 uView;
         uniform mat4 uProj;
+        uniform float uExplodeOffset;
         void main() {
-            gl_Position = uProj * uView * uModel * vec4(aPos, 1.0);
+            vec4 wp = uModel * vec4(aPos, 1.0);
+            wp.z += uExplodeOffset;
+            gl_Position = uProj * uView * wp;
         }
     )")) {
         qWarning() << "PCB3DView: pick vertex shader failed:" << m_pickShader.log();
@@ -1116,18 +1625,29 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uRoughness", 0.92f);
         m_shader.setUniformValue("uSpecularStrength", 0.06f);
         break;
-    case MaterialKind::CopperTop:
-        m_shader.setUniformValue("uAlbedo", colorToVec3(m_copperTopColor));
-        m_shader.setUniformValue("uMetallic", 0.95f);
-        m_shader.setUniformValue("uRoughness", 0.18f);
-        m_shader.setUniformValue("uSpecularStrength", 1.15f);
+    case MaterialKind::CopperTop: {
+        // Traces under green/colored soldermask read as slightly brighter raised metallic ridges
+        const QVector3D maskCol = colorToVec3(m_soldermaskColor);
+        const QVector3D covered(std::min(1.0f, maskCol.x() * 1.40f + 0.03f),
+                                std::min(1.0f, maskCol.y() * 1.38f + 0.08f),
+                                std::min(1.0f, maskCol.z() * 1.35f + 0.04f));
+        m_shader.setUniformValue("uAlbedo", covered);
+        m_shader.setUniformValue("uMetallic", 0.25f);
+        m_shader.setUniformValue("uRoughness", 0.36f);
+        m_shader.setUniformValue("uSpecularStrength", 0.58f);
         break;
-    case MaterialKind::CopperBottom:
-        m_shader.setUniformValue("uAlbedo", colorToVec3(m_copperBottomColor));
-        m_shader.setUniformValue("uMetallic", 0.95f);
-        m_shader.setUniformValue("uRoughness", 0.18f);
-        m_shader.setUniformValue("uSpecularStrength", 1.15f);
+    }
+    case MaterialKind::CopperBottom: {
+        const QVector3D maskCol = colorToVec3(m_soldermaskColor);
+        const QVector3D covered(std::min(1.0f, maskCol.x() * 1.32f + 0.02f),
+                                std::min(1.0f, maskCol.y() * 1.32f + 0.06f),
+                                std::min(1.0f, maskCol.z() * 1.30f + 0.03f));
+        m_shader.setUniformValue("uAlbedo", covered);
+        m_shader.setUniformValue("uMetallic", 0.25f);
+        m_shader.setUniformValue("uRoughness", 0.38f);
+        m_shader.setUniformValue("uSpecularStrength", 0.52f);
         break;
+    }
     case MaterialKind::CopperInner:
         m_shader.setUniformValue("uAlbedo", QVector3D(0.92f, 0.58f, 0.22f));
         m_shader.setUniformValue("uMetallic", 0.95f);
@@ -1135,10 +1655,16 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uSpecularStrength", 1.05f);
         break;
     case MaterialKind::Plating:
-        m_shader.setUniformValue("uAlbedo", QVector3D(0.95f, 0.68f, 0.28f));
-        m_shader.setUniformValue("uMetallic", 0.98f);
-        m_shader.setUniformValue("uRoughness", 0.15f);
-        m_shader.setUniformValue("uSpecularStrength", 1.2f);
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.93f, 0.76f, 0.34f));
+        m_shader.setUniformValue("uMetallic", 0.97f);
+        m_shader.setUniformValue("uRoughness", 0.16f);
+        m_shader.setUniformValue("uSpecularStrength", 1.28f);
+        break;
+    case MaterialKind::DrillHole:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.045f, 0.055f, 0.070f));
+        m_shader.setUniformValue("uMetallic", 0.0f);
+        m_shader.setUniformValue("uRoughness", 0.96f);
+        m_shader.setUniformValue("uSpecularStrength", 0.02f);
         break;
     case MaterialKind::Silkscreen:
         m_shader.setUniformValue("uAlbedo", QVector3D(0.96f, 0.96f, 0.96f));
@@ -1152,11 +1678,41 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uRoughness", 0.84f);
         m_shader.setUniformValue("uSpecularStrength", 0.16f);
         break;
+    case MaterialKind::ComponentEpoxy:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.11f, 0.12f, 0.14f));
+        m_shader.setUniformValue("uMetallic", 0.0f);
+        m_shader.setUniformValue("uRoughness", 0.62f);
+        m_shader.setUniformValue("uSpecularStrength", 0.26f);
+        break;
+    case MaterialKind::ComponentCeramic:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.72f, 0.49f, 0.28f));
+        m_shader.setUniformValue("uMetallic", 0.0f);
+        m_shader.setUniformValue("uRoughness", 0.44f);
+        m_shader.setUniformValue("uSpecularStrength", 0.36f);
+        break;
+    case MaterialKind::ComponentResistor:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.14f, 0.16f, 0.19f));
+        m_shader.setUniformValue("uMetallic", 0.0f);
+        m_shader.setUniformValue("uRoughness", 0.48f);
+        m_shader.setUniformValue("uSpecularStrength", 0.32f);
+        break;
+    case MaterialKind::ComponentFerrite:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.24f, 0.26f, 0.30f));
+        m_shader.setUniformValue("uMetallic", 0.15f);
+        m_shader.setUniformValue("uRoughness", 0.56f);
+        m_shader.setUniformValue("uSpecularStrength", 0.36f);
+        break;
     case MaterialKind::ComponentMetal:
-        m_shader.setUniformValue("uAlbedo", QVector3D(0.70f, 0.72f, 0.76f));
-        m_shader.setUniformValue("uMetallic", 0.92f);
-        m_shader.setUniformValue("uRoughness", 0.24f);
-        m_shader.setUniformValue("uSpecularStrength", 1.10f);
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.80f, 0.82f, 0.86f));
+        m_shader.setUniformValue("uMetallic", 0.94f);
+        m_shader.setUniformValue("uRoughness", 0.20f);
+        m_shader.setUniformValue("uSpecularStrength", 1.20f);
+        break;
+    case MaterialKind::ComponentGold:
+        m_shader.setUniformValue("uAlbedo", QVector3D(0.90f, 0.72f, 0.28f));
+        m_shader.setUniformValue("uMetallic", 0.96f);
+        m_shader.setUniformValue("uRoughness", 0.18f);
+        m_shader.setUniformValue("uSpecularStrength", 1.25f);
         break;
     case MaterialKind::ComponentLED:
         m_shader.setUniformValue("uAlbedo", QVector3D(0.92f, 0.94f, 0.96f));
@@ -1217,6 +1773,8 @@ void PCB3DView::rebuildSceneCache() {
     m_batches.clear();
     m_componentDraws.clear();
     m_pickProxies.clear();
+    m_netSegs.clear();
+    m_netPads.clear();
     m_componentRefs.clear();
     m_pickGrid = PickGrid();
     m_boardTri = TriMesh2D();
@@ -1225,20 +1783,39 @@ void PCB3DView::rebuildSceneCache() {
     if (m_meshBakeCache.size() > 400) m_meshBakeCache.clear();
 
     if (!m_scene) {
-        m_staticVbo.bind();
-        m_staticVbo.allocate(nullptr, 0);
-        m_staticVbo.release();
+        if (context() && context()->isValid() && m_staticVbo.isCreated() && m_staticVbo.bind()) {
+            m_staticVbo.allocate(nullptr, 0);
+            m_staticVbo.release();
+        }
+        if (context() && context()->isValid() && m_staticEbo.isCreated() && m_staticEbo.bind()) {
+            m_staticEbo.allocate(nullptr, 0);
+            m_staticEbo.release();
+        }
         m_totalTriangles = 0;
         m_sceneDirty = false;
+    m_shadowDirty = true;
         return;
     }
 
     QVector<Vertex> verts;      // final GPU build buffer
     QVector<Vertex> copperTopV;
     QVector<Vertex> copperBottomV;
+    QVector<Vertex> copperIn1V;
+    QVector<Vertex> copperIn2V;
     QVector<Vertex> platingV;
+    QVector<Vertex> drillHoleV;
     QVector<Vertex> silkV;
+    QVector<Vertex> silkBotV;
+    copperTopV.reserve(65536);
+    copperBottomV.reserve(32768);
+    copperIn1V.reserve(32768);
+    copperIn2V.reserve(32768);
+    platingV.reserve(65536);
+    drillHoleV.reserve(32768);
+    silkV.reserve(65536);
+    silkBotV.reserve(8192);
     QVector<Vertex> silkCompV;
+    QVector<Vertex> silkCompBotV;
 
     bool hasContentBounds = false;
     float minX = 0.0f, minY = 0.0f, maxX = 0.0f, maxY = 0.0f;
@@ -1312,42 +1889,123 @@ void PCB3DView::rebuildSceneCache() {
         }
         const float faceZ = (pcb->layer() == PCBLayerManager::BottomCopper) ? cz : (cz + kCopperThickness);
 
+        if (CopperPourItem* pour = dynamic_cast<CopperPourItem*>(pcb)) {
+            const int lay = pcb->layer();
+            const bool isTopCu = (lay == PCBLayerManager::TopCopper);
+            const bool isBotCu = (lay == PCBLayerManager::BottomCopper);
+            const bool isInnerCu = (lay >= 100);
+            const bool isTopSilk = (lay == PCBLayerManager::TopSilkscreen);
+            const bool isBotSilk = (lay == PCBLayerManager::BottomSilkscreen);
+            if (!isTopCu && !isBotCu && !isInnerCu && !isTopSilk && !isBotSilk) continue;
+            const QPolygonF src = pour->polygon();
+            if (src.size() < 3) continue;
+            QPolygonF scenePoly;
+            scenePoly.reserve(src.size());
+            for (const QPointF& pt : src) {
+                const QPointF sp = pour->mapToScene(pt);
+                scenePoly.append(sp);
+                if (isTopCu || isBotCu || isInnerCu)
+                    includePoint(float(sp.x()), float(-sp.y()));
+            }
+            const QPolygonF simp = simplifyCopperPolygon(scenePoly, (isTopSilk || isBotSilk) ? 0.05 : 0.12);
+            if (simp.size() < 3) continue;
+            const TriMesh2D tm = triangulatePolygonFast(simp);
+            if (tm.idx.isEmpty()) continue;
+            if (isTopCu) {
+                emitTriMeshFace(copperTopV, tm, kCopperZTop + kCopperThickness * 0.58f, true);
+            } else if (isBotCu) {
+                emitTriMeshFace(copperBottomV, tm, kCopperZBottom - kCopperThickness * 0.58f, false);
+            } else if (isInnerCu) {
+                const int internalIdx = lay - 100;
+                const float iz = (internalIdx == 1) ? ((kBoardThickness * 0.5f) * 0.34f)
+                                                    : (-(kBoardThickness * 0.5f) * 0.34f);
+                QVector<Vertex>& target = (internalIdx == 1) ? copperIn1V : copperIn2V;
+                emitTriMeshFace(target, tm, iz, internalIdx == 1);
+            } else if (isTopSilk) {
+                emitTriMeshFace(silkV, tm, kCopperZTop + kCopperThickness + 0.019f, true);
+            } else if (isBotSilk) {
+                emitTriMeshFace(silkBotV, tm, kCopperZBottom - kCopperThickness - 0.019f, false);
+            }
+            continue;
+        }
+
         if (TraceItem* trace = dynamic_cast<TraceItem*>(pcb)) {
+            const int lay = pcb->layer();
+            const bool isSilk = (lay == PCBLayerManager::TopSilkscreen ||
+                                 lay == PCBLayerManager::BottomSilkscreen);
+            const bool isCopper = (lay == PCBLayerManager::TopCopper ||
+                                   lay == PCBLayerManager::BottomCopper ||
+                                   lay >= 100);
+            if (!isCopper && !isSilk) continue;
             QPointF s2 = trace->mapToScene(trace->startPoint());
             QPointF e2 = trace->mapToScene(trace->endPoint());
             QVector2D d(float(e2.x() - s2.x()), float(-(e2.y() - s2.y())));
-            if (d.lengthSquared() < 1e-9f) continue;
+            const float lenSq = d.lengthSquared();
+            if (lenSq < 1e-9f) continue;
+            if (isSilk) {
+                const bool topSilk = (lay == PCBLayerManager::TopSilkscreen);
+                const float silkZ = topSilk
+                    ? (kCopperZTop + kCopperThickness + 0.018f)
+                    : (kCopperZBottom - kCopperThickness - 0.018f);
+                const float halfW = std::max(0.07f, float(trace->width()) * 0.5f);
+                const float invLen = 1.0f / std::sqrt(lenSq);
+                const QVector2D n(-d.y() * invLen * halfW, d.x() * invLen * halfW);
+                const QVector3D a(float(s2.x()) + n.x(), float(-s2.y()) + n.y(), silkZ);
+                const QVector3D b(float(e2.x()) + n.x(), float(-e2.y()) + n.y(), silkZ);
+                const QVector3D c(float(e2.x()) - n.x(), float(-e2.y()) - n.y(), silkZ);
+                const QVector3D e(float(s2.x()) - n.x(), float(-s2.y()) - n.y(), silkZ);
+                if (topSilk) appendQuad(silkV, a, e, c, b, {0, 0, 1.0f});
+                else appendQuad(silkBotV, a, b, c, e, {0, 0, -1.0f});
+                continue;
+            }
             includePoint(float(s2.x()), float(-s2.y()));
             includePoint(float(e2.x()), float(-e2.y()));
             if (faceZ > 0) appendCopperTrace(copperTopV, s2, e2, float(trace->width()), faceZ, kCopperZTop, true);
             else appendCopperTrace(copperBottomV, s2, e2, float(trace->width()), faceZ, kCopperZBottom, false);
+            if (!pcb->netName().isEmpty()) {
+                const float expF = (lay == PCBLayerManager::TopCopper) ? 0.46f
+                                 : (lay == PCBLayerManager::BottomCopper) ? -0.46f
+                                 : ((lay - 100) == 1 ? 0.22f : -0.22f);
+                m_netSegs.push_back({QVector3D(float(s2.x()), float(-s2.y()), faceZ),
+                                     QVector3D(float(e2.x()), float(-e2.y()), faceZ),
+                                     expF, pcb->netName()});
+            }
             continue;
         }
 
         if (PadItem* pad = dynamic_cast<PadItem*>(pcb)) {
             QRectF r = pad->boundingRect();
-            QPointF c1 = pad->mapToScene(r.topLeft());
-            QPointF c2 = pad->mapToScene(r.topRight());
-            QPointF c3 = pad->mapToScene(r.bottomRight());
-            QPointF c4 = pad->mapToScene(r.bottomLeft());
-            QVector3D a(float(c1.x()), float(-c1.y()), faceZ);
-            QVector3D b(float(c2.x()), float(-c2.y()), faceZ);
-            QVector3D c(float(c3.x()), float(-c3.y()), faceZ);
-            QVector3D d(float(c4.x()), float(-c4.y()), faceZ);
-            includePoint(a.x(), a.y());
-            includePoint(c.x(), c.y());
-            if (faceZ > 0) appendQuad(copperTopV, a, d, c, b, {0, 0, 1.0f});
-            else appendQuad(copperBottomV, a, b, c, d, {0, 0, -1.0f});
             const float drill = float(pad->drillSize());
+            const float padZTop = kCopperZTop + kCopperThickness + 0.008f;
+            const float padZBot = kCopperZBottom - kCopperThickness - 0.008f;
             if (drill > 0.01f) {
                 const QPointF sc = pad->mapToScene(0, 0);
                 const float px = float(sc.x());
                 const float py = float(-sc.y());
                 const float rIn = std::max(0.01f, drill * 0.5f);
                 const float rOut = std::max(rIn + 0.015f, std::min(float(r.width()), float(r.height())) * 0.5f);
-                appendRing(copperTopV, px, py, rIn, rOut, kCopperZTop + kCopperThickness, true);
-                appendRing(copperBottomV, px, py, rIn, rOut, kCopperZBottom - kCopperThickness, false);
-                appendCylinder(platingV, px, py, rIn + 0.008f, kCopperZTop + kCopperThickness, kCopperZBottom - kCopperThickness);
+                includePoint(px - rOut, py - rOut);
+                includePoint(px + rOut, py + rOut);
+                const int segs = (rOut >= 1.5f) ? 24 : ((rOut >= 0.7f) ? 14 : 10);
+                appendRing(platingV, px, py, rIn, rOut, padZTop, true, segs);
+                appendRing(platingV, px, py, rIn, rOut, padZBot, false, segs);
+                appendCylinder(platingV, px, py, rIn + 0.008f, padZTop, padZBot, segs);
+                appendDisk(drillHoleV, px, py, rIn, padZTop - 0.002f, true, segs);
+                appendDisk(drillHoleV, px, py, rIn, padZBot + 0.002f, false, segs);
+            } else {
+                const float padZ = (faceZ > 0) ? padZTop : padZBot;
+                QPointF c1 = pad->mapToScene(r.topLeft());
+                QPointF c2 = pad->mapToScene(r.topRight());
+                QPointF c3 = pad->mapToScene(r.bottomRight());
+                QPointF c4 = pad->mapToScene(r.bottomLeft());
+                QVector3D a(float(c1.x()), float(-c1.y()), padZ);
+                QVector3D b(float(c2.x()), float(-c2.y()), padZ);
+                QVector3D c(float(c3.x()), float(-c3.y()), padZ);
+                QVector3D d(float(c4.x()), float(-c4.y()), padZ);
+                includePoint(a.x(), a.y());
+                includePoint(c.x(), c.y());
+                if (faceZ > 0) appendQuad(platingV, a, d, c, b, {0, 0, 1.0f});
+                else appendQuad(platingV, a, b, c, d, {0, 0, -1.0f});
             }
             continue;
         }
@@ -1358,9 +2016,14 @@ void PCB3DView::rebuildSceneCache() {
             const float py = float(-sp.y());
             const float outer = std::max(0.02f, float(via->diameter()) * 0.5f);
             const float drill = std::max(0.01f, float(via->drillSize()) * 0.5f);
-            appendRing(copperTopV, px, py, drill, outer, kCopperZTop + kCopperThickness, true);
-            appendRing(copperBottomV, px, py, drill, outer, kCopperZBottom - kCopperThickness, false);
-            appendCylinder(platingV, px, py, drill + 0.008f, kCopperZTop + kCopperThickness, kCopperZBottom - kCopperThickness);
+            const float viaZTop = kCopperZTop + kCopperThickness + 0.006f;
+            const float viaZBot = kCopperZBottom - kCopperThickness - 0.006f;
+            const int vSegs = (outer >= 0.6f) ? 14 : 10;
+            appendRing(platingV, px, py, drill, outer, viaZTop, true, vSegs);
+            appendRing(platingV, px, py, drill, outer, viaZBot, false, vSegs);
+            appendCylinder(platingV, px, py, drill + 0.008f, viaZTop, viaZBot, vSegs);
+            appendDisk(drillHoleV, px, py, drill, viaZTop - 0.002f, true, vSegs);
+            appendDisk(drillHoleV, px, py, drill, viaZBot + 0.002f, false, vSegs);
             includePoint(px - outer, py - outer);
             includePoint(px + outer, py + outer);
             continue;
@@ -1407,21 +2070,26 @@ void PCB3DView::rebuildSceneCache() {
     for (const QPolygonF& poly : traceEdgeCutPolygons)
         edgeCutPolygons.append(ensureClosedPolygon(poly));
 
-    // ---- Components (shared baked meshes + placement matrices) ------------
+    // ---- Components (shared baked meshes + material-merged world batches) -
+    QMap<int, QVector<Vertex>> mergedCompTopVerts;
+    QMap<int, QVector<Vertex>> mergedCompBotVerts;
     float compZmin = 1e9f, compZmax = -1e9f;
     for (QGraphicsItem* item : m_scene->items()) {
         ComponentItem* comp = dynamic_cast<ComponentItem*>(item);
         if (!comp) continue;
         if (!passesSelectionFilter(comp)) continue;
 
-        QRectF r = comp->boundingRect();
+        const QSizeF compSz = comp->size();
+        const QRectF r = (compSz.isValid() && compSz.width() > 0.0 && compSz.height() > 0.0)
+            ? QRectF(-compSz.width() * 0.5, -compSz.height() * 0.5, compSz.width(), compSz.height())
+            : comp->boundingRect();
         const float hx = float(r.width() * 0.5);
         const float hy = float(r.height() * 0.5);
         const float hz = float((comp->height() > 0.0) ? comp->height() : 2.0);
         const QPointF cp = comp->scenePos();
         const bool isBottom = (comp->layer() == PCBLayerManager::BottomCopper);
-        const float compZ = isBottom ? (kCopperZBottom - kCopperThickness - 0.02f - m_explodeAmount)
-                                     : (kCopperZTop + kCopperThickness + 0.02f + m_explodeAmount);
+        const float compZ = isBottom ? (kCopperZBottom - kCopperThickness - 0.02f)
+                                     : (kCopperZTop + kCopperThickness + 0.02f);
 
         m_componentRefs.insert(comp->id(), comp->name());
         const QString typeUpper = comp->componentType().toUpper();
@@ -1437,7 +2105,8 @@ void PCB3DView::rebuildSceneCache() {
         auto makePlacement = [&](const QVector3D& off, const QVector3D& rot) {
             QMatrix4x4 m;
             m.translate(float(cp.x()), float(-cp.y()), compZ);
-            m.rotate(float(comp->rotation()), 0, 0, 1);
+            // Mapping 2D (x, y) -> 3D (x, -y) negates Z-axis rotation angle.
+            m.rotate(float(-comp->rotation()), 0, 0, 1);
             if (isBottom) m.rotate(180.0f, 0, 1, 0);
             m.translate(off.x(), -off.y(), off.z());
             m.rotate(rot.z(), 0, 0, 1);
@@ -1449,7 +2118,10 @@ void PCB3DView::rebuildSceneCache() {
         struct LocalPart {
             QString key;
             QMatrix4x4 placement;
-            float alpha;
+            float alpha = 1.0f;
+            MaterialKind material = MaterialKind::Plastic;
+            bool hasInlineBake = false;
+            MeshBake inlineBake;
         };
         QVector<LocalPart> parts;
 
@@ -1464,13 +2136,17 @@ void PCB3DView::rebuildSceneCache() {
                     .arg(comp->modelPath())
                     .arg(scale.x(), 0, 'g', 5).arg(scale.y(), 0, 'g', 5).arg(scale.z(), 0, 'g', 5)
                     .arg(mrot.x(), 0, 'g', 5).arg(mrot.y(), 0, 'g', 5).arg(mrot.z(), 0, 'g', 5);
-                bakeMesh(key, comp->modelPath(), scale, mrot);
-                LocalPart p;
-                p.key = key;
-                p.placement = makePlacement(comp->modelOffset(), mrot);
-                p.alpha = 1.0f;
-                parts.push_back(p);
-            } else if (FootprintLibraryManager::instance().hasFootprint(comp->componentType())) {
+                const MeshBake& baked = bakeMesh(key, comp->modelPath(), scale, mrot);
+                if (!baked.vertices.isEmpty()) {
+                    LocalPart p;
+                    p.key = key;
+                    p.placement = makePlacement(comp->modelOffset(), mrot);
+                    p.alpha = 1.0f;
+                    p.material = compMat;
+                    parts.push_back(p);
+                }
+            }
+            if (parts.isEmpty() && FootprintLibraryManager::instance().hasFootprint(comp->componentType())) {
                 const FootprintDefinition def = FootprintLibraryManager::instance().findFootprint(comp->componentType());
                 QList<Footprint3DModel> models = def.models3D();
                 if (models.isEmpty() && !def.model3D().filename.trimmed().isEmpty())
@@ -1483,59 +2159,378 @@ void PCB3DView::rebuildSceneCache() {
                         .arg(m3.filename).arg(mi)
                         .arg(m3.scale.x(), 0, 'g', 5).arg(m3.scale.y(), 0, 'g', 5).arg(m3.scale.z(), 0, 'g', 5)
                         .arg(m3.rotation.x(), 0, 'g', 5).arg(m3.rotation.y(), 0, 'g', 5).arg(m3.rotation.z(), 0, 'g', 5);
-                    bakeMesh(key, m3.filename, m3.scale, m3.rotation);
-                    LocalPart p;
-                    p.key = key;
-                    p.placement = makePlacement(m3.offset, m3.rotation);
-                    p.alpha = m3.opacity;
-                    parts.push_back(p);
+                    const MeshBake& baked = bakeMesh(key, m3.filename, m3.scale, m3.rotation);
+                    if (!baked.vertices.isEmpty()) {
+                        LocalPart p;
+                        p.key = key;
+                        p.placement = makePlacement(m3.offset, m3.rotation);
+                        p.alpha = m3.opacity;
+                        p.material = compMat;
+                        parts.push_back(p);
+                    }
                 }
             }
         }
 
         if (parts.isEmpty()) {
-            const QString boxKey = QStringLiteral("box|%1|%2|%3")
-                .arg(hx, 0, 'g', 5).arg(hy, 0, 'g', 5).arg(hz, 0, 'g', 5);
-            if (!m_meshBakeCache.contains(boxKey)) {
-                MeshBake bake;
-                bake.vertices = makeBoxVertices(hx, hy, hz);
-                bake.bmin = QVector3D(-hx, -hy, 0.0f);
-                bake.bmax = QVector3D(hx, hy, hz);
-                m_meshBakeCache.insert(boxKey, bake);
+            // Collect child pads in component-local 3D coordinates (accounting for bottom-layer Y-flip)
+            QVector<PadItem*> childPads;
+            bool hasThroughHole = false;
+            for (QGraphicsItem* ch : comp->childItems()) {
+                if (auto* pad = dynamic_cast<PadItem*>(ch)) {
+                    childPads.push_back(pad);
+                    if (pad->drillSize() > 0.05) hasThroughHole = true;
+                }
             }
-            LocalPart p;
-            p.key = boxKey;
-            p.placement = makePlacement(QVector3D(0, 0, 0), QVector3D(0, 0, 0));
-            p.alpha = 1.0f;
-            parts.push_back(p);
+
+            // Extract alpha prefix of reference designator (e.g. "R58" -> "R", "TP3" -> "TP")
+            QString refPrefix;
+            for (const QChar& c : nameUpper) {
+                if (c.isLetter()) refPrefix.append(c);
+                else break;
+            }
+
+            // Suppress placeholder 3D bodies on non-physical footprints (fiducials, test points, mounting holes, logos)
+            const bool isNonPhysical =
+                refPrefix == "TP" || refPrefix == "FID" || refPrefix == "H" || refPrefix == "MH" ||
+                refPrefix == "SYM" || refPrefix == "REF" || refPrefix == "LOGO" || refPrefix == "G" ||
+                typeUpper.contains("FIDUCIAL") || typeUpper.contains("TESTPOINT") ||
+                typeUpper.contains("MOUNTINGHOLE") || typeUpper.contains("LOGO") ||
+                typeUpper.contains("SYMBOL") ||
+                (childPads.size() <= 1 && (hx < 0.25f && hy < 0.25f));
+
+            if (!isNonPhysical && hx > 0.08f && hy > 0.08f) {
+                const QMatrix4x4 basePlacement = makePlacement(QVector3D(0, 0, 0), QVector3D(0, 0, 0));
+                auto emitProcedural = [&](MaterialKind mat, QVector<Vertex>&& v, float alpha = 1.0f) {
+                    if (v.isEmpty()) return;
+                    LocalPart p;
+                    p.placement = basePlacement;
+                    p.alpha = alpha;
+                    p.material = mat;
+                    p.hasInlineBake = true;
+                    QVector3D bmin(1e9f, 1e9f, 1e9f), bmax(-1e9f, -1e9f, -1e9f);
+                    for (const Vertex& vx : v) {
+                        bmin.setX(std::min(bmin.x(), vx.pos.x()));
+                        bmin.setY(std::min(bmin.y(), vx.pos.y()));
+                        bmin.setZ(std::min(bmin.z(), vx.pos.z()));
+                        bmax.setX(std::max(bmax.x(), vx.pos.x()));
+                        bmax.setY(std::max(bmax.y(), vx.pos.y()));
+                        bmax.setZ(std::max(bmax.z(), vx.pos.z()));
+                    }
+                    p.inlineBake.vertices = std::move(v);
+                    p.inlineBake.bmin = bmin;
+                    p.inlineBake.bmax = bmax;
+                    parts.push_back(std::move(p));
+                };
+
+                const float major = std::max(hx, hy);
+                const float minor = std::min(hx, hy);
+                const bool xMajor = (hx >= hy);
+
+                const bool isHeader = (refPrefix == "J" || refPrefix == "JP" || refPrefix == "P" ||
+                                       refPrefix == "CN" || refPrefix == "CON" ||
+                                       typeUpper.contains("PINHEADER") || typeUpper.contains("PINSOCKET") ||
+                                       typeUpper.contains("CONNECTOR"));
+                const bool isResistor = (refPrefix == "R" || refPrefix == "RN" || typeUpper.contains("RESISTOR"));
+                const bool isCap = (refPrefix == "C" || typeUpper.contains("CAPACITOR"));
+                const bool isInductor = (refPrefix == "L" || refPrefix == "FB" || typeUpper.contains("INDUCTOR"));
+                const bool isDiodeOrLed = (refPrefix == "D" || refPrefix == "LED" || typeUpper.contains("LED") || typeUpper.contains("DIODE"));
+                const bool isLedPkg = (typeUpper.contains("LED") || nameUpper.startsWith("LED"));
+                const bool isSwitch = (refPrefix == "SW" || refPrefix == "S" || typeUpper.contains("SWITCH"));
+                const bool isPot = (refPrefix == "RV" || refPrefix == "VR" || typeUpper.contains("POTENTIOMETER"));
+                const bool isIC = (refPrefix == "U" || refPrefix == "Q" || refPrefix == "IC" ||
+                                   typeUpper.contains("SO-") || typeUpper.contains("QFN") ||
+                                   typeUpper.contains("QFP") || typeUpper.contains("SOT") ||
+                                   typeUpper.contains("LFPAK") || typeUpper.contains("DFN") ||
+                                   childPads.size() >= 4);
+
+                if (isHeader && (hasThroughHole || childPads.size() >= 2)) {
+                    // Pin header / socket / horizontal right-angle header / terminal block
+                    const bool isHoriz = typeUpper.contains("HORIZONTAL");
+                    const bool isSocket = typeUpper.contains("SOCKET");
+                    const bool isTerminalBlock = typeUpper.contains("PHOENIX") || typeUpper.contains("TERMINAL");
+                    const float pinHalf = 0.32f;
+                    QVector<Vertex> bodyV, goldV, metalV;
+                    if (isHoriz && !isTerminalBlock && !isSocket) {
+                        // Right-angle horizontal pin header (e.g. PinHeader_2x07_P2.54mm_Horizontal):
+                        // plastic insulator shroud on +X side + L-shaped gold pins extending horizontally in +X
+                        const float shroudX0 = hx - 0.15f;
+                        const float shroudX1 = hx + 2.45f;
+                        const float pinTipX = hx + 8.60f;
+                        const bool dualRow = (hx >= 1.5f);
+                        const float shroudH = dualRow ? 5.08f : 2.54f;
+                        appendBoxAt(bodyV, shroudX0, shroudX1, -hy, hy, 0.0f, shroudH);
+                        for (PadItem* pad : childPads) {
+                            const QPointF lp = pad->pos();
+                            const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                            const float py = float(-lp.y());
+                            const float zBend = (dualRow && px < 0.0f) ? 3.81f : 1.27f;
+                            // Vertical leg from pad up to bend height
+                            appendBoxAt(goldV, px - pinHalf, px + pinHalf, py - pinHalf, py + pinHalf, 0.0f, zBend + pinHalf);
+                            // Horizontal pin extending in +X through the shroud and past the board edge
+                            appendBoxAt(goldV, px - pinHalf, pinTipX, py - pinHalf, py + pinHalf, zBend - pinHalf, zBend + pinHalf);
+                        }
+                    } else if (isTerminalBlock) {
+                        // Pluggable/screw terminal block: stepped housing + slotted screws + wire-entry cages
+                        const float bodyH = 6.8f;
+                        const float stepH = bodyH * 0.76f;
+                        appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, stepH);
+                        appendBoxAt(bodyV, -hx * 0.94f, hx * 0.94f, -hy * 0.92f, hy * 0.92f, stepH, bodyH);
+                        for (PadItem* pad : childPads) {
+                            const QPointF lp = pad->pos();
+                            const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                            const float py = float(-lp.y());
+                            // Recessed metallic screw head + dark cross-slot on top
+                            appendCappedCylinder(metalV, px, py, 0.85f, bodyH - 0.05f, bodyH + 0.18f, 14);
+                            appendBoxAt(bodyV, px - 0.62f, px + 0.62f, py - 0.12f, py + 0.12f, bodyH + 0.14f, bodyH + 0.24f);
+                            appendBoxAt(bodyV, px - 0.12f, px + 0.12f, py - 0.62f, py + 0.62f, bodyH + 0.14f, bodyH + 0.24f);
+                            // Brass wire-entry cage visible on outward face
+                            if (xMajor) {
+                                appendBoxAt(goldV, px - 0.65f, px + 0.65f, -hy - 0.06f, -hy + 0.25f, 1.3f, 3.6f);
+                            } else {
+                                appendBoxAt(goldV, -hx - 0.06f, -hx + 0.25f, py - 0.65f, py + 0.65f, 1.3f, 3.6f);
+                            }
+                        }
+                    } else {
+                        // Vertical pin header or pin socket
+                        const float bodyH = isSocket ? 6.2f : 2.5f;
+                        const float pinTop = isSocket ? 6.6f : 7.8f;
+                        appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, bodyH);
+                        for (PadItem* pad : childPads) {
+                            const QPointF lp = pad->pos();
+                            const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                            const float py = float(-lp.y());
+                            appendBoxAt(goldV, px - pinHalf, px + pinHalf, py - pinHalf, py + pinHalf, 0.0f, pinTop);
+                        }
+                    }
+                    emitProcedural(MaterialKind::ComponentEpoxy, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentGold, std::move(goldV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                } else if (isResistor && !hasThroughHole) {
+                    // SMD chip resistor: dark charcoal body + silver end-cap terminations
+                    const float h = std::clamp(minor * 0.85f, 0.45f, 0.95f);
+                    const float capLen = std::clamp(major * 0.28f, 0.25f, 1.1f);
+                    QVector<Vertex> bodyV, metalV;
+                    if (xMajor) {
+                        appendBoxAt(bodyV, -hx + capLen * 0.7f, hx - capLen * 0.7f, -hy * 0.92f, hy * 0.92f, 0.02f, h);
+                        appendBoxAt(metalV, -hx, -hx + capLen, -hy, hy, 0.0f, h * 1.04f);
+                        appendBoxAt(metalV, hx - capLen, hx, -hy, hy, 0.0f, h * 1.04f);
+                    } else {
+                        appendBoxAt(bodyV, -hx * 0.92f, hx * 0.92f, -hy + capLen * 0.7f, hy - capLen * 0.7f, 0.02f, h);
+                        appendBoxAt(metalV, -hx, hx, -hy, -hy + capLen, 0.0f, h * 1.04f);
+                        appendBoxAt(metalV, -hx, hx, hy - capLen, hy, 0.0f, h * 1.04f);
+                    }
+                    emitProcedural(MaterialKind::ComponentResistor, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                } else if (isCap) {
+                    const bool isCylCan = (hasThroughHole && minor >= 1.8f) || (minor >= 3.2f && major / std::max(0.1f, minor) < 1.35f);
+                    const bool isTantalum = !isCylCan && !hasThroughHole &&
+                                            (typeUpper.contains("TANTALUM") || typeUpper.contains("CP_") ||
+                                             (major >= 2.6f && minor >= 1.2f));
+                    if (isCylCan) {
+                        // Cylindrical electrolytic / radial capacitor can with top polarity stripe
+                        const float rad = std::min(hx, hy) * 0.92f;
+                        const float h = std::clamp(rad * 1.9f, 4.5f, 9.0f);
+                        QVector<Vertex> baseV, canV;
+                        appendBoxAt(baseV, -rad, rad, -rad, rad, 0.0f, 0.55f);
+                        appendCappedCylinder(canV, 0.0f, 0.0f, rad * 0.96f, 0.55f, h, 20);
+                        appendBoxAt(baseV, -rad * 0.85f, -rad * 0.35f, -rad * 0.65f, rad * 0.65f, h, h + 0.08f);
+                        emitProcedural(MaterialKind::ComponentEpoxy, std::move(baseV));
+                        emitProcedural(MaterialKind::ComponentMetal, std::move(canV));
+                    } else if (isTantalum) {
+                        // Molded SMD tantalum capacitor: beveled tan-amber body + anode polarity bar + J-leads
+                        const float h = std::clamp(minor * 0.95f, 1.3f, 2.6f);
+                        const float leadW = std::clamp(minor * 0.55f, 0.6f, 1.4f);
+                        const float leadLen = std::clamp(major * 0.16f, 0.4f, 1.0f);
+                        QVector<Vertex> bodyV, metalV, barV;
+                        appendBoxAt(bodyV, -hx * 0.86f, hx * 0.86f, -hy * 0.88f, hy * 0.88f, 0.12f, h * 0.82f);
+                        appendBoxAt(bodyV, -hx * 0.78f, hx * 0.78f, -hy * 0.80f, hy * 0.80f, h * 0.82f, h);
+                        if (xMajor) {
+                            appendBoxAt(barV, -hx * 0.76f, -hx * 0.48f, -hy * 0.78f, hy * 0.78f, h, h + 0.09f);
+                            appendBoxAt(metalV, -hx, -hx + leadLen, -leadW * 0.5f, leadW * 0.5f, 0.0f, h * 0.48f);
+                            appendBoxAt(metalV, hx - leadLen, hx, -leadW * 0.5f, leadW * 0.5f, 0.0f, h * 0.48f);
+                        } else {
+                            appendBoxAt(barV, -hx * 0.78f, hx * 0.78f, -hy * 0.76f, -hy * 0.48f, h, h + 0.09f);
+                            appendBoxAt(metalV, -leadW * 0.5f, leadW * 0.5f, -hy, -hy + leadLen, 0.0f, h * 0.48f);
+                            appendBoxAt(metalV, -leadW * 0.5f, leadW * 0.5f, hy - leadLen, hy, 0.0f, h * 0.48f);
+                        }
+                        emitProcedural(MaterialKind::ComponentCeramic, std::move(bodyV));
+                        emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                        emitProcedural(MaterialKind::ComponentEpoxy, std::move(barV));
+                    } else {
+                        // SMD MLCC: warm ceramic tan body + bright silver end-caps
+                        const float h = std::clamp(minor * 1.05f, 0.55f, 1.8f);
+                        const float capLen = std::clamp(major * 0.26f, 0.25f, 1.0f);
+                        QVector<Vertex> bodyV, metalV;
+                        if (xMajor) {
+                            appendBoxAt(bodyV, -hx + capLen * 0.65f, hx - capLen * 0.65f, -hy * 0.94f, hy * 0.94f, 0.02f, h);
+                            appendBoxAt(metalV, -hx, -hx + capLen, -hy, hy, 0.0f, h * 1.04f);
+                            appendBoxAt(metalV, hx - capLen, hx, -hy, hy, 0.0f, h * 1.04f);
+                        } else {
+                            appendBoxAt(bodyV, -hx * 0.94f, hx * 0.94f, -hy + capLen * 0.65f, hy - capLen * 0.65f, 0.02f, h);
+                            appendBoxAt(metalV, -hx, hx, -hy, -hy + capLen, 0.0f, h * 1.04f);
+                            appendBoxAt(metalV, -hx, hx, hy - capLen, hy, 0.0f, h * 1.04f);
+                        }
+                        emitProcedural(MaterialKind::ComponentCeramic, std::move(bodyV));
+                        emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                    }
+                } else if (isInductor) {
+                    // Shielded power inductor: dark ferrite block + metallic side terminals
+                    const float h = std::clamp(minor * 0.95f, 1.8f, 4.5f);
+                    QVector<Vertex> coreV, metalV;
+                    appendBoxAt(coreV, -hx * 0.92f, hx * 0.92f, -hy * 0.92f, hy * 0.92f, 0.15f, h);
+                    appendCappedCylinder(coreV, 0.0f, 0.0f, minor * 0.72f, h, h + 0.35f, 20);
+                    const float tLen = std::clamp(major * 0.18f, 0.4f, 1.2f);
+                    if (xMajor) {
+                        appendBoxAt(metalV, -hx, -hx + tLen, -hy * 0.7f, hy * 0.7f, 0.0f, h * 0.45f);
+                        appendBoxAt(metalV, hx - tLen, hx, -hy * 0.7f, hy * 0.7f, 0.0f, h * 0.45f);
+                    } else {
+                        appendBoxAt(metalV, -hx * 0.7f, hx * 0.7f, -hy, -hy + tLen, 0.0f, h * 0.45f);
+                        appendBoxAt(metalV, -hx * 0.7f, hx * 0.7f, hy - tLen, hy, 0.0f, h * 0.45f);
+                    }
+                    emitProcedural(MaterialKind::ComponentFerrite, std::move(coreV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                } else if (isDiodeOrLed) {
+                    const float h = std::clamp(minor * 0.85f, 0.55f, 1.2f);
+                    const float capLen = std::clamp(major * 0.24f, 0.25f, 0.9f);
+                    QVector<Vertex> bodyV, metalV, accentV;
+                    if (isLedPkg) {
+                        // SMD LED: white ceramic base + stepped translucent dome lens + glowing die core
+                        appendBoxAt(bodyV, -hx * 0.86f, hx * 0.86f, -hy * 0.88f, hy * 0.88f, 0.0f, h * 0.52f);
+                        appendBoxAt(accentV, -hx * 0.58f, hx * 0.58f, -hy * 0.66f, hy * 0.66f, h * 0.52f, h * 0.98f);
+                        appendCappedCylinder(accentV, 0.0f, 0.0f, std::min(hx, hy) * 0.44f, h * 0.96f, h * 1.38f, 12);
+                    } else {
+                        // SMD diode: dark epoxy body + white cathode band
+                        appendBoxAt(bodyV, -hx * 0.82f, hx * 0.82f, -hy * 0.88f, hy * 0.88f, 0.05f, h);
+                        if (xMajor)
+                            appendBoxAt(accentV, -hx * 0.72f, -hx * 0.48f, -hy * 0.89f, hy * 0.89f, h, h + 0.06f);
+                        else
+                            appendBoxAt(accentV, -hx * 0.89f, hx * 0.89f, -hy * 0.72f, -hy * 0.48f, h, h + 0.06f);
+                    }
+                    if (xMajor) {
+                        appendBoxAt(metalV, -hx, -hx + capLen, -hy * 0.85f, hy * 0.85f, 0.0f, h * 0.65f);
+                        appendBoxAt(metalV, hx - capLen, hx, -hy * 0.85f, hy * 0.85f, 0.0f, h * 0.65f);
+                    } else {
+                        appendBoxAt(metalV, -hx * 0.85f, hx * 0.85f, -hy, -hy + capLen, 0.0f, h * 0.65f);
+                        appendBoxAt(metalV, -hx * 0.85f, hx * 0.85f, hy - capLen, hy, 0.0f, h * 0.65f);
+                    }
+                    emitProcedural(isLedPkg ? MaterialKind::Silkscreen : MaterialKind::ComponentEpoxy, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                    emitProcedural(isLedPkg ? MaterialKind::ComponentLED : MaterialKind::Silkscreen, std::move(accentV));
+                } else if (isSwitch) {
+                    // Slide/tactile switch: metallic shell + black actuator nub
+                    const float h = 2.8f;
+                    QVector<Vertex> metalV, nubV;
+                    appendBoxAt(metalV, -hx * 0.92f, hx * 0.92f, -hy * 0.92f, hy * 0.92f, 0.0f, h);
+                    const float nubR = std::clamp(minor * 0.45f, 0.6f, 1.4f);
+                    appendBoxAt(nubV, -nubR, nubR, -nubR * 0.7f, nubR * 0.7f, h, h + 1.8f);
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(metalV));
+                    emitProcedural(MaterialKind::ComponentEpoxy, std::move(nubV));
+                } else if (isPot) {
+                    // Potentiometer: dark body + cylindrical metallic shaft
+                    const float bodyH = 4.5f;
+                    const float shaftR = std::clamp(minor * 0.42f, 1.5f, 3.0f);
+                    QVector<Vertex> bodyV, shaftV;
+                    appendBoxAt(bodyV, -hx * 0.9f, hx * 0.9f, -hy * 0.9f, hy * 0.9f, 0.0f, bodyH);
+                    appendCappedCylinder(shaftV, 0.0f, 0.0f, shaftR, bodyH, bodyH + 4.5f, 20);
+                    emitProcedural(MaterialKind::ComponentEpoxy, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(shaftV));
+                } else if (isIC) {
+                    // IC / MOSFET: matte dark epoxy body inset inside pad ring + metallic leads + Pin-1 dot
+                    const float h = std::clamp(minor * 0.35f, 0.95f, 1.85f);
+                    const float insetX = (hx > 1.8f) ? std::min(0.85f, hx * 0.24f) : hx * 0.14f;
+                    const float insetY = (hy > 1.8f) ? std::min(0.85f, hy * 0.24f) : hy * 0.14f;
+                    const float bx = std::max(0.35f, hx - insetX);
+                    const float by = std::max(0.35f, hy - insetY);
+                    QVector<Vertex> bodyV, leadV, markV;
+                    appendBoxAt(bodyV, -bx, bx, -by, by, 0.12f, h);
+                    for (PadItem* pad : childPads) {
+                        const QPointF lp = pad->pos();
+                        const float px = isBottom ? float(-lp.x()) : float(lp.x());
+                        const float py = float(-lp.y());
+                        const QSizeF ps = pad->size();
+                        const float pw = std::clamp(float(ps.width()) * 0.36f, 0.12f, 0.55f);
+                        const float ph = std::clamp(float(ps.height()) * 0.36f, 0.12f, 0.55f);
+                        // Foot on pad + knee rising into epoxy body
+                        appendBoxAt(leadV, px - pw, px + pw, py - ph, py + ph, 0.0f, h * 0.42f);
+                        // Bridge toward body center if pad sits outside body
+                        const float cx = std::clamp(px, -bx, bx);
+                        const float cy = std::clamp(py, -by, by);
+                        if (std::abs(px - cx) > 0.05f || std::abs(py - cy) > 0.05f) {
+                            appendBoxAt(leadV,
+                                        std::min(px, cx) - pw * 0.6f, std::max(px, cx) + pw * 0.6f,
+                                        std::min(py, cy) - ph * 0.6f, std::max(py, cy) + ph * 0.6f,
+                                        h * 0.22f, h * 0.45f);
+                        }
+                    }
+                    // Pin-1 orientation dot near corner of top surface
+                    const float dotR = std::clamp(std::min(bx, by) * 0.18f, 0.18f, 0.55f);
+                    appendCappedCylinder(markV, -bx + dotR * 2.0f, by - dotR * 2.0f, dotR, h, h + 0.05f, 12);
+                    emitProcedural(MaterialKind::ComponentEpoxy, std::move(bodyV));
+                    emitProcedural(MaterialKind::ComponentMetal, std::move(leadV));
+                    emitProcedural(MaterialKind::Silkscreen, std::move(markV));
+                } else {
+                    // Generic realistic component fallback
+                    const float h = std::clamp((comp->height() > 0.0) ? float(comp->height()) : (minor * 0.65f), 0.7f, 2.2f);
+                    QVector<Vertex> bodyV;
+                    appendBoxAt(bodyV, -hx, hx, -hy, hy, 0.0f, h);
+                    emitProcedural(compMat, std::move(bodyV));
+                }
+            }
         }
 
         QVector3D wbmin(1e9f, 1e9f, 1e9f), wbmax(-1e9f, -1e9f, -1e9f);
         for (const LocalPart& p : parts) {
-            auto pit = m_meshBakeCache.constFind(p.key);
-            if (pit == m_meshBakeCache.constEnd() || pit.value().vertices.isEmpty()) continue;
-            const MeshBake& bake = pit.value();
+            const MeshBake* bakePtr = nullptr;
+            if (p.hasInlineBake) {
+                if (!p.inlineBake.vertices.isEmpty()) bakePtr = &p.inlineBake;
+            } else {
+                auto pit = m_meshBakeCache.constFind(p.key);
+                if (pit != m_meshBakeCache.constEnd() && !pit.value().vertices.isEmpty())
+                    bakePtr = &pit.value();
+            }
+            if (!bakePtr) continue;
+            const MeshBake& bake = *bakePtr;
 
+            const float alpha = std::clamp(p.alpha, 0.05f, 1.0f);
             ComponentDraw cd;
             cd.id = comp->id();
-            cd.material = compMat;
-            cd.alpha = std::clamp(p.alpha, 0.05f, 1.0f);
+            cd.material = p.material;
+            cd.alpha = alpha;
             cd.placement = p.placement;
-            cd.batchIndex = int(m_batches.size());
             transformAabb(p.placement, bake.bmin, bake.bmax, cd.wbmin, cd.wbmax);
 
-            GpuBatch b;
-            b.first = int(verts.size());
-            b.count = int(bake.vertices.size());
-            b.layer = LayerFlag::Component;
-            b.material = compMat;
-            b.castShadow = true;
-            b.componentIndex = int(m_componentDraws.size());
-            verts.append(bake.vertices);
-            b.bmin = cd.wbmin;
-            b.bmax = cd.wbmax;
-            m_batches.push_back(b);
-            m_componentDraws.push_back(cd);
+            if (alpha >= 0.99f) {
+                // Pre-transform into world space and merge by MaterialKind (top/bottom split for live shader explode)
+                QVector<Vertex>& bucket = isBottom ? mergedCompBotVerts[int(p.material)]
+                                                   : mergedCompTopVerts[int(p.material)];
+                bucket.reserve(bucket.size() + bake.vertices.size());
+                const QMatrix3x3 nMat = p.placement.normalMatrix();
+                for (const Vertex& lv : bake.vertices) {
+                    const QVector3D wp = p.placement.map(lv.pos);
+                    const float nx = nMat(0, 0) * lv.nrm.x() + nMat(0, 1) * lv.nrm.y() + nMat(0, 2) * lv.nrm.z();
+                    const float ny = nMat(1, 0) * lv.nrm.x() + nMat(1, 1) * lv.nrm.y() + nMat(1, 2) * lv.nrm.z();
+                    const float nz = nMat(2, 0) * lv.nrm.x() + nMat(2, 1) * lv.nrm.y() + nMat(2, 2) * lv.nrm.z();
+                    bucket.push_back({wp, QVector3D(nx, ny, nz).normalized()});
+                }
+                cd.batchIndex = -1;
+                m_componentDraws.push_back(cd);
+            } else {
+                cd.batchIndex = int(m_batches.size());
+                GpuBatch b;
+                b.first = int(verts.size());
+                b.count = int(bake.vertices.size());
+                b.layer = LayerFlag::Component;
+                b.material = p.material;
+                b.castShadow = true;
+                b.explodeFactor = isBottom ? -1.0f : 1.0f;
+                b.componentIndex = int(m_componentDraws.size());
+                verts.append(bake.vertices);
+                b.bmin = cd.wbmin;
+                b.bmax = cd.wbmax;
+                m_batches.push_back(b);
+                m_componentDraws.push_back(cd);
+            }
 
             wbmin.setX(std::min(wbmin.x(), cd.wbmin.x()));
             wbmin.setY(std::min(wbmin.y(), cd.wbmin.y()));
@@ -1545,7 +2540,26 @@ void PCB3DView::rebuildSceneCache() {
             wbmax.setZ(std::max(wbmax.z(), cd.wbmax.z()));
         }
         if (wbmin.x() < 1e8f) {
-            m_pickProxies.push_back({comp->id(), wbmin, wbmax});
+            QString primaryNet;
+            for (QGraphicsItem* child : comp->childItems()) {
+                if (auto* pad = dynamic_cast<PadItem*>(child)) {
+                    const QString pn = pad->netName();
+                    if (!pn.isEmpty()) {
+                        const QPointF sp = pad->scenePos();
+                        const float pz = isBottom ? (kCopperZBottom - kCopperThickness - 0.006f)
+                                                  : (kCopperZTop + kCopperThickness + 0.006f);
+                        m_netPads.push_back({QVector3D(float(sp.x()), float(-sp.y()), pz),
+                                             std::max(0.35f, float(std::max(pad->size().width(), pad->size().height()) * 0.5)),
+                                             0.0f, pn});
+                        if (primaryNet.isEmpty() || (primaryNet.compare("GND", Qt::CaseInsensitive) == 0 &&
+                                                     pn.compare("GND", Qt::CaseInsensitive) != 0)) {
+                            primaryNet = pn;
+                        }
+                    }
+                }
+            }
+            m_pickProxies.push_back({comp->id(), wbmin, wbmax, isBottom ? -1.0f : 1.0f,
+                                     comp->componentType(), primaryNet});
             compZmin = std::min(compZmin, wbmin.z());
             compZmax = std::max(compZmax, wbmax.z());
             includePoint(wbmin.x(), wbmin.y());
@@ -1651,11 +2665,12 @@ void PCB3DView::rebuildSceneCache() {
     }
     const bool hasPolygonOutline = outerEdgeCutOutline.size() >= 4;
 
-    auto flushLayer = [&](QVector<Vertex>& src, LayerFlag layer, MaterialKind mat, bool shadow) {
+    auto flushLayer = [&](QVector<Vertex>& src, LayerFlag layer, MaterialKind mat, bool shadow, float expFactor = 0.0f) {
         if (src.isEmpty()) return;
         GpuBatch b;
         b.first = int(verts.size());
         b.count = int(src.size());
+        b.explodeFactor = expFactor;
         b.layer = layer;
         b.material = mat;
         b.castShadow = shadow;
@@ -1665,9 +2680,41 @@ void PCB3DView::rebuildSceneCache() {
                          m_batches.last().bmin, m_batches.last().bmax);
     };
 
-    flushLayer(copperTopV, LayerFlag::CopperTop, MaterialKind::CopperTop, true);
-    flushLayer(copperBottomV, LayerFlag::CopperBottom, MaterialKind::CopperBottom, true);
-    flushLayer(platingV, LayerFlag::Plating, MaterialKind::Plating, false);
+    // Vector stroke silkscreen text (board gr_text & visible footprint refdes on F.SilkS / B.SilkS)
+    for (QGraphicsItem* item : m_scene->items()) {
+        auto* txt = dynamic_cast<QGraphicsTextItem*>(item);
+        if (!txt || txt->parentItem()) continue;
+        const QVariant layVar = txt->data(0x534C4B4C);
+        if (!layVar.isValid()) continue;
+        const int lay = layVar.toInt();
+        if (lay != PCBLayerManager::TopSilkscreen && lay != PCBLayerManager::BottomSilkscreen) continue;
+        const QPointF sp = txt->scenePos();
+        const float tx = float(sp.x());
+        const float ty = float(-sp.y());
+        if (hasEdgeCuts) {
+            if (tx < ecMinX - 1.0f || tx > ecMaxX + 1.0f || ty < ecMinY - 1.0f || ty > ecMaxY + 1.0f) continue;
+        }
+        const bool topSilk = (lay == PCBLayerManager::TopSilkscreen);
+        const float silkZ = topSilk
+            ? (kCopperZTop + kCopperThickness + 0.020f)
+            : (kCopperZBottom - kCopperThickness - 0.020f);
+        const float charH = txt->data(0x534C4B48).isValid()
+            ? float(txt->data(0x534C4B48).toDouble())
+            : 0.9f;
+        const int justify = txt->data(0x534C4B4A).isValid() ? txt->data(0x534C4B4A).toInt() : 0;
+        appendSilkStrokeText(topSilk ? silkV : silkBotV, txt->toPlainText(), tx, ty, float(-txt->rotation()), charH, silkZ, topSilk, justify);
+    }
+
+    for (auto it = mergedCompTopVerts.begin(); it != mergedCompTopVerts.end(); ++it) {
+        flushLayer(it.value(), LayerFlag::Component, static_cast<MaterialKind>(it.key()), true, 1.0f);
+    }
+    for (auto it = mergedCompBotVerts.begin(); it != mergedCompBotVerts.end(); ++it) {
+        flushLayer(it.value(), LayerFlag::Component, static_cast<MaterialKind>(it.key()), true, -1.0f);
+    }
+    flushLayer(copperTopV, LayerFlag::CopperTop, MaterialKind::CopperTop, false, 0.46f);
+    flushLayer(copperBottomV, LayerFlag::CopperBottom, MaterialKind::CopperBottom, false, -0.46f);
+    flushLayer(platingV, LayerFlag::Plating, MaterialKind::Plating, false, 0.0f);
+    flushLayer(drillHoleV, LayerFlag::Plating, MaterialKind::DrillHole, false, 0.0f);
 
     // Substrate
     {
@@ -1675,7 +2722,7 @@ void PCB3DView::rebuildSceneCache() {
         b.first = int(verts.size());
         b.layer = LayerFlag::Substrate;
         b.material = MaterialKind::SolderMask;
-        b.castShadow = true;
+        b.castShadow = false;
         if (hasPolygonOutline) {
             QPolygonF openPoly = outerEdgeCutOutline;
             if (openPoly.first() == openPoly.last()) openPoly.removeLast();
@@ -1746,33 +2793,29 @@ void PCB3DView::rebuildSceneCache() {
         }
     }
 
-    // Internal copper planes
-    {
-        GpuBatch b;
-        b.first = int(verts.size());
-        b.layer = LayerFlag::CopperInner;
-        b.material = MaterialKind::CopperInner;
-        b.castShadow = false;
+    // Internal copper planes (use real imported In1.Cu/In2.Cu pours when present, else solid fallback)
+    if (!copperIn1V.isEmpty() || !copperIn2V.isEmpty()) {
+        flushLayer(copperIn1V, LayerFlag::CopperInner, MaterialKind::CopperInner, false, 0.22f);
+        flushLayer(copperIn2V, LayerFlag::CopperInner, MaterialKind::CopperInner, false, -0.22f);
+    } else {
         const float innerZ1 = z * 0.34f;
         const float innerZ2 = -z * 0.34f;
+        QVector<Vertex> fb1, fb2;
         if (hasPolygonOutline) {
-            emitTriMeshFace(verts, m_boardTri, innerZ1, true);
-            emitTriMeshFace(verts, m_boardTri, innerZ2, false);
+            emitTriMeshFace(fb1, m_boardTri, innerZ1, true);
+            emitTriMeshFace(fb2, m_boardTri, innerZ2, false);
         } else {
-            appendQuad(verts, {x1, y1, innerZ1}, {x2, y1, innerZ1}, {x2, y2, innerZ1}, {x1, y2, innerZ1}, {0, 0, 1});
-            appendQuad(verts, {x1, y2, innerZ2}, {x2, y2, innerZ2}, {x2, y1, innerZ2}, {x1, y1, innerZ2}, {0, 0, -1});
+            appendQuad(fb1, {x1, y1, innerZ1}, {x2, y1, innerZ1}, {x2, y2, innerZ1}, {x1, y2, innerZ1}, {0, 0, 1});
+            appendQuad(fb2, {x1, y2, innerZ2}, {x2, y2, innerZ2}, {x2, y1, innerZ2}, {x1, y1, innerZ2}, {0, 0, -1});
         }
-        b.count = int(verts.size()) - b.first;
-        if (b.count > 0) {
-            m_batches.push_back(b);
-            computeBatchAabb(verts, m_batches.last().first, m_batches.last().count,
-                             m_batches.last().bmin, m_batches.last().bmax);
-        }
+        flushLayer(fb1, LayerFlag::CopperInner, MaterialKind::CopperInner, false, 0.22f);
+        flushLayer(fb2, LayerFlag::CopperInner, MaterialKind::CopperInner, false, -0.22f);
     }
 
     // Silkscreen (images + component graphics)
     silkV.append(silkCompV);
-    flushLayer(silkV, LayerFlag::Silkscreen, MaterialKind::Silkscreen, false);
+    flushLayer(silkV, LayerFlag::Silkscreen, MaterialKind::Silkscreen, false, 0.56f);
+    flushLayer(silkBotV, LayerFlag::Silkscreen, MaterialKind::Silkscreen, false, -0.56f);
 
     // Draw order: board first, components last (stable within groups)
     auto layerPriority = [](LayerFlag l) {
@@ -1793,16 +2836,80 @@ void PCB3DView::rebuildSceneCache() {
                          return layerPriority(a.layer) < layerPriority(b.layer);
                      });
 
-    // Single upload per rebuild (no per-frame re-upload anymore)
-    m_staticVbo.bind();
-    if (verts.isEmpty()) m_staticVbo.allocate(nullptr, 0);
-    else m_staticVbo.allocate(verts.constData(), int(verts.size() * sizeof(Vertex)));
-    m_staticVbo.release();
+    // Deduplicate vertices per batch into an indexed VBO + EBO (glDrawElements)
+    QVector<Vertex> indexedVerts;
+    QVector<uint32_t> indices;
+    indexedVerts.reserve(verts.size() / 2);
+    indices.reserve(verts.size());
+    struct VKey {
+        int32_t px, py, pz;
+        int16_t nx, ny, nz;
+        bool operator==(const VKey& o) const {
+            return px == o.px && py == o.py && pz == o.pz &&
+                   nx == o.nx && ny == o.ny && nz == o.nz;
+        }
+    };
+    struct VKeyHash {
+        size_t operator()(const VKey& k) const noexcept {
+            uint64_t h = uint64_t(uint32_t(k.px)) * 73856093ULL ^
+                         uint64_t(uint32_t(k.py)) * 19349663ULL ^
+                         uint64_t(uint32_t(k.pz)) * 83492791ULL;
+            h ^= (uint64_t(uint16_t(k.nx)) << 32) ^ (uint64_t(uint16_t(k.ny)) << 16) ^ uint64_t(uint16_t(k.nz));
+            return size_t(h ^ (h >> 33));
+        }
+    };
+    std::unordered_map<VKey, uint32_t, VKeyHash> vmap;
+    for (GpuBatch& b : m_batches) {
+        b.indexFirst = int(indices.size());
+        b.indexCount = b.count;
+        if (b.count <= 0) continue;
+        vmap.clear();
+        vmap.reserve(size_t(b.count) / 2 + 16);
+        const int endIdx = b.first + b.count;
+        for (int i = b.first; i < endIdx; ++i) {
+            const Vertex& v = verts[i];
+            const VKey key{
+                int32_t(std::lround(v.pos.x() * 2000.0f)),
+                int32_t(std::lround(v.pos.y() * 2000.0f)),
+                int32_t(std::lround(v.pos.z() * 2000.0f)),
+                int16_t(std::lround(v.nrm.x() * 512.0f)),
+                int16_t(std::lround(v.nrm.y() * 512.0f)),
+                int16_t(std::lround(v.nrm.z() * 512.0f)),
+            };
+            auto it = vmap.find(key);
+            if (it != vmap.end()) {
+                indices.push_back(it->second);
+            } else {
+                const uint32_t newIdx = uint32_t(indexedVerts.size());
+                indexedVerts.push_back(v);
+                vmap.emplace(key, newIdx);
+                indices.push_back(newIdx);
+            }
+        }
+    }
+    m_uniqueVertices = int(indexedVerts.size());
 
-    m_totalTriangles = int(verts.size()) / 3;
+    // Single indexed VBO + EBO upload per rebuild
+    if (context() && context()->isValid() && m_staticVbo.isCreated() && m_staticVbo.bind()) {
+        if (indexedVerts.isEmpty()) m_staticVbo.allocate(nullptr, 0);
+        else m_staticVbo.allocate(indexedVerts.constData(), int(indexedVerts.size() * sizeof(Vertex)));
+        m_staticVbo.release();
+    }
+    if (context() && context()->isValid() && m_staticEbo.isCreated() && m_staticEbo.bind()) {
+        if (indices.isEmpty()) m_staticEbo.allocate(nullptr, 0);
+        else m_staticEbo.allocate(indices.constData(), int(indices.size() * sizeof(uint32_t)));
+        m_staticEbo.release();
+    }
 
-    m_boundsMin = QVector3D(minX, minY, -z);
-    m_boundsMax = QVector3D(maxX, maxY, z);
+    m_totalTriangles = int(indices.size()) / 3;
+
+    if (hasEdgeCuts && ecMaxX > ecMinX && ecMaxY > ecMinY) {
+        m_boundsMin = QVector3D(ecMinX, ecMinY, -z);
+        m_boundsMax = QVector3D(ecMaxX, ecMaxY, z);
+    } else {
+        m_boundsMin = QVector3D(minX, minY, -z);
+        m_boundsMax = QVector3D(maxX, maxY, z);
+    }
     if (compZmin < 1e8f) {
         m_boundsMin.setZ(std::min(m_boundsMin.z(), compZmin));
         m_boundsMax.setZ(std::max(m_boundsMax.z(), compZmax));
@@ -1868,11 +2975,8 @@ const PCB3DView::MeshBake& PCB3DView::bakeMesh(const QString& key, const QString
     bake.bmin = QVector3D(0, 0, 0);
     bake.bmax = QVector3D(0, 0, 0);
     const ObjMesh mesh = loadOBJ(path);
+    Q_UNUSED(rotDeg)
     if (!mesh.vertices.isEmpty()) {
-        QMatrix4x4 rot;
-        rot.rotate(rotDeg.z(), 0, 0, 1);
-        rot.rotate(rotDeg.y(), 0, 1, 0);
-        rot.rotate(rotDeg.x(), 1, 0, 0);
         const float sx = std::max(1e-4f, scale.x());
         const float sy = std::max(1e-4f, scale.y());
         const float sz = std::max(1e-4f, scale.z());
@@ -1883,8 +2987,8 @@ const PCB3DView::MeshBake& PCB3DView::bakeMesh(const QString& key, const QString
             if (!isFinite3(v.pos)) continue;
             Vertex t;
             t.pos = QVector3D(v.pos.x() * sx, v.pos.y() * sy, v.pos.z() * sz);
+            // Rotation is applied uniformly to pos & nrm via uModel in makePlacement()
             QVector3D nrm(v.nrm.x() / sx, v.nrm.y() / sy, v.nrm.z() / sz);
-            nrm = rot.mapVector(nrm);
             if (nrm.lengthSquared() < 1e-12f) nrm = QVector3D(0, 0, 1);
             t.nrm = nrm.normalized();
             bake.vertices.push_back(t);
@@ -2049,44 +3153,252 @@ bool PCB3DView::projectWorldToScreen(const QVector3D& worldPos, QPointF& outScre
 }
 
 void PCB3DView::drawHoverOverlay(QPainter& p) {
-    if (!m_showHoverInfo || m_hoverId.isNull()) return;
-    const PickProxy* target = nullptr;
-    for (const PickProxy& p : m_pickProxies) {
-        if (p.id == m_hoverId) { target = &p; break; }
-    }
-    if (!target) return;
-    QVector<QPointF> pts;
-    pts.reserve(8);
-    for (int i = 0; i < 8; ++i) {
-        const QVector3D c(
-            (i & 1) ? target->bmax.x() : target->bmin.x(),
-            (i & 2) ? target->bmax.y() : target->bmin.y(),
-            (i & 4) ? target->bmax.z() : target->bmin.z());
-        QPointF sp;
-        if (projectWorldToScreen(c, sp)) pts.push_back(sp);
-    }
-    if (pts.size() < 2) return;
-    QPointF mn = pts.first(), mx = pts.first();
-    for (const QPointF& pt : pts) {
-        mn.setX(std::min(mn.x(), pt.x()));
-        mn.setY(std::min(mn.y(), pt.y()));
-        mx.setX(std::max(mx.x(), pt.x()));
-        mx.setY(std::max(mx.y(), pt.y()));
-    }
-    QRectF box = QRectF(mn, mx).normalized().adjusted(-6.0, -6.0, 6.0, 6.0);
+    const bool hasDrc = m_showDrcMarkers && !m_drcViolations.isEmpty();
+    if (!m_showHoverInfo && m_selectedId.isNull() && m_highlightedNet.isEmpty() && m_clipAxis == 0 && !hasDrc)
+        return;
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.setPen(QPen(QColor(120, 210, 255, 220), 1.6, Qt::DashLine));
-    p.setBrush(QColor(120, 210, 255, 22));
-    p.drawRoundedRect(box, 5.0, 5.0);
-    const QString label = m_componentRefs.value(m_hoverId, QStringLiteral("Component"));
-    QRectF textRect = p.fontMetrics().boundingRect(label).adjusted(-8, -4, 8, 4);
-    textRect.moveBottomLeft(QPointF(box.left(), box.top() - 4.0));
-    if (textRect.top() < 2.0) textRect.moveTop(box.bottom() + 4.0);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(14, 20, 28, 220));
-    p.drawRoundedRect(textRect, 4.0, 4.0);
-    p.setPen(QColor(170, 230, 255));
-    p.drawText(textRect, Qt::AlignCenter, label);
+
+    // 0. Cross-section clipping plane visual frame
+    if (m_clipAxis >= 1 && m_clipAxis <= 3) {
+        QVector3D q[4];
+        const float zLo = m_boundsMin.z() - m_explodeAmount - 1.5f;
+        const float zHi = m_boundsMax.z() + m_explodeAmount + 1.5f;
+        if (m_clipAxis == 1) {
+            const float x = m_boundsMin.x() + (m_boundsMax.x() - m_boundsMin.x()) * m_clipPos;
+            q[0] = {x, m_boundsMin.y() - 2.0f, zLo};
+            q[1] = {x, m_boundsMax.y() + 2.0f, zLo};
+            q[2] = {x, m_boundsMax.y() + 2.0f, zHi};
+            q[3] = {x, m_boundsMin.y() - 2.0f, zHi};
+        } else if (m_clipAxis == 2) {
+            const float y = m_boundsMin.y() + (m_boundsMax.y() - m_boundsMin.y()) * m_clipPos;
+            q[0] = {m_boundsMin.x() - 2.0f, y, zLo};
+            q[1] = {m_boundsMax.x() + 2.0f, y, zLo};
+            q[2] = {m_boundsMax.x() + 2.0f, y, zHi};
+            q[3] = {m_boundsMin.x() - 2.0f, y, zHi};
+        } else {
+            const float z = (m_boundsMin.z() - m_explodeAmount) +
+                            ((m_boundsMax.z() + m_explodeAmount) - (m_boundsMin.z() - m_explodeAmount)) * m_clipPos;
+            q[0] = {m_boundsMin.x() - 2.0f, m_boundsMin.y() - 2.0f, z};
+            q[1] = {m_boundsMax.x() + 2.0f, m_boundsMin.y() - 2.0f, z};
+            q[2] = {m_boundsMax.x() + 2.0f, m_boundsMax.y() + 2.0f, z};
+            q[3] = {m_boundsMin.x() - 2.0f, m_boundsMax.y() + 2.0f, z};
+        }
+        QPolygonF poly;
+        for (int i = 0; i < 4; ++i) {
+            QPointF sp;
+            if (projectWorldToScreen(q[i], sp)) poly.append(sp);
+        }
+        if (poly.size() == 4) {
+            p.setPen(QPen(QColor(0, 225, 255, 210), 1.6, Qt::DashLine));
+            p.setBrush(QColor(0, 225, 255, 18));
+            p.drawPolygon(poly);
+        }
+    }
+
+    // 0b. 3D DRC Violation Markers (spatially clustered for crisp readability & 60fps)
+    if (hasDrc) {
+        int errCount = 0, warnCount = 0;
+        const bool hasBounds = (m_boundsMax.x() > m_boundsMin.x() + 1.0f &&
+                                m_boundsMax.y() > m_boundsMin.y() + 1.0f);
+        struct DrcCluster {
+            const DRCViolation* rep = nullptr;
+            int count = 0;
+            bool hasErr = false;
+        };
+        constexpr float kCellMm = 4.5f;
+        QHash<quint64, DrcCluster> clusters;
+        clusters.reserve(std::min<int>(m_drcViolations.size(), 256));
+        for (const DRCViolation& v : m_drcViolations) {
+            const bool isErr = (v.severity() == DRCViolation::Error);
+            if (isErr) ++errCount; else ++warnCount;
+            const QPointF loc = v.location();
+            const float wx = float(loc.x());
+            const float wy = float(-loc.y());
+            if (hasBounds) {
+                if (wx < m_boundsMin.x() - 4.0f || wx > m_boundsMax.x() + 4.0f ||
+                    wy < m_boundsMin.y() - 4.0f || wy > m_boundsMax.y() + 4.0f) {
+                    continue;
+                }
+            }
+            const qint32 gx = qint32(std::floor(wx / kCellMm));
+            const qint32 gy = qint32(std::floor(wy / kCellMm));
+            const quint64 key = (quint64(quint32(gx)) << 32) | quint64(quint32(gy));
+            auto it = clusters.find(key);
+            if (it == clusters.end()) {
+                clusters.insert(key, DrcCluster{&v, 1, isErr});
+            } else {
+                ++it->count;
+                if (isErr && !it->hasErr) {
+                    it->hasErr = true;
+                    it->rep = &v;
+                }
+            }
+        }
+
+        // Prioritize error clusters first, then larger clusters, capped at 64 pins
+        QVector<DrcCluster> ordered;
+        ordered.reserve(clusters.size());
+        for (auto it = clusters.constBegin(); it != clusters.constEnd(); ++it)
+            ordered.push_back(it.value());
+        std::sort(ordered.begin(), ordered.end(), [](const DrcCluster& a, const DrcCluster& b) {
+            if (a.hasErr != b.hasErr) return a.hasErr > b.hasErr;
+            return a.count > b.count;
+        });
+        constexpr int kMaxPins = 64;
+        if (ordered.size() > kMaxPins) ordered.resize(kMaxPins);
+
+        const QString summary = QStringLiteral("DRC: %1 err · %2 warn").arg(errCount).arg(warnCount);
+        QRectF sr = p.fontMetrics().boundingRect(summary).adjusted(-10, -5, 10, 5);
+        sr.moveTopRight(QPointF(width() - 92.0, 14.0));
+
+        QVector<QRectF> placedLabels;
+        placedLabels.push_back(sr.adjusted(-8, -8, 8, 8));
+        QSet<QString> labeledTypes;
+        const float zBase = kCopperZTop + kCopperThickness + 0.08f + 0.46f * m_explodeAmount;
+        const float zPin = zBase + 4.2f;
+
+        for (const DrcCluster& cl : ordered) {
+            const DRCViolation& v = *cl.rep;
+            const bool isErr = cl.hasErr;
+            const QPointF loc = v.location();
+            QPointF sBase, sPin;
+            if (!projectWorldToScreen(QVector3D(float(loc.x()), float(-loc.y()), zBase), sBase) ||
+                !projectWorldToScreen(QVector3D(float(loc.x()), float(-loc.y()), zPin), sPin)) {
+                continue;
+            }
+            const QColor col = isErr ? QColor(255, 72, 72, 240) : QColor(255, 195, 55, 235);
+            const QColor glow = isErr ? QColor(255, 72, 72, 70) : QColor(255, 195, 55, 65);
+            p.setPen(Qt::NoPen);
+            p.setBrush(glow);
+            p.drawEllipse(sBase, 8.5, 8.5);
+            p.setPen(QPen(col, 1.8));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(sBase, 4.8, 4.8);
+            p.drawLine(sBase, sPin);
+            p.setBrush(col);
+            p.drawEllipse(sPin, 3.6, 3.6);
+
+            // Non-overlapping callout pills (up to 6, preferring distinct types first)
+            if (placedLabels.size() < 7) {
+                const QString baseTag = v.typeString();
+                if (placedLabels.size() >= 4 && labeledTypes.contains(baseTag)) continue;
+                const QString tag = (cl.count > 1)
+                    ? QStringLiteral("%1 (×%2)").arg(baseTag).arg(cl.count)
+                    : baseTag;
+                QRectF tr = p.fontMetrics().boundingRect(tag).adjusted(-6, -2, 6, 2);
+                tr.moveBottomLeft(QPointF(sPin.x() + 6.0, sPin.y() - 2.0));
+                if (tr.left() < 8 || tr.right() > width() - 8 || tr.top() < 8 || tr.bottom() > height() - 40)
+                    continue;
+                bool overlaps = false;
+                for (const QRectF& ex : placedLabels) {
+                    if (ex.adjusted(-6, -6, 6, 6).intersects(tr)) { overlaps = true; break; }
+                }
+                if (!overlaps) {
+                    placedLabels.push_back(tr);
+                    labeledTypes.insert(baseTag);
+                    p.setPen(QPen(col, 1.0));
+                    p.setBrush(QColor(18, 16, 22, 224));
+                    p.drawRoundedRect(tr, 3.0, 3.0);
+                    p.setPen(QColor(255, 235, 235));
+                    p.drawText(tr, Qt::AlignCenter, tag);
+                }
+            }
+        }
+        p.setPen(QPen(errCount > 0 ? QColor(255, 85, 85, 220) : QColor(255, 195, 60, 220), 1.2));
+        p.setBrush(QColor(22, 18, 26, 228));
+        p.drawRoundedRect(sr, 5.0, 5.0);
+        p.setPen(errCount > 0 ? QColor(255, 160, 160) : QColor(255, 225, 140));
+        p.drawText(sr, Qt::AlignCenter, summary);
+    }
+
+    // 1. 3D Net Highlight (zero-rebuild projected overlay for traces & pads on m_highlightedNet)
+    if (!m_highlightedNet.isEmpty()) {
+        p.setPen(QPen(QColor(0, 225, 255, 95), 5.0, Qt::SolidLine, Qt::RoundCap));
+        for (const NetSeg& ns : m_netSegs) {
+            if (ns.net != m_highlightedNet) continue;
+            const float dz = ns.explodeFactor * m_explodeAmount;
+            QPointF sa, sb;
+            if (projectWorldToScreen(QVector3D(ns.a.x(), ns.a.y(), ns.a.z() + dz), sa) &&
+                projectWorldToScreen(QVector3D(ns.b.x(), ns.b.y(), ns.b.z() + dz), sb)) {
+                p.drawLine(sa, sb);
+            }
+        }
+        p.setPen(QPen(QColor(160, 250, 255, 240), 2.0, Qt::SolidLine, Qt::RoundCap));
+        for (const NetSeg& ns : m_netSegs) {
+            if (ns.net != m_highlightedNet) continue;
+            const float dz = ns.explodeFactor * m_explodeAmount;
+            QPointF sa, sb;
+            if (projectWorldToScreen(QVector3D(ns.a.x(), ns.a.y(), ns.a.z() + dz), sa) &&
+                projectWorldToScreen(QVector3D(ns.b.x(), ns.b.y(), ns.b.z() + dz), sb)) {
+                p.drawLine(sa, sb);
+            }
+        }
+        p.setBrush(QColor(255, 220, 90, 210));
+        p.setPen(QPen(QColor(0, 225, 255, 235), 1.4));
+        for (const NetPad& np : m_netPads) {
+            if (np.net != m_highlightedNet) continue;
+            const float dz = np.explodeFactor * m_explodeAmount;
+            QPointF sp;
+            if (projectWorldToScreen(QVector3D(np.pos.x(), np.pos.y(), np.pos.z() + dz), sp)) {
+                p.drawEllipse(sp, 4.5, 4.5);
+            }
+        }
+    }
+
+    // 2. 3D Wireframe Highlight + HUD badge for selected (amber) & hovered (cyan) component
+    auto drawProxyHighlight = [&](const QUuid& targetId, const QColor& stroke, const QColor& textCol) {
+        if (targetId.isNull()) return;
+        const PickProxy* target = nullptr;
+        for (const PickProxy& pr : m_pickProxies) {
+            if (pr.id == targetId) { target = &pr; break; }
+        }
+        if (!target) return;
+        const float dz = target->explodeFactor * m_explodeAmount;
+        QPointF corners[8];
+        bool ok[8] = {};
+        QPointF mn(1e9, 1e9), mx(-1e9, -1e9);
+        int validCount = 0;
+        for (int i = 0; i < 8; ++i) {
+            const QVector3D c(
+                (i & 1) ? target->bmax.x() : target->bmin.x(),
+                (i & 2) ? target->bmax.y() : target->bmin.y(),
+                ((i & 4) ? target->bmax.z() : target->bmin.z()) + dz);
+            ok[i] = projectWorldToScreen(c, corners[i]);
+            if (ok[i]) {
+                mn.setX(std::min(mn.x(), corners[i].x()));
+                mn.setY(std::min(mn.y(), corners[i].y()));
+                mx.setX(std::max(mx.x(), corners[i].x()));
+                mx.setY(std::max(mx.y(), corners[i].y()));
+                ++validCount;
+            }
+        }
+        if (validCount < 2) return;
+        static constexpr int kEdges[12][2] = {
+            {0,1},{1,3},{3,2},{2,0},
+            {4,5},{5,7},{7,6},{6,4},
+            {0,4},{1,5},{2,6},{3,7}
+        };
+        p.setPen(QPen(stroke, 1.8, Qt::SolidLine));
+        for (int e = 0; e < 12; ++e) {
+            if (ok[kEdges[e][0]] && ok[kEdges[e][1]])
+                p.drawLine(corners[kEdges[e][0]], corners[kEdges[e][1]]);
+        }
+        QString label = m_componentRefs.value(targetId, QStringLiteral("Component"));
+        if (!target->primaryNet.isEmpty()) label += QStringLiteral(" · ") + target->primaryNet;
+        QRectF textRect = p.fontMetrics().boundingRect(label).adjusted(-9, -4, 9, 4);
+        textRect.moveBottomLeft(QPointF(mn.x(), mn.y() - 6.0));
+        if (textRect.top() < 4.0) textRect.moveTop(mx.y() + 6.0);
+        p.setPen(QPen(stroke, 1.0));
+        p.setBrush(QColor(14, 20, 28, 228));
+        p.drawRoundedRect(textRect, 4.0, 4.0);
+        p.setPen(textCol);
+        p.drawText(textRect, Qt::AlignCenter, label);
+    };
+
+    if (!m_selectedId.isNull())
+        drawProxyHighlight(m_selectedId, QColor(255, 195, 70, 235), QColor(255, 225, 140));
+    if (m_showHoverInfo && !m_hoverId.isNull() && m_hoverId != m_selectedId)
+        drawProxyHighlight(m_hoverId, QColor(110, 215, 255, 230), QColor(180, 238, 255));
 }
 
 void PCB3DView::saveViewBookmark(int slot) {
@@ -2115,20 +3427,24 @@ PCB3DView::ObjMesh PCB3DView::loadOBJ(const QString& path) {
     if (m_objCache.contains(path)) return m_objCache[path];
 
     QFile file(finalPath);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!file.open(QIODevice::ReadOnly)) {
         ObjMesh out;
         m_objCache[finalPath] = out;
         m_objCache[path] = out;
         return out;
     }
-    const QString text = QString::fromUtf8(file.readAll());
+    const QByteArray rawBytes = file.readAll();
     const QString ext = QFileInfo(finalPath).suffix().toLower();
     ObjMesh out;
-    if (ext == "obj") out = loadObjMeshFromText(text);
-    else if (ext == "wrl" || ext == "vrml") out = loadVrmlMeshFromText(text);
-    else if (ext == "step" || ext == "stp") out = loadStepMeshFromText(text);
-    else if (ext == "igs" || ext == "iges") out = loadIgesMeshFromText(text);
-    else out = loadObjMeshFromText(text);
+    if (ext == "stl") out = loadStlMeshFromBytes(rawBytes);
+    else {
+        const QString text = QString::fromUtf8(rawBytes);
+        if (ext == "obj") out = loadObjMeshFromText(text);
+        else if (ext == "wrl" || ext == "vrml") out = loadVrmlMeshFromText(text);
+        else if (ext == "step" || ext == "stp") out = loadStepMeshFromText(text);
+        else if (ext == "igs" || ext == "iges") out = loadIgesMeshFromText(text);
+        else out = loadObjMeshFromText(text);
+    }
     m_objCache[finalPath] = out;
     m_objCache[path] = out;
     return out;
@@ -2164,67 +3480,133 @@ PCB3DView::ObjMesh PCB3DView::loadObjMeshFromText(const QString& text) const {
 
 PCB3DView::ObjMesh PCB3DView::loadVrmlMeshFromText(const QString& text) const {
     ObjMesh out;
+    // KiCad VRML 2.0 models are authored in 0.1-inch units (1 VRML unit = 2.54 mm).
+    const bool isKiCadVrml = text.contains("VRML V2.0", Qt::CaseInsensitive);
+    const float unitScale = isKiCadVrml ? 2.54f : 1.0f;
+
     static const QRegularExpression pointBlockRe(
         "point\\s*\\[([^\\]]+)\\]",
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
     static const QRegularExpression coordIndexRe(
         "coordIndex\\s*\\[([^\\]]+)\\]",
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
-    const QRegularExpressionMatch pm = pointBlockRe.match(text);
-    if (!pm.hasMatch()) return out;
-    QVector<QVector3D> points;
-    const QString pointBlock = pm.captured(1);
     static const QRegularExpression numRe("([\\-+]?\\d+(?:\\.\\d+)?(?:[EeDd][\\-+]?\\d+)?)");
-    QRegularExpressionMatchIterator it = numRe.globalMatch(pointBlock);
-    QVector<double> nums;
-    while (it.hasNext()) {
-        const QString tok = it.next().captured(1);
-        bool ok = false;
-        const double v = tok.toDouble(&ok);
-        if (ok && std::isfinite(v)) nums.push_back(v);
-    }
-    for (int i = 0; i + 2 < nums.size(); i += 3)
-        points.push_back(QVector3D(float(nums[i]), float(nums[i + 1]), float(nums[i + 2])));
-    if (points.isEmpty()) return out;
-
-    const QRegularExpressionMatch cm = coordIndexRe.match(text);
-    if (!cm.hasMatch()) {
-        for (int i = 0; i + 2 < points.size(); i += 3) {
-            const QVector3D n = QVector3D::normal(points[i], points[i + 1], points[i + 2]);
-            out.vertices.push_back({points[i], n});
-            out.vertices.push_back({points[i + 1], n});
-            out.vertices.push_back({points[i + 2], n});
-        }
-        return out;
-    }
-    QVector<int> indices;
     static const QRegularExpression idxRe("-?\\d+");
-    it = idxRe.globalMatch(cm.captured(1));
-    while (it.hasNext()) indices.push_back(it.next().captured(0).toInt());
-    QVector<int> face;
-    auto emitFace = [&]() {
-        if (face.size() < 3) return;
-        const int i0 = face[0];
-        for (int k = 1; k + 1 < face.size(); ++k) {
-            const int i1 = face[k];
-            const int i2 = face[k + 1];
-            if (i0 < 0 || i1 < 0 || i2 < 0) continue;
-            if (i0 >= points.size() || i1 >= points.size() || i2 >= points.size()) continue;
-            const QVector3D n = QVector3D::normal(points[i0], points[i1], points[i2]);
-            out.vertices.push_back({points[i0], n});
-            out.vertices.push_back({points[i1], n});
-            out.vertices.push_back({points[i2], n});
+
+    QVector<QRegularExpressionMatch> pointMatches;
+    QRegularExpressionMatchIterator pit = pointBlockRe.globalMatch(text);
+    while (pit.hasNext()) pointMatches.push_back(pit.next());
+    if (pointMatches.isEmpty()) return out;
+
+    QVector<QRegularExpressionMatch> idxMatches;
+    QRegularExpressionMatchIterator cit = coordIndexRe.globalMatch(text);
+    while (cit.hasNext()) idxMatches.push_back(cit.next());
+
+    for (int s = 0; s < pointMatches.size(); ++s) {
+        QVector<QVector3D> points;
+        QRegularExpressionMatchIterator nit = numRe.globalMatch(pointMatches[s].captured(1));
+        QVector<float> nums;
+        while (nit.hasNext()) {
+            bool ok = false;
+            const double v = nit.next().captured(1).toDouble(&ok);
+            if (ok && std::isfinite(v)) nums.push_back(float(v * unitScale));
         }
-    };
-    for (int idx : indices) {
-        if (idx == -1) {
-            emitFace();
-            face.clear();
+        points.reserve(nums.size() / 3);
+        for (int i = 0; i + 2 < nums.size(); i += 3)
+            points.push_back(QVector3D(nums[i], nums[i + 1], nums[i + 2]));
+        if (points.isEmpty()) continue;
+
+        if (s >= idxMatches.size()) {
+            for (int i = 0; i + 2 < points.size(); i += 3) {
+                const QVector3D n = QVector3D::normal(points[i], points[i + 1], points[i + 2]);
+                out.vertices.push_back({points[i], n});
+                out.vertices.push_back({points[i + 1], n});
+                out.vertices.push_back({points[i + 2], n});
+            }
             continue;
         }
-        face.push_back(idx);
+        QVector<int> face;
+        auto emitFace = [&]() {
+            if (face.size() < 3) return;
+            const int i0 = face[0];
+            for (int k = 1; k + 1 < face.size(); ++k) {
+                const int i1 = face[k];
+                const int i2 = face[k + 1];
+                if (i0 < 0 || i1 < 0 || i2 < 0 ||
+                    i0 >= points.size() || i1 >= points.size() || i2 >= points.size()) continue;
+                const QVector3D n = QVector3D::normal(points[i0], points[i1], points[i2]);
+                out.vertices.push_back({points[i0], n});
+                out.vertices.push_back({points[i1], n});
+                out.vertices.push_back({points[i2], n});
+            }
+        };
+        QRegularExpressionMatchIterator iit = idxRe.globalMatch(idxMatches[s].captured(1));
+        while (iit.hasNext()) {
+            const int idx = iit.next().captured(0).toInt();
+            if (idx == -1) {
+                emitFace();
+                face.clear();
+            } else {
+                face.push_back(idx);
+            }
+        }
+        emitFace();
     }
-    emitFace();
+    return out;
+}
+
+PCB3DView::ObjMesh PCB3DView::loadStlMeshFromBytes(const QByteArray& bytes) const {
+    ObjMesh out;
+    if (bytes.size() < 15) return out;
+    // Detect binary STL: 80-byte header + uint32 triCount + 50 bytes/tri
+    bool isBinary = false;
+    if (bytes.size() >= 84) {
+        uint32_t triCount = 0;
+        std::memcpy(&triCount, bytes.constData() + 80, sizeof(uint32_t));
+        if (triCount > 0 && triCount < 2000000 &&
+            qint64(84) + qint64(triCount) * 50 == bytes.size()) {
+            isBinary = true;
+            out.vertices.reserve(int(triCount) * 3);
+            const char* ptr = bytes.constData() + 84;
+            for (uint32_t t = 0; t < triCount; ++t, ptr += 50) {
+                float f[12];
+                std::memcpy(f, ptr, 48);
+                const QVector3D a(f[3], f[4], f[5]);
+                const QVector3D b(f[6], f[7], f[8]);
+                const QVector3D c(f[9], f[10], f[11]);
+                if (!isFinite3(a) || !isFinite3(b) || !isFinite3(c)) continue;
+                QVector3D n(f[0], f[1], f[2]);
+                if (!isFinite3(n) || n.lengthSquared() < 1e-8f) n = QVector3D::normal(a, b, c);
+                else n.normalize();
+                out.vertices.push_back({a, n});
+                out.vertices.push_back({b, n});
+                out.vertices.push_back({c, n});
+            }
+        }
+    }
+    if (isBinary) return out;
+
+    // ASCII STL fallback
+    const QString text = QString::fromUtf8(bytes);
+    const QStringList lines = text.split('\n');
+    QVector3D tri[3];
+    int vIdx = 0;
+    for (const QString& raw : lines) {
+        const QString line = raw.trimmed();
+        if (!line.startsWith("vertex ", Qt::CaseInsensitive)) continue;
+        const QStringList p = line.split(' ', Qt::SkipEmptyParts);
+        if (p.size() < 4) continue;
+        tri[vIdx++] = QVector3D(p[1].toFloat(), p[2].toFloat(), p[3].toFloat());
+        if (vIdx == 3) {
+            if (isFinite3(tri[0]) && isFinite3(tri[1]) && isFinite3(tri[2])) {
+                const QVector3D n = QVector3D::normal(tri[0], tri[1], tri[2]);
+                out.vertices.push_back({tri[0], n});
+                out.vertices.push_back({tri[1], n});
+                out.vertices.push_back({tri[2], n});
+            }
+            vIdx = 0;
+        }
+    }
     return out;
 }
 
@@ -2394,6 +3776,8 @@ QStringList PCB3DView::modelSearchRoots() const {
     appendRoot(qEnvironmentVariable("KISYS3DMOD"));
     for (int v = 5; v <= 9; ++v)
         appendRoot(qEnvironmentVariable(QString("KICAD%1_3DMODEL_DIR").arg(v).toUtf8().constData()));
+    appendRoot(QStringLiteral("/usr/share/kicad/3dmodels"));
+    appendRoot(QStringLiteral("/usr/local/share/kicad/3dmodels"));
     return roots;
 }
 
@@ -2405,10 +3789,12 @@ QString PCB3DView::resolveModelPath(const QString& rawPath) const {
         QFileInfo fi(clean);
         if (fi.exists() && fi.isFile()) return fi.absoluteFilePath();
         const QString suffix = fi.suffix().toLower();
-        if (suffix == "wrl" || suffix == "step" || suffix == "stp") {
-            const QString objPath = fi.path() + "/" + fi.completeBaseName() + ".obj";
-            QFileInfo objFi(objPath);
-            if (objFi.exists() && objFi.isFile()) return objFi.absoluteFilePath();
+        if (suffix == "wrl" || suffix == "step" || suffix == "stp" || suffix == "stl") {
+            for (const char* altExt : {".wrl", ".stl", ".obj", ".step", ".stp"}) {
+                const QString altPath = fi.path() + "/" + fi.completeBaseName() + QString::fromLatin1(altExt);
+                QFileInfo altFi(altPath);
+                if (altFi.exists() && altFi.isFile()) return altFi.absoluteFilePath();
+            }
         }
         return QString();
     };
@@ -2507,7 +3893,38 @@ void PCB3DView::mouseReleaseEvent(QMouseEvent* event) {
                 return;
             }
             QUuid id;
-            if (pickAt(event->pos(), id)) emit componentPicked(id);
+            if (pickAt(event->pos(), id)) {
+                setSelectedComponent(id);
+                emit componentPicked(id);
+            } else {
+                // Click on bare copper/pad highlights that net; click on empty board clears selection
+                QVector3D hitPt;
+                QString pickedNet;
+                if (intersectBoardPlane(event->pos(), hitPt)) {
+                    float bestD2 = 1.44f; // 1.2 mm pick radius
+                    for (const NetPad& np : m_netPads) {
+                        const float dx = hitPt.x() - np.pos.x();
+                        const float dy = hitPt.y() - np.pos.y();
+                        const float d2 = dx * dx + dy * dy;
+                        if (d2 < bestD2) { bestD2 = d2; pickedNet = np.net; }
+                    }
+                    for (const NetSeg& ns : m_netSegs) {
+                        const float vx = ns.b.x() - ns.a.x();
+                        const float vy = ns.b.y() - ns.a.y();
+                        const float l2 = vx * vx + vy * vy;
+                        const float t = (l2 > 1e-8f)
+                            ? std::clamp(((hitPt.x() - ns.a.x()) * vx + (hitPt.y() - ns.a.y()) * vy) / l2, 0.0f, 1.0f)
+                            : 0.0f;
+                        const float px = ns.a.x() + t * vx;
+                        const float py = ns.a.y() + t * vy;
+                        const float d2 = (hitPt.x() - px) * (hitPt.x() - px) + (hitPt.y() - py) * (hitPt.y() - py);
+                        if (d2 < bestD2) { bestD2 = d2; pickedNet = ns.net; }
+                    }
+                }
+                m_selectedId = QUuid();
+                m_highlightedNet = pickedNet;
+                update();
+            }
         } else if (std::abs(m_velYaw) + std::abs(m_velPitch) > 0.6f) {
             m_inertiaTimer.start();
         } else {
@@ -2584,7 +4001,6 @@ void PCB3DView::beginInteractiveRender() {
     m_inertiaTimer.stop();
     if (m_renderMode != RenderMode::Fast) {
         m_renderMode = RenderMode::Fast;
-        m_sceneDirty = true;
     }
     m_interactionTimer.start();
 }
@@ -2633,7 +4049,8 @@ void PCB3DView::startCameraTransition(const QQuaternion& targetRot, float target
 }
 
 void PCB3DView::tickCameraAnimation() {
-    m_cameraAnimT = std::min(1.0f, m_cameraAnimT + 0.06f);
+    const float step = std::clamp(m_frameEmaMs / 320.0f, 0.06f, 0.35f);
+    m_cameraAnimT = std::min(1.0f, m_cameraAnimT + step);
     const float s = m_cameraAnimT * m_cameraAnimT * (3.0f - 2.0f * m_cameraAnimT);
     m_rotation = QQuaternion::slerp(m_rotFrom, m_rotTo, s);
     m_zoom = m_zoomFrom + (m_zoomTo - m_zoomFrom) * s;
@@ -2751,7 +4168,7 @@ bool PCB3DView::rayIntersectsAabb(const QVector3D& ro, const QVector3D& rd,
 }
 
 bool PCB3DView::cpuPickAt(const QPoint& pos, QUuid& outId) const {
-    if (m_pickGrid.valid && cpuPickGridAt(pos, outId)) return true;
+    if (std::abs(m_explodeAmount) < 1e-4f && m_pickGrid.valid && cpuPickGridAt(pos, outId)) return true;
     if (m_pickProxies.isEmpty()) return false;
     const QVector3D ro = unprojectToWorld(pos, -1.0f);
     const QVector3D rf = unprojectToWorld(pos, 1.0f);
@@ -2759,8 +4176,11 @@ bool PCB3DView::cpuPickAt(const QPoint& pos, QUuid& outId) const {
     float bestT = 1e30f;
     bool hit = false;
     for (const PickProxy& proxy : m_pickProxies) {
+        const float dz = proxy.explodeFactor * m_explodeAmount;
+        const QVector3D bmin(proxy.bmin.x(), proxy.bmin.y(), proxy.bmin.z() + dz);
+        const QVector3D bmax(proxy.bmax.x(), proxy.bmax.y(), proxy.bmax.z() + dz);
         float t = 0.0f;
-        if (rayIntersectsAabb(ro, rd, proxy.bmin, proxy.bmax, t) && t < bestT) {
+        if (rayIntersectsAabb(ro, rd, bmin, bmax, t) && t < bestT) {
             bestT = t;
             outId = proxy.id;
             hit = true;
@@ -2833,23 +4253,28 @@ bool PCB3DView::gpuPickAt(const QPoint& pos, QUuid& outId) {
     m_pickShader.bind();
     m_pickShader.setUniformValue("uView", currentViewMatrix());
     m_pickShader.setUniformValue("uProj", m_projection);
+    QOpenGLVertexArrayObject::Binder pickVaoBinder(&m_vao);
     m_staticVbo.bind();
+    m_staticEbo.bind();
     m_pickShader.enableAttributeArray(0);
     m_pickShader.setAttributeBuffer(0, GL_FLOAT, 0, 3, sizeof(Vertex));
     int id = 1;
     for (const GpuBatch& b : m_batches) {
-        if (b.componentIndex < 0 || b.count <= 0) continue;
+        if (b.componentIndex < 0 || b.indexCount <= 0) continue;
         const ComponentDraw& cd = m_componentDraws[b.componentIndex];
         const int rid = id & 0xFF;
         const int gid = (id >> 8) & 0xFF;
         const int bid = (id >> 16) & 0xFF;
         m_pickShader.setUniformValue("uIdColor", QVector3D(rid / 255.0f, gid / 255.0f, bid / 255.0f));
         m_pickShader.setUniformValue("uModel", cd.placement);
+        m_pickShader.setUniformValue("uExplodeOffset", b.explodeFactor * m_explodeAmount);
         m_pickIdToUuid[id] = cd.id;
-        glDrawArrays(GL_TRIANGLES, b.first, b.count);
+        glDrawElements(GL_TRIANGLES, b.indexCount, GL_UNSIGNED_INT,
+                       reinterpret_cast<const void*>(uintptr_t(b.indexFirst) * sizeof(uint32_t)));
         ++id;
     }
     m_pickShader.disableAttributeArray(0);
+    m_staticEbo.release();
     m_staticVbo.release();
     m_pickShader.release();
     const int px = std::clamp(int(pos.x() * devicePixelRatioF()), 0, pw - 1);
@@ -3016,15 +4441,15 @@ void PCB3DView::drawStatsOverlay(QPainter& p) {
                               .arg(m_rebuildMs, 0, 'f', 1)
                               .arg(m_quality ? "fast" : "full")
                               .arg(m_enhancedLighting ? " · enhanced" : "");
-    const QRectF box(10, 10, 260, 98);
+    const QRectF box(10, 10, 336, 108);
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(15, 20, 26, 190));
+    p.setBrush(QColor(15, 20, 26, 195));
     p.drawRoundedRect(box, 6, 6);
     p.setPen(QColor(160, 220, 170));
-    p.drawText(QRectF(18, 14, 244, 16), Qt::AlignLeft, line1);
+    p.drawText(QRectF(18, 14, 320, 18), Qt::AlignLeft, line1);
     p.setPen(QColor(150, 175, 205));
-    p.drawText(QRectF(18, 32, 244, 16), Qt::AlignLeft, line2);
-    const QRectF graphBox(18, 54, 244, 32);
+    p.drawText(QRectF(18, 34, 320, 18), Qt::AlignLeft, line2);
+    const QRectF graphBox(18, 56, 320, 32);
     p.setPen(QColor(70, 90, 110));
     p.setBrush(QColor(20, 28, 36, 210));
     p.drawRoundedRect(graphBox, 4, 4);
@@ -3045,23 +4470,19 @@ void PCB3DView::drawStatsOverlay(QPainter& p) {
         p.drawPolyline(pts.constData(), int(pts.size()));
     }
     p.setPen(QColor(120, 140, 160));
-    p.drawText(QRectF(18, 88, 244, 10), Qt::AlignLeft, QStringLiteral("green=frame time · yellow=16.6 ms"));
+    p.drawText(QRectF(18, 92, 320, 18), Qt::AlignLeft, QStringLiteral("green=frame time · yellow=16.6 ms"));
 }
 
 void PCB3DView::drawVignetteOverlay(QPainter& p) {
-    QLinearGradient g(0, 0, 0, height());
-    g.setColorAt(0.0, QColor(255, 255, 255, 10));
-    g.setColorAt(0.5, QColor(255, 255, 255, 0));
-    g.setColorAt(1.0, QColor(0, 0, 0, 38));
-    p.fillRect(rect(), g);
+    // Skip full-viewport alpha-blended gradient fill (was rasterizing 1.6M+ blended pixels per frame
+    // through Qt's OpenGL2 paint engine for a <15% subtle tint).
+    Q_UNUSED(p);
 }
 
 void PCB3DView::checkGl(const char* what) {
     GLenum err = glGetError();
     while (err != GL_NO_ERROR) {
-        if (err != 1282) { // 1282 is Mesa software rasterizer non-fatal state notification
-            qWarning() << "PCB3DView: GL error in" << what << ":" << err;
-        }
+        qWarning() << "PCB3DView: GL error in" << what << ":" << err;
         err = glGetError();
     }
 }

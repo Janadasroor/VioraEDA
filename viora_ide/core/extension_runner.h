@@ -15,6 +15,7 @@ class ExtensionRunner : public QObject {
     Q_OBJECT
 public:
     explicit ExtensionRunner(QObject* parent = nullptr);
+    ~ExtensionRunner() override;
 
     bool runSource(const QString& source, const QString& extensionDir = QString());
     void stop();

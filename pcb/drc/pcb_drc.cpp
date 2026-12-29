@@ -10,6 +10,7 @@
 #include "pad_item.h"
 #include <iostream>
 #include "component_item.h"
+#include "../../footprints/footprint_library.h"
 #include "copper_pour_item.h"
 #include "ratsnest_item.h"
 #include "pcb_layer.h"
@@ -25,9 +26,9 @@
 namespace {
 int copperLayerOrderIndex(int layerId) {
     if (layerId == PCBLayerManager::TopCopper) return 0;
-    if (layerId >= 100) return 1 + (layerId - 100);
+    if (layerId >= 101 && layerId <= 130) return layerId - 100;
     if (layerId == PCBLayerManager::BottomCopper) return 1000;
-    return layerId;
+    return -1;
 }
 
 template <typename T>
@@ -188,24 +189,39 @@ bool PCBDRC::checkItemClearance(PCBItem* item1, PCBItem* item2, double minCleara
             return lay && lay->isCopperLayer();
         }
 
-        // Check if either is a through-hole item (spans all copper)
+        // Check through-hole pads (all copper layers) and via spans (respecting blind/buried vias)
         const PadItem* padA = dynamic_cast<const PadItem*>(a);
         const PadItem* padB = dynamic_cast<const PadItem*>(b);
         const ViaItem* viaA = dynamic_cast<const ViaItem*>(a);
         const ViaItem* viaB = dynamic_cast<const ViaItem*>(b);
 
-        bool aIsTH = (viaA || (padA && padA->drillSize() > 0.001));
-        bool bIsTH = (viaB || (padB && padB->drillSize() > 0.001));
+        const bool aIsTHPad = (padA && padA->drillSize() > 0.001);
+        const bool bIsTHPad = (padB && padB->drillSize() > 0.001);
 
-        if (aIsTH && bIsTH) return true; // Both through-hole, they always overlap in Z
-
-        if (aIsTH) {
+        if (aIsTHPad && bIsTHPad) return true;
+        if (aIsTHPad) {
+            if (viaB) return true;
             const PCBLayer* layerB = PCBLayerManager::instance().layer(b->layer());
             return layerB && layerB->isCopperLayer();
         }
-        if (bIsTH) {
+        if (bIsTHPad) {
+            if (viaA) return true;
             const PCBLayer* layerA = PCBLayerManager::instance().layer(a->layer());
             return layerA && layerA->isCopperLayer();
+        }
+        if (viaA && viaB) {
+            return viaA->spansLayer(viaB->startLayer()) ||
+                   viaA->spansLayer(viaB->endLayer()) ||
+                   viaB->spansLayer(viaA->startLayer()) ||
+                   viaB->spansLayer(viaA->endLayer());
+        }
+        if (viaA) {
+            const PCBLayer* layerB = PCBLayerManager::instance().layer(b->layer());
+            return layerB && layerB->isCopperLayer() && viaA->spansLayer(b->layer());
+        }
+        if (viaB) {
+            const PCBLayer* layerA = PCBLayerManager::instance().layer(a->layer());
+            return layerA && layerA->isCopperLayer() && viaB->spansLayer(a->layer());
         }
 
         return false;
@@ -215,6 +231,18 @@ bool PCBDRC::checkItemClearance(PCBItem* item1, PCBItem* item2, double minCleara
     
     // Skip items on the same net (they can touch/overlap)
     if (!item1->netName().isEmpty() && item1->netName() == item2->netName()) return false;
+
+    // Skip compound/multi-primitive pads belonging to the same footprint pin number
+    if (auto* pA = dynamic_cast<PadItem*>(item1)) {
+        if (auto* pB = dynamic_cast<PadItem*>(item2)) {
+            if (pA->parentItem() && pA->parentItem() == pB->parentItem() &&
+                pA->model() && pB->model() &&
+                !pA->model()->number().isEmpty() &&
+                pA->model()->number() == pB->model()->number()) {
+                return false;
+            }
+        }
+    }
 
     QPainterPath path1 = item1->sceneTransform().map(item1->shape());
     QPainterPath path2 = item2->sceneTransform().map(item2->shape());
@@ -279,11 +307,21 @@ void PCBDRC::checkClearances(QGraphicsScene* scene) {
     }
 
     double globalMinClearance = m_rules.minClearance();
+    double maxClearance = globalMinClearance;
 
-    // Build Spatial Hash Grid once in O(N)
+    // Include custom net/class-pair clearance rules in the spatial search radius
+    for (const auto& rule : NetClassManager::instance().clearanceRules()) {
+        maxClearance = std::max(maxClearance, rule.clearance);
+    }
+
+    // Build Spatial Hash Grid once in O(N) and track max net-class clearance for symmetric queries
     SpatialHashGrid<PCBItem*> spatialGrid(5.0);
     for (PCBItem* item : copperItems) {
         spatialGrid.insertBox(item->sceneBoundingRect(), item);
+        if (!item->netName().isEmpty()) {
+            maxClearance = std::max(maxClearance,
+                NetClassManager::instance().getClassForNet(item->netName()).clearance);
+        }
     }
 
     for (int i = 0; i < copperItems.size(); ++i) {
@@ -295,8 +333,8 @@ void PCBDRC::checkClearances(QGraphicsScene* scene) {
             itemClearance = NetClassManager::instance().getClassForNet(item1->netName()).clearance;
         }
         
-        // Spatial search via fast hash grid
-        QRectF searchRect = item1->sceneBoundingRect().adjusted(-itemClearance, -itemClearance, itemClearance, itemClearance);
+        // Spatial search expanded by maxClearance so asymmetric higher-clearance neighbors are not missed
+        QRectF searchRect = item1->sceneBoundingRect().adjusted(-maxClearance, -maxClearance, maxClearance, maxClearance);
         QList<PCBItem*> neighbors = spatialGrid.queryBox(searchRect);
 
         for (PCBItem* item2 : neighbors) {
@@ -343,13 +381,15 @@ void PCBDRC::checkClearances(QGraphicsScene* scene) {
                                   << ") end=(" << trace2->endPoint().x() << "," << trace2->endPoint().y() << ")" << std::endl;
                     }
                     if (auto* pad1 = dynamic_cast<PadItem*>(item1)) {
-                        std::cerr << "  Pad1 component=" << (pad1->parentItem() ? dynamic_cast<ComponentItem*>(pad1->parentItem())->name().toStdString() : "")
+                        auto* comp1 = dynamic_cast<ComponentItem*>(pad1->parentItem());
+                        std::cerr << "  Pad1 component=" << (comp1 ? comp1->name().toStdString() : "")
                                   << " num=" << (pad1->model() ? pad1->model()->number().toStdString() : "") << " sceneBoundingRect=(" << pad1->sceneBoundingRect().x()
                                   << "," << pad1->sceneBoundingRect().y() << "," << pad1->sceneBoundingRect().width()
                                   << "," << pad1->sceneBoundingRect().height() << ")" << std::endl;
                     }
                     if (auto* pad2 = dynamic_cast<PadItem*>(item2)) {
-                        std::cerr << "  Pad2 component=" << (pad2->parentItem() ? dynamic_cast<ComponentItem*>(pad2->parentItem())->name().toStdString() : "")
+                        auto* comp2 = dynamic_cast<ComponentItem*>(pad2->parentItem());
+                        std::cerr << "  Pad2 component=" << (comp2 ? comp2->name().toStdString() : "")
                                   << " num=" << (pad2->model() ? pad2->model()->number().toStdString() : "") << " sceneBoundingRect=(" << pad2->sceneBoundingRect().x()
                                   << "," << pad2->sceneBoundingRect().y() << "," << pad2->sceneBoundingRect().width()
                                   << "," << pad2->sceneBoundingRect().height() << ")" << std::endl;
@@ -416,6 +456,20 @@ void PCBDRC::checkTraceWidths(QGraphicsScene* scene) {
                 trace->idString()
             ));
         }
+
+        const double maxWidth = m_rules.maxTraceWidth();
+        if (maxWidth > 0.0 && width > maxWidth + 0.001) {
+            addViolation(DRCViolation(
+                DRCViolation::MinTraceWidth,
+                DRCViolation::Warning,
+                QString("Trace width %1mm exceeds maximum %2mm for net '%3'")
+                    .arg(width, 0, 'f', 3)
+                    .arg(maxWidth, 0, 'f', 3)
+                    .arg(trace->netName()),
+                trace->scenePos(),
+                trace->idString()
+            ));
+        }
         
         count++;
         if (count % 20 == 0) {
@@ -431,16 +485,29 @@ void PCBDRC::checkUnconnectedNets(QGraphicsScene* scene) {
     
     for (QGraphicsItem* item : scene->items()) {
         if (RatsnestItem* rats = dynamic_cast<RatsnestItem*>(item)) {
-            // Find which net this airwire belongs to by looking at its endpoints
-            // (Simple heuristic: find nearest pad at endpoint p1)
-            QList<QGraphicsItem*> candidates = scene->items(rats->boundingRect().center());
-            for (auto* cand : candidates) {
-                 if (PCBItem* pcb = dynamic_cast<PCBItem*>(cand)) {
-                     if (!pcb->netName().isEmpty() && pcb->netName() != "No Net") {
-                         airwireCount[pcb->netName()]++;
-                         break;
-                     }
-                 }
+            QString foundNet = rats->netName();
+            if (foundNet.isEmpty() || foundNet == "No Net") {
+                const QPointF probePoints[3] = {
+                    rats->mapToScene(rats->p1()),
+                    rats->mapToScene(rats->p2()),
+                    rats->sceneBoundingRect().center()
+                };
+                for (const QPointF& pt : probePoints) {
+                    const QRectF probe(pt.x() - 0.5, pt.y() - 0.5, 1.0, 1.0);
+                    for (auto* cand : scene->items(probe)) {
+                        if (cand == rats) continue;
+                        if (PCBItem* pcb = dynamic_cast<PCBItem*>(cand)) {
+                            if (!pcb->netName().isEmpty() && pcb->netName() != "No Net") {
+                                foundNet = pcb->netName();
+                                break;
+                            }
+                        }
+                    }
+                    if (!foundNet.isEmpty() && foundNet != "No Net") break;
+                }
+            }
+            if (!foundNet.isEmpty() && foundNet != "No Net") {
+                airwireCount[foundNet]++;
             }
         }
     }
@@ -593,15 +660,20 @@ void PCBDRC::checkManufacturingRules(QGraphicsScene* scene) {
             const QSizeF s = pad->size();
             runAnnularRingCheck(pad, std::min(s.width(), s.height()), pad->drillSize());
 
-            PCBLayer* l = PCBLayerManager::instance().layer(pad->layer());
-            if (!l) continue;
-            if (l->side() == PCBLayer::Top) {
+            if (pad->drillSize() > 0.001) {
                 addMaskOpening(pad, PCBLayerManager::TopSoldermask);
-            } else if (l->side() == PCBLayer::Bottom) {
                 addMaskOpening(pad, PCBLayerManager::BottomSoldermask);
             } else {
-                addMaskOpening(pad, PCBLayerManager::TopSoldermask);
-                addMaskOpening(pad, PCBLayerManager::BottomSoldermask);
+                PCBLayer* l = PCBLayerManager::instance().layer(pad->layer());
+                if (!l) continue;
+                if (l->side() == PCBLayer::Top) {
+                    addMaskOpening(pad, PCBLayerManager::TopSoldermask);
+                } else if (l->side() == PCBLayer::Bottom) {
+                    addMaskOpening(pad, PCBLayerManager::BottomSoldermask);
+                } else {
+                    addMaskOpening(pad, PCBLayerManager::TopSoldermask);
+                    addMaskOpening(pad, PCBLayerManager::BottomSoldermask);
+                }
             }
             continue;
         }
@@ -678,7 +750,7 @@ void PCBDRC::checkManufacturingRules(QGraphicsScene* scene) {
             }
 
             if (ComponentItem* comp = dynamic_cast<ComponentItem*>(pcb)) {
-                const int sideLayer = (comp->layer() == PCBLayerManager::BottomCopper)
+                const int defaultSideLayer = (comp->layer() == PCBLayerManager::BottomCopper)
                     ? PCBLayerManager::BottomSoldermask
                     : PCBLayerManager::TopSoldermask;
                 for (QGraphicsItem* child : comp->childItems()) {
@@ -686,10 +758,25 @@ void PCBDRC::checkManufacturingRules(QGraphicsScene* scene) {
                     if (dynamic_cast<PadItem*>(child)) continue;
                     if (dynamic_cast<QGraphicsSimpleTextItem*>(child)) continue;
 
+                    // Filter footprint children by their tagged FootprintPrimitive::Layer so
+                    // Courtyard, Fabrication, Paste, and Adhesive outlines are not treated as Silkscreen.
+                    const QVariant fplyVar = child->data(0x46504C59);
+                    int targetMaskLayer = defaultSideLayer;
+                    if (fplyVar.isValid()) {
+                        const int fply = fplyVar.toInt();
+                        if (fply == static_cast<int>(Flux::Model::FootprintPrimitive::Top_Silkscreen)) {
+                            targetMaskLayer = PCBLayerManager::TopSoldermask;
+                        } else if (fply == static_cast<int>(Flux::Model::FootprintPrimitive::Bottom_Silkscreen)) {
+                            targetMaskLayer = PCBLayerManager::BottomSoldermask;
+                        } else {
+                            continue; // Non-silkscreen footprint primitive
+                        }
+                    }
+
                     SilkPrimitive p;
                     p.path = child->sceneTransform().map(child->shape());
                     p.bounds = p.path.boundingRect();
-                    p.sideLayer = sideLayer;
+                    p.sideLayer = targetMaskLayer;
                     p.id = comp->idString();
                     if (!p.path.isEmpty()) silkPrims.append(p);
                 }
@@ -732,8 +819,11 @@ void PCBDRC::checkManufacturingRules(QGraphicsScene* scene) {
         ComponentItem* c1 = components[i];
         QPainterPath court1;
         for (QGraphicsItem* child : c1->childItems()) {
-            int layerVal = child->data(0x46504C59).toInt();
-            if (layerVal == 1 || layerVal == 12) { // Top_Courtyard = 1, Bottom_Courtyard = 12
+            const QVariant layerVar = child->data(0x46504C59);
+            if (!layerVar.isValid()) continue;
+            const int layerVal = layerVar.toInt();
+            if (layerVal == static_cast<int>(Flux::Model::FootprintPrimitive::Top_Courtyard) ||
+                layerVal == static_cast<int>(Flux::Model::FootprintPrimitive::Bottom_Courtyard)) {
                 court1.addPath(child->sceneTransform().map(child->shape()));
             }
         }
@@ -747,8 +837,11 @@ void PCBDRC::checkManufacturingRules(QGraphicsScene* scene) {
 
             QPainterPath court2;
             for (QGraphicsItem* child : c2->childItems()) {
-                int layerVal = child->data(0x46504C59).toInt();
-                if (layerVal == 1 || layerVal == 12) {
+                const QVariant layerVar = child->data(0x46504C59);
+                if (!layerVar.isValid()) continue;
+                const int layerVal = layerVar.toInt();
+                if (layerVal == static_cast<int>(Flux::Model::FootprintPrimitive::Top_Courtyard) ||
+                    layerVal == static_cast<int>(Flux::Model::FootprintPrimitive::Bottom_Courtyard)) {
                     court2.addPath(child->sceneTransform().map(child->shape()));
                 }
             }
@@ -801,30 +894,38 @@ void PCBDRC::checkDrillClearance(QGraphicsScene* scene) {
         QPointF center;
         double radius;
         QString id;
+        const ViaItem* via = nullptr;
     };
     QList<DrillHole> holes;
+    double maxHoleRadius = 0.0;
 
     for (auto* item : scene->items()) {
         if (ViaItem* via = dynamic_cast<ViaItem*>(item)) {
-            holes.append({via->scenePos(), via->drillSize() / 2.0, via->idString()});
+            if (via->drillSize() > 0.001) {
+                const double r = via->drillSize() / 2.0;
+                holes.append({via->scenePos(), r, via->idString(), via});
+                maxHoleRadius = std::max(maxHoleRadius, r);
+            }
         } else if (PadItem* pad = dynamic_cast<PadItem*>(item)) {
-            if (pad->drillSize() > 0) {
-                holes.append({pad->scenePos(), pad->drillSize() / 2.0, pad->idString()});
+            if (pad->drillSize() > 0.001) {
+                const double r = pad->drillSize() / 2.0;
+                holes.append({pad->scenePos(), r, pad->idString(), nullptr});
+                maxHoleRadius = std::max(maxHoleRadius, r);
             }
         }
     }
 
-    const double minHoleToHole = 0.25; // 0.25mm default
+    const double minHoleToHole = std::max(0.25, m_rules.minClearance());
     QSet<QString> checkedPairs;
 
-    SpatialHashGrid<int> grid(5.0);
+    SpatialHashGrid<int> grid(std::max(5.0, maxHoleRadius * 2.0 + minHoleToHole));
     for (int i = 0; i < holes.size(); ++i) {
         grid.insert(holes[i].center, i);
     }
 
     for (int i = 0; i < holes.size(); ++i) {
         const auto& h1 = holes[i];
-        double rSearch = h1.radius + minHoleToHole + 1.0;
+        const double rSearch = h1.radius + maxHoleRadius + minHoleToHole + 0.05;
         QRectF searchRect(h1.center.x() - rSearch, h1.center.y() - rSearch, rSearch * 2, rSearch * 2);
         QList<int> candidateIndices = grid.queryBox(searchRect);
 
@@ -832,10 +933,19 @@ void PCBDRC::checkDrillClearance(QGraphicsScene* scene) {
             if (j <= i) continue;
             const auto& h2 = holes[j];
 
+            // Disjoint blind/buried vias do not share any copper/dielectric drill depth
+            if (h1.via && h2.via) {
+                const bool overlapZ = h1.via->spansLayer(h2.via->startLayer()) ||
+                                      h1.via->spansLayer(h2.via->endLayer()) ||
+                                      h2.via->spansLayer(h1.via->startLayer()) ||
+                                      h2.via->spansLayer(h1.via->endLayer());
+                if (!overlapZ) continue;
+            }
+
             double dist = QLineF(h1.center, h2.center).length();
             double edgeDist = dist - (h1.radius + h2.radius);
 
-            if (edgeDist < minHoleToHole) {
+            if (edgeDist < minHoleToHole - 1e-6) {
                 const QString pairKey = (h1.id < h2.id) ? (h1.id + "|" + h2.id) : (h2.id + "|" + h1.id);
                 if (checkedPairs.contains(pairKey)) continue;
                 checkedPairs.insert(pairKey);
@@ -889,33 +999,113 @@ void PCBDRC::checkFloatingCopper(QGraphicsScene* scene) {
 
 void PCBDRC::checkBoardEdge(QGraphicsScene* scene) {
     QPainterPath boardOutline;
+    QPainterPath filledBoard;
+    filledBoard.setFillRule(Qt::OddEvenFill);
+    QList<QPair<QPointF, QPointF>> edgeSegments;
     bool foundEdge = false;
+    bool hasClosedArea = false;
 
-    // Use standard Edge Cuts layer
+    // Collect Edge.Cuts outlines and line segments in scene coordinates
     for (auto* item : scene->items()) {
         PCBItem* pcbItem = dynamic_cast<PCBItem*>(item);
-        if (pcbItem && pcbItem->layer() == PCBLayerManager::EdgeCuts) {
-            boardOutline.addPath(pcbItem->sceneTransform().map(pcbItem->shape()));
-            foundEdge = true;
+        if (!pcbItem || pcbItem->layer() != PCBLayerManager::EdgeCuts) continue;
+
+        const QPainterPath mapped = pcbItem->sceneTransform().map(pcbItem->shape());
+        boardOutline.addPath(mapped);
+        foundEdge = true;
+
+        if (auto* trace = dynamic_cast<TraceItem*>(pcbItem)) {
+            const QPointF p1 = trace->mapToScene(trace->startPoint());
+            const QPointF p2 = trace->mapToScene(trace->endPoint());
+            if (QLineF(p1, p2).length() > 1e-5) {
+                edgeSegments.append({p1, p2});
+            }
+        } else {
+            // Closed polygon/ellipse/rect Edge.Cuts items directly contribute filled area
+            for (const QPolygonF& poly : mapped.toSubpathPolygons()) {
+                if (poly.size() >= 3 && QLineF(poly.first(), poly.last()).length() < 0.05) {
+                    double area2 = 0.0;
+                    for (int k = 0; k < poly.size(); ++k) {
+                        const QPointF& a = poly[k];
+                        const QPointF& b = poly[(k + 1) % poly.size()];
+                        area2 += (a.x() * b.y() - b.x() * a.y());
+                    }
+                    if (std::abs(area2) > 1e-2) {
+                        filledBoard.addPolygon(poly);
+                        hasClosedArea = true;
+                    }
+                }
+            }
         }
     }
 
     if (!foundEdge) return;
 
-    QRectF boardRect = boardOutline.boundingRect();
-    QPainterPath filledBoard;
-    filledBoard.addRect(boardRect);
+    // Chain open Edge.Cuts segments into closed board contour polygon(s)
+    // (supports L-shapes, notched boards, chamfers, and internal cutouts via OddEvenFill)
+    if (!edgeSegments.isEmpty()) {
+        constexpr double kEndpointTol = 0.05; // 50 um endpoint snapping tolerance
+        QVector<bool> used(edgeSegments.size(), false);
+        for (int i = 0; i < edgeSegments.size(); ++i) {
+            if (used[i]) continue;
+            used[i] = true;
+            QPolygonF loop;
+            loop << edgeSegments[i].first << edgeSegments[i].second;
 
-    double gap = m_rules.copperToEdge();
-    QRectF safeRect = boardRect.adjusted(gap, gap, -gap, -gap);
+            bool extended = true;
+            while (extended) {
+                extended = false;
+                const QPointF tail = loop.last();
+                if (loop.size() >= 4 && QLineF(tail, loop.first()).length() <= kEndpointTol) {
+                    break;
+                }
+                int bestIdx = -1;
+                bool reverseSeg = false;
+                double bestDist = kEndpointTol;
+                for (int j = 0; j < edgeSegments.size(); ++j) {
+                    if (used[j]) continue;
+                    const double dStart = QLineF(tail, edgeSegments[j].first).length();
+                    const double dEnd = QLineF(tail, edgeSegments[j].second).length();
+                    if (dStart <= bestDist) {
+                        bestDist = dStart;
+                        bestIdx = j;
+                        reverseSeg = false;
+                    }
+                    if (dEnd <= bestDist) {
+                        bestDist = dEnd;
+                        bestIdx = j;
+                        reverseSeg = true;
+                    }
+                }
+                if (bestIdx >= 0) {
+                    used[bestIdx] = true;
+                    loop << (reverseSeg ? edgeSegments[bestIdx].first : edgeSegments[bestIdx].second);
+                    extended = true;
+                }
+            }
+
+            if (loop.size() >= 4 && QLineF(loop.first(), loop.last()).length() <= kEndpointTol) {
+                loop.last() = loop.first();
+                filledBoard.addPolygon(loop);
+                hasClosedArea = true;
+            }
+        }
+    }
+
+    // Fallback to bounding box only if Edge.Cuts could not form any closed contour
+    if (!hasClosedArea) {
+        filledBoard.addRect(boardOutline.boundingRect());
+    }
+
+    const double gap = m_rules.copperToEdge();
 
     for (auto* item : scene->items()) {
         PCBItem* pcbItem = dynamic_cast<PCBItem*>(item);
         if (!pcbItem || pcbItem->layer() == PCBLayerManager::EdgeCuts || pcbItem->itemType() == PCBItem::RatsnestType) continue;
 
-        // Skip non-copper mechanical, drawing, and user documentation layers for edge clearance
+        // Skip unknown or non-copper/non-courtyard layers for edge clearance
         PCBLayer* l = PCBLayerManager::instance().layer(pcbItem->layer());
-        if (l && l->type() != PCBLayer::Copper && l->type() != PCBLayer::Courtyard) continue;
+        if (!l || (l->type() != PCBLayer::Copper && l->type() != PCBLayer::Courtyard)) continue;
 
         QPainterPath itemPath = pcbItem->sceneTransform().map(pcbItem->shape());
         
@@ -982,8 +1172,8 @@ void PCBDRC::checkAcuteAngles(QGraphicsScene* scene) {
 
     for (int i = 0; i < traces.size(); ++i) {
         TraceItem* t1 = traces[i];
-        QPointF p1_s = t1->startPoint();
-        QPointF p1_e = t1->endPoint();
+        QPointF p1_s = t1->mapToScene(t1->startPoint());
+        QPointF p1_e = t1->mapToScene(t1->endPoint());
 
         // Check both ends for other traces
         auto checkEnd = [&](const QPointF& common, const QPointF& other) {
@@ -1004,8 +1194,8 @@ void PCBDRC::checkAcuteAngles(QGraphicsScene* scene) {
                 if (checkedPairs.contains(pairKey)) continue;
 
                 // Find the other point of t2
-                QPointF p2_s = t2->startPoint();
-                QPointF p2_e = t2->endPoint();
+                QPointF p2_s = t2->mapToScene(t2->startPoint());
+                QPointF p2_e = t2->mapToScene(t2->endPoint());
                 QPointF p2_other;
                 
                 // Fuzzy point comparison
@@ -1056,7 +1246,10 @@ void PCBDRC::checkStubs(QGraphicsScene* scene) {
 
     for (int i = 0; i < traces.size(); ++i) {
         TraceItem* t1 = traces[i];
-        QPointF ends[2] = { t1->startPoint(), t1->endPoint() };
+        QPointF ends[2] = {
+            t1->mapToScene(t1->startPoint()),
+            t1->mapToScene(t1->endPoint())
+        };
 
         for (int e = 0; e < 2; ++e) {
             const QPointF& pt = ends[e];

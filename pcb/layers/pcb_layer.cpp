@@ -4,6 +4,8 @@
  */
 
 #include "pcb_layer.h"
+#include "theme.h"
+#include "theme_manager.h"
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QDebug>
@@ -29,10 +31,10 @@ PCBLayer::PCBLayer(int id, const QString& name, LayerType type, Side side)
                                     : PCBLayerManager::copperBottomColor();
             break;
         case Silkscreen:
-            m_color = (side == Top) ? QColor(0, 200, 200) : QColor(0, 128, 128); // Cyan / Dark Cyan
+            m_color = (side == Top) ? PCBLayerManager::silkscreenColor() : QColor(200, 200, 200);
             break;
         case Soldermask:
-            m_color = (side == Top) ? QColor(200, 0, 200, 120) : QColor(128, 0, 128, 120); // Translucent Purple
+            m_color = (side == Top) ? PCBLayerManager::soldermaskColor() : QColor(20, 40, 100, 140);
             break;
         case Paste:
             m_color = (side == Top) ? QColor(128, 200, 255) : QColor(64, 128, 200); // Light Blue / Dark Blue Paste
@@ -110,6 +112,52 @@ PCBLayerManager::PCBLayerManager()
 {
     initializeStandardLayers();
     updateStackupFromLayerCount(2);
+    if (PCBTheme* theme = ThemeManager::theme()) {
+        syncColorsFromTheme(theme);
+    }
+}
+
+void PCBLayerManager::syncColorsFromTheme(const PCBTheme* theme) {
+    if (!theme) return;
+    auto setCol = [this](int id, const QColor& c) {
+        if (PCBLayer* l = layer(id)) l->setColor(c);
+    };
+    setCol(TopCopper, theme->topCopper());
+    setCol(BottomCopper, theme->bottomCopper());
+    setCol(TopSilkscreen, theme->topSilkscreen());
+    setCol(BottomSilkscreen, theme->bottomSilkscreen());
+    setCol(TopSoldermask, theme->topSoldermask());
+    setCol(BottomSoldermask, theme->bottomSoldermask());
+    setCol(EdgeCuts, theme->edgeCuts());
+
+    // Adjust Courtyard/Fab contrast for Light vs Dark themes
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    setCol(TopCourtyard, isLight ? QColor(180, 110, 20) : QColor(200, 200, 160));
+    setCol(BottomCourtyard, isLight ? QColor(130, 80, 20) : QColor(128, 128, 96));
+    setCol(TopFabrication, isLight ? QColor(71, 85, 105) : QColor(144, 160, 176));
+    setCol(BottomFabrication, isLight ? QColor(100, 116, 139) : QColor(160, 144, 128));
+    emit layerListChanged();
+}
+
+void PCBLayerManager::setDimInactiveLayers(bool dim) {
+    if (m_dimInactiveLayers != dim) {
+        m_dimInactiveLayers = dim;
+        emit activeLayerChanged(m_activeLayerId);
+    }
+}
+
+double PCBLayerManager::effectiveLayerOpacity(int layerId) const {
+    double baseOp = 1.0;
+    for (const auto& l : m_layers) {
+        if (l.id() == layerId) {
+            baseOp = l.opacity();
+            break;
+        }
+    }
+    if (m_dimInactiveLayers && layerId != m_activeLayerId && layerId != EdgeCuts) {
+        return qBound(0.05, baseOp * m_inactiveLayerOpacity, 1.0);
+    }
+    return qBound(0.0, baseOp, 1.0);
 }
 
 PCBLayerManager& PCBLayerManager::instance() {

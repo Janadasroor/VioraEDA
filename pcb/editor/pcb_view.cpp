@@ -61,7 +61,8 @@ PCBView::PCBView(QWidget *parent)
     setViewportUpdateMode(QGraphicsView::FullViewportUpdate);
     setOptimizationFlags(QGraphicsView::DontSavePainterState | QGraphicsView::DontAdjustForAntialiasing);
     setCacheMode(QGraphicsView::CacheBackground);
-    setBackgroundBrush(QBrush(QColor(30, 30, 35)));
+    PCBTheme* initTheme = ThemeManager::theme();
+    setBackgroundBrush(QBrush(initTheme ? initTheme->canvasBackground() : QColor(10, 10, 12)));
     setMouseTracking(true);
     
     setFocusPolicy(Qt::StrongFocus);
@@ -77,7 +78,10 @@ PCBView::PCBView(QWidget *parent)
 }
 
 PCBView::~PCBView() {
-    // Tool will be cleaned up by registry
+    if (m_currentTool) {
+        m_currentTool->deactivate();
+        m_currentTool = nullptr;
+    }
 }
 
 void PCBView::setCurrentTool(const QString& toolName) {
@@ -373,14 +377,6 @@ void PCBView::keyPressEvent(QKeyEvent *event) {
         return true;
     };
 
-    // Forward to current tool FIRST
-    if (m_currentTool) {
-        m_currentTool->keyPressEvent(event);
-        if (event->isAccepted()) {
-            return;
-        }
-    }
-
     // 1. Handle Global Multi-key Shortcuts (Undo/Redo/Clipboard)
     if (event->modifiers() & Qt::ControlModifier) {
         switch (event->key()) {
@@ -637,35 +633,58 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
 }
 
 void PCBView::drawBackground(QPainter *painter, const QRectF &rect) {
-    // Fill background
-    QColor bgColor(30, 30, 30); // Dark background
+    PCBTheme* theme = ThemeManager::theme();
+    const QColor bgColor = theme ? theme->canvasBackground() : QColor(10, 10, 12);
+    const QColor majorGridColor = theme ? theme->gridPrimary() : QColor(80, 80, 90);
+    const QColor minorGridColor = theme ? theme->gridSecondary() : QColor(50, 50, 55);
+
     painter->fillRect(rect, bgColor);
 
+    const double viewScale = qMax(1e-4, static_cast<double>(transform().m11()));
+
+    // Draw subtle board origin (0,0) crosshair when visible
+    if (rect.left() <= 0.0 && rect.right() >= 0.0 && rect.top() <= 0.0 && rect.bottom() >= 0.0) {
+        QColor axisCol = majorGridColor;
+        axisCol.setAlpha(150);
+        QPen axisPen(axisCol, 1.0, Qt::DashLine);
+        axisPen.setCosmetic(true);
+        painter->setPen(axisPen);
+        const qreal arm = 8.0 / viewScale;
+        painter->drawLine(QPointF(-arm, 0.0), QPointF(arm, 0.0));
+        painter->drawLine(QPointF(0.0, -arm), QPointF(0.0, arm));
+    }
+
     // Don't draw grid if it's too fine for the current zoom level (performance)
-    double viewScale = transform().m11();
     if (m_gridSize * viewScale < 5.0) {
-        return; 
+        return;
     }
 
-    // Draw grid points (Dot Grid)
-    QColor gridColor(60, 60, 60);
+    const qreal minorDotR = qMax(0.7, qMin(1.5, m_gridSize * viewScale * 0.04)) / viewScale;
+    const qreal majorDotR = qMax(1.25, qMin(2.4, m_gridSize * viewScale * 0.07)) / viewScale;
+
+    const long long xIdxStart = static_cast<long long>(std::floor(rect.left() / m_gridSize));
+    const long long xIdxEnd   = static_cast<long long>(std::ceil(rect.right() / m_gridSize));
+    const long long yIdxStart = static_cast<long long>(std::floor(rect.top() / m_gridSize));
+    const long long yIdxEnd   = static_cast<long long>(std::ceil(rect.bottom() / m_gridSize));
+
     painter->setPen(Qt::NoPen);
-    painter->setBrush(gridColor);
-
-    // Calculate dot size - proportional to grid but with a minimum visual size
-    qreal dotSize = m_gridSize * 0.1;
-    if (dotSize * viewScale < 1.5) {
-        dotSize = 1.5 / viewScale; // Ensure at least 1.5 pixels on screen
+    painter->setBrush(minorGridColor);
+    for (long long xi = xIdxStart; xi <= xIdxEnd; ++xi) {
+        const qreal x = xi * m_gridSize;
+        const bool xMaj = (xi % 5 == 0);
+        for (long long yi = yIdxStart; yi <= yIdxEnd; ++yi) {
+            if (xMaj && (yi % 5 == 0)) continue;
+            painter->drawEllipse(QPointF(x, yi * m_gridSize), minorDotR, minorDotR);
+        }
     }
-    
-    // Calculate start points aligned to grid
-    qreal left = std::floor(rect.left() / m_gridSize) * m_gridSize;
-    qreal top = std::floor(rect.top() / m_gridSize) * m_gridSize;
 
-    // Draw dots
-    for (qreal x = left; x < rect.right(); x += m_gridSize) {
-        for (qreal y = top; y < rect.bottom(); y += m_gridSize) {
-            painter->drawEllipse(QPointF(x, y), dotSize/2, dotSize/2);
+    painter->setBrush(majorGridColor);
+    for (long long xi = xIdxStart; xi <= xIdxEnd; ++xi) {
+        if (xi % 5 != 0) continue;
+        const qreal x = xi * m_gridSize;
+        for (long long yi = yIdxStart; yi <= yIdxEnd; ++yi) {
+            if (yi % 5 != 0) continue;
+            painter->drawEllipse(QPointF(x, yi * m_gridSize), majorDotR, majorDotR);
         }
     }
 }

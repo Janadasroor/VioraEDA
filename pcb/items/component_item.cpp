@@ -6,6 +6,7 @@
 #include "component_item.h"
 #include "pad_item.h"
 #include "theme_manager.h"
+#include "../layers/pcb_layer.h"
 #include "../../footprints/footprint_library.h"
 #include <QPainter>
 #include <QStyleOptionGraphicsItem>
@@ -26,28 +27,52 @@ namespace {
 constexpr int kFootprintPrimitiveLayerKey = 0x46504C59; // "FPLY"
 
 QColor footprintLayerColor(Flux::Model::FootprintPrimitive::Layer layer, PCBTheme* theme) {
-    if (!theme) return QColor(255, 255, 100);
+    auto fromMgr = [&](int layerId, const QColor& fallback) -> QColor {
+        if (PCBLayer* l = PCBLayerManager::instance().layer(layerId)) {
+            return l->color();
+        }
+        return fallback;
+    };
 
     switch (layer) {
-    case Flux::Model::FootprintPrimitive::Top_Copper: return theme->topCopper();
-    case Flux::Model::FootprintPrimitive::Bottom_Copper: return theme->bottomCopper();
-    case Flux::Model::FootprintPrimitive::Top_Silkscreen: return theme->topSilkscreen();
-    case Flux::Model::FootprintPrimitive::Bottom_Silkscreen: return theme->bottomSilkscreen();
-    case Flux::Model::FootprintPrimitive::Top_SolderMask: return theme->topSoldermask();
-    case Flux::Model::FootprintPrimitive::Bottom_SolderMask: return theme->bottomSoldermask();
-    case Flux::Model::FootprintPrimitive::Top_Courtyard: return theme->edgeCuts().lighter(115);
-    case Flux::Model::FootprintPrimitive::Bottom_Courtyard: return theme->edgeCuts().darker(110);
-    case Flux::Model::FootprintPrimitive::Top_Fabrication: return theme->componentOutline();
-    case Flux::Model::FootprintPrimitive::Bottom_Fabrication: return theme->componentOutline().darker(120);
-    case Flux::Model::FootprintPrimitive::Top_SolderPaste: return theme->padFill().lighter(125);
-    case Flux::Model::FootprintPrimitive::Bottom_SolderPaste: return theme->padFill().darker(105);
-    case Flux::Model::FootprintPrimitive::Top_Adhesive: return QColor(168, 85, 247);
-    case Flux::Model::FootprintPrimitive::Bottom_Adhesive: return QColor(217, 70, 239);
-    case Flux::Model::FootprintPrimitive::Inner_Copper_1: return theme->topCopper().lighter(120);
-    case Flux::Model::FootprintPrimitive::Inner_Copper_2: return theme->bottomCopper().lighter(120);
-    case Flux::Model::FootprintPrimitive::Inner_Copper_3: return theme->topCopper().darker(115);
-    case Flux::Model::FootprintPrimitive::Inner_Copper_4: return theme->bottomCopper().darker(115);
-    default: return theme->multiLayer();
+    case Flux::Model::FootprintPrimitive::Top_Copper:
+        return fromMgr(PCBLayerManager::TopCopper, theme ? theme->topCopper() : QColor(220, 40, 40));
+    case Flux::Model::FootprintPrimitive::Bottom_Copper:
+        return fromMgr(PCBLayerManager::BottomCopper, theme ? theme->bottomCopper() : QColor(59, 130, 246));
+    case Flux::Model::FootprintPrimitive::Top_Silkscreen:
+        return fromMgr(PCBLayerManager::TopSilkscreen, theme ? theme->topSilkscreen() : QColor(240, 240, 240));
+    case Flux::Model::FootprintPrimitive::Bottom_Silkscreen:
+        return fromMgr(PCBLayerManager::BottomSilkscreen, theme ? theme->bottomSilkscreen() : QColor(200, 200, 200));
+    case Flux::Model::FootprintPrimitive::Top_SolderMask:
+        return fromMgr(PCBLayerManager::TopSoldermask, theme ? theme->topSoldermask() : QColor(20, 100, 40, 140));
+    case Flux::Model::FootprintPrimitive::Bottom_SolderMask:
+        return fromMgr(PCBLayerManager::BottomSoldermask, theme ? theme->bottomSoldermask() : QColor(20, 40, 100, 140));
+    case Flux::Model::FootprintPrimitive::Top_Courtyard:
+        return fromMgr(PCBLayerManager::TopCourtyard, theme ? theme->edgeCuts() : QColor(200, 200, 160));
+    case Flux::Model::FootprintPrimitive::Bottom_Courtyard:
+        return fromMgr(PCBLayerManager::BottomCourtyard, theme ? theme->edgeCuts().darker(115) : QColor(128, 128, 96));
+    case Flux::Model::FootprintPrimitive::Top_Fabrication:
+        return fromMgr(PCBLayerManager::TopFabrication, theme ? theme->componentOutline() : QColor(144, 160, 176));
+    case Flux::Model::FootprintPrimitive::Bottom_Fabrication:
+        return fromMgr(PCBLayerManager::BottomFabrication, theme ? theme->componentOutline().darker(120) : QColor(160, 144, 128));
+    case Flux::Model::FootprintPrimitive::Top_SolderPaste:
+        return fromMgr(PCBLayerManager::TopPaste, theme ? theme->padFill().lighter(125) : QColor(128, 200, 255));
+    case Flux::Model::FootprintPrimitive::Bottom_SolderPaste:
+        return fromMgr(PCBLayerManager::BottomPaste, theme ? theme->padFill().darker(105) : QColor(64, 128, 200));
+    case Flux::Model::FootprintPrimitive::Top_Adhesive:
+        return fromMgr(PCBLayerManager::TopAdhesive, QColor(168, 85, 247));
+    case Flux::Model::FootprintPrimitive::Bottom_Adhesive:
+        return fromMgr(PCBLayerManager::BottomAdhesive, QColor(217, 70, 239));
+    case Flux::Model::FootprintPrimitive::Inner_Copper_1:
+        return fromMgr(101, QColor(200, 200, 50));
+    case Flux::Model::FootprintPrimitive::Inner_Copper_2:
+        return fromMgr(102, QColor(200, 50, 200));
+    case Flux::Model::FootprintPrimitive::Inner_Copper_3:
+        return fromMgr(103, QColor(50, 200, 200));
+    case Flux::Model::FootprintPrimitive::Inner_Copper_4:
+        return fromMgr(104, QColor(200, 100, 50));
+    default:
+        return theme ? theme->multiLayer() : QColor(255, 255, 100);
     }
 }
 }
@@ -131,6 +156,16 @@ void ComponentItem::setName(const QString& name) {
     if (m_model) {
         m_model->setName(name);
     }
+    if (m_label && !name.isEmpty()) {
+        m_label->setText(name);
+        const qreal targetHeight = 1.0;
+        const QRectF br = m_label->boundingRect();
+        if (br.height() > 0.0) {
+            m_label->setScale(targetHeight / br.height());
+        }
+        const qreal s = m_label->scale();
+        m_label->setPos(-br.width() * s / 2.0, -br.height() * s / 2.0);
+    }
 }
 
 void ComponentItem::setValue(const QString& value) {
@@ -197,10 +232,35 @@ QPainterPath ComponentItem::shape() const {
 }
 
 void ComponentItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) {
+    Q_UNUSED(option)
     Q_UNUSED(widget)
-    QStyleOptionGraphicsItem opt = *option;
-    opt.state &= ~QStyle::State_Selected;
     drawSelectionGlow(painter);
+}
+
+void ComponentItem::refreshTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    const QColor outlineCol = theme ? theme->componentOutline() : QColor(52, 211, 153);
+    if (m_body) {
+        m_body->setPen(QPen(outlineCol, 0.15));
+    }
+    if (m_label) {
+        m_label->setBrush(QBrush(outlineCol));
+    }
+    for (QGraphicsItem* item : m_footprintItems) {
+        if (!item) continue;
+        const QVariant layerVar = item->data(kFootprintPrimitiveLayerKey);
+        if (!layerVar.isValid()) continue;
+        const auto primLayer = static_cast<Flux::Model::FootprintPrimitive::Layer>(layerVar.toInt());
+        QPen pen(footprintLayerColor(primLayer, theme), 0.15);
+        pen.setCapStyle(Qt::RoundCap);
+        pen.setJoinStyle(Qt::RoundJoin);
+        if (auto* li = dynamic_cast<QGraphicsLineItem*>(item)) {
+            li->setPen(pen);
+        } else if (auto* si = dynamic_cast<QAbstractGraphicsShapeItem*>(item)) {
+            si->setPen(pen);
+        }
+    }
+    update();
 }
 
 void ComponentItem::createBody() {
@@ -368,19 +428,21 @@ void ComponentItem::updatePads() {
 QJsonObject ComponentItem::toJson() const {
     QJsonObject json = m_model->toJson();
     json["type"] = itemTypeName();
+    writeBaseMetadataToJson(json);
     return json;
 }
 
 bool ComponentItem::fromJson(const QJsonObject& json) {
     if (json["type"].toString() != itemTypeName()) return false;
-    
+
+    PCBItem::fromJson(json);
     m_model->fromJson(json);
     setId(m_model->id());
     setName(m_model->name());
     setLayer(m_model->layer());
     setPos(m_model->pos());
     setRotation(m_model->rotation());
-    
+
     createPads(); // Regenerate UI wrappers from model
     update();
     return true;
@@ -390,11 +452,12 @@ PCBItem* ComponentItem::clone() const {
     ComponentModel* newModel = m_model->clone();
     QUuid newId = QUuid::createUuid();
     newModel->setId(newId);
-    
+
     ComponentItem* newItem = new ComponentItem(newModel, parentItem());
     newItem->m_ownsModel = true;
     newItem->setId(newId);
     newItem->setName(name());
     newItem->setLayer(layer());
+    copyBaseMetadataTo(newItem);
     return newItem;
 }

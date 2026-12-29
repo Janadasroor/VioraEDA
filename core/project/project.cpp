@@ -73,14 +73,30 @@ void Project::updateModified() {
     setModified(true);
 }
 
+namespace {
+QString sanitizeProjectFileStem(const QString& name) {
+    QString clean = name.trimmed();
+    clean.replace(QLatin1Char('/'), QLatin1Char('_'));
+    clean.replace(QLatin1Char('\\'), QLatin1Char('_'));
+    clean.replace(QStringLiteral(".."), QStringLiteral("_"));
+    clean.remove(QChar('\0'));
+    if (clean.isEmpty() || clean == QLatin1String(".") || clean == QLatin1String("..")) {
+        clean = QStringLiteral("Untitled");
+    }
+    return clean;
+}
+} // namespace
+
 QString Project::projectFilePath() const {
     if (m_path.isEmpty()) return QString();
-    return m_path + "/" + m_name + ".viospice";
+    const QString stem = sanitizeProjectFileStem(m_name);
+    return QDir(m_path).filePath(stem + QStringLiteral(".viospice"));
 }
 
 QString Project::schematicFilePath() const {
     if (m_path.isEmpty()) return QString();
-    return m_path + "/" + m_name + ".flxsch";
+    const QString stem = sanitizeProjectFileStem(m_name);
+    return QDir(m_path).filePath(stem + QStringLiteral(".flxsch"));
 }
 
 QJsonObject Project::toJson() const {
@@ -100,7 +116,9 @@ QJsonObject Project::toJson() const {
 bool Project::fromJson(const QJsonObject& json) {
     m_id = QUuid(json["id"].toString());
     m_name = json["name"].toString();
-    m_path = json["path"].toString();
+    if (m_path.isEmpty()) {
+        m_path = json["path"].toString();
+    }
     m_description = json["description"].toString();
     m_type = static_cast<ProjectType>(json["type"].toInt());
     m_author = json["author"].toString();

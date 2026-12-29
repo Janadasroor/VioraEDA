@@ -9,7 +9,9 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLBuffer>
+#include <QOpenGLVertexArrayObject>
 #include <QOpenGLFramebufferObject>
+#include <QPointer>
 #include <QMatrix4x4>
 #include <QQuaternion>
 #include <QMouseEvent>
@@ -22,11 +24,15 @@
 #include <QHash>
 #include <QMap>
 #include <QSet>
+#include "../models/drc_types.h"
 #include <QColor>
 #include <QLibrary>
 
+class TestPCBSystem;
+
 class PCB3DView : public QOpenGLWidget, protected QOpenGLFunctions {
     Q_OBJECT
+    friend class TestPCBSystem;
 public:
     explicit PCB3DView(QWidget* parent = nullptr);
     ~PCB3DView() override;
@@ -44,6 +50,15 @@ public:
     void setShowStats(bool enabled);
     void setSelectedOnly(bool enabled);
     void setNetFilter(const QString& netName);
+    void setSelectedComponent(const QUuid& id);
+    void setHighlightedNet(const QString& netName);
+    QString highlightedNet() const { return m_highlightedNet; }
+    void setClipPlane(int axis, float normalizedPos, bool invert = false);
+    int clipAxis() const { return m_clipAxis; }
+    float clipPosition() const { return m_clipPos; }
+    void setDrcViolations(const QList<DRCViolation>& violations);
+    void setShowDrcMarkers(bool show);
+    int drcViolationCount() const { return int(m_drcViolations.size()); }
     void setSubstrateAlpha(float alpha);
     void setEnhancedLighting(bool enabled);
     void setOrthographic(bool enabled);
@@ -88,7 +103,7 @@ protected:
 
 private:
     enum class RenderMode { Full, Fast };
-    enum class MaterialKind { SolderMask, Dielectric, CopperTop, CopperBottom, CopperInner, Plating, Silkscreen, Plastic, ComponentMetal, ComponentLED, Collision, AxisX, AxisY, AxisZ };
+    enum class MaterialKind { SolderMask, Dielectric, CopperTop, CopperBottom, CopperInner, Plating, DrillHole, Silkscreen, Plastic, ComponentEpoxy, ComponentCeramic, ComponentResistor, ComponentFerrite, ComponentMetal, ComponentGold, ComponentLED, Collision, AxisX, AxisY, AxisZ };
     enum class LayerFlag { Substrate, Dielectric, CopperTop, CopperInner, CopperBottom, Plating, Silkscreen, Component };
 
 public:
@@ -106,6 +121,21 @@ private:
         QUuid id;
         QVector3D bmin;
         QVector3D bmax;
+        float explodeFactor = 1.0f;
+        QString package;
+        QString primaryNet;
+    };
+    struct NetSeg {
+        QVector3D a;
+        QVector3D b;
+        float explodeFactor = 0.0f;
+        QString net;
+    };
+    struct NetPad {
+        QVector3D pos;
+        float r = 0.4f;
+        float explodeFactor = 0.0f;
+        QString net;
     };
     struct ComponentDraw {
         QUuid id;
@@ -119,6 +149,9 @@ private:
     struct GpuBatch {
         int first = 0;
         int count = 0;
+        int indexFirst = 0;
+        int indexCount = 0;
+        float explodeFactor = 0.0f;
         MaterialKind material = MaterialKind::Plastic;
         LayerFlag layer = LayerFlag::Substrate;
         bool castShadow = false;
@@ -176,6 +209,7 @@ private:
     ObjMesh loadOBJ(const QString& path);
     ObjMesh loadObjMeshFromText(const QString& text) const;
     ObjMesh loadVrmlMeshFromText(const QString& text) const;
+    ObjMesh loadStlMeshFromBytes(const QByteArray& bytes) const;
     ObjMesh loadStepMeshFromText(const QString& text) const;
     ObjMesh loadIgesMeshFromText(const QString& text) const;
     QString expandModelEnvVars(const QString& rawPath) const;
@@ -216,11 +250,13 @@ private:
                                  int first, int count,
                                  QVector3D& bmin, QVector3D& bmax);
 
-    QGraphicsScene* m_scene = nullptr;
+    QPointer<QGraphicsScene> m_scene;
     QOpenGLShaderProgram m_shader;
     QOpenGLShaderProgram m_pickShader;
     QOpenGLShaderProgram m_shadowShader;
+    QOpenGLVertexArrayObject m_vao;
     QOpenGLBuffer m_staticVbo{QOpenGLBuffer::VertexBuffer};
+    QOpenGLBuffer m_staticEbo{QOpenGLBuffer::IndexBuffer};
     mutable QOpenGLFramebufferObject* m_pickFbo = nullptr;
     mutable QOpenGLFramebufferObject* m_shadowFbo = nullptr;
     bool m_glSupported = true;
@@ -228,6 +264,15 @@ private:
     QVector<GpuBatch> m_batches;
     QVector<ComponentDraw> m_componentDraws;
     QVector<PickProxy> m_pickProxies;
+    QVector<NetSeg> m_netSegs;
+    QVector<NetPad> m_netPads;
+    QUuid m_selectedId;
+    QString m_highlightedNet;
+    int m_clipAxis = 0;       // 0=Off, 1=X, 2=Y, 3=Z
+    float m_clipPos = 0.5f;   // 0..1 across board bounds
+    bool m_clipInvert = false;
+    QList<DRCViolation> m_drcViolations;
+    bool m_showDrcMarkers = true;
     QHash<QString, MeshBake> m_meshBakeCache;
     QMap<QString, ObjMesh> m_objCache;
     QSet<QUuid> m_collidedComponents;
@@ -240,8 +285,10 @@ private:
     QVector3D m_boundsMin = QVector3D(0, 0, 0);
     QVector3D m_boundsMax = QVector3D(0, 0, 0);
     int m_totalTriangles = 0;
+    int m_uniqueVertices = 0;
 
     bool m_sceneDirty = true;
+    bool m_shadowDirty = true;
     bool m_showSubstrate = true;
     bool m_showCopperTop = true;
     bool m_showCopperBottom = true;

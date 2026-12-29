@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QVector>
 #include <QString>
+#include "../layers/pcb_layer.h"
 
 struct StackupLayer {
     QString name;
@@ -51,6 +52,8 @@ public:
     ~LayerStackupDialog() override = default;
 
     QVector<StackupLayer> stackupLayers() const { return m_layers; }
+    int copperLayerCount() const;
+    PCBLayerManager::BoardStackup toBoardStackup() const;
     double totalBoardThicknessMm() const;
 
 private slots:
@@ -61,6 +64,7 @@ private slots:
 
 private:
     void setupUI();
+    void applyTheme();
     void loadDefaultStackup(int layerCount);
     void updateGraphicPreview();
 

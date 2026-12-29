@@ -4,6 +4,7 @@
  */
 
 #include "manufacturing_package_dialog.h"
+#include "theme_manager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -17,6 +18,7 @@ ManufacturingPackageDialog::ManufacturingPackageDialog(QWidget* parent)
     : QDialog(parent) {
     setWindowTitle("Generate One-Click Manufacturing Package");
     resize(500, 320);
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
     setupUI();
 }
 

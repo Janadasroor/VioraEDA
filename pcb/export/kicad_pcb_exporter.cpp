@@ -11,11 +11,12 @@
 #include "../items/copper_pour_item.h"
 #include "../layers/pcb_layer.h"
 
-#include <QFile>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QMap>
 #include <QSet>
 #include <QtMath>
+#include <algorithm>
 
 namespace {
 
@@ -28,12 +29,18 @@ QString formatKiCadLayer(int layerId) {
     if (layerId == PCBLayerManager::BottomSoldermask) return "B.Mask";
     if (layerId == PCBLayerManager::EdgeCuts) return "Edge.Cuts";
 
-    // Inner copper layers
-    if (layerId >= 2 && layerId <= 31) {
-        return QString("In%1.Cu").arg(layerId - 1);
+    // Inner copper layers (VioraEDA assigns In1.Cu..In30.Cu to 101..130)
+    if (layerId >= 101 && layerId <= 130) {
+        return QString("In%1.Cu").arg(layerId - 100);
     }
 
     return "F.Cu";
+}
+
+QString escapeKiCadStr(QString s) {
+    s.replace('\\', "\\\\");
+    s.replace('"', "\\\"");
+    return s;
 }
 
 } // namespace
@@ -45,7 +52,7 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
         return stats;
     }
 
-    QFile file(filePath);
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         stats.error = "Could not open output file for writing: " + filePath;
         return stats;
@@ -79,9 +86,36 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
 
     out << "  (paper \"A4\")\n";
 
+    // Collect active inner copper layer indices (1..30) from stackup and scene items
+    QSet<int> innerCopperIndices;
+    const int stackCopper = PCBLayerManager::instance().copperLayerCount();
+    for (int idx = 1; idx <= stackCopper - 2 && idx <= 30; ++idx) {
+        innerCopperIndices.insert(idx);
+    }
+    for (QGraphicsItem* item : scene->items()) {
+        if (auto* pi = dynamic_cast<PCBItem*>(item)) {
+            if (pi->layer() >= 101 && pi->layer() <= 130) {
+                innerCopperIndices.insert(pi->layer() - 100);
+            }
+        }
+        if (auto* via = dynamic_cast<ViaItem*>(item)) {
+            if (via->startLayer() >= 101 && via->startLayer() <= 130) {
+                innerCopperIndices.insert(via->startLayer() - 100);
+            }
+            if (via->endLayer() >= 101 && via->endLayer() <= 130) {
+                innerCopperIndices.insert(via->endLayer() - 100);
+            }
+        }
+    }
+    QList<int> sortedInner = innerCopperIndices.values();
+    std::sort(sortedInner.begin(), sortedInner.end());
+
     // Layers definition
     out << "  (layers\n";
     out << "    (0 \"F.Cu\" signal)\n";
+    for (int idx : sortedInner) {
+        out << QString("    (%1 \"In%1.Cu\" signal)\n").arg(idx);
+    }
     out << "    (31 \"B.Cu\" signal)\n";
     out << "    (36 \"B.SilkS\" user \"B.Silkscreen\")\n";
     out << "    (37 \"F.SilkS\" user \"F.Silkscreen\")\n";
@@ -98,7 +132,7 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
 
     // 3. Write Nets
     for (auto it = netMap.begin(); it != netMap.end(); ++it) {
-        out << QString("  (net %1 \"%2\")\n").arg(it.value()).arg(it.key());
+        out << QString("  (net %1 \"%2\")\n").arg(it.value()).arg(escapeKiCadStr(it.key()));
     }
     out << "\n";
 
@@ -125,17 +159,17 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
             QString fpName = comp->componentType().isEmpty() ? "Component" : comp->componentType();
 
             out << QString("  (footprint \"VioSpice:%1\" (layer \"%2\") (at %3 %4 %5)\n")
-                       .arg(fpName)
+                       .arg(escapeKiCadStr(fpName))
                        .arg(layerStr)
                        .arg(pos.x(), 0, 'f', 4)
                        .arg(pos.y(), 0, 'f', 4)
                        .arg(rot, 0, 'f', 1);
 
             out << QString("    (property \"Reference\" \"%1\" (at 0 -2.5 0) (layer \"%2.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n")
-                       .arg(refDes)
+                       .arg(escapeKiCadStr(refDes))
                        .arg(layerStr.left(1));
             out << QString("    (property \"Value\" \"%1\" (at 0 2.5 0) (layer \"%2.Fab\") (effects (font (size 1 1) (thickness 0.15))))\n")
-                       .arg(comp->value())
+                       .arg(escapeKiCadStr(comp->value()))
                        .arg(layerStr.left(1));
 
             // Export Pads inside component
@@ -172,7 +206,7 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
                     }
 
                     if (netId > 0) {
-                        out << QString("      (net %1 \"%2\")\n").arg(netId).arg(padNetName);
+                        out << QString("      (net %1 \"%2\")\n").arg(netId).arg(escapeKiCadStr(padNetName));
                     }
                     out << "    )\n";
                 }
@@ -264,26 +298,28 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
             stats.zonesCount++;
             int netId = netMap.value(pour->netName().trimmed(), 0);
 
+            const QString zoneLayer = formatKiCadLayer(pour->layer());
             out << QString("  (zone (net %1) (net_name \"%2\") (layer \"%3\") (hatch edge 0.5)\n")
                        .arg(netId)
-                       .arg(pour->netName().trimmed())
-                       .arg(formatKiCadLayer(pour->layer()));
+                       .arg(escapeKiCadStr(pour->netName().trimmed()))
+                       .arg(zoneLayer);
 
             out << "    (connect_pads (clearance 0.5))\n";
             out << "    (min_thickness 0.25)\n";
-            out << "    (filled_polygon\n";
-            out << "      (pts\n";
 
             QPolygonF poly = pour->polygon();
+            QString ptsBlock;
+            QTextStream ptsOut(&ptsBlock);
             for (int i = 0; i < poly.size(); ++i) {
                 QPointF pt = pour->mapToScene(poly[i]);
-                out << QString("        (xy %1 %2)\n")
+                ptsOut << QString("        (xy %1 %2)\n")
                            .arg(pt.x(), 0, 'f', 4)
                            .arg(pt.y(), 0, 'f', 4);
             }
 
-            out << "      )\n";
-            out << "    )\n";
+            out << "    (polygon\n      (pts\n" << ptsBlock << "      )\n    )\n";
+            out << QString("    (filled_polygon\n      (layer \"%1\")\n      (pts\n").arg(zoneLayer)
+                << ptsBlock << "      )\n    )\n";
             out << "  )\n\n";
         }
     }
@@ -291,7 +327,11 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
     // Close Root (kicad_pcb)
     out << ")\n";
 
-    file.close();
+    out.flush();
+    if (!file.commit()) {
+        stats.error = "Failed to commit KiCad PCB file: " + file.errorString();
+        return stats;
+    }
     stats.success = true;
     return stats;
 }

@@ -119,7 +119,11 @@ MainWindow::MainWindow(QWidget *parent)
     , m_api(nullptr)
     , m_selectionFilter(nullptr) {
 
-    setWindowTitle("Viora EDA - PCB Editor");
+    setWindowTitle("Viora EDA - PCB Editor[*]");
+    connect(m_undoStack, &QUndoStack::cleanChanged, this, [this](bool clean) {
+        setProperty("unsavedChanges", !clean);
+        setWindowModified(!clean);
+    });
     setMinimumSize(800, 600);
     resize(1100, 800);
     setObjectName("PCBEditor");
@@ -233,7 +237,6 @@ MainWindow::MainWindow(QWidget *parent)
 }
 
 MainWindow::~MainWindow() {
-    this->disconnect();
     SyncManager::instance().disconnect(this);
     if (m_scene) {
         m_scene->blockSignals(true);
@@ -394,6 +397,24 @@ void MainWindow::onPropertyChanged(const QString& name, const QVariant& value) {
             if (name == "Pad Shape") {
                 if (PadItem* pad = dynamic_cast<PadItem*>(item)) {
                     oldValue = pad->padShape();
+                    found = true;
+                }
+            }
+            else if (name == "Pad Number") {
+                if (PadItem* pad = dynamic_cast<PadItem*>(item)) {
+                    oldValue = pad->model() ? pad->model()->number() : QString();
+                    found = true;
+                }
+            }
+            else if (name == "Value") {
+                if (ComponentItem* comp = dynamic_cast<ComponentItem*>(item)) {
+                    oldValue = comp->value();
+                    found = true;
+                }
+            }
+            else if (name == "Component Type") {
+                if (ComponentItem* comp = dynamic_cast<ComponentItem*>(item)) {
+                    oldValue = comp->componentType();
                     found = true;
                 }
             }
@@ -576,6 +597,17 @@ void MainWindow::onPropertyChanged(const QString& name, const QVariant& value) {
             } else {
                 // Manual fallback
                 if (name == "Name") item->setName(value.toString());
+                else if (name == "Value") {
+                    if (ComponentItem* comp = dynamic_cast<ComponentItem*>(item)) comp->setValue(value.toString());
+                }
+                else if (name == "Component Type") {
+                    if (ComponentItem* comp = dynamic_cast<ComponentItem*>(item)) comp->setComponentType(value.toString());
+                }
+                else if (name == "Pad Number") {
+                    if (PadItem* pad = dynamic_cast<PadItem*>(item)) {
+                        if (pad->model()) pad->model()->setNumber(value.toString());
+                    }
+                }
                 else if (name == "Net") item->setNetName(value.toString());
                 else if (name == "Component Net") {
                     if (ComponentItem* comp = dynamic_cast<ComponentItem*>(item)) {

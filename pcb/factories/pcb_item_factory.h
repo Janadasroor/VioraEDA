@@ -19,8 +19,9 @@ public:
 
     static PCBItemFactory& instance();
 
-    // Register a new item type
+    // Register / unregister an item type
     void registerItemType(const QString& typeName, CreatorFunction creator);
+    void unregisterItemType(const QString& typeName);
 
     // Create item by type name
     PCBItem* createItem(const QString& typeName, QPointF pos = QPointF(),

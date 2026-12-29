@@ -4,6 +4,7 @@
  */
 
 #include "pcb_shape_tool.h"
+#include "theme_manager.h"
 
 #include "pcb_view.h"
 #include "pcb_commands.h"
@@ -133,8 +134,9 @@ void PCBShapeTool::mousePressEvent(QMouseEvent* event) {
         }
 
         if (m_shapeKind == ShapeKind::Line && !m_measureLabel && view()->scene()) {
+            PCBTheme* theme = ThemeManager::theme();
             m_measureLabel = new QGraphicsSimpleTextItem();
-            m_measureLabel->setBrush(Qt::white);
+            m_measureLabel->setBrush(theme ? theme->textColor() : Qt::white);
             m_measureLabel->setZValue(1001);
             view()->scene()->addItem(m_measureLabel);
         }
@@ -353,7 +355,9 @@ void PCBShapeTool::updateSnapIndicator(const QPointF& pos) {
 
     if (!m_snapIndicator) {
         m_snapIndicator = new QGraphicsEllipseItem();
-        m_snapIndicator->setPen(QPen(QColor(255, 220, 120), 0.0));
+        PCBTheme* theme = ThemeManager::theme();
+        const QColor snapCol = (theme && theme->type() == PCBTheme::Light) ? QColor(217, 119, 6) : QColor(255, 220, 120);
+        m_snapIndicator->setPen(QPen(snapCol, 0.0));
         m_snapIndicator->setBrush(Qt::NoBrush);
         m_snapIndicator->setZValue(1002);
         view()->scene()->addItem(m_snapIndicator);

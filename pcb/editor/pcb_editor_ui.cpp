@@ -110,12 +110,88 @@ void MainWindow::applyTheme() {
         dock->setStyleSheet(theme->dockStylesheet());
     }
     
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const QString hoverBg = isLight ? "#e2e8f0" : theme->panelBorder().lighter(115).name();
+    const QString widthCol = isLight ? "#059669" : "#10b981";
+    const QString viaCol   = isLight ? "#b45309" : "#f59e0b";
+    const QString sepCol   = theme->panelBorder().name();
+
     if (statusBar()) {
-        statusBar()->setStyleSheet(theme->statusBarStylesheet());
+        statusBar()->setStyleSheet(theme->statusBarStylesheet() + QString(
+            "QComboBox#StatusWidthCombo { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 140px; color: %1; }"
+            "QComboBox#StatusWidthCombo:hover { background: %3; }"
+            "QComboBox#StatusViaCombo { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 145px; color: %2; }"
+            "QComboBox#StatusViaCombo:hover { background: %3; }"
+            "QPushButton#StatusThemeBtn { color: %4; font-weight: bold; border: none; padding: 0 5px; background: transparent; }"
+            "QPushButton#StatusThemeBtn:hover { color: %5; }"
+        ).arg(widthCol, viaCol, hoverBg, theme->textSecondary().name(), theme->textColor().name()));
+
+        for (auto* sep : statusBar()->findChildren<QFrame*>("StatusSeparator")) {
+            sep->setStyleSheet(QString("QFrame { background-color: %1; margin: 4px 8px; border: none; }").arg(sepCol));
+        }
     }
+    for (auto* extBtn : findChildren<QToolButton*>("ToolbarExtBtn")) {
+        extBtn->setStyleSheet(QString("QToolButton { background: %1; border-radius: 4px; padding: 2px; }").arg(hoverBg));
+    }
+
+    // Fan out theme refresh to all PCB docks
+    if (m_layerPanel) m_layerPanel->applyTheme();
+    if (m_selectionFilter) m_selectionFilter->applyTheme();
+    if (m_propertyEditor) m_propertyEditor->applyTheme();
+    if (m_drcPanel) m_drcPanel->applyTheme();
+    if (m_rulesEditor) m_rulesEditor->applyTheme();
+    if (m_componentsPanel) m_componentsPanel->applyTheme();
     
+    // Sync board layer palette with active theme
+    PCBLayerManager::instance().syncColorsFromTheme(theme);
+
     if (m_view) {
         m_view->setBackgroundBrush(QBrush(theme->canvasBackground()));
+        m_view->resetCachedContent();
+    }
+    for (QAction* act : findChildren<QAction*>()) {
+        const QString iconPath = act->property("themeIconPath").toString();
+        if (!iconPath.isEmpty()) {
+            act->setIcon(getThemeIcon(iconPath));
+        } else {
+            const QString pcbName = act->property("pcbIconName").toString();
+            if (!pcbName.isEmpty()) act->setIcon(createPCBIcon(pcbName));
+        }
+    }
+    for (QToolButton* btn : findChildren<QToolButton*>()) {
+        const QString iconPath = btn->property("themeIconPath").toString();
+        if (!iconPath.isEmpty()) {
+            btn->setIcon(getThemeIcon(iconPath));
+        } else {
+            const QString pcbName = btn->property("pcbIconName").toString();
+            if (!pcbName.isEmpty()) btn->setIcon(createPCBIcon(pcbName));
+        }
+    }
+    if (m_highContrastAction) {
+        m_highContrastAction->setIcon(createPCBIcon("High Contrast"));
+    }
+    invalidateCachedSceneItems(true);
+    onActiveLayerChanged(PCBLayerManager::instance().activeLayerId());
+}
+
+void MainWindow::invalidateCachedSceneItems(bool refreshComponents) {
+    if (!m_scene) return;
+    for (QGraphicsItem* item : m_scene->items()) {
+        if (refreshComponents) {
+            if (auto* comp = dynamic_cast<ComponentItem*>(item)) {
+                comp->refreshTheme();
+            }
+        }
+        if (item->cacheMode() != QGraphicsItem::NoCache) {
+            const auto mode = item->cacheMode();
+            item->setCacheMode(QGraphicsItem::NoCache);
+            item->setCacheMode(mode);
+        }
+        item->update();
+    }
+    m_scene->update();
+    if (m_view && m_view->viewport()) {
+        m_view->viewport()->update();
     }
 }
 
@@ -264,6 +340,14 @@ void MainWindow::createMenuBar() {
         }
         applyNetHighlighting();
     });
+    m_highContrastAction = new QAction(createPCBIcon("High Contrast"), "High-Contrast Mode (Dim Inactive Layers)", this);
+    m_highContrastAction->setObjectName("actionHighContrastMode");
+    m_highContrastAction->setCheckable(true);
+    m_highContrastAction->setChecked(PCBLayerManager::instance().dimInactiveLayers());
+    m_highContrastAction->setShortcut(QKeySequence("Shift+H"));
+    m_highContrastAction->setToolTip("High-Contrast Mode: dim inactive layers (Shift+H)");
+    connect(m_highContrastAction, &QAction::toggled, this, &MainWindow::onToggleHighContrast);
+    viewMenu->addAction(m_highContrastAction);
     viewMenu->addAction("3D View", QKeySequence("Alt+3"), this, &MainWindow::onToggle3DView);
     viewMenu->addSeparator();
     viewMenu->addAction("Reset Default Layout", this, [this]() {
@@ -365,7 +449,7 @@ void MainWindow::createMenuBar() {
 void MainWindow::createToolBar() {
     QToolBar *toolbar = addToolBar("Main Toolbar");
     toolbar->setObjectName("MainToolbar");
-    toolbar->setIconSize(QSize(22, 22));
+    toolbar->setIconSize(QSize(20, 20));
     toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     toolbar->setMovable(false);
     toolbar->setOrientation(Qt::Vertical);
@@ -403,31 +487,36 @@ void MainWindow::createToolBar() {
     QStringList shapeTools = {"Rectangle", "Filled Zone", "Line", "Circle", "Arc"};
     QStringList extraTools = {"Measure"};
 
-    QMap<QString, QIcon> toolIcons;
-    toolIcons["Select"] = getThemeIcon(":/icons/tool_select.svg");
-    toolIcons["Erase"] = getThemeIcon(":/icons/tool_erase.svg");
-    toolIcons["Zoom Area"] = getThemeIcon(":/icons/tool_zoom_area.svg");
-    toolIcons["Trace"] = getThemeIcon(":/icons/tool_wire.svg");
-    toolIcons["Diff Pair"] = getThemeIcon(":/icons/tool_diff_pair.svg");
-    toolIcons["Length Tuning"] = getThemeIcon(":/icons/tool_meander.svg");
-    toolIcons["Pad"] = getThemeIcon(":/icons/tool_pad.svg");
-    toolIcons["Via"] = getThemeIcon(":/icons/tool_via.svg");
-    toolIcons["Rectangle"] = getThemeIcon(":/icons/tool_rect.svg");
-    toolIcons["Filled Zone"] = getThemeIcon(":/icons/tool_polygon.svg");
-    toolIcons["Line"] = getThemeIcon(":/icons/tool_line.svg");
-    toolIcons["Circle"] = getThemeIcon(":/icons/tool_circle.svg");
-    toolIcons["Arc"] = getThemeIcon(":/icons/tool_arc.svg");
-    toolIcons["Measure"] = getThemeIcon(":/icons/tool_measure.svg");
+    QMap<QString, QString> toolIconPaths;
+    toolIconPaths["Select"] = ":/icons/tool_select.svg";
+    toolIconPaths["Erase"] = ":/icons/tool_erase.svg";
+    toolIconPaths["Zoom Area"] = ":/icons/tool_zoom_area.svg";
+    toolIconPaths["Trace"] = ":/icons/tool_wire.svg";
+    toolIconPaths["Diff Pair"] = ":/icons/tool_diff_pair.svg";
+    toolIconPaths["Length Tuning"] = ":/icons/tool_meander.svg";
+    toolIconPaths["Pad"] = ":/icons/tool_pad.svg";
+    toolIconPaths["Via"] = ":/icons/tool_via.svg";
+    toolIconPaths["Rectangle"] = ":/icons/tool_rect.svg";
+    toolIconPaths["Filled Zone"] = ":/icons/tool_polygon.svg";
+    toolIconPaths["Line"] = ":/icons/tool_line.svg";
+    toolIconPaths["Circle"] = ":/icons/tool_circle.svg";
+    toolIconPaths["Arc"] = ":/icons/tool_arc.svg";
+    toolIconPaths["Measure"] = ":/icons/tool_measure.svg";
     
     auto availableTools = PCBToolRegistry::instance().registeredTools();
     
     // 1. Add Core Tools
     for (const QString& toolName : coreTools) {
         if (availableTools.contains(toolName)) {
-            QIcon icon = toolIcons.value(toolName);
-            if (icon.isNull()) icon = getThemeIcon(":/icons/tool_generic.svg");
+            QString iconPath = toolIconPaths.value(toolName, ":/icons/tool_generic.svg");
+            QIcon icon = getThemeIcon(iconPath);
+            if (icon.isNull()) {
+                iconPath = ":/icons/tool_generic.svg";
+                icon = getThemeIcon(iconPath);
+            }
             
             QAction* action = toolbar->addAction(icon, toolName);
+            action->setProperty("themeIconPath", iconPath);
             action->setCheckable(true);
             action->setData(toolName);
             
@@ -440,12 +529,15 @@ void MainWindow::createToolBar() {
     // 2. Add Shape Tools Group
     QToolButton* shapesBtn = new QToolButton(toolbar);
     shapesBtn->setIcon(getThemeIcon(":/icons/tool_rect.svg"));
+    shapesBtn->setProperty("themeIconPath", ":/icons/tool_rect.svg");
     shapesBtn->setToolTip("Geometric Shapes...");
     shapesBtn->setPopupMode(QToolButton::InstantPopup);
     QMenu* shapesMenu = new QMenu(shapesBtn);
     for (const QString& toolName : shapeTools) {
         if (availableTools.contains(toolName)) {
-            QAction* action = new QAction(toolIcons.value(toolName), toolName, this);
+            const QString iconPath = toolIconPaths.value(toolName, ":/icons/tool_generic.svg");
+            QAction* action = new QAction(getThemeIcon(iconPath), toolName, this);
+            action->setProperty("themeIconPath", iconPath);
             action->setCheckable(true);
             action->setData(toolName);
             m_toolActions[toolName] = action;
@@ -454,7 +546,8 @@ void MainWindow::createToolBar() {
             connect(action, &QAction::triggered, this, &MainWindow::onToolSelected);
             
             // If sub-tool selected, update the main button icon
-            connect(action, &QAction::triggered, this, [shapesBtn, action](){
+            connect(action, &QAction::triggered, this, [shapesBtn, action, iconPath](){
+                shapesBtn->setProperty("themeIconPath", iconPath);
                 shapesBtn->setIcon(action->icon());
             });
         }
@@ -465,7 +558,9 @@ void MainWindow::createToolBar() {
     // 3. Add Extra Tools
     for (const QString& toolName : extraTools) {
         if (availableTools.contains(toolName)) {
-            QAction* action = toolbar->addAction(toolIcons.value(toolName), toolName);
+            const QString iconPath = toolIconPaths.value(toolName, ":/icons/tool_generic.svg");
+            QAction* action = toolbar->addAction(getThemeIcon(iconPath), toolName);
+            action->setProperty("themeIconPath", iconPath);
             action->setCheckable(true);
             action->setData(toolName);
             m_toolActions[toolName] = action;
@@ -483,6 +578,7 @@ void MainWindow::createToolBar() {
     // 4. Component Tool
     if (availableTools.contains("Component")) {
         QAction* action = toolbar->addAction(getThemeIcon(":/icons/comp_ic.svg"), "Component");
+        action->setProperty("themeIconPath", ":/icons/comp_ic.svg");
         action->setCheckable(true);
         action->setData("Component");
         m_toolActions["Component"] = action;
@@ -495,6 +591,7 @@ void MainWindow::createToolBar() {
     QToolButton* moreBtn = new QToolButton(toolbar);
     moreBtn->setObjectName("MoreToolsButton");
     moreBtn->setIcon(getThemeIcon(":/icons/chevron_down.svg"));
+    moreBtn->setProperty("themeIconPath", ":/icons/chevron_down.svg");
     moreBtn->setToolTip("All Tools...");
     moreBtn->setPopupMode(QToolButton::InstantPopup);
     QMenu* moreMenu = new QMenu(moreBtn);
@@ -517,22 +614,21 @@ void MainWindow::createToolBar() {
     QTimer::singleShot(0, this, [this, toolbar]() {
         if (QToolButton* extBtn = toolbar->findChild<QToolButton*>("qt_toolbar_ext_button")) {
             extBtn->setIcon(getThemeIcon(":/icons/chevron_down.svg"));
+            extBtn->setProperty("themeIconPath", ":/icons/chevron_down.svg");
             extBtn->setToolTip("Hidden Tools");
-            extBtn->setStyleSheet("QToolButton { background: #2d2d30; border-radius: 4px; padding: 2px; }");
+            extBtn->setObjectName("ToolbarExtBtn");
         }
     });
 
-    // Undo/Redo buttons for quick access
-    toolbar->addAction(m_undoAction);
-    toolbar->addAction(m_redoAction);
-
     QAction* deleteAction = toolbar->addAction(getThemeIcon(":/icons/tool_delete.svg"), "Delete");
+    deleteAction->setProperty("themeIconPath", ":/icons/tool_delete.svg");
     deleteAction->setToolTip("Delete selected items (Del / Bksp)");
     deleteAction->setShortcuts({QKeySequence(Qt::Key_Delete), QKeySequence(Qt::Key_Backspace)});
     connect(deleteAction, &QAction::triggered, this, &MainWindow::onDeleteSelection);
 
     toolbar->addSeparator();
     QAction* drcToolbarAction = toolbar->addAction(getThemeIcon(":/icons/check.svg"), "DRC");
+    drcToolbarAction->setProperty("themeIconPath", ":/icons/check.svg");
     drcToolbarAction->setToolTip("Run Design Rule Check (Shift+D)");
     connect(drcToolbarAction, &QAction::triggered, this, &MainWindow::onRunDRC);
 
@@ -548,18 +644,21 @@ void MainWindow::createToolBar() {
     addAction(layer2Act);
     
     QAction* rotateAction = toolbar->addAction(getThemeIcon(":/icons/tool_rotate.svg"), "Rotate");
+    rotateAction->setProperty("themeIconPath", ":/icons/tool_rotate.svg");
     rotateAction->setToolTip("Rotate selected items (R)");
     rotateAction->setShortcut(QKeySequence("R"));
     connect(rotateAction, &QAction::triggered, this, &MainWindow::onRotate);
     addAction(rotateAction);
     
     QAction* mirrorAction = toolbar->addAction(getThemeIcon(":/icons/flip_h.svg"), "Mirror");
+    mirrorAction->setProperty("themeIconPath", ":/icons/flip_h.svg");
     mirrorAction->setToolTip("Mirror selected items (H)");
     mirrorAction->setShortcut(QKeySequence("H"));
     connect(mirrorAction, &QAction::triggered, this, &MainWindow::onMirror);
     addAction(mirrorAction);
 
     QAction* flipAction = toolbar->addAction(getThemeIcon(":/icons/flip_v.svg"), "Flip Layer");
+    flipAction->setProperty("themeIconPath", ":/icons/flip_v.svg");
     flipAction->setToolTip("Flip selected items to opposite layer (F)");
     flipAction->setShortcut(QKeySequence("F"));
     connect(flipAction, &QAction::triggered, this, &MainWindow::onFlip);
@@ -568,6 +667,7 @@ void MainWindow::createToolBar() {
     toolbar->addSeparator();
 
     QAction* snapAction = toolbar->addAction(getThemeIcon(":/icons/snap_grid.svg"), "Snap Grid");
+    snapAction->setProperty("themeIconPath", ":/icons/snap_grid.svg");
     snapAction->setCheckable(true);
     snapAction->setChecked(true);
     snapAction->setToolTip("Enable/Disable Grid Snapping (S)");
@@ -576,28 +676,7 @@ void MainWindow::createToolBar() {
         if (m_view) m_view->setSnapToGrid(checked);
     });
 
-    toolbar->addSeparator();
 
-    QAction* zoomInAction = toolbar->addAction(getThemeIcon(":/icons/view_zoom_in.svg"), "Zoom In"); 
-    zoomInAction->setToolTip("Zoom in (+)");
-    connect(zoomInAction, &QAction::triggered, this, &MainWindow::onZoomIn);
-    QAction* zoomOutAction = toolbar->addAction(getThemeIcon(":/icons/view_zoom_out.svg"), "Zoom Out"); 
-    zoomOutAction->setToolTip("Zoom out (-)");
-    connect(zoomOutAction, &QAction::triggered, this, &MainWindow::onZoomOut);
-    QAction* zoomFitAction = toolbar->addAction(getThemeIcon(":/icons/view_fit.svg"), "Fit All"); 
-    zoomFitAction->setToolTip("Fit all items to window (F)");
-    zoomFitAction->setShortcut(QKeySequence("F"));
-    connect(zoomFitAction, &QAction::triggered, this, &MainWindow::onZoomFit);
-
-    QAction* zoomCompAction = toolbar->addAction(getThemeIcon(":/icons/view_zoom_components.svg"), "Zoom Components");
-    zoomCompAction->setToolTip("Zoom to fit all components (Alt+F)");
-    zoomCompAction->setShortcut(QKeySequence("Alt+F"));
-    connect(zoomCompAction, &QAction::triggered, this, &MainWindow::onZoomAllComponents);
-
-    QAction* zoomSelAction = toolbar->addAction(getThemeIcon(":/icons/view_zoom_selection.svg"), "Zoom Selection");
-    zoomSelAction->setToolTip("Zoom to fit selected items (Ctrl+0)");
-    zoomSelAction->setShortcut(QKeySequence("Ctrl+0"));
-    connect(zoomSelAction, &QAction::triggered, this, &MainWindow::onZoomSelection);
 
     // ─── Property Bar (Dynamic Ribbon) ──────────────────────────────────────
     m_propertyBar = new QToolBar("Selection Properties", this);
@@ -630,6 +709,7 @@ void MainWindow::createToolBar() {
     toolbar->addSeparator();
 
     QAction* view3DAct = toolbar->addAction(getThemeIcon(":/icons/tool_3d.svg"), "3D View");
+    view3DAct->setProperty("themeIconPath", ":/icons/tool_3d.svg");
     view3DAct->setToolTip("Open PCB 3D Preview (Alt+3)");
     view3DAct->setShortcut(QKeySequence("Alt+3"));
     connect(view3DAct, &QAction::triggered, this, &MainWindow::onToggle3DView);
@@ -704,21 +784,30 @@ void MainWindow::createToolBar() {
     topToolbar->addSeparator();
 
     QAction* topZoomInAct = topToolbar->addAction(getThemeIcon(":/icons/view_zoom_in.svg"), "Zoom In");
+    topZoomInAct->setProperty("themeIconPath", ":/icons/view_zoom_in.svg");
     connect(topZoomInAct, &QAction::triggered, this, &MainWindow::onZoomIn);
 
     QAction* topZoomOutAct = topToolbar->addAction(getThemeIcon(":/icons/view_zoom_out.svg"), "Zoom Out");
+    topZoomOutAct->setProperty("themeIconPath", ":/icons/view_zoom_out.svg");
     connect(topZoomOutAct, &QAction::triggered, this, &MainWindow::onZoomOut);
 
     QAction* topFitAct = topToolbar->addAction(getThemeIcon(":/icons/view_fit.svg"), "Fit All");
+    topFitAct->setShortcut(QKeySequence("F"));
+    topFitAct->setProperty("themeIconPath", ":/icons/view_fit.svg");
     connect(topFitAct, &QAction::triggered, this, &MainWindow::onZoomFit);
 
     QAction* topCompAct = topToolbar->addAction(getThemeIcon(":/icons/view_zoom_components.svg"), "Zoom Components");
+    topCompAct->setShortcut(QKeySequence("Alt+F"));
+    topCompAct->setProperty("themeIconPath", ":/icons/view_zoom_components.svg");
     connect(topCompAct, &QAction::triggered, this, &MainWindow::onZoomAllComponents);
 
     QAction* topZoomSelAct = topToolbar->addAction(getThemeIcon(":/icons/view_zoom_selection.svg"), "Zoom Selection");
+    topZoomSelAct->setShortcut(QKeySequence("Ctrl+0"));
+    topZoomSelAct->setProperty("themeIconPath", ":/icons/view_zoom_selection.svg");
     connect(topZoomSelAct, &QAction::triggered, this, &MainWindow::onZoomSelection);
 
     QAction* topZoomAreaAct = topToolbar->addAction(getThemeIcon(":/icons/tool_zoom_area.svg"), "Zoom Area");
+    topZoomAreaAct->setProperty("themeIconPath", ":/icons/tool_zoom_area.svg");
     topZoomAreaAct->setToolTip("Drag a rectangle to zoom in (Z)");
     connect(topZoomAreaAct, &QAction::triggered, this, [this]() {
         if (m_view) {
@@ -728,11 +817,17 @@ void MainWindow::createToolBar() {
 
     topToolbar->addSeparator();
 
+    if (m_highContrastAction) {
+        topToolbar->addAction(m_highContrastAction);
+    }
+
     QAction* top3DAct = topToolbar->addAction(getThemeIcon(":/icons/tool_3d.svg"), "3D View");
+    top3DAct->setProperty("themeIconPath", ":/icons/tool_3d.svg");
     top3DAct->setToolTip("Open PCB 3D Preview (Alt+3)");
     connect(top3DAct, &QAction::triggered, this, &MainWindow::onToggle3DView);
 
     QAction* topAutoRouterAct = topToolbar->addAction(getThemeIcon(":/icons/tool_route.svg"), "Auto-Router");
+    topAutoRouterAct->setProperty("themeIconPath", ":/icons/tool_route.svg");
     topAutoRouterAct->setToolTip("Open Multi-Layer Auto-Router (Ctrl+Shift+R)");
     topAutoRouterAct->setShortcut(QKeySequence("Ctrl+Shift+R"));
     connect(topAutoRouterAct, &QAction::triggered, this, &MainWindow::onAutoRoute);
@@ -745,6 +840,7 @@ void MainWindow::createToolBar() {
     auto addPanelToggle = [&](const QString& iconName, const QString& tooltip, auto slot) {
         QToolButton* btn = new QToolButton(this);
         btn->setIcon(createPCBIcon(iconName));
+        btn->setProperty("pcbIconName", iconName);
         btn->setToolTip(tooltip);
         btn->setCheckable(true);
         btn->setChecked(true);
@@ -812,6 +908,7 @@ void MainWindow::createToolBar() {
     );
     auto addAlignAct = [this, layoutToolbar](const QString& text, const QString& tooltip, const QKeySequence& shortcut, auto slot) {
         QAction* act = layoutToolbar->addAction(createPCBIcon(text), text);
+        act->setProperty("pcbIconName", text);
         act->setToolTip(tooltip);
         if (!shortcut.isEmpty()) {
             act->setShortcut(shortcut);
@@ -847,6 +944,10 @@ void MainWindow::ensureRightBottomDockTabs() {
     tabifyDockWidget(m_layerDock, m_geminiDock);
     setTabPosition(Qt::RightDockWidgetArea, QTabWidget::South);
     m_layerDock->raise();
+    for (QTabBar* tb : findChildren<QTabBar*>()) {
+        tb->setElideMode(Qt::ElideNone);
+        tb->setExpanding(false);
+    }
 }
 
 void MainWindow::ensureGeminiPanelInitialized() {
@@ -899,7 +1000,7 @@ void MainWindow::createDockWidgets() {
             this, [this](int, bool) { updateGrid(); });
 
     // === DRC Dock ===
-    m_drcDock = new QDockWidget("Design Rule Check", this);
+    m_drcDock = new QDockWidget("DRC", this);
     m_drcDock->setObjectName("DRCDock");
     m_drcDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     m_drcDock->setAllowedAreas(Qt::AllDockWidgetAreas);
@@ -921,7 +1022,7 @@ void MainWindow::createDockWidgets() {
     connect(m_propertyEditor, &Flux::PCBPropertyEditor::propertyChanged, this, &MainWindow::onPropertyChanged);
 
     // === Gemini Assistant Dock (Lazy-initialized on visibility) ===
-    m_geminiDock = new QDockWidget("Gemini Assistant", this);
+    m_geminiDock = new QDockWidget("AI", this);
     m_geminiDock->setObjectName("GeminiDock");
     m_geminiDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     m_geminiDock->setAllowedAreas(Qt::AllDockWidgetAreas);
@@ -1019,8 +1120,9 @@ void MainWindow::createDockWidgets() {
 
 void MainWindow::createStatusBar() {
     m_coordLabel = new QLabel("X: 0.0mm  Y: 0.0mm");
-    m_coordLabel->setMinimumWidth(180);
-    m_coordLabel->setStyleSheet("QLabel { padding: 4px 12px; font-weight: 500; }");
+    m_coordLabel->setFixedWidth(188);
+    m_coordLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    m_coordLabel->setStyleSheet("QLabel { padding: 2px 8px; font-weight: 500; font-family: monospace; font-size: 11px; }");
     
     // Grid Size Selector
     m_gridCombo = new QComboBox();
@@ -1081,7 +1183,7 @@ void MainWindow::createStatusBar() {
     widthCombo->addItem("Trace: 2.00mm (High Power)", 2.00);
     widthCombo->setCurrentIndex(1);
     widthCombo->setToolTip("Quick Track Width Selection");
-    widthCombo->setStyleSheet("QComboBox { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 140px; color: #10b981; } QComboBox:hover { background: #2d2d30; }");
+    widthCombo->setObjectName("StatusWidthCombo");
     connect(widthCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, widthCombo](int index){
         double w = widthCombo->itemData(index).toDouble();
         if (m_view && m_view->currentTool()) {
@@ -1097,7 +1199,7 @@ void MainWindow::createStatusBar() {
     viaCombo->addItem("Via: 1.2 / 0.6 mm (Power)", QPointF(1.2, 0.6));
     viaCombo->setCurrentIndex(1);
     viaCombo->setToolTip("Quick Via Diameter & Drill Selection");
-    viaCombo->setStyleSheet("QComboBox { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 145px; color: #f59e0b; } QComboBox:hover { background: #2d2d30; }");
+    viaCombo->setObjectName("StatusViaCombo");
     connect(viaCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, viaCombo](int index){
         QPointF sizes = viaCombo->itemData(index).toPointF();
         if (m_view && m_view->currentTool()) {
@@ -1121,7 +1223,7 @@ void MainWindow::createStatusBar() {
     QPushButton* themeBtn = new QPushButton("Theme");
     themeBtn->setFlat(true);
     themeBtn->setCursor(Qt::PointingHandCursor);
-    themeBtn->setStyleSheet("QPushButton { color: #a1a1aa; font-weight: bold; border: none; padding: 0 5px; } QPushButton:hover { color: white; }");
+    themeBtn->setObjectName("StatusThemeBtn");
     connect(themeBtn, &QPushButton::clicked, this, []() {
         auto& tm = ThemeManager::instance();
         if (tm.currentTheme()->type() == PCBTheme::Engineering) tm.setTheme(PCBTheme::Dark);
@@ -1256,6 +1358,7 @@ QWidget* MainWindow::createStatusSeparator() {
     separator->setFixedWidth(1);
     bool isDark = (ThemeManager::theme() && ThemeManager::theme()->type() != PCBTheme::Light);
     QString sepColor = isDark ? "#3f3f46" : "#d1d5db";
+    separator->setObjectName("StatusSeparator");
     separator->setStyleSheet(QString("QFrame { background-color: %1; margin: 4px 8px; border: none; }").arg(sepColor));
     return separator;
 }
@@ -1267,7 +1370,7 @@ QIcon MainWindow::getThemeIcon(const QString& path) {
 
     // List of icons that should keep their original multi-color design
     static const QStringList multiColorIcons = {
-        "probe", "ammeter", "voltmeter", "power_meter", "scissor", "n-v-probe", "p-v-probe", "tool_pad.svg"
+        "probe", "ammeter", "voltmeter", "power_meter", "scissor", "n-v-probe", "p-v-probe"
     };
 
     bool isMultiColor = false;
@@ -1284,13 +1387,15 @@ QIcon MainWindow::getThemeIcon(const QString& path) {
 
     // Tint monochrome icons for the active theme so they remain visible on both
     // light and dark backgrounds.
-    QPixmap pixmap = icon.pixmap(QSize(32, 32));
+    QPixmap pixmap = icon.pixmap(QSize(64, 64));
     if (pixmap.isNull()) return icon;
 
     QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
     painter.fillRect(pixmap.rect(), ThemeManager::theme()->textColor());
     painter.end();
+    pixmap.setDevicePixelRatio(2.0);
     return QIcon(pixmap);
 }
 
@@ -1345,6 +1450,11 @@ QIcon MainWindow::createPCBIcon(const QString& name) {
         painter.drawLine(4, 28, 28, 28);
         painter.drawRect(12, 10, 8, 4);
         painter.drawRect(12, 18, 8, 4);
+    } else if (name == "High Contrast") {
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(6, 6, 20, 20);
+        painter.setBrush(color);
+        painter.drawPie(6, 6, 20, 20, 90 * 16, 180 * 16);
     } else if (name == "Panel Sidebar Left") {
         painter.drawRect(6, 8, 20, 16);
         painter.setBrush(ThemeManager::theme() ? ThemeManager::theme()->accentColor() : color);

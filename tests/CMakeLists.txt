@@ -38,7 +38,7 @@ if(VIOSPICE_ENABLE_TESTS)
         LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
     vioraeda_add_test(test_pcb_system
-        SOURCES test_pcb_system.cpp test_pcb_system.h
+        SOURCES test_pcb_system.cpp test_pcb_system.h ../resources/resources.qrc
         LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
     vioraeda_add_test(test_viora_libs_simulation

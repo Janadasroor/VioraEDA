@@ -35,7 +35,7 @@ public:
     // Delegate properties to the model
     QString componentType() const { return m_model->componentType(); }
     void setComponentType(const QString& type);
-    void setName(const QString& name);
+    void setName(const QString& name) override;
     void setValue(const QString& value);
     QString value() const { return m_model->value(); }
 
@@ -43,6 +43,7 @@ public:
     void setSize(const QSizeF& size);
 
     void setLayer(int layer) override;
+    void refreshTheme();
 
     // QGraphicsItem interface
     QRectF boundingRect() const override;

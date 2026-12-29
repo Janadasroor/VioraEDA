@@ -18,6 +18,7 @@
 #include <QJsonArray>
 #include <QVariantMap>
 #include <QAction>
+#include <QHash>
 #include <functional>
 #include <mutex>
 
@@ -40,6 +41,12 @@ public:
 
     /** Get the port the server is listening on. */
     int port() const { return m_port; }
+
+    /** Get the per-session authentication token required for incoming commands. */
+    QString authToken() const { return m_authToken; }
+
+    /** Path to the 0600 token file written while the server is running. */
+    static QString tokenFilePath();
 
     /** Register a handler for custom commands. */
     using CommandHandler = std::function<QVariantMap(const QVariantMap&)>;
@@ -73,9 +80,16 @@ private:
     // Fallback TCP Server (always available)
     QTcpServer* m_tcpServer = nullptr;
     QList<QTcpSocket*> m_tcpClients;
+    QHash<QTcpSocket*, QByteArray> m_tcpBuffers;
 
     int m_port = 18790;
+    QString m_authToken;
     std::mutex m_mutex;
+
+    void initAuthToken();
+    void removeAuthTokenFile();
+    bool validateAuthToken(const QVariantMap& request) const;
+    static bool isSafeScreenshotPath(const QString& path);
 
     // Registered command handlers
     QMap<QString, CommandHandler> m_commandHandlers;

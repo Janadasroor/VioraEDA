@@ -50,14 +50,44 @@ FootprintLibrary::FootprintLibrary(const QString& name, const QString& path, boo
     : m_name(name), m_path(path), m_builtIn(builtIn), m_loaded(false) {
 }
 
+bool FootprintLibrary::isSafeFootprintName(const QString& name) {
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..")) {
+        return false;
+    }
+    if (name.contains(QChar('\0')) || name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\')) || name.contains(QStringLiteral(".."))) {
+        return false;
+    }
+    return true;
+}
+
+QString FootprintLibrary::safeFootprintFilePath(const QString& name) const {
+    if (!isSafeFootprintName(name) || m_path.isEmpty()) {
+        return QString();
+    }
+    const QString baseDir = QDir::cleanPath(QFileInfo(m_path).absoluteFilePath());
+    const QString target = QDir::cleanPath(QDir(baseDir).filePath(name + QStringLiteral(".json")));
+    if (!target.startsWith(baseDir + QLatin1Char('/'))) {
+        return QString();
+    }
+    return target;
+}
+
 void FootprintLibrary::ensureLoaded() const {
-    if (m_loaded) return;
+    {
+        QReadLocker locker(&m_lock);
+        if (m_loaded) return;
+    }
     const_cast<FootprintLibrary*>(this)->load();
 }
 
 void FootprintLibrary::load() {
-    m_loaded = true;
-    if (m_path.endsWith(".fplib")) {
+    QWriteLocker locker(&m_lock);
+    loadLocked();
+}
+
+void FootprintLibrary::loadLocked() {
+    if (m_loaded) return;
+    if (m_path.endsWith(".fplib", Qt::CaseInsensitive)) {
         // Load from a single library file
         QFile file(m_path);
         if (file.open(QIODevice::ReadOnly)) {
@@ -74,6 +104,7 @@ void FootprintLibrary::load() {
             }
             file.close();
         }
+        m_loaded = true;
         return;
     }
 
@@ -85,7 +116,7 @@ void FootprintLibrary::load() {
     QStringList filters;
     filters << "*.json";
     dir.setNameFilters(filters);
-    
+
     QFileInfoList files = dir.entryInfoList();
     for (const QFileInfo& fileInfo : files) {
         QFile file(fileInfo.absoluteFilePath());
@@ -100,39 +131,63 @@ void FootprintLibrary::load() {
             file.close();
         }
     }
+    m_loaded = true;
 }
 
 bool FootprintLibrary::hasFootprint(const QString& name) const {
-    if (m_loaded) {
-        return m_footprints.contains(name);
+    {
+        QReadLocker locker(&m_lock);
+        if (m_loaded) {
+            return m_footprints.contains(name);
+        }
     }
     if (!m_path.endsWith(".fplib", Qt::CaseInsensitive)) {
-        return QFile::exists(m_path + "/" + name + ".json");
+        const QString fpPath = safeFootprintFilePath(name);
+        if (fpPath.isEmpty()) return false;
+        return QFile::exists(fpPath);
     }
     ensureLoaded();
+    QReadLocker locker(&m_lock);
     return m_footprints.contains(name);
 }
 
 FootprintDefinition FootprintLibrary::getFootprint(const QString& name) const {
-    if (!m_loaded && !m_path.endsWith(".fplib", Qt::CaseInsensitive)) {
-        QString fpPath = m_path + "/" + name + ".json";
-        QFile file(fpPath);
-        if (file.open(QIODevice::ReadOnly)) {
-            QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-            if (!doc.isNull() && doc.isObject()) {
-                FootprintDefinition def = FootprintDefinition::fromJson(doc.object());
-                if (def.isValid()) {
-                    return def;
+    bool loaded = false;
+    {
+        QReadLocker locker(&m_lock);
+        loaded = m_loaded;
+        if (loaded) {
+            return m_footprints.value(name);
+        }
+    }
+    if (!loaded && !m_path.endsWith(".fplib", Qt::CaseInsensitive)) {
+        const QString fpPath = safeFootprintFilePath(name);
+        if (!fpPath.isEmpty()) {
+            QFile file(fpPath);
+            if (file.open(QIODevice::ReadOnly)) {
+                QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+                if (!doc.isNull() && doc.isObject()) {
+                    FootprintDefinition def = FootprintDefinition::fromJson(doc.object());
+                    if (def.isValid()) {
+                        return def;
+                    }
                 }
             }
         }
     }
     ensureLoaded();
+    QReadLocker locker(&m_lock);
     return m_footprints.value(name);
 }
 
 QStringList FootprintLibrary::getFootprintNames() const {
-    if (!m_loaded && !m_path.endsWith(".fplib", Qt::CaseInsensitive)) {
+    {
+        QReadLocker locker(&m_lock);
+        if (m_loaded) {
+            return m_footprints.keys();
+        }
+    }
+    if (!m_path.endsWith(".fplib", Qt::CaseInsensitive)) {
         QDir dir(m_path);
         QStringList names = dir.entryList(QStringList() << "*.json", QDir::Files);
         for (QString& n : names) {
@@ -143,19 +198,25 @@ QStringList FootprintLibrary::getFootprintNames() const {
         return names;
     }
     ensureLoaded();
+    QReadLocker locker(&m_lock);
     return m_footprints.keys();
 }
 
 void FootprintLibrary::addFootprint(const FootprintDefinition& footprint) {
-    ensureLoaded();
+    QWriteLocker locker(&m_lock);
+    loadLocked();
     if (footprint.isValid() && !footprint.name().isEmpty()) {
         m_footprints[footprint.name()] = footprint;
     }
 }
 
 bool FootprintLibrary::saveFootprint(const FootprintDefinition& footprint) {
-    ensureLoaded();
-    if (!footprint.isValid() || footprint.name().isEmpty()) return false;
+    if (!footprint.isValid() || !isSafeFootprintName(footprint.name())) return false;
+    QWriteLocker locker(&m_lock);
+    loadLocked();
+
+    const QString filename = safeFootprintFilePath(footprint.name());
+    if (filename.isEmpty()) return false;
 
     // Update memory
     m_footprints[footprint.name()] = footprint;
@@ -164,14 +225,14 @@ bool FootprintLibrary::saveFootprint(const FootprintDefinition& footprint) {
     QDir dir(m_path);
     if (!dir.exists()) dir.mkpath(".");
 
-    QString filename = dir.filePath(footprint.name() + ".json");
     QFile file(filename);
     if (file.open(QIODevice::WriteOnly)) {
         QJsonDocument doc(footprint.toJson());
-        file.write(doc.toJson());
+        const QByteArray payload = doc.toJson();
+        const qint64 written = file.write(payload);
         file.close();
-        return true;
-    } 
+        return written == payload.size();
+    }
     return false;
 }
 
@@ -503,6 +564,11 @@ void FootprintLibraryManager::createDefaultBuiltInLibrary() {
 }
 
 void FootprintLibraryManager::addLibrary(const QString& path) {
+    QWriteLocker locker(&m_lock);
+    addLibraryLocked(path);
+}
+
+void FootprintLibraryManager::addLibraryLocked(const QString& path) {
     QFileInfo info(path);
     if (!info.exists()) return;
 
@@ -548,7 +614,7 @@ void FootprintLibraryManager::addLibrary(const QString& path) {
     // Recursively scan subdirectories
     const QFileInfoList subdirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QFileInfo& sub : subdirs) {
-        addLibrary(sub.absoluteFilePath());
+        addLibraryLocked(sub.absoluteFilePath());
     }
 }
 
@@ -569,6 +635,7 @@ FootprintLibrary* FootprintLibraryManager::createLibrary(const QString& name) {
 }
 
 FootprintLibrary* FootprintLibraryManager::findLibrary(const QString& name) {
+    QReadLocker locker(&m_lock);
     for (auto* lib : m_libraries) {
         if (lib->name() == name) return lib;
     }
@@ -576,6 +643,7 @@ FootprintLibrary* FootprintLibraryManager::findLibrary(const QString& name) {
 }
 
 FootprintDefinition FootprintLibraryManager::findFootprint(const QString& name) const {
+    QReadLocker locker(&m_lock);
     // 1. Try exact lookup
     for (auto* lib : m_libraries) {
         if (lib->hasFootprint(name)) return lib->getFootprint(name);
@@ -694,12 +762,12 @@ void FootprintLibraryManager::reloadUserLibraries() {
     if (userDir.exists()) {
         QFileInfoList subdirs = userDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QFileInfo& dirInfo : subdirs) {
-            addLibrary(dirInfo.absoluteFilePath());
+            addLibraryLocked(dirInfo.absoluteFilePath());
         }
 
         const QFileInfoList fplibFiles = userDir.entryInfoList(QStringList() << "*.fplib", QDir::Files);
         for (const QFileInfo& fileInfo : fplibFiles) {
-            addLibrary(fileInfo.absoluteFilePath());
+            addLibraryLocked(fileInfo.absoluteFilePath());
         }
     }
 }

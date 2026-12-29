@@ -19,6 +19,7 @@ public:
     ~PCB3DWindow() override;
 
     void updateView();
+    void applyTheme();
     void setSubstrateAlpha(float alpha);
     void setComponentAlpha(float alpha);
     void setShowCopper(bool enabled);

@@ -24,17 +24,20 @@ void PCBItem::drawSelectionGlow(QPainter* painter) const {
     QPainterPath p = shape();
     if (p.isEmpty()) p.addRect(boundingRect());
 
-    // Outer Glow (faint)
+    // Cosmetic screen-space glow: crisp at any zoom level and never bleeds across fine-pitch pads
     QColor outerGlow = selColor;
-    outerGlow.setAlpha(40);
-    painter->setPen(QPen(outerGlow, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    outerGlow.setAlpha(55);
+    QPen outerPen(outerGlow, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    outerPen.setCosmetic(true);
+    painter->setPen(outerPen);
     painter->setBrush(Qt::NoBrush);
     painter->drawPath(p);
 
-    // Inner Glow (stronger)
     QColor innerGlow = selColor;
-    innerGlow.setAlpha(120);
-    painter->setPen(QPen(innerGlow, 0.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    innerGlow.setAlpha(175);
+    QPen innerPen(innerGlow, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    innerPen.setCosmetic(true);
+    painter->setPen(innerPen);
     painter->drawPath(p);
 
     painter->restore();
@@ -87,9 +90,48 @@ QJsonObject PCBItem::toJson() const {
     modelScale3D["y"] = m_modelScale3D.y();
     modelScale3D["z"] = m_modelScale3D.z();
     json["modelScale3D"] = modelScale3D;
+    json["locked"] = m_isLocked;
     json["x"] = pos().x();
     json["y"] = pos().y();
     return json;
+}
+
+void PCBItem::writeBaseMetadataToJson(QJsonObject& json) const {
+    json["locked"] = m_isLocked;
+    json["height"] = m_height;
+    json["modelPath"] = m_modelPath;
+    json["modelScale"] = m_modelScale;
+    QJsonObject modelOffset;
+    modelOffset["x"] = m_modelOffset.x();
+    modelOffset["y"] = m_modelOffset.y();
+    modelOffset["z"] = m_modelOffset.z();
+    json["modelOffset"] = modelOffset;
+    QJsonObject modelRotation;
+    modelRotation["x"] = m_modelRotation.x();
+    modelRotation["y"] = m_modelRotation.y();
+    modelRotation["z"] = m_modelRotation.z();
+    json["modelRotation"] = modelRotation;
+    QJsonObject modelScale3D;
+    modelScale3D["x"] = m_modelScale3D.x();
+    modelScale3D["y"] = m_modelScale3D.y();
+    modelScale3D["z"] = m_modelScale3D.z();
+    json["modelScale3D"] = modelScale3D;
+    if (!json.contains("netName") && !m_netName.isEmpty()) {
+        json["netName"] = m_netName;
+    }
+}
+
+void PCBItem::copyBaseMetadataTo(PCBItem* target) const {
+    if (!target) return;
+    target->setNetName(m_netName);
+    target->setLocked(m_isLocked);
+    target->setHeight(m_height);
+    target->setModelPath(m_modelPath);
+    target->setModelScale(m_modelScale);
+    target->setModelOffset(m_modelOffset);
+    target->setModelRotation(m_modelRotation);
+    target->setModelScale3D(m_modelScale3D);
+    target->setRotation(rotation());
 }
 
 bool PCBItem::fromJson(const QJsonObject& json) {
@@ -127,6 +169,9 @@ bool PCBItem::fromJson(const QJsonObject& json) {
     }
     if (json.contains("layer")) {
         m_layer = json["layer"].toInt();
+    }
+    if (json.contains("locked")) {
+        setLocked(json["locked"].toBool());
     }
     if (json.contains("x") && json.contains("y")) {
         setPos(json["x"].toDouble(), json["y"].toDouble());

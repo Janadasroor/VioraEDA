@@ -978,6 +978,32 @@ void SimManager::runNetlistText(const QString& netlistContent) {
     Q_EMIT logMessage("Running ngspice netlist...");
     SimAnalysisConfig config;
     config.type = SimAnalysisType::Transient;
+    {
+        static const QRegularExpression acRe(QStringLiteral("^\\s*\\.ac\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression dcRe(QStringLiteral("^\\s*\\.dc\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression opRe(QStringLiteral("^\\s*\\.op\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression tranRe(QStringLiteral("^\\s*\\.tran\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression noiseRe(QStringLiteral("^\\s*\\.noise\\b"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression spRe(QStringLiteral("^\\s*\\.(sp|net)\\b"), QRegularExpression::CaseInsensitiveOption);
+        const QStringList lines = netlistContent.split(QLatin1Char('\n'));
+        bool hasTran = false, hasAc = false, hasDc = false, hasOp = false, hasNoise = false, hasSp = false;
+        for (const QString& rawLine : lines) {
+            const QString line = rawLine.trimmed();
+            if (line.isEmpty() || line.startsWith(QLatin1Char('*'))) continue;
+            if (tranRe.match(line).hasMatch()) hasTran = true;
+            else if (spRe.match(line).hasMatch()) hasSp = true;
+            else if (acRe.match(line).hasMatch()) hasAc = true;
+            else if (dcRe.match(line).hasMatch()) hasDc = true;
+            else if (noiseRe.match(line).hasMatch()) hasNoise = true;
+            else if (opRe.match(line).hasMatch()) hasOp = true;
+        }
+        if (hasSp) config.type = SimAnalysisType::SParameter;
+        else if (hasTran) config.type = SimAnalysisType::Transient;
+        else if (hasAc) config.type = SimAnalysisType::AC;
+        else if (hasDc) config.type = SimAnalysisType::DC;
+        else if (hasNoise) config.type = SimAnalysisType::Noise;
+        else if (hasOp) config.type = SimAnalysisType::OP;
+    }
     m_lastConfig = config;
 
     QString stepError;
@@ -1216,9 +1242,13 @@ void SimManager::startNgspiceWithNetlist(const QString& netlistContent) {
             QString err;
             if (RawDataParser::loadRawAscii(path.toStdString(), &rd)) {
                 SimResults simResults = rd.toSimResults();
-                simResults.analysisType = analysisType;
-                evaluateMeasStatementsIntoResults(netlistText, analysisType, &simResults);
-                evaluateNetStatementsIntoResults(netlistText, analysisType, &simResults);
+                // Preserve parser-inferred analysis type unless it defaulted to OP while a specific type was requested
+                if (simResults.analysisType == SimAnalysisType::OP && analysisType != SimAnalysisType::OP) {
+                    simResults.analysisType = analysisType;
+                }
+                const SimAnalysisType effectiveType = simResults.analysisType;
+                evaluateMeasStatementsIntoResults(netlistText, effectiveType, &simResults);
+                evaluateNetStatementsIntoResults(netlistText, effectiveType, &simResults);
                 return std::make_pair(true, simResults);
             }
             qDebug() << "RawDataParser error:" << err;
@@ -1233,7 +1263,7 @@ void SimManager::startNgspiceWithNetlist(const QString& netlistContent) {
     // readyRead/errorOccurred/finished lambdas would otherwise dangle.
     const QPointer<QProcess> safeProc(proc);
     auto processLogTail = QSharedPointer<QStringList>::create();
-    proc->setProgram("ngspice");
+    proc->setProgram(ngspiceExec.isEmpty() ? QStringLiteral("ngspice") : ngspiceExec);
     proc->setArguments({"-b", "-r", rawPath, tempFile->fileName()});
     proc->setWorkingDirectory(runInfo.absolutePath());
     proc->setProcessChannelMode(QProcess::MergedChannels);
@@ -1344,7 +1374,7 @@ void SimManager::cleanupSimulation() {
     engine()->clearFluxScriptTargets();
 }
 
-void SimManager::runRealTime(QGraphicsScene* scene, NetManager* netMgr, double maxStep, double maxTime, int maxPts) {
+void SimManager::runRealTime(QGraphicsScene* scene, NetManager* netMgr, double maxStep, double maxTime, int maxPts, const QString& projectDir) {
     if (m_control || m_ngspiceProcess) {
         Q_EMIT logMessage("A simulation is already running.");
         return;
@@ -1363,7 +1393,7 @@ void SimManager::runRealTime(QGraphicsScene* scene, NetManager* netMgr, double m
     config.tStep = std::max(1e-9, config.rtTimeStep);
     config.tStop = (maxTime > 0.0) ? maxTime : 1e15;
 
-    QString netlist = generateNetlist(scene, netMgr, config);
+    QString netlist = generateNetlist(scene, netMgr, config, projectDir);
     if (netlist.isEmpty() || netlist.startsWith("* Missing scene")) {
         const QString msg = "Real-time netlist generation failed.";
         Q_EMIT logMessage(msg);
@@ -1490,29 +1520,29 @@ void SimManager::onRealTimeTick() {
     // during real-time runs where cbSendData might not be firing as expected.
     auto& sim = (*engine());
     if (sim.isNativeSmartSignalMode()) return;
-    if (sim.m_fluxScriptTargets.isEmpty()) return;
+    const auto targets = sim.fluxScriptTargetsSnapshot();
+    if (targets.isEmpty()) return;
 
-    // We don't have a fresh vecArray here, so we must rely on SimulationManager::getVectorValue
-    // to pull the LATEST simulation points for inputs.
-    // NOTE: This assumes ngGet_Vec_Info works across threads in this ngspice build.
+    const auto vectorMap = sim.vectorMapSnapshot();
 
     // 1. Gather all required vectors into a snapshot for the JIT
     std::vector<double> currentSnapshot;
-    for (const auto& vm : sim.m_vectorMap) {
+    currentSnapshot.reserve(vectorMap.size());
+    for (const auto& vm : vectorMap) {
         currentSnapshot.push_back(sim.getVectorValue(vm.name));
     }
 
-    // 2. Build net-name → vector-index lookup (m_vectorMap order matches currentSnapshot)
+    // 2. Build net-name → vector-index lookup (vectorMap order matches currentSnapshot)
     QHash<QString, int> netToIndex;
-    for (int i = 0; i < static_cast<int>(sim.m_vectorMap.size()); ++i) {
-        netToIndex[sim.m_vectorMap[i].name.toUpper()] = i;
+    for (int i = 0; i < static_cast<int>(vectorMap.size()); ++i) {
+        netToIndex[vectorMap[i].name.toUpper()] = i;
     }
 
     // 3. Per-target: extract only the input-pin voltages (not all vectors)
     //    so that inputs[0] correctly refers to the first input pin's voltage.
     double time = sim.getVectorValue("time");
 
-    for (auto it = sim.m_fluxScriptTargets.begin(); it != sim.m_fluxScriptTargets.end(); ++it) {
+    for (auto it = targets.constBegin(); it != targets.constEnd(); ++it) {
         const QString scriptId = it.key();
         const Flux::FluxScriptTarget& target = it.value();
 
@@ -1617,11 +1647,7 @@ void SimManager::parseRawResultsFile(const QString& path, const QString& netlist
         }
 
         const bool continueStepSweep = result.first && (!m_activeStepLabel.isEmpty() || !m_pendingStepRuns.isEmpty());
-        // For real-time mode with auto-restart, cleanup is handled by the
-        // simulationFinished no-args handler (or the restart path). Avoid duplicating here.
-        if (m_lastConfig.type != SimAnalysisType::RealTime || m_stopRequested) {
-            cleanupSimulation();
-        }
+        cleanupSimulation();
         if (continueStepSweep) {
             QTimer::singleShot(0, this, &SimManager::startNextStepSweepRun);
         }
@@ -1658,6 +1684,7 @@ void SimManager::emitStoppedOnce() {
 
 void SimManager::stopAll() {
     const bool sharedRunActive = (m_control && !m_ngspiceProcess);
+    const bool wasPaused = m_paused;
     m_stopRequested = true;
     m_paused = false;
     if (m_control) {
@@ -1693,16 +1720,11 @@ void SimManager::stopAll() {
     // The data results will follow asynchronously via simulationFinished(results).
     emitStoppedOnce();
     
-    if (m_paused) {
-        m_paused = false;
+    if (wasPaused) {
         Q_EMIT simulationPaused(false);
     }
     
     Q_EMIT logMessage("Simulation stopped.");
-}
-
-static void sendPauseCommand(bool pause) {
-    SimManager::instance().engine()->sendInternalCommand(pause ? "bg_halt" : "bg_resume");
 }
 
 void SimManager::pauseSimulation(bool pause) {
@@ -1741,9 +1763,7 @@ void SimManager::pauseSimulation(bool pause) {
     m_paused = pause;
     Q_EMIT simulationPaused(m_paused);
     Q_EMIT logMessage(m_paused ? "Simulation paused." : "Simulation resumed.");
-    QThreadPool::globalInstance()->start([pause]() {
-        sendPauseCommand(pause);
-    });
+    engine()->sendInternalCommandAsync(pause ? "bg_halt" : "bg_resume", m_activeCoreGen);
 }
 
 #include "../../core/simulation/jit_context_manager.h"

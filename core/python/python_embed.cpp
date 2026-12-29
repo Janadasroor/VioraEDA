@@ -87,31 +87,40 @@ void initEmbeddedPython() {
         "del _p\n"
     );
 
+    auto addSysPathSafe = [](const QString& dirPath, bool prepend) {
+        PyObject* sysPath = PySys_GetObject("path"); // borrowed ref
+        if (!sysPath || !PyList_Check(sysPath)) return;
+        const QByteArray utf8 = dirPath.toUtf8();
+        PyObject* pyStr = PyUnicode_DecodeUTF8(utf8.constData(), utf8.size(), "surrogateescape");
+        if (!pyStr) {
+            PyErr_Clear();
+            return;
+        }
+        int contains = PySequence_Contains(sysPath, pyStr);
+        if (contains == 0) {
+            if (prepend) {
+                PyList_Insert(sysPath, 0, pyStr);
+            } else {
+                PyList_Append(sysPath, pyStr);
+            }
+        }
+        if (PyErr_Occurred()) PyErr_Clear();
+        Py_DECREF(pyStr);
+    };
+
     // If we are in an AppImage, also add bundled site-packages
-    QString bundledSitePackages = QDir(vspicePythonDir).absoluteFilePath("site-packages");
-    if (QDir(bundledSitePackages).exists()) {
-        QString pyCode = QString(
-            "import sys\n"
-            "_sp = '%1'\n"
-            "if _sp not in sys.path:\n"
-            "    sys.path.append(_sp)\n"
-            "del _sp\n"
-        ).arg(bundledSitePackages);
-        PyRun_SimpleString(pyCode.toUtf8().constData());
-        qDebug() << "Added bundled site-packages:" << bundledSitePackages;
+    if (!vspicePythonDir.isEmpty()) {
+        QString bundledSitePackages = QDir(vspicePythonDir).absoluteFilePath("site-packages");
+        if (QDir(bundledSitePackages).exists()) {
+            addSysPathSafe(bundledSitePackages, false);
+            qDebug() << "Added bundled site-packages:" << bundledSitePackages;
+        }
     }
 
     // Add the computed VioSpice python/ directory to sys.path
     if (!vspicePythonDir.isEmpty()) {
         QString pyPath = QDir(vspicePythonDir).absolutePath();
-        QString pyCode = QString(
-            "import sys\n"
-            "_vsp = '%1'\n"
-            "if _vsp not in sys.path:\n"
-            "    sys.path.insert(0, _vsp)\n"
-            "del _vsp\n"
-        ).arg(pyPath);
-        PyRun_SimpleString(pyCode.toUtf8().constData());
+        addSysPathSafe(pyPath, true);
         qDebug() << "VioSpice Python path added:" << pyPath;
     } else {
         qWarning() << "[EmbeddedPython] Could not find VioSpice python/ directory!";

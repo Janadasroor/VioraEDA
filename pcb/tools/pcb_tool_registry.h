@@ -17,8 +17,9 @@ public:
 
     static PCBToolRegistry& instance();
 
-    // Register a new tool
+    // Register / unregister a tool
     void registerTool(const QString& toolName, ToolCreator creator);
+    void unregisterTool(const QString& toolName);
 
     // Create tool by name
     PCBTool* createTool(const QString& toolName);
