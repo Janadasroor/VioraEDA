@@ -112,7 +112,7 @@ void ComponentPropertiesDialog::setupUI() {
         "   width: 14px;"
         "   height: 14px;"
         "   border: 1px solid #666666;"
-        "   border-radius: 2px;"
+        "   border-radius: 3px;"
         "   background-color: #1a1a1a;"
         "}"
         "QCheckBox::indicator:hover { border-color: #007acc; }"
@@ -120,6 +120,14 @@ void ComponentPropertiesDialog::setupUI() {
         "   border-color: #007acc;"
         "   background-color: #007acc;"
         "   image: url(:/icons/check.svg);"
+        "}"
+        "QCheckBox::indicator:indeterminate {"
+        "   border-color: #007acc;"
+        "   background-color: #007acc;"
+        "}"
+        "QCheckBox::indicator:disabled {"
+        "   border-color: #444444;"
+        "   background-color: #262626;"
         "}";
     m_excludeSimCheck->setStyleSheet(checkStyle);
     

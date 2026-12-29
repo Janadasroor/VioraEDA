@@ -40,13 +40,12 @@ void PCBSyncDialog::setupUI() {
     const QString dialogStyle = QString(
         "QDialog { background-color: %1; color: %2; }"
         "QLabel { color: %2; }"
-        "QCheckBox { color: %2; font-size: 12px; spacing: 6px; }"
-        "QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid %3; border-radius: 3px; background-color: %1; }"
-        "QCheckBox::indicator:hover { border-color: %4; }"
-        "QCheckBox::indicator:checked { border-color: %5; background-color: %5; image: url(:/icons/check.svg); }"
-        "QTableWidget::indicator, QTableView::indicator { width: 14px; height: 14px; border: 1px solid %3; border-radius: 3px; background-color: %1; }"
-        "QTableWidget::indicator:hover, QTableView::indicator:hover { border-color: %4; }"
-        "QTableWidget::indicator:checked, QTableView::indicator:checked { border-color: %5; background-color: %5; image: url(:/icons/check.svg); }"
+        "QCheckBox { color: %2; font-size: 12px; spacing: 8px; }"
+        "QCheckBox::indicator, QTableWidget::indicator, QTableView::indicator { width: 14px; height: 14px; border: 1px solid %3; border-radius: 3px; background-color: %1; }"
+        "QCheckBox::indicator:hover, QTableWidget::indicator:hover, QTableView::indicator:hover { border-color: %4; }"
+        "QCheckBox::indicator:checked, QTableWidget::indicator:checked, QTableView::indicator:checked { border-color: %5; background-color: %5; image: url(:/icons/check.svg); }"
+        "QCheckBox::indicator:indeterminate, QTableWidget::indicator:indeterminate, QTableView::indicator:indeterminate { border-color: %5; background-color: %5; }"
+        "QCheckBox::indicator:disabled, QTableWidget::indicator:disabled, QTableView::indicator:disabled { border-color: %3; background-color: %1; }"
     ).arg(background.name(), textColor.name(), borderColor.name(), accentHover.name(), accentColor.name());
     setStyleSheet(dialogStyle);
 
