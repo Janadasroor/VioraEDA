@@ -53,7 +53,9 @@ private:
     QLineEdit* m_searchEdit;
     QPushButton* m_showAllBtn;
     QPushButton* m_hideAllBtn;
+    QPushButton* m_unusedToggleBtn = nullptr;
     QLabel* m_activeLayerLabel;
+    bool m_showUnusedInner = false;
 };
 
 #endif // PCBLAYERPANEL_H

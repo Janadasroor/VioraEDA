@@ -94,9 +94,20 @@ void PCBLayerPanel::setupUI() {
     m_hideAllBtn->setObjectName("LayerActionBtn");
     connect(m_hideAllBtn, &QPushButton::clicked, this, &PCBLayerPanel::onHideAllLayers);
 
+    m_unusedToggleBtn = new QPushButton("+ Unused");
+    m_unusedToggleBtn->setObjectName("LayerActionBtn");
+    m_unusedToggleBtn->setCheckable(true);
+    m_unusedToggleBtn->setChecked(false);
+    m_unusedToggleBtn->setToolTip("Show unused inner copper layers beyond the active stackup");
+    connect(m_unusedToggleBtn, &QPushButton::toggled, this, [this](bool checked) {
+        m_showUnusedInner = checked;
+        refreshLayers();
+    });
+
     buttonLayout->addWidget(m_showAllBtn);
     buttonLayout->addWidget(m_hideAllBtn);
     buttonLayout->addStretch();
+    buttonLayout->addWidget(m_unusedToggleBtn);
 
     layout->addWidget(footer);
 
@@ -118,7 +129,14 @@ void PCBLayerPanel::refreshLayers() {
     QSignalBlocker blocker(m_layerTree);
     m_layerTree->clear();
 
+    const int maxInnerUsed = qMax(0, mgr.copperLayerCount() - 2);
     for (const PCBLayer& layer : mgr.layers()) {
+        if (!m_showUnusedInner && layer.id() != activeId && layer.id() > 100 && layer.id() <= 130) {
+            const int innerIdx = layer.id() - 100;
+            if (innerIdx > maxInnerUsed) {
+                continue;
+            }
+        }
         createLayerItem(layer.id(), layer.name(), layer.color(), 
                         layer.isVisible(), layer.id() == activeId);
     }
