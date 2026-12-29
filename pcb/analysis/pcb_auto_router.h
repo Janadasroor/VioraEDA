@@ -84,7 +84,10 @@ public:
         int maxViasPerNet = 10;           // Maximum vias per connection
         bool preferTopLayer = true;       // Prefer routing on top layer
         bool preferBottomLayer = true;    // Also use bottom layer
+        int targetLayerCount = 0;         // 0 = use PCBLayerManager count; or explicit 2/4/6/8..32
         QSet<int> enabledLayerIds;        // Active stackup copper layers (F.Cu, B.Cu, In1.Cu..In30.Cu)
+        bool allowBlindBuriedVias = false;// false = through-hole vias; true = HDI blind/buried vias
+        double layerLoadBalanceWeight = 0.08; // Mild load-spreading weight across 4-8+ layers
         bool enableDirectionalBias = true; // Apply orthogonal Manhattan direction preference per layer
         double directionalBiasPenalty = 1.6; // Penalty multiplier for off-direction moves on a layer
         bool allowDiagonals = false;      // Allow 45-degree diagonal moves
@@ -127,6 +130,8 @@ public:
         double totalTraceLength = 0.0;
         QStringList failedNets;           // Net names that couldn't be routed
         int iterations = 0;
+        int activeLayerCount = 0;
+        QMap<int, int> tracesPerLayer;    // Physical PCBLayer ID -> routed trace segment count
     };
 
     enum class RoutingPass {
@@ -178,6 +183,8 @@ private:
         QPointF scenePos;
         double radius = 0.4;
         QString netName;
+        int startLayerIdx = 0;
+        int endLayerIdx = 0;
     };
 
     struct AStarNode {
@@ -239,7 +246,7 @@ private:
     bool isCellPassable(int x, int y, int layer, const QString& netName,
                         QSet<QString>* blockingOut = nullptr,
                         double overrideHalfWidth = -1.0) const;
-    bool isViaPassable(int cx, int cy, const QString& netName, double* penaltyOut = nullptr) const;
+    bool isViaPassable(int cx, int cy, const QString& netName, double* penaltyOut = nullptr, int fromLayerIdx = -1, int toLayerIdx = -1) const;
     QList<AStarNode> getNeighbors(const AStarNode& node, const QString& netName) const;
 
     // Path conversion & mixed-width neck-down
@@ -311,6 +318,7 @@ private:
     QMap<QString, QSet<QString>> m_blockingNets;
 
     QVector<int> m_activeLayers;
+    QVector<int> m_layerSegmentCounts;
     int gridLayerIndex(int physicalLayer) const;
 
     struct AStarOpenEntry {

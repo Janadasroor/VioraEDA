@@ -543,6 +543,22 @@ void PCBAutoRouter::buildGrid() {
     m_gridWidth = qBound(2, static_cast<int>(std::ceil((maxX - minX) / spacing)) + 2, m_config.maxGridWidth);
     m_gridHeight = qBound(2, static_cast<int>(std::ceil((maxY - minY) / spacing)) + 2, m_config.maxGridHeight);
 
+    // Sync stackup copper layer count when targetLayerCount or inner enabledLayerIds require it
+    int requiredLayers = PCBLayerManager::instance().copperLayerCount();
+    if (m_config.targetLayerCount >= 2) {
+        requiredLayers = qMax(requiredLayers, m_config.targetLayerCount);
+    }
+    for (int id : m_config.enabledLayerIds) {
+        if (id >= 101 && id <= 130) {
+            requiredLayers = qMax(requiredLayers, (id - 100) + 2);
+        }
+    }
+    if (m_config.targetLayerCount >= 2 && m_config.targetLayerCount != PCBLayerManager::instance().copperLayerCount()) {
+        PCBLayerManager::instance().setCopperLayerCount(qBound(2, requiredLayers, 32));
+    } else if (requiredLayers > PCBLayerManager::instance().copperLayerCount()) {
+        PCBLayerManager::instance().setCopperLayerCount(qBound(2, requiredLayers, 32));
+    }
+
     m_activeLayers.clear();
     const auto copperLayers = PCBLayerManager::instance().copperLayers();
     for (const PCBLayer* layer : copperLayers) {
@@ -562,6 +578,8 @@ void PCBAutoRouter::buildGrid() {
         m_activeLayers.append(PCBLayerManager::BottomCopper);
     }
     m_gridLayers = m_activeLayers.size();
+    m_stats.activeLayerCount = m_gridLayers;
+    m_layerSegmentCounts.fill(0, m_gridLayers);
 
     m_grid.resize(m_gridWidth * m_gridHeight * m_gridLayers);
     m_edgeDistGrid.fill(std::numeric_limits<float>::max(), m_gridWidth * m_gridHeight);
@@ -707,6 +725,18 @@ void PCBAutoRouter::markViaOnGrid(ViaItem* via, bool appendToCache) {
         cv.scenePos = center;
         cv.radius = radius;
         cv.netName = via->netName();
+        int zMin = m_gridLayers - 1;
+        int zMax = 0;
+        bool anySpanned = false;
+        for (int li = 0; li < m_gridLayers && li < m_activeLayers.size(); ++li) {
+            if (via->spansLayer(m_activeLayers[li])) {
+                zMin = qMin(zMin, li);
+                zMax = qMax(zMax, li);
+                anySpanned = true;
+            }
+        }
+        cv.startLayerIdx = anySpanned ? zMin : 0;
+        cv.endLayerIdx = anySpanned ? zMax : qMax(0, m_gridLayers - 1);
         m_cachedVias.append(cv);
     }
 
@@ -1495,14 +1525,35 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
             relaxNeighbor(nx, ny, current.layer, false, 0.0);
         }
 
-        // Via transitions: enforce maxViasPerNet and evaluate isViaPassable() ONCE per node
+        // Via transitions: enforce maxViasPerNet, blind/buried Z-span, and multi-layer load spreading
         if (m_gridLayers > 1 && current.viaCount < m_config.maxViasPerNet && !current.isVia) {
-            double viaPenalty = 0.0;
-            if (isViaPassable(current.x, current.y, conn.netName, &viaPenalty)) {
-                const double viaCost = m_config.viaBasePenaltyMm + viaPenalty;
+            int totalSegs = 0;
+            if (m_gridLayers >= 4 && m_config.layerLoadBalanceWeight > 0.0) {
+                for (int c : m_layerSegmentCounts) totalSegs += c;
+            }
+            auto layerSpreadCost = [&](int targetL) -> double {
+                if (m_gridLayers < 4 || totalSegs == 0 || m_config.layerLoadBalanceWeight <= 0.0) return 0.0;
+                const double loadFrac = double(m_layerSegmentCounts[targetL]) / double(totalSegs);
+                return m_config.layerLoadBalanceWeight * loadFrac * m_config.gridSpacing * 4.0;
+            };
+
+            if (!m_config.allowBlindBuriedVias) {
+                double viaPenalty = 0.0;
+                if (isViaPassable(current.x, current.y, conn.netName, &viaPenalty)) {
+                    const double viaCost = m_config.viaBasePenaltyMm + viaPenalty;
+                    for (int l = 0; l < m_gridLayers; ++l) {
+                        if (l == current.layer) continue;
+                        relaxNeighbor(current.x, current.y, l, true, viaCost + layerSpreadCost(l));
+                    }
+                }
+            } else {
                 for (int l = 0; l < m_gridLayers; ++l) {
                     if (l == current.layer) continue;
-                    relaxNeighbor(current.x, current.y, l, true, viaCost);
+                    double viaPenalty = 0.0;
+                    if (isViaPassable(current.x, current.y, conn.netName, &viaPenalty, current.layer, l)) {
+                        const double viaCost = m_config.viaBasePenaltyMm + viaPenalty + layerSpreadCost(l);
+                        relaxNeighbor(current.x, current.y, l, true, viaCost);
+                    }
                 }
             }
         }
@@ -1607,13 +1658,21 @@ bool PCBAutoRouter::isCellPassable(int x, int y, int layer, const QString& netNa
     return true;
 }
 
-bool PCBAutoRouter::isViaPassable(int cx, int cy, const QString& netName, double* penaltyOut) const {
+bool PCBAutoRouter::isViaPassable(int cx, int cy, const QString& netName, double* penaltyOut,
+                                  int fromLayerIdx, int toLayerIdx) const {
     if (penaltyOut) {
         *penaltyOut = 0.0;
     }
 
     if (!isValidCell(cx, cy, 0)) {
         return false;
+    }
+
+    int zMin = 0;
+    int zMax = m_gridLayers - 1;
+    if (m_config.allowBlindBuriedVias && fromLayerIdx >= 0 && toLayerIdx >= 0) {
+        zMin = qBound(0, qMin(fromLayerIdx, toLayerIdx), m_gridLayers - 1);
+        zMax = qBound(0, qMax(fromLayerIdx, toLayerIdx), m_gridLayers - 1);
     }
 
     if (cellAt(cx, cy, 0)->isBoardEdge) {
@@ -1633,9 +1692,13 @@ bool PCBAutoRouter::isViaPassable(int cx, int cy, const QString& netName, double
     const NetRule ruleA = netRuleFor(netName);
     const double effViaClearance = qMax(m_config.viaClearance, ruleA.clearance);
 
-    // 1. Cached via-to-via spacing check
+    // 1. Cached via-to-via spacing check (respecting Z-span for blind/buried vias)
     const double prefViaSpacing = m_config.viaToViaSpacing + m_config.viaPreferredClearanceMargin;
     for (const auto& otherVia : m_cachedVias) {
+        if (m_config.allowBlindBuriedVias &&
+            (otherVia.endLayerIdx < zMin || otherVia.startLayerIdx > zMax)) {
+            continue;
+        }
         const double dx = otherVia.scenePos.x() - pos.x();
         const double dy = otherVia.scenePos.y() - pos.y();
         const double dSq = dx * dx + dy * dy;
@@ -1649,9 +1712,15 @@ bool PCBAutoRouter::isViaPassable(int cx, int cy, const QString& netName, double
         }
     }
 
-    // 2. Cached pad/drill keepout check
+    // 2. Cached pad/drill keepout check (SMD pads only block if inside via Z-span)
     const double keepoutMargin = m_config.viaRadius + effViaClearance + m_config.viaDrillKeepoutRadius;
     for (const auto& pad : m_cachedPads) {
+        if (!pad.isTH && m_config.allowBlindBuriedVias) {
+            const int padLayerIdx = gridLayerIndex(pad.physicalLayer);
+            if (padLayerIdx >= 0 && (padLayerIdx < zMin || padLayerIdx > zMax)) {
+                continue;
+            }
+        }
         if (pad.sceneRect.adjusted(-keepoutMargin, -keepoutMargin, keepoutMargin, keepoutMargin).contains(pos)) {
             return false;
         }
@@ -1667,7 +1736,7 @@ bool PCBAutoRouter::isViaPassable(int cx, int cy, const QString& netName, double
     const double hardMinSq = hardMinimum * hardMinimum;
     const double prefSq = preferred * preferred;
 
-    for (int l = 0; l < m_gridLayers; ++l) {
+    for (int l = zMin; l <= zMax; ++l) {
         for (int dy = -cellRadius; dy <= cellRadius; ++dy) {
             const int ny = cy + dy;
             if (ny < 0 || ny >= m_gridHeight) continue;
@@ -2138,6 +2207,11 @@ TraceItem* PCBAutoRouter::createTraceSegment(QPointF start, QPointF end, int lay
     m_routerCreatedTraces.insert(trace);
 
     markTraceOnGrid(trace);
+    m_stats.tracesPerLayer[layer]++;
+    const int gIdx = gridLayerIndex(layer);
+    if (gIdx >= 0 && gIdx < m_layerSegmentCounts.size()) {
+        m_layerSegmentCounts[gIdx]++;
+    }
     return trace;
 }
 
@@ -2145,8 +2219,13 @@ ViaItem* PCBAutoRouter::createVia(QPointF pos, int startLayer, int endLayer, con
     if (!m_scene) return nullptr;
 
     ViaItem* via = new ViaItem(pos);
-    via->setStartLayer(startLayer);
-    via->setEndLayer(endLayer);
+    if (m_config.allowBlindBuriedVias) {
+        via->setStartLayer(startLayer);
+        via->setEndLayer(endLayer);
+    } else {
+        via->setStartLayer(PCBLayerManager::TopCopper);
+        via->setEndLayer(PCBLayerManager::BottomCopper);
+    }
     via->setNetName(netName);
 
     const NetClass nc = NetClassManager::instance().getClassForNet(netName);
