@@ -133,21 +133,21 @@ void PCBTheme::setupLightTheme() {
 }
 
 void PCBTheme::setupEngineeringTheme() {
-    // Professional engineering theme - Neutral grays, minimal distraction (VS Code style)
+    // Blueprint-slate engineering theme — cool navy/slate chrome with cyan accent
 
     // Main UI colors
-    m_windowBackground = QColor(24, 24, 27);     // Zinc 900
-    m_panelBackground = QColor(18, 18, 20);      // Zinc 950 (~5% darker)
-    m_panelBorder = QColor(63, 63, 70);          // Zinc 700
-    m_textColor = QColor(244, 244, 245);         // Zinc 100
-    m_textSecondary = QColor(161, 161, 170);     // Zinc 400
-    m_accentColor = QColor(59, 130, 246);        // Blue 500
-    m_accentHover = QColor(96, 165, 250);        // Blue 400
+    m_windowBackground = QColor(11, 17, 32);     // #0b1120 Deep Navy
+    m_panelBackground = QColor(15, 23, 42);      // #0f172a Slate 900
+    m_panelBorder = QColor(30, 41, 59);          // #1e293b Slate 800
+    m_textColor = QColor(226, 232, 240);         // #e2e8f0 Slate 200
+    m_textSecondary = QColor(148, 163, 184);     // #94a3b8 Slate 400
+    m_accentColor = QColor(6, 182, 212);         // #06b6d4 Cyan 500
+    m_accentHover = QColor(34, 211, 238);        // #22d3ee Cyan 400
 
-    // Schematic canvas
-    m_canvasBackground = QColor(9, 9, 11);       // Zinc 950
-    m_gridPrimary = QColor(39, 39, 42);
-    m_gridSecondary = QColor(24, 24, 27);
+    // Canvas & grid
+    m_canvasBackground = QColor(6, 11, 22);      // #060b16 Blueprint Black
+    m_gridPrimary = QColor(30, 58, 95);          // Subtle blueprint major grid
+    m_gridSecondary = QColor(17, 32, 54);        // Subtle blueprint minor grid
 
     // PCB Layer colors (Standard Professional)
     m_topCopper = QColor(220, 40, 40);           // Red for top (industry standard)

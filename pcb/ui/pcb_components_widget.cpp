@@ -444,7 +444,7 @@ void PCBComponentsWidget::populate() {
     // Pass 1: User / Project Libraries
     for (auto* lib : libraries) {
         if (!lib->isBuiltIn()) {
-            insertLib(lib, QColor("#fbbf24")); // Amber
+            insertLib(lib, ThemeManager::theme() ? ThemeManager::theme()->textSecondary() : QColor("#94a3b8"));
         }
     }
 
@@ -570,7 +570,7 @@ void PCBComponentsWidget::applyTheme() {
         "QWidget#PCBComponentsWidget { background-color: %2; color: %4; }"
         "QLineEdit#CompSearchBox { background-color: %8; border: 1px solid %3; border-radius: 4px; padding: 7px 10px; color: %4; font-size: 12px; }"
         "QLineEdit#CompSearchBox:focus { border-color: %6; }"
-        "QComboBox#CompFilterCombo { background: %8; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; font-size: 11px; color: %4; margin: 0 5px 5px 5px; }"
+        "QComboBox#CompFilterCombo { background-color: %8; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; font-size: 11px; color: %4; }"
         "QComboBox#CompFilterCombo::drop-down { border: none; }"
         "QComboBox#CompFilterCombo QAbstractItemView { background: %8; color: %4; border: 1px solid %3; }"
         "QPushButton#CompActionCard { background-color: %9; border: none; border-bottom: 1px solid %3; text-align: left; }"
@@ -603,6 +603,26 @@ void PCBComponentsWidget::applyTheme() {
     }
     if (m_standardIndicator) {
         m_standardIndicator->setIcon(tintCompIcon(m_standardExpanded ? ":/icons/chevron_down.svg" : ":/icons/chevron_right.svg", secIconCol));
+    }
+    if (m_componentList) {
+        const QColor libCol = theme ? theme->textSecondary() : QColor("#94a3b8");
+        for (int i = 0; i < m_componentList->topLevelItemCount(); ++i) {
+            m_componentList->topLevelItem(i)->setForeground(0, QBrush(libCol));
+        }
+    }
+    if (m_filterCombo) {
+        QPalette cp = m_filterCombo->palette();
+        cp.setColor(QPalette::Button, QColor(inputBg));
+        cp.setColor(QPalette::Base, QColor(inputBg));
+        cp.setColor(QPalette::Window, QColor(inputBg));
+        cp.setColor(QPalette::ButtonText, QColor(text));
+        cp.setColor(QPalette::Text, QColor(text));
+        m_filterCombo->setPalette(cp);
+        m_filterCombo->setStyleSheet(QString(
+            "QComboBox { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; font-size: 11px; }"
+            "QComboBox::drop-down { border: none; background: transparent; }"
+            "QComboBox QAbstractItemView { background-color: %1; color: %2; border: 1px solid %3; }"
+        ).arg(inputBg, text, border));
     }
     if (m_previewView) m_previewView->applyTheme();
 }

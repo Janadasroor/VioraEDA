@@ -620,10 +620,6 @@ void MainWindow::createToolBar() {
         }
     });
 
-    // Undo/Redo buttons for quick access
-    toolbar->addAction(m_undoAction);
-    toolbar->addAction(m_redoAction);
-
     QAction* deleteAction = toolbar->addAction(getThemeIcon(":/icons/tool_delete.svg"), "Delete");
     deleteAction->setProperty("themeIconPath", ":/icons/tool_delete.svg");
     deleteAction->setToolTip("Delete selected items (Del / Bksp)");
@@ -680,33 +676,7 @@ void MainWindow::createToolBar() {
         if (m_view) m_view->setSnapToGrid(checked);
     });
 
-    toolbar->addSeparator();
 
-    QAction* zoomInAction = toolbar->addAction(getThemeIcon(":/icons/view_zoom_in.svg"), "Zoom In");
-    zoomInAction->setProperty("themeIconPath", ":/icons/view_zoom_in.svg"); 
-    zoomInAction->setToolTip("Zoom in (+)");
-    connect(zoomInAction, &QAction::triggered, this, &MainWindow::onZoomIn);
-    QAction* zoomOutAction = toolbar->addAction(getThemeIcon(":/icons/view_zoom_out.svg"), "Zoom Out");
-    zoomOutAction->setProperty("themeIconPath", ":/icons/view_zoom_out.svg"); 
-    zoomOutAction->setToolTip("Zoom out (-)");
-    connect(zoomOutAction, &QAction::triggered, this, &MainWindow::onZoomOut);
-    QAction* zoomFitAction = toolbar->addAction(getThemeIcon(":/icons/view_fit.svg"), "Fit All");
-    zoomFitAction->setProperty("themeIconPath", ":/icons/view_fit.svg"); 
-    zoomFitAction->setToolTip("Fit all items to window (F)");
-    zoomFitAction->setShortcut(QKeySequence("F"));
-    connect(zoomFitAction, &QAction::triggered, this, &MainWindow::onZoomFit);
-
-    QAction* zoomCompAction = toolbar->addAction(getThemeIcon(":/icons/view_zoom_components.svg"), "Zoom Components");
-    zoomCompAction->setProperty("themeIconPath", ":/icons/view_zoom_components.svg");
-    zoomCompAction->setToolTip("Zoom to fit all components (Alt+F)");
-    zoomCompAction->setShortcut(QKeySequence("Alt+F"));
-    connect(zoomCompAction, &QAction::triggered, this, &MainWindow::onZoomAllComponents);
-
-    QAction* zoomSelAction = toolbar->addAction(getThemeIcon(":/icons/view_zoom_selection.svg"), "Zoom Selection");
-    zoomSelAction->setProperty("themeIconPath", ":/icons/view_zoom_selection.svg");
-    zoomSelAction->setToolTip("Zoom to fit selected items (Ctrl+0)");
-    zoomSelAction->setShortcut(QKeySequence("Ctrl+0"));
-    connect(zoomSelAction, &QAction::triggered, this, &MainWindow::onZoomSelection);
 
     // ─── Property Bar (Dynamic Ribbon) ──────────────────────────────────────
     m_propertyBar = new QToolBar("Selection Properties", this);
@@ -822,14 +792,17 @@ void MainWindow::createToolBar() {
     connect(topZoomOutAct, &QAction::triggered, this, &MainWindow::onZoomOut);
 
     QAction* topFitAct = topToolbar->addAction(getThemeIcon(":/icons/view_fit.svg"), "Fit All");
+    topFitAct->setShortcut(QKeySequence("F"));
     topFitAct->setProperty("themeIconPath", ":/icons/view_fit.svg");
     connect(topFitAct, &QAction::triggered, this, &MainWindow::onZoomFit);
 
     QAction* topCompAct = topToolbar->addAction(getThemeIcon(":/icons/view_zoom_components.svg"), "Zoom Components");
+    topCompAct->setShortcut(QKeySequence("Alt+F"));
     topCompAct->setProperty("themeIconPath", ":/icons/view_zoom_components.svg");
     connect(topCompAct, &QAction::triggered, this, &MainWindow::onZoomAllComponents);
 
     QAction* topZoomSelAct = topToolbar->addAction(getThemeIcon(":/icons/view_zoom_selection.svg"), "Zoom Selection");
+    topZoomSelAct->setShortcut(QKeySequence("Ctrl+0"));
     topZoomSelAct->setProperty("themeIconPath", ":/icons/view_zoom_selection.svg");
     connect(topZoomSelAct, &QAction::triggered, this, &MainWindow::onZoomSelection);
 
@@ -1023,7 +996,7 @@ void MainWindow::createDockWidgets() {
             this, [this](int, bool) { updateGrid(); });
 
     // === DRC Dock ===
-    m_drcDock = new QDockWidget("Design Rule Check", this);
+    m_drcDock = new QDockWidget("DRC", this);
     m_drcDock->setObjectName("DRCDock");
     m_drcDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     m_drcDock->setAllowedAreas(Qt::AllDockWidgetAreas);
@@ -1045,7 +1018,7 @@ void MainWindow::createDockWidgets() {
     connect(m_propertyEditor, &Flux::PCBPropertyEditor::propertyChanged, this, &MainWindow::onPropertyChanged);
 
     // === Gemini Assistant Dock (Lazy-initialized on visibility) ===
-    m_geminiDock = new QDockWidget("Gemini Assistant", this);
+    m_geminiDock = new QDockWidget("AI", this);
     m_geminiDock->setObjectName("GeminiDock");
     m_geminiDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     m_geminiDock->setAllowedAreas(Qt::AllDockWidgetAreas);
@@ -1143,8 +1116,9 @@ void MainWindow::createDockWidgets() {
 
 void MainWindow::createStatusBar() {
     m_coordLabel = new QLabel("X: 0.0mm  Y: 0.0mm");
-    m_coordLabel->setMinimumWidth(180);
-    m_coordLabel->setStyleSheet("QLabel { padding: 4px 12px; font-weight: 500; }");
+    m_coordLabel->setFixedWidth(188);
+    m_coordLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    m_coordLabel->setStyleSheet("QLabel { padding: 2px 8px; font-weight: 500; font-family: monospace; font-size: 11px; }");
     
     // Grid Size Selector
     m_gridCombo = new QComboBox();
