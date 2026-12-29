@@ -86,6 +86,8 @@ private:
     QPushButton* m_selectAllLayersBtn;
     QPushButton* m_topBottomOnlyBtn;
     QCheckBox* m_blindBuriedViasCheck = nullptr;
+    QCheckBox* m_viaInPadCheck = nullptr;
+    QCheckBox* m_negotiatedCongestionCheck = nullptr;
 
     // Topology & Bias Controls
     QCheckBox* m_directionalBiasCheck;
