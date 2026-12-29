@@ -725,13 +725,12 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                             rx = atPts[0].toDouble();
                             ry = atPts[1].toDouble();
                         }
-                        if (atPts.size() >= 3) {
-                            // KiCad pad rotation is absolute board CCW; convert delta to Qt CW local rotation.
-                            double delta = std::fmod(atPts[2].toDouble() - compRot, 360.0);
-                            if (delta > 180.0) delta -= 360.0;
-                            if (delta <= -180.0) delta += 360.0;
-                            if (std::abs(delta) > 1e-3) padLocalRotQt = -delta;
-                        }
+                        // In KiCad .kicad_pcb, pad rotation is absolute board CCW and defaults to 0° when omitted!
+                        const double padAbsRot = (atPts.size() >= 3) ? atPts[2].toDouble() : 0.0;
+                        double delta = std::fmod(padAbsRot - compRot, 360.0);
+                        if (delta > 180.0) delta -= 360.0;
+                        if (delta <= -180.0) delta += 360.0;
+                        if (std::abs(delta) > 1e-3) padLocalRotQt = -delta;
                     }
 
                     const double pr = padLocalRotQt * M_PI / 180.0;
