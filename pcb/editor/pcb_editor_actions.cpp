@@ -237,9 +237,31 @@ void MainWindow::onActiveLayerChanged(int layerId) {
         m_view->currentTool()->setToolProperty("Active Layer", layerId);
     }
 
-    // Force refresh of pads to show/hide active layer highlight
-    if (m_scene) {
+    if (PCBLayerManager::instance().activeLayerId() != layerId) {
+        PCBLayerManager::instance().setActiveLayer(layerId);
+    }
+
+    // In High-Contrast mode, invalidate DeviceCoordinateCache on all cached items
+    // (TraceItem, CopperPourItem, ViaItem) so dimmed/active opacities repaint immediately
+    if (PCBLayerManager::instance().dimInactiveLayers()) {
+        invalidateCachedSceneItems(false);
+    } else if (m_scene) {
         m_scene->update();
+    }
+}
+
+void MainWindow::onToggleHighContrast(bool enabled) {
+    PCBLayerManager::instance().setDimInactiveLayers(enabled);
+    if (m_highContrastAction && m_highContrastAction->isChecked() != enabled) {
+        QSignalBlocker blocker(m_highContrastAction);
+        m_highContrastAction->setChecked(enabled);
+    }
+    invalidateCachedSceneItems(false);
+    if (statusBar()) {
+        statusBar()->showMessage(
+            enabled ? "High-Contrast Mode enabled (inactive layers dimmed)"
+                    : "High-Contrast Mode disabled",
+            2500);
     }
 }
 

@@ -121,21 +121,32 @@ void MainWindow::applyTheme() {
         m_view->setBackgroundBrush(QBrush(theme->canvasBackground()));
         m_view->resetCachedContent();
     }
-    if (m_scene) {
-        for (QGraphicsItem* item : m_scene->items()) {
+    if (m_highContrastAction) {
+        m_highContrastAction->setIcon(createPCBIcon("High Contrast"));
+    }
+    invalidateCachedSceneItems(true);
+    onActiveLayerChanged(PCBLayerManager::instance().activeLayerId());
+}
+
+void MainWindow::invalidateCachedSceneItems(bool refreshComponents) {
+    if (!m_scene) return;
+    for (QGraphicsItem* item : m_scene->items()) {
+        if (refreshComponents) {
             if (auto* comp = dynamic_cast<ComponentItem*>(item)) {
                 comp->refreshTheme();
-            } else if (auto* via = dynamic_cast<ViaItem*>(item)) {
-                via->setCacheMode(QGraphicsItem::NoCache);
-                via->setCacheMode(QGraphicsItem::DeviceCoordinateCache);
-                via->update();
-            } else {
-                item->update();
             }
         }
-        m_scene->update();
+        if (item->cacheMode() != QGraphicsItem::NoCache) {
+            const auto mode = item->cacheMode();
+            item->setCacheMode(QGraphicsItem::NoCache);
+            item->setCacheMode(mode);
+        }
+        item->update();
     }
-    onActiveLayerChanged(PCBLayerManager::instance().activeLayerId());
+    m_scene->update();
+    if (m_view && m_view->viewport()) {
+        m_view->viewport()->update();
+    }
 }
 
 void MainWindow::setupCanvas() {
@@ -283,6 +294,14 @@ void MainWindow::createMenuBar() {
         }
         applyNetHighlighting();
     });
+    m_highContrastAction = new QAction(createPCBIcon("High Contrast"), "High-Contrast Mode (Dim Inactive Layers)", this);
+    m_highContrastAction->setObjectName("actionHighContrastMode");
+    m_highContrastAction->setCheckable(true);
+    m_highContrastAction->setChecked(PCBLayerManager::instance().dimInactiveLayers());
+    m_highContrastAction->setShortcut(QKeySequence("Shift+H"));
+    m_highContrastAction->setToolTip("High-Contrast Mode: dim inactive layers (Shift+H)");
+    connect(m_highContrastAction, &QAction::toggled, this, &MainWindow::onToggleHighContrast);
+    viewMenu->addAction(m_highContrastAction);
     viewMenu->addAction("3D View", QKeySequence("Alt+3"), this, &MainWindow::onToggle3DView);
     viewMenu->addSeparator();
     viewMenu->addAction("Reset Default Layout", this, [this]() {
@@ -746,6 +765,10 @@ void MainWindow::createToolBar() {
     });
 
     topToolbar->addSeparator();
+
+    if (m_highContrastAction) {
+        topToolbar->addAction(m_highContrastAction);
+    }
 
     QAction* top3DAct = topToolbar->addAction(getThemeIcon(":/icons/tool_3d.svg"), "3D View");
     top3DAct->setToolTip("Open PCB 3D Preview (Alt+3)");
@@ -1364,6 +1387,11 @@ QIcon MainWindow::createPCBIcon(const QString& name) {
         painter.drawLine(4, 28, 28, 28);
         painter.drawRect(12, 10, 8, 4);
         painter.drawRect(12, 18, 8, 4);
+    } else if (name == "High Contrast") {
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(6, 6, 20, 20);
+        painter.setBrush(color);
+        painter.drawPie(6, 6, 20, 20, 90 * 16, 180 * 16);
     } else if (name == "Panel Sidebar Left") {
         painter.drawRect(6, 8, 20, 16);
         painter.setBrush(ThemeManager::theme() ? ThemeManager::theme()->accentColor() : color);

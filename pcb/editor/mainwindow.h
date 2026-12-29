@@ -65,6 +65,7 @@ private slots:
     void onCreateCircularArray();
     void onPanelizeBoard();
     void onToggle3DView();
+    void onToggleHighContrast(bool enabled);
     void onDRCViolationSelected(QPointF location);
     void onActiveLayerChanged(int layerId);
     void updateCoordinates(QPointF pos);
@@ -140,6 +141,7 @@ private:
     void createStatusBar();
     void setupCanvas();
     void applyTheme();
+    void invalidateCachedSceneItems(bool refreshComponents = false);
     void updateGrid();
     void updateLayerLabel();
     void updateSelectionQuickInfo(const QList<PCBItem*>& items);
@@ -178,6 +180,7 @@ private:
 
     // Toolbar actions
     QMap<QString, QAction*> m_toolActions;
+    QAction *m_highContrastAction = nullptr;
 
     // Component tool reference
     PCBComponentTool* m_componentTool;
