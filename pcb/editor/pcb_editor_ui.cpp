@@ -449,7 +449,7 @@ void MainWindow::createMenuBar() {
 void MainWindow::createToolBar() {
     QToolBar *toolbar = addToolBar("Main Toolbar");
     toolbar->setObjectName("MainToolbar");
-    toolbar->setIconSize(QSize(22, 22));
+    toolbar->setIconSize(QSize(20, 20));
     toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     toolbar->setMovable(false);
     toolbar->setOrientation(Qt::Vertical);
@@ -944,6 +944,10 @@ void MainWindow::ensureRightBottomDockTabs() {
     tabifyDockWidget(m_layerDock, m_geminiDock);
     setTabPosition(Qt::RightDockWidgetArea, QTabWidget::South);
     m_layerDock->raise();
+    for (QTabBar* tb : findChildren<QTabBar*>()) {
+        tb->setElideMode(Qt::ElideNone);
+        tb->setExpanding(false);
+    }
 }
 
 void MainWindow::ensureGeminiPanelInitialized() {
@@ -1366,7 +1370,7 @@ QIcon MainWindow::getThemeIcon(const QString& path) {
 
     // List of icons that should keep their original multi-color design
     static const QStringList multiColorIcons = {
-        "probe", "ammeter", "voltmeter", "power_meter", "scissor", "n-v-probe", "p-v-probe", "tool_pad.svg"
+        "probe", "ammeter", "voltmeter", "power_meter", "scissor", "n-v-probe", "p-v-probe"
     };
 
     bool isMultiColor = false;
@@ -1383,13 +1387,15 @@ QIcon MainWindow::getThemeIcon(const QString& path) {
 
     // Tint monochrome icons for the active theme so they remain visible on both
     // light and dark backgrounds.
-    QPixmap pixmap = icon.pixmap(QSize(32, 32));
+    QPixmap pixmap = icon.pixmap(QSize(64, 64));
     if (pixmap.isNull()) return icon;
 
     QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
     painter.fillRect(pixmap.rect(), ThemeManager::theme()->textColor());
     painter.end();
+    pixmap.setDevicePixelRatio(2.0);
     return QIcon(pixmap);
 }
 
