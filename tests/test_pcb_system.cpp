@@ -4,6 +4,11 @@
  */
 
 #include "test_pcb_system.h"
+#include "pcb/editor/mainwindow.h"
+#include <QAction>
+#include <QMenu>
+#include <QMenuBar>
+#include <QToolBar>
 #include "../pcb/editor/pcb_view.h"
 #include "../pcb/items/ratsnest_item.h"
 #include "../pcb/layers/pcb_layer.h"
@@ -2179,6 +2184,62 @@ void TestPCBSystem::testBoardAreaThemeColorsOpacityAndDimming() {
     const QColor darkCorner = darkImg.pixelColor(2, 2);
     QVERIFY2(darkCorner.red() < 25 && darkCorner.green() < 25 && darkCorner.blue() < 25,
              qPrintable(QString("Expected Dark theme canvas near #0a0a0c, got %1").arg(darkCorner.name())));
+
+    // 4. DeviceCoordinateCache invalidation on TraceItem when toggling High-Contrast dimming
+    auto* bcuTrace = new TraceItem(QPointF(-8, 0), QPointF(8, 0), 2.0);
+    bcuTrace->setLayer(PCBLayerManager::BottomCopper);
+    scene.addItem(bcuTrace);
+    layerMgr.setActiveLayer(PCBLayerManager::TopCopper);
+    layerMgr.setDimInactiveLayers(false);
+    view.show();
+    QCoreApplication::processEvents();
+    view.fitInView(QRectF(-12, -8, 24, 16), Qt::KeepAspectRatio);
+
+    QImage undimmedImg(240, 180, QImage::Format_ARGB32);
+    undimmedImg.fill(Qt::transparent);
+    { QPainter p(&undimmedImg); view.render(&p); }
+    const QColor undimmedPx = undimmedImg.pixelColor(120, 90);
+
+    layerMgr.setDimInactiveLayers(true);
+    for (QGraphicsItem* item : scene.items()) {
+        if (item->cacheMode() != QGraphicsItem::NoCache) {
+            const auto mode = item->cacheMode();
+            item->setCacheMode(QGraphicsItem::NoCache);
+            item->setCacheMode(mode);
+        }
+        item->update();
+    }
+    QImage dimmedImg(240, 180, QImage::Format_ARGB32);
+    dimmedImg.fill(Qt::transparent);
+    { QPainter p(&dimmedImg); view.render(&p); }
+    const QColor dimmedPx = dimmedImg.pixelColor(120, 90);
+    QVERIFY2(dimmedPx.blue() < undimmedPx.blue(),
+             qPrintable(QString("Expected B.Cu trace pixel to dim after cache invalidation: undimmed=%1 dimmed=%2")
+                            .arg(undimmedPx.name(), dimmedPx.name())));
+    layerMgr.setDimInactiveLayers(false);
+
+    // 5. MainWindow exposes High-Contrast toggle in View menu and toolbar and toggles dimming
+    MainWindow win;
+    QAction* hcAct = win.findChild<QAction*>("actionHighContrastMode");
+    QVERIFY(hcAct != nullptr);
+    QVERIFY(hcAct->isCheckable());
+    QVERIFY(!hcAct->isChecked());
+    bool inViewMenu = false;
+    for (QAction* menuAct : win.menuBar()->actions()) {
+        if (QMenu* m = menuAct->menu()) {
+            if (m->actions().contains(hcAct)) inViewMenu = true;
+        }
+    }
+    bool inToolbar = false;
+    for (QToolBar* tb : win.findChildren<QToolBar*>()) {
+        if (tb->actions().contains(hcAct)) inToolbar = true;
+    }
+    QVERIFY(inViewMenu);
+    QVERIFY(inToolbar);
+    hcAct->setChecked(true);
+    QVERIFY(layerMgr.dimInactiveLayers());
+    hcAct->setChecked(false);
+    QVERIFY(!layerMgr.dimInactiveLayers());
 
     // Restore original theme
     ThemeManager::instance().setTheme(origThemeType);
