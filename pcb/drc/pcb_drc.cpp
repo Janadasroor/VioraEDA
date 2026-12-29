@@ -681,8 +681,13 @@ void PCBDRC::checkUnconnectedNets(QGraphicsScene* scene) {
             const QPainterPath pourShape = pour->shape();
             for (int i = 0; i < nPads; ++i) {
                 const bool layerMatch = (g.pads[i]->layer() == pour->layer()) || (g.pads[i]->drillSize() > 0.001);
-                if (layerMatch && pourShape.contains(pour->mapFromScene(padPos[i]))) {
-                    unite(i, offPour + p);
+                if (layerMatch) {
+                    const QPointF lp = pour->mapFromScene(padPos[i]);
+                    const double hitRad = std::max(0.25, padRad[i] + pour->clearance() + 0.1);
+                    const QRectF hitBox(lp.x() - hitRad, lp.y() - hitRad, hitRad * 2.0, hitRad * 2.0);
+                    if (pourShape.contains(lp) || pourShape.intersects(hitBox)) {
+                        unite(i, offPour + p);
+                    }
                 }
             }
             for (int i = 0; i < nTraces; ++i) {

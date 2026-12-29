@@ -88,6 +88,7 @@ private slots:
     void testWaveABDRCConnectivityStubsAndEngine();
     void testWaveABCopperPourNetKeepoutsLayerAndHatch();
     void testWaveACGerberExcellonAndKiCadRoundTrip();
+    void testWaveADManufacturingMCADAndAnalysis();
 };
 
 #endif // TEST_PCB_SYSTEM_H

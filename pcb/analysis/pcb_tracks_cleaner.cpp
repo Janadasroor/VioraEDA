@@ -8,6 +8,7 @@
 #include "../items/trace_item.h"
 #include "../items/via_item.h"
 #include "../items/pad_item.h"
+#include "../items/copper_pour_item.h"
 #include "../editor/pcb_commands.h"
 #include <QLineF>
 #include <QSet>
@@ -133,17 +134,32 @@ PCBTracksCleaner::Report PCBTracksCleaner::cleanBoard(QGraphicsScene* scene, con
                     if (!pcb || itemsToDelete.contains(pcb)) continue;
 
                     if (PadItem* pad = dynamic_cast<PadItem*>(pcb)) {
-                        if (pointsNear(startPt, pad->scenePos(), 1.0)) startConnections++;
-                        if (pointsNear(endPt, pad->scenePos(), 1.0)) endConnections++;
+                        const bool sameNet = pad->netName().isEmpty() || pad->netName() == t->netName();
+                        const bool onLayer = (pad->layer() == t->layer() || pad->drillSize() > 0.001);
+                        if (sameNet && onLayer) {
+                            const double tol = std::max(pad->size().width(), pad->size().height()) * 0.5 + 0.05;
+                            if (QLineF(startPt, pad->scenePos()).length() <= tol) startConnections++;
+                            if (QLineF(endPt, pad->scenePos()).length() <= tol) endConnections++;
+                        }
                     } else if (ViaItem* via = dynamic_cast<ViaItem*>(pcb)) {
-                        if (pointsNear(startPt, via->scenePos(), 0.5)) startConnections++;
-                        if (pointsNear(endPt, via->scenePos(), 0.5)) endConnections++;
+                        const bool sameNet = via->netName().isEmpty() || via->netName() == t->netName();
+                        if (sameNet && via->spansLayer(t->layer())) {
+                            const double tol = via->diameter() * 0.5 + 0.05;
+                            if (QLineF(startPt, via->scenePos()).length() <= tol) startConnections++;
+                            if (QLineF(endPt, via->scenePos()).length() <= tol) endConnections++;
+                        }
                     } else if (TraceItem* ot = dynamic_cast<TraceItem*>(pcb)) {
-                        if (ot->netName() == t->netName()) {
+                        if (ot->layer() == t->layer() && ot->netName() == t->netName()) {
                             QPointF os = ot->mapToScene(ot->startPoint());
                             QPointF oe = ot->mapToScene(ot->endPoint());
                             if (pointsNear(startPt, os) || pointsNear(startPt, oe)) startConnections++;
                             if (pointsNear(endPt, os) || pointsNear(endPt, oe)) endConnections++;
+                        }
+                    } else if (CopperPourItem* pour = dynamic_cast<CopperPourItem*>(pcb)) {
+                        if (pour->filled() && pour->layer() == t->layer() && pour->netName() == t->netName()) {
+                            const QPainterPath pShape = pour->shape();
+                            if (pShape.contains(pour->mapFromScene(startPt))) startConnections++;
+                            if (pShape.contains(pour->mapFromScene(endPt))) endConnections++;
                         }
                     }
                 }
@@ -164,13 +180,31 @@ PCBTracksCleaner::Report PCBTracksCleaner::cleanBoard(QGraphicsScene* scene, con
             if (auto* via = dynamic_cast<ViaItem*>(item)) {
                 if (itemsToDelete.contains(via)) continue;
                 int connections = 0;
+                const QString viaNet = via->netName();
+                const double viaTol = via->diameter() * 0.5 + 0.05;
                 for (auto* other : scene->items()) {
                     if (other == via) continue;
                     if (auto* trace = dynamic_cast<TraceItem*>(other)) {
                         if (itemsToDelete.contains(trace)) continue;
+                        if (!viaNet.isEmpty() && !trace->netName().isEmpty() && trace->netName() != viaNet) continue;
+                        if (!via->spansLayer(trace->layer())) continue;
                         QPointF s = trace->mapToScene(trace->startPoint());
                         QPointF e = trace->mapToScene(trace->endPoint());
-                        if (pointsNear(via->scenePos(), s, 0.5) || pointsNear(via->scenePos(), e, 0.5)) {
+                        if (QLineF(via->scenePos(), s).length() <= viaTol || QLineF(via->scenePos(), e).length() <= viaTol) {
+                            connections++;
+                        }
+                    } else if (auto* pad = dynamic_cast<PadItem*>(other)) {
+                        if (!viaNet.isEmpty() && !pad->netName().isEmpty() && pad->netName() != viaNet) continue;
+                        if (pad->drillSize() > 0.001 || via->spansLayer(pad->layer())) {
+                            const double padTol = std::max(pad->size().width(), pad->size().height()) * 0.5 + viaTol;
+                            if (QLineF(via->scenePos(), pad->scenePos()).length() <= padTol) {
+                                connections++;
+                            }
+                        }
+                    } else if (auto* pour = dynamic_cast<CopperPourItem*>(other)) {
+                        if (pour->filled() && !viaNet.isEmpty() && pour->netName() == viaNet &&
+                            via->spansLayer(pour->layer()) &&
+                            pour->shape().contains(pour->mapFromScene(via->scenePos()))) {
                             connections++;
                         }
                     }
@@ -181,6 +215,10 @@ PCBTracksCleaner::Report PCBTracksCleaner::cleanBoard(QGraphicsScene* scene, con
                 }
             }
         }
+    }
+
+    if (undoStack) {
+        undoStack->beginMacro("Clean Tracks & Vias");
     }
 
     // Perform deletions via Undo command or direct scene removal
@@ -195,14 +233,21 @@ PCBTracksCleaner::Report PCBTracksCleaner::cleanBoard(QGraphicsScene* scene, con
         }
     }
 
-    // 5. Merge Collinear Trace Segments
+    // 5. Merge Collinear Trace Segments (preserving undo stack & pad/via junctions)
     if (opts.mergeCollinearTraces) {
         bool mergedAny = true;
         while (mergedAny) {
             mergedAny = false;
             QList<TraceItem*> traces;
+            QSet<QString> junctionPoints;
             for (auto* item : scene->items()) {
-                if (auto* t = dynamic_cast<TraceItem*>(item)) traces.append(t);
+                if (auto* t = dynamic_cast<TraceItem*>(item)) {
+                    traces.append(t);
+                } else if (auto* p = dynamic_cast<PadItem*>(item)) {
+                    junctionPoints.insert(pointKey(p->scenePos()));
+                } else if (auto* v = dynamic_cast<ViaItem*>(item)) {
+                    junctionPoints.insert(pointKey(v->scenePos()));
+                }
             }
 
             QMap<QString, int> endpointCounts;
@@ -221,24 +266,35 @@ PCBTracksCleaner::Report PCBTracksCleaner::cleanBoard(QGraphicsScene* scene, con
 
                     QPointF shared, aOther, bOther;
                     if (!shareEndpoint(a, b, &shared, &aOther, &bOther)) continue;
-                    if (endpointCounts.value(pointKey(shared), 0) != 2) continue;
+                    const QString sharedKey = pointKey(shared);
+                    if (endpointCounts.value(sharedKey, 0) != 2) continue;
+                    if (junctionPoints.contains(sharedKey)) continue;
                     if (!collinearAroundShared(shared, aOther, bOther)) continue;
 
                     TraceItem* merged = new TraceItem(aOther, bOther, a->width());
                     merged->setLayer(a->layer());
                     merged->setNetName(a->netName());
-                    scene->addItem(merged);
 
-                    scene->removeItem(a);
-                    scene->removeItem(b);
-                    delete a;
-                    delete b;
+                    if (undoStack) {
+                        undoStack->push(new PCBAddItemCommand(scene, merged));
+                        undoStack->push(new PCBRemoveItemCommand(scene, QList<PCBItem*>{a, b}));
+                    } else {
+                        scene->addItem(merged);
+                        scene->removeItem(a);
+                        scene->removeItem(b);
+                        delete a;
+                        delete b;
+                    }
 
                     report.collinearTracesMerged++;
                     mergedAny = true;
                 }
             }
         }
+    }
+
+    if (undoStack) {
+        undoStack->endMacro();
     }
 
     return report;

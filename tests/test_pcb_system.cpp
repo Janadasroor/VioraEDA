@@ -35,6 +35,8 @@
 #include "../pcb/gerber/nc_drill_exporter.h"
 #include "../pcb/gerber/gerber_parser.h"
 #include "../pcb/analysis/drc_engine.h"
+#include "../pcb/analysis/pcb_ratsnest_manager.h"
+#include "../pcb/analysis/pcb_tracks_cleaner.h"
 #include "../pcb/import/netlist_importer.h"
 #include "../pcb/editor/pcb_eco_resolver.h"
 #include "../footprints/footprint_library.h"
@@ -2740,6 +2742,174 @@ void TestPCBSystem::testWaveACGerberExcellonAndKiCadRoundTrip() {
     QVERIFY2(foundEscapedText, "KiCad S-expression parser should unescape \\\" inside quoted strings");
 
     lm.setCopperLayerCount(savedCopperCount);
+}
+
+
+void TestPCBSystem::testWaveADManufacturingMCADAndAnalysis() {
+    auto& lm = PCBLayerManager::instance();
+    const int savedCopper = lm.copperLayerCount();
+    const auto savedStackup = lm.stackup();
+    lm.setCopperLayerCount(4);
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    // 1. Manufacturing: CSV escaping for comma values + multi-layer inner copper in exportManufacturingPackage
+    {
+        QGraphicsScene scene;
+        auto* comp = new ComponentItem();
+        comp->setName("R1");
+        comp->setValue("10k, 1%");
+        comp->setPos(QPointF(5, 5));
+        comp->setLayer(PCBLayerManager::BottomCopper);
+        scene.addItem(comp);
+
+        ManufacturingExporter::PickPlaceOptions pnpOpts;
+        QString err;
+        const QString csv = ManufacturingExporter::generatePickPlaceContent(&scene, pnpOpts, &err);
+        QVERIFY2(csv.contains("\"10k, 1%\""), "Pick-and-Place CSV must quote values containing commas");
+
+        ManufacturingExporter::ManufacturingPackageOptions pkgOpts;
+        pkgOpts.zipPackage = false;
+        const QString pkgDir = tmpDir.filePath("mfg_pkg");
+        QVERIFY(ManufacturingExporter::exportManufacturingPackage(&scene, pkgDir, pkgOpts, &err));
+        QVERIFY2(QFile::exists(pkgDir + "/In1.Cu.gbr"), "4-layer manufacturing package must export In1.Cu.gbr");
+        QVERIFY2(QFile::exists(pkgDir + "/In2.Cu.gbr"), "4-layer manufacturing package must export In2.Cu.gbr");
+    }
+
+    // 2. MCAD: VRML places BottomCopper component on -Z side + STL outward right-handed winding
+    {
+        QGraphicsScene scene;
+        auto* botComp = new ComponentItem();
+        botComp->setName("U_BOT");
+        botComp->setPos(QPointF(5, 5));
+        botComp->setSize(QSizeF(4, 4));
+        botComp->setHeight(2.0);
+        botComp->setLayer(PCBLayerManager::BottomCopper);
+        scene.addItem(botComp);
+
+        QString err;
+        const QString vrmlPath = tmpDir.filePath("board.wrl");
+        QVERIFY(MCADExporter::exportVRMLAssembly(&scene, vrmlPath, &err));
+        QFile vf(vrmlPath);
+        QVERIFY(vf.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString vrml = QString::fromUtf8(vf.readAll());
+        // Bottom component Z center = -(boardThick/2 + h/2) < 0
+        QVERIFY2(vrml.contains("translation 5.000000 -5.000000 -"),
+                 "VRML must place BottomCopper component on negative-Z bottom side");
+
+        const QString stlPath = tmpDir.filePath("board.stl");
+        QVERIFY(MCADExporter::exportSTL3D(&scene, stlPath, &err));
+        QFile sf(stlPath);
+        QVERIFY(sf.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QStringList stlLines = QString::fromUtf8(sf.readAll()).split('\n');
+        int facetsChecked = 0;
+        for (int i = 0; i + 5 < stlLines.size(); ++i) {
+            const QString ln = stlLines[i].trimmed();
+            if (!ln.startsWith("facet normal ")) continue;
+            const QStringList np = ln.mid(13).split(' ', Qt::SkipEmptyParts);
+            auto parseV = [&](int idx) -> QVector3D {
+                const QStringList vp = stlLines[idx].trimmed().mid(7).split(' ', Qt::SkipEmptyParts);
+                return QVector3D(vp[0].toFloat(), vp[1].toFloat(), vp[2].toFloat());
+            };
+            const QVector3D n(np[0].toFloat(), np[1].toFloat(), np[2].toFloat());
+            const QVector3D a = parseV(i + 2);
+            const QVector3D b = parseV(i + 3);
+            const QVector3D c = parseV(i + 4);
+            const QVector3D cross = QVector3D::crossProduct(b - a, c - a);
+            QVERIFY2(QVector3D::dotProduct(cross, n) > 0.0f,
+                     "STL facet winding must match declared outward facet normal");
+            ++facetsChecked;
+        }
+        QVERIFY(facetsChecked >= 24);
+    }
+
+    // 3. PCBRatsnestManager sets netName on airwires & recognizes filled same-net copper pours
+    {
+        QGraphicsScene scene;
+        auto* pm1 = new Flux::Model::PadModel();
+        pm1->setPos(QPointF(0, 0));
+        pm1->setNetName("NET_RN");
+        auto* p1 = new PadItem(pm1);
+        p1->setOwned(true);
+        p1->setLayer(PCBLayerManager::TopCopper);
+
+        auto* pm2 = new Flux::Model::PadModel();
+        pm2->setPos(QPointF(10, 0));
+        pm2->setNetName("NET_RN");
+        auto* p2 = new PadItem(pm2);
+        p2->setOwned(true);
+        p2->setLayer(PCBLayerManager::TopCopper);
+
+        scene.addItem(p1);
+        scene.addItem(p2);
+
+        auto& rm = PCBRatsnestManager::instance();
+        rm.setScene(&scene);
+        rm.update();
+        RatsnestItem* foundRats = nullptr;
+        for (QGraphicsItem* gi : scene.items()) {
+            if (auto* r = dynamic_cast<RatsnestItem*>(gi)) foundRats = r;
+        }
+        QVERIFY(foundRats != nullptr);
+        QCOMPARE(foundRats->netName(), QString("NET_RN"));
+
+        // Connect via filled same-net copper pour -> 0 airwires
+        auto* pour = new CopperPourItem();
+        pour->setLayer(PCBLayerManager::TopCopper);
+        pour->setNetName("NET_RN");
+        pour->setFilled(true);
+        pour->setPolygon(QPolygonF({QPointF(-2, -2), QPointF(12, -2), QPointF(12, 2), QPointF(-2, 2)}));
+        scene.addItem(pour);
+        pour->rebuild();
+
+        rm.update();
+        int ratsAfterPour = 0;
+        for (QGraphicsItem* gi : scene.items()) {
+            if (dynamic_cast<RatsnestItem*>(gi)) ++ratsAfterPour;
+        }
+        QCOMPARE(ratsAfterPour, 0);
+        rm.setScene(nullptr);
+    }
+
+    // 4. PCBTracksCleaner: preserves undo stack on collinear merge and respects net/pour connections
+    {
+        QGraphicsScene scene;
+        QUndoStack undoStack;
+
+        auto* t1 = new TraceItem(QPointF(0, 0), QPointF(5, 0), 0.25);
+        t1->setLayer(PCBLayerManager::TopCopper);
+        t1->setNetName("SIG");
+        auto* t2 = new TraceItem(QPointF(5, 0), QPointF(10, 0), 0.25);
+        t2->setLayer(PCBLayerManager::TopCopper);
+        t2->setNetName("SIG");
+        scene.addItem(t1);
+        scene.addItem(t2);
+
+        PCBTracksCleaner::Options opts;
+        opts.deleteDanglingTraces = false;
+        opts.deleteDanglingVias = false;
+        opts.mergeCollinearTraces = true;
+        auto rep = PCBTracksCleaner::cleanBoard(&scene, opts, &undoStack);
+        QCOMPARE(rep.collinearTracesMerged, 1);
+
+        int tracesAfterMerge = 0;
+        for (auto* gi : scene.items()) {
+            if (dynamic_cast<TraceItem*>(gi)) ++tracesAfterMerge;
+        }
+        QCOMPARE(tracesAfterMerge, 1);
+
+        // Undo restores both original segments cleanly!
+        undoStack.undo();
+        int tracesAfterUndo = 0;
+        for (auto* gi : scene.items()) {
+            if (dynamic_cast<TraceItem*>(gi)) ++tracesAfterUndo;
+        }
+        QCOMPARE(tracesAfterUndo, 2);
+    }
+
+    lm.setCopperLayerCount(savedCopper);
+    lm.setStackup(savedStackup);
 }
 
 QTEST_MAIN(TestPCBSystem)

@@ -8,6 +8,7 @@
 #include "pad_item.h"
 #include "trace_item.h"
 #include "via_item.h"
+#include "copper_pour_item.h"
 #include <QSet>
 #include <limits>
 #include <QHash>
@@ -188,27 +189,109 @@ void PCBRatsnestManager::calculateMST(const QString& netName, const QList<PCBIte
         }
     }
 
-    // Each target is attached to nearest endpoint-key by its center.
-    QVector<QString> targetKeys;
-    targetKeys.reserve(targets.size());
-    for (PCBItem* t : targets) {
-        const QString k = pointKey(t->scenePos());
-        ensureNode(k);
-        targetKeys.append(k);
+    QList<CopperPourItem*> netPours;
+    if (m_scene) {
+        for (QGraphicsItem* item : m_scene->items()) {
+            if (auto* pour = dynamic_cast<CopperPourItem*>(item)) {
+                if (pour->filled() && pour->netName() == netName) {
+                    netPours.append(pour);
+                }
+            }
+        }
     }
 
-    DisjointSet dsu(nodes.size());
-    for (TraceItem* trace : netTraces) {
-        const int a = nodeIndex.value(pointKey(trace->mapToScene(trace->startPoint())), -1);
-        const int b = nodeIndex.value(pointKey(trace->mapToScene(trace->endPoint())), -1);
-        if (a >= 0 && b >= 0) dsu.unite(a, b);
+    // Build unified node indices: [0..targets-1] targets, [targets..targets+traces-1] traces, [..+pours-1] pours
+    const int nT = targets.size();
+    const int nTr = netTraces.size();
+    const int nP = netPours.size();
+    DisjointSet dsu(nT + nTr + nP);
+
+    auto pointToSegDist = [](const QPointF& p, const QPointF& a, const QPointF& b) -> double {
+        const double dx = b.x() - a.x();
+        const double dy = b.y() - a.y();
+        const double lenSq = dx * dx + dy * dy;
+        if (lenSq < 1e-12) return QLineF(p, a).length();
+        const double t = qBound(0.0, ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / lenSq, 1.0);
+        return QLineF(p, QPointF(a.x() + t * dx, a.y() + t * dy)).length();
+    };
+
+    QVector<QPointF> trA(nTr), trB(nTr);
+    for (int i = 0; i < nTr; ++i) {
+        trA[i] = netTraces[i]->mapToScene(netTraces[i]->startPoint());
+        trB[i] = netTraces[i]->mapToScene(netTraces[i]->endPoint());
     }
 
-    // Cluster pads/vias by routed connectivity (through traces).
+    const double tol = 0.05;
+    // Trace - Trace (same layer, shared endpoint or touching)
+    for (int i = 0; i < nTr; ++i) {
+        for (int j = i + 1; j < nTr; ++j) {
+            if (netTraces[i]->layer() != netTraces[j]->layer()) continue;
+            const double thr = (netTraces[i]->width() + netTraces[j]->width()) * 0.5 + tol;
+            if (pointToSegDist(trA[i], trA[j], trB[j]) <= thr ||
+                pointToSegDist(trB[i], trA[j], trB[j]) <= thr ||
+                pointToSegDist(trA[j], trA[i], trB[i]) <= thr ||
+                pointToSegDist(trB[j], trA[i], trB[i]) <= thr) {
+                dsu.unite(nT + i, nT + j);
+            }
+        }
+    }
+
+    // Target (Pad/Via) - Trace (layer-matched, within pad/via radius)
+    for (int i = 0; i < nT; ++i) {
+        const QPointF tp = targets[i]->scenePos();
+        if (auto* pad = dynamic_cast<PadItem*>(targets[i])) {
+            const double rad = std::max(pad->size().width(), pad->size().height()) * 0.5;
+            for (int j = 0; j < nTr; ++j) {
+                if ((pad->layer() == netTraces[j]->layer() || pad->drillSize() > 0.001) &&
+                    pointToSegDist(tp, trA[j], trB[j]) <= rad + netTraces[j]->width() * 0.5 + tol) {
+                    dsu.unite(i, nT + j);
+                }
+            }
+        } else if (auto* via = dynamic_cast<ViaItem*>(targets[i])) {
+            const double rad = via->diameter() * 0.5;
+            for (int j = 0; j < nTr; ++j) {
+                if (via->spansLayer(netTraces[j]->layer()) &&
+                    pointToSegDist(tp, trA[j], trB[j]) <= rad + netTraces[j]->width() * 0.5 + tol) {
+                    dsu.unite(i, nT + j);
+                }
+            }
+        }
+    }
+
+    // Filled same-net CopperPours unite contained targets & traces on matching layers
+    for (int p = 0; p < nP; ++p) {
+        CopperPourItem* pour = netPours[p];
+        const QPainterPath shape = pour->shape();
+        for (int i = 0; i < nT; ++i) {
+            bool onLayer = false;
+            double hitRad = 0.25;
+            if (auto* pad = dynamic_cast<PadItem*>(targets[i])) {
+                onLayer = (pad->layer() == pour->layer() || pad->drillSize() > 0.001);
+                hitRad = std::max(0.25, std::max(pad->size().width(), pad->size().height()) * 0.5 + pour->clearance() + 0.1);
+            } else if (auto* via = dynamic_cast<ViaItem*>(targets[i])) {
+                onLayer = via->spansLayer(pour->layer());
+                hitRad = std::max(0.25, via->diameter() * 0.5 + 0.05);
+            }
+            if (onLayer) {
+                const QPointF lp = pour->mapFromScene(targets[i]->scenePos());
+                const QRectF hitBox(lp.x() - hitRad, lp.y() - hitRad, hitRad * 2.0, hitRad * 2.0);
+                if (shape.contains(lp) || shape.intersects(hitBox)) {
+                    dsu.unite(i, nT + nTr + p);
+                }
+            }
+        }
+        for (int j = 0; j < nTr; ++j) {
+            if (netTraces[j]->layer() == pour->layer() &&
+                (shape.contains(pour->mapFromScene(trA[j])) || shape.contains(pour->mapFromScene(trB[j])))) {
+                dsu.unite(nT + j, nT + nTr + p);
+            }
+        }
+    }
+
+    // Cluster pads/vias by routed connectivity (through traces and pours).
     QHash<int, QList<PCBItem*>> clustersByRoot;
     for (int i = 0; i < targets.size(); ++i) {
-        const int keyIdx = nodeIndex.value(targetKeys[i], -1);
-        const int root = (keyIdx >= 0) ? dsu.find(keyIdx) : i;
+        const int root = dsu.find(i);
         clustersByRoot[root].append(targets[i]);
     }
 
@@ -239,6 +322,7 @@ void PCBRatsnestManager::calculateMST(const QString& netName, const QList<PCBIte
 
         if (parent[u] != -1) {
             RatsnestItem* item = new RatsnestItem(edgeP1[u], edgeP2[u]);
+            item->setNetName(netName);
             item->setVisible(m_visible);
             m_scene->addItem(item);
             m_netItems[netName].append(item);
