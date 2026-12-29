@@ -27,14 +27,39 @@ QString formatKiCadLayer(int layerId) {
     if (layerId == PCBLayerManager::BottomSilkscreen) return "B.SilkS";
     if (layerId == PCBLayerManager::TopSoldermask) return "F.Mask";
     if (layerId == PCBLayerManager::BottomSoldermask) return "B.Mask";
+    if (layerId == PCBLayerManager::TopPaste) return "F.Paste";
+    if (layerId == PCBLayerManager::BottomPaste) return "B.Paste";
+    if (layerId == PCBLayerManager::TopCourtyard) return "F.CrtYd";
+    if (layerId == PCBLayerManager::BottomCourtyard) return "B.CrtYd";
+    if (layerId == PCBLayerManager::TopFabrication) return "F.Fab";
+    if (layerId == PCBLayerManager::BottomFabrication) return "B.Fab";
     if (layerId == PCBLayerManager::EdgeCuts) return "Edge.Cuts";
+    if (layerId == PCBLayerManager::UserDrawings) return "Dwgs.User";
+    if (layerId == PCBLayerManager::UserComments) return "Cmts.User";
+    if (layerId == PCBLayerManager::UserEco1) return "Eco1.User";
+    if (layerId == PCBLayerManager::UserEco2) return "Eco2.User";
+    if (layerId == PCBLayerManager::Margin) return "Margin";
 
     // Inner copper layers (VioraEDA assigns In1.Cu..In30.Cu to 101..130)
     if (layerId >= 101 && layerId <= 130) {
         return QString("In%1.Cu").arg(layerId - 100);
     }
 
-    return "F.Cu";
+    return "Dwgs.User";
+}
+
+bool isCopperLayerId(int layerId) {
+    return layerId == PCBLayerManager::TopCopper ||
+           layerId == PCBLayerManager::BottomCopper ||
+           (layerId >= 101 && layerId <= 130);
+}
+
+QString formatKiCadPadShape(const QString& shape) {
+    const QString s = shape.trimmed().toLower();
+    if (s == "round" || s == "circle") return "circle";
+    if (s == "oblong" || s == "oval") return "oval";
+    if (s == "roundrect" || s == "roundedrect") return "roundrect";
+    return "rect";
 }
 
 QString escapeKiCadStr(QString s) {
@@ -117,11 +142,19 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
         out << QString("    (%1 \"In%1.Cu\" signal)\n").arg(idx);
     }
     out << "    (31 \"B.Cu\" signal)\n";
+    out << "    (34 \"B.Paste\" user)\n";
+    out << "    (35 \"F.Paste\" user)\n";
     out << "    (36 \"B.SilkS\" user \"B.Silkscreen\")\n";
     out << "    (37 \"F.SilkS\" user \"F.Silkscreen\")\n";
     out << "    (38 \"B.Mask\" user \"B.Mask\")\n";
     out << "    (39 \"F.Mask\" user \"F.Mask\")\n";
+    out << "    (40 \"Dwgs.User\" user \"User.Drawings\")\n";
+    out << "    (41 \"Cmts.User\" user \"User.Comments\")\n";
     out << "    (44 \"Edge.Cuts\" user)\n";
+    out << "    (46 \"B.CrtYd\" user \"B.Courtyard\")\n";
+    out << "    (47 \"F.CrtYd\" user \"F.Courtyard\")\n";
+    out << "    (48 \"B.Fab\" user)\n";
+    out << "    (49 \"F.Fab\" user)\n";
     out << "  )\n\n";
 
     // Setup defaults
@@ -153,7 +186,8 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
         if (auto* comp = dynamic_cast<ComponentItem*>(item)) {
             stats.footprintsCount++;
             QPointF pos = comp->scenePos();
-            double rot = comp->rotation();
+            // Qt QGraphicsItem::rotation() is CW; KiCad .kicad_pcb rotation is CCW
+            double kiCadCompRot = -comp->rotation();
             QString layerStr = formatKiCadLayer(comp->layer());
             QString refDes = comp->name().isEmpty() ? "U?" : comp->name();
             QString fpName = comp->componentType().isEmpty() ? "Component" : comp->componentType();
@@ -163,7 +197,7 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
                        .arg(layerStr)
                        .arg(pos.x(), 0, 'f', 4)
                        .arg(pos.y(), 0, 'f', 4)
-                       .arg(rot, 0, 'f', 1);
+                       .arg(kiCadCompRot, 0, 'f', 1);
 
             out << QString("    (property \"Reference\" \"%1\" (at 0 -2.5 0) (layer \"%2.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n")
                        .arg(escapeKiCadStr(refDes))
@@ -182,19 +216,22 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
 
                     QString padNum = (pad->model() && !pad->model()->number().isEmpty()) ? pad->model()->number() : "1";
                     QString padTypeStr = (pad->drillSize() > 0.001) ? "thru_hole" : "smd";
-                    QString padShapeStr = "rect";
-                    QString s = pad->padShape().toLower();
-                    if (s == "round" || s == "circle") padShapeStr = "circle";
-                    else if (s == "oblong" || s == "oval") padShapeStr = "oval";
+                    QString padShapeStr = formatKiCadPadShape(pad->padShape());
+                    const double kiCadPadAbsRot = -(comp->rotation() + pad->rotation());
 
-                    out << QString("    (pad \"%1\" %2 %3 (at %4 %5) (size %6 %7)\n")
-                               .arg(padNum)
+                    out << QString("    (pad \"%1\" %2 %3 (at %4 %5 %6) (size %7 %8)\n")
+                               .arg(escapeKiCadStr(padNum))
                                .arg(padTypeStr)
                                .arg(padShapeStr)
                                .arg(padPos.x(), 0, 'f', 4)
                                .arg(padPos.y(), 0, 'f', 4)
+                               .arg(kiCadPadAbsRot, 0, 'f', 1)
                                .arg(padSize.width(), 0, 'f', 4)
                                .arg(padSize.height(), 0, 'f', 4);
+
+                    if (padShapeStr == "roundrect") {
+                        out << "      (roundrect_rratio 0.25)\n";
+                    }
 
                     if (padTypeStr == "thru_hole") {
                         out << QString("      (drill %1)\n").arg(pad->drillSize(), 0, 'f', 4);
@@ -225,48 +262,71 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
                 int netId = netMap.value(pad->netName().trimmed(), 0);
                 QString padNum = (pad->model() && !pad->model()->number().isEmpty()) ? pad->model()->number() : "1";
 
+                const QString padLayerStr = formatKiCadLayer(pad->layer());
+                const QString padShapeStr = formatKiCadPadShape(pad->padShape());
+                const double kiCadPadRot = -pad->rotation();
+
                 out << QString("  (footprint \"VioSpice:Pad\" (layer \"%1\") (at %2 %3)\n")
-                           .arg(formatKiCadLayer(pad->layer()))
+                           .arg(padLayerStr)
                            .arg(pos.x(), 0, 'f', 4)
                            .arg(pos.y(), 0, 'f', 4);
 
-                out << QString("    (pad \"%1\" %2 rect (at 0 0) (size %3 %4)\n")
-                           .arg(padNum)
+                out << QString("    (pad \"%1\" %2 %3 (at 0 0 %4) (size %5 %6)\n")
+                           .arg(escapeKiCadStr(padNum))
                            .arg(pad->drillSize() > 0.001 ? "thru_hole" : "smd")
+                           .arg(padShapeStr)
+                           .arg(kiCadPadRot, 0, 'f', 1)
                            .arg(padSize.width(), 0, 'f', 4)
                            .arg(padSize.height(), 0, 'f', 4);
+
+                if (padShapeStr == "roundrect") {
+                    out << "      (roundrect_rratio 0.25)\n";
+                }
 
                 if (pad->drillSize() > 0.001) {
                     out << QString("      (drill %1)\n").arg(pad->drillSize(), 0, 'f', 4);
                     out << "      (layers \"*.Cu\" \"*.Mask\")\n";
                 } else {
-                    out << QString("      (layers \"%1\")\n").arg(formatKiCadLayer(pad->layer()));
+                    out << QString("      (layers \"%1\" \"%2.Mask\")\n")
+                               .arg(padLayerStr)
+                               .arg(padLayerStr.left(1));
                 }
 
                 if (netId > 0) {
-                    out << QString("      (net %1 \"%2\")\n").arg(netId).arg(pad->netName().trimmed());
+                    out << QString("      (net %1 \"%2\")\n").arg(netId).arg(escapeKiCadStr(pad->netName().trimmed()));
                 }
                 out << "    )\n  )\n\n";
             }
         }
     }
 
-    // 6. Export Traces (segment blocks)
+    // 6. Export Traces (copper -> segment blocks; non-copper Edge.Cuts/silk -> gr_line blocks)
     for (QGraphicsItem* item : scene->items()) {
         if (auto* trace = dynamic_cast<TraceItem*>(item)) {
-            stats.tracesCount++;
             QPointF p1 = trace->mapToScene(trace->startPoint());
             QPointF p2 = trace->mapToScene(trace->endPoint());
-            int netId = netMap.value(trace->netName().trimmed(), 0);
+            const QString layerStr = formatKiCadLayer(trace->layer());
 
-            out << QString("  (segment (start %1 %2) (end %3 %4) (width %5) (layer \"%6\") (net %7))\n")
-                       .arg(p1.x(), 0, 'f', 4)
-                       .arg(p1.y(), 0, 'f', 4)
-                       .arg(p2.x(), 0, 'f', 4)
-                       .arg(p2.y(), 0, 'f', 4)
-                       .arg(trace->width(), 0, 'f', 4)
-                       .arg(formatKiCadLayer(trace->layer()))
-                       .arg(netId);
+            if (isCopperLayerId(trace->layer())) {
+                stats.tracesCount++;
+                int netId = netMap.value(trace->netName().trimmed(), 0);
+                out << QString("  (segment (start %1 %2) (end %3 %4) (width %5) (layer \"%6\") (net %7))\n")
+                           .arg(p1.x(), 0, 'f', 4)
+                           .arg(p1.y(), 0, 'f', 4)
+                           .arg(p2.x(), 0, 'f', 4)
+                           .arg(p2.y(), 0, 'f', 4)
+                           .arg(trace->width(), 0, 'f', 4)
+                           .arg(layerStr)
+                           .arg(netId);
+            } else {
+                out << QString("  (gr_line (start %1 %2) (end %3 %4) (stroke (width %5) (type solid)) (layer \"%6\"))\n")
+                           .arg(p1.x(), 0, 'f', 4)
+                           .arg(p1.y(), 0, 'f', 4)
+                           .arg(p2.x(), 0, 'f', 4)
+                           .arg(p2.y(), 0, 'f', 4)
+                           .arg(trace->width(), 0, 'f', 4)
+                           .arg(layerStr);
+            }
         }
     }
     out << "\n";
@@ -304,8 +364,10 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
                        .arg(escapeKiCadStr(pour->netName().trimmed()))
                        .arg(zoneLayer);
 
-            out << "    (connect_pads (clearance 0.5))\n";
-            out << "    (min_thickness 0.25)\n";
+            const double pourClr = pour->clearance() > 0.01 ? pour->clearance() : 0.3;
+            const double pourMinW = pour->minWidth() > 0.01 ? pour->minWidth() : 0.25;
+            out << QString("    (connect_pads (clearance %1))\n").arg(pourClr, 0, 'f', 4);
+            out << QString("    (min_thickness %1)\n").arg(pourMinW, 0, 'f', 4);
 
             QPolygonF poly = pour->polygon();
             QString ptsBlock;
@@ -318,8 +380,10 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
             }
 
             out << "    (polygon\n      (pts\n" << ptsBlock << "      )\n    )\n";
-            out << QString("    (filled_polygon\n      (layer \"%1\")\n      (pts\n").arg(zoneLayer)
-                << ptsBlock << "      )\n    )\n";
+            if (pour->filled()) {
+                out << QString("    (filled_polygon\n      (layer \"%1\")\n      (pts\n").arg(zoneLayer)
+                    << ptsBlock << "      )\n    )\n";
+            }
             out << "  )\n\n";
         }
     }

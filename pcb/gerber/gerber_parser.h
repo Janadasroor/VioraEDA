@@ -32,6 +32,7 @@ private:
         double unitFactor; // 1.0 for mm, 25.4 for inches
         int formatInt;
         int formatDec;
+        bool suppressTrailingZeros;
         bool inRegion;
         QPainterPath regionPath;
         GerberPrimitive::Polarity currentPolarity;
@@ -42,7 +43,7 @@ private:
 
         State() : currentPos(0,0), currentAperture(-1), lastDCode(2),
                   interpMode(LinearMode), multiQuadrant(true), unitFactor(1.0),
-                  formatInt(2), formatDec(4), inRegion(false),
+                  formatInt(2), formatDec(4), suppressTrailingZeros(false), inRegion(false),
                   currentPolarity(GerberPrimitive::Dark), isExcellon(false) {}
     };
 

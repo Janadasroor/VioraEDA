@@ -65,7 +65,13 @@ SExp parseSExpTokens(const QStringList& tokens, int& idx) {
                 node.children.append(parseSExpTokens(tokens, idx));
             } else {
                 QString tok = tokens[idx++];
-                tok.remove('"');
+                if (tok.size() >= 2 && tok.startsWith('"') && tok.endsWith('"')) {
+                    tok = tok.mid(1, tok.size() - 2);
+                    tok.replace("\\\"", "\"");
+                    tok.replace("\\\\", "\\");
+                } else {
+                    tok.remove('"');
+                }
                 node.values.append(tok);
                 if (node.value.isEmpty()) node.value = tok;
                 else node.value += " " + tok;
@@ -83,7 +89,10 @@ SExp parseSExpression(const QString& content) {
 
     for (int i = 0; i < content.length(); ++i) {
         QChar ch = content[i];
-        if (ch == '"') {
+        if (inQuotes && ch == '\\' && i + 1 < content.length()) {
+            curToken += ch;
+            curToken += content[++i];
+        } else if (ch == '"') {
             inQuotes = !inQuotes;
             curToken += ch;
         } else if (inQuotes) {
@@ -613,12 +622,50 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                 }
                 if (poly.size() >= 2) {
                     int lay = layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::EdgeCuts;
-                    for (int i = 0; i < poly.size() - 1; ++i) {
-                        TraceItem* t = new TraceItem(poly[i], poly[i + 1]);
+                    const int segCount = (poly.size() >= 3) ? poly.size() : (poly.size() - 1);
+                    for (int i = 0; i < segCount; ++i) {
+                        const QPointF& a = poly[i];
+                        const QPointF& b = poly[(i + 1) % poly.size()];
+                        if ((a - b).manhattanLength() < 1e-6) continue;
+                        TraceItem* t = new TraceItem(a, b);
                         t->setWidth(0.15);
                         t->setLayer(lay);
                         scene->addItem(t);
                         if (lay == PCBLayerManager::EdgeCuts) stats.edgeCutsCount++;
+                    }
+                }
+            }
+        }
+        // Graphic Circles (gr_circle)
+        else if (child.name.compare("gr_circle", Qt::CaseInsensitive) == 0) {
+            const SExp* centerNode = child.child("center");
+            const SExp* endNode = child.child("end");
+            const SExp* layerNode = child.child("layer");
+            if (centerNode && endNode) {
+                const QStringList cp = centerNode->value.split(' ', Qt::SkipEmptyParts);
+                const QStringList ep = endNode->value.split(' ', Qt::SkipEmptyParts);
+                if (cp.size() >= 2 && ep.size() >= 2) {
+                    const double cx = cp[0].toDouble(), cy = cp[1].toDouble();
+                    const double rad = std::hypot(ep[0].toDouble() - cx, ep[1].toDouble() - cy);
+                    if (rad > 1e-4) {
+                        double w = 0.15;
+                        if (const SExp* wn = child.child("width")) w = wn->value.toDouble();
+                        else if (const SExp* st = child.child("stroke")) {
+                            if (const SExp* sw = st->child("width")) w = sw->value.toDouble();
+                        }
+                        const int lay = layerNode ? mapKiCadLayer(layerNode->value) : PCBLayerManager::EdgeCuts;
+                        constexpr int kCircleSegs = 32;
+                        for (int i = 0; i < kCircleSegs; ++i) {
+                            const double a0 = (2.0 * M_PI * i) / kCircleSegs;
+                            const double a1 = (2.0 * M_PI * (i + 1)) / kCircleSegs;
+                            TraceItem* t = new TraceItem(
+                                QPointF(cx + rad * std::cos(a0), cy + rad * std::sin(a0)),
+                                QPointF(cx + rad * std::cos(a1), cy + rad * std::sin(a1)));
+                            t->setWidth(w);
+                            t->setLayer(lay);
+                            scene->addItem(t);
+                            if (lay == PCBLayerManager::EdgeCuts) stats.edgeCutsCount++;
+                        }
                     }
                 }
             }

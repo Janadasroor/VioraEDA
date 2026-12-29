@@ -28,15 +28,25 @@ GerberLayer* GerberParser::parse(const QString& filePath) {
 }
 
 void GerberParser::parseContent(const QString& content, GerberLayer* layer) {
-    // Check for Excellon
-    if (content.startsWith("M48")) {
+    // Detect Excellon even when preceded by leading comments or whitespace
+    bool isExcellonFile = false;
+    const QStringList allLines = content.split('\n');
+    for (const QString& rawLine : allLines) {
+        const QString trimmed = rawLine.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(';')) continue;
+        isExcellonFile = (trimmed == "M48");
+        break;
+    }
+
+    if (isExcellonFile) {
         m_state.isExcellon = true;
-        // Default Excellon format is usually 2.4 trailing zeros, but headers specify
-        m_state.unitFactor = 25.4; // Default to INCH until we see METRIC
-        
-        // Simple line-by-line for Excellon
-        QStringList lines = content.split('\n');
-        for (const QString& line : lines) {
+        // Default Excellon format: 2.4 INCH leading-zero suppression until header specifies otherwise
+        m_state.unitFactor = 25.4;
+        m_state.formatInt = 2;
+        m_state.formatDec = 4;
+        m_state.suppressTrailingZeros = false;
+
+        for (const QString& line : allLines) {
             parseLine(line.trimmed(), layer);
         }
         return;
@@ -63,7 +73,8 @@ void GerberParser::parseContent(const QString& content, GerberLayer* layer) {
             else if (extended.startsWith("LP")) {
                 if (extended.mid(2, 1) == "C") m_state.currentPolarity = GerberPrimitive::Clear;
                 else m_state.currentPolarity = GerberPrimitive::Dark;
-            } else if (extended.startsWith("FSLAX")) {
+            } else if (extended.startsWith("FSLAX") || extended.startsWith("FSTAX")) {
+                m_state.suppressTrailingZeros = extended.startsWith("FSTAX");
                 m_state.formatInt = extended.mid(5, 1).toInt();
                 m_state.formatDec = extended.mid(6, 1).toInt();
             } else if (extended.startsWith("AD")) {
@@ -106,10 +117,32 @@ void GerberParser::parseLine(const QString& line, GerberLayer* layer) {
 
     if (m_state.isExcellon) {
         // Excellon Parsing
-        if (line.startsWith(";")) return; // Comment
-        if (line == "METRIC") { m_state.unitFactor = 1.0; return; }
-        if (line == "INCH") { m_state.unitFactor = 25.4; return; }
-        
+        if (line.startsWith(";")) {
+            static const QRegularExpression fmtRe("FORMAT=\\{(\\d+):(\\d+)");
+            const QRegularExpressionMatch fmtMatch = fmtRe.match(line);
+            if (fmtMatch.hasMatch()) {
+                m_state.formatInt = fmtMatch.captured(1).toInt();
+                m_state.formatDec = fmtMatch.captured(2).toInt();
+            }
+            return;
+        }
+        if (line.startsWith("METRIC")) {
+            m_state.unitFactor = 1.0;
+            if (m_state.formatInt == 2 && m_state.formatDec == 4) {
+                m_state.formatInt = 3;
+                m_state.formatDec = 3;
+            }
+            if (line.contains("TZ")) m_state.suppressTrailingZeros = true;
+            else if (line.contains("LZ")) m_state.suppressTrailingZeros = false;
+            return;
+        }
+        if (line.startsWith("INCH")) {
+            m_state.unitFactor = 25.4;
+            if (line.contains("TZ")) m_state.suppressTrailingZeros = true;
+            else if (line.contains("LZ")) m_state.suppressTrailingZeros = false;
+            return;
+        }
+
         // Tool Definition: T1C0.0276
         if (line.startsWith("T") && line.contains("C")) {
             static const QRegularExpression re("T(\\d+)C([\\d\\.]+)");
@@ -117,13 +150,12 @@ void GerberParser::parseLine(const QString& line, GerberLayer* layer) {
             if (match.hasMatch()) {
                 int toolId = match.captured(1).toInt();
                 double size = match.captured(2).toDouble();
-                // Store as aperture (mapping T code to Aperture ID 100+)
-                int apId = 100 + toolId; 
+                int apId = 100 + toolId;
                 m_state.toolSizes[toolId] = size;
-                
+
                 GerberAperture ap;
                 ap.type = GerberAperture::Circle;
-                ap.params << size * m_state.unitFactor; // Scale immediately
+                ap.params << size * m_state.unitFactor;
                 layer->setAperture(apId, ap);
             }
             return;
@@ -136,15 +168,18 @@ void GerberParser::parseLine(const QString& line, GerberLayer* layer) {
             return;
         }
 
-        // Coordinates: X...Y...
+        // Coordinates: X...Y... (supports both explicit decimal and integer LZ/TZ coordinates)
         if (line.startsWith("X") || line.startsWith("Y")) {
             static const QRegularExpression re("X([+-]?[\\d\\.]+)Y([+-]?[\\d\\.]+)");
             QRegularExpressionMatch match = re.match(line);
             if (match.hasMatch()) {
-                // Excellon decimal format in file usually explicit (e.g. 4.5441)
-                double x = match.captured(1).toDouble() * m_state.unitFactor;
-                double y = match.captured(2).toDouble() * m_state.unitFactor;
-                
+                auto parseExcellonCoord = [&](const QString& tok) -> double {
+                    if (tok.contains('.')) return tok.toDouble() * m_state.unitFactor;
+                    return parseCoordinate(tok) * m_state.unitFactor;
+                };
+                double x = parseExcellonCoord(match.captured(1));
+                double y = parseExcellonCoord(match.captured(2));
+
                 GerberPrimitive prim;
                 prim.type = GerberPrimitive::Flash;
                 prim.polarity = GerberPrimitive::Dark;
@@ -157,6 +192,7 @@ void GerberParser::parseLine(const QString& line, GerberLayer* layer) {
     }
 
     // Standard Gerber Parsing (D-codes etc)
+    if (line.startsWith("G04")) return;
     if (line == "G36") {
         m_state.inRegion = true;
         m_state.regionPath = QPainterPath();
@@ -328,8 +364,19 @@ void GerberParser::parseLine(const QString& line, GerberLayer* layer) {
 
 double GerberParser::parseCoordinate(const QString& val) {
     if (val.isEmpty()) return 0;
-    bool ok;
-    double raw = val.toDouble(&ok);
+    QString s = val;
+    if (m_state.suppressTrailingZeros && !s.contains('.')) {
+        QString sign;
+        if (s.startsWith('-') || s.startsWith('+')) {
+            sign = s.left(1);
+            s = s.mid(1);
+        }
+        const int totalDigits = m_state.formatInt + m_state.formatDec;
+        while (s.length() < totalDigits) s.append('0');
+        s.prepend(sign);
+    }
+    bool ok = false;
+    double raw = s.toDouble(&ok);
     if (!ok) return 0;
     return raw / std::pow(10, m_state.formatDec);
 }

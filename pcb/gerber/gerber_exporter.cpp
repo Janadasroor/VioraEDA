@@ -130,9 +130,11 @@ void writePathAsRegions(QTextStream& out, const QPainterPath& path, int decimals
 
     for (int i = 0; i < infos.size(); ++i) {
         int containmentCount = 0;
-        QPointF center = infos[i].poly.boundingRect().center();
+        // Test an actual vertex of the candidate polygon (not boundingRect center,
+        // which can fall outside concave polygons or inside a U-shaped cavity).
+        const QPointF testPt = infos[i].poly.first();
         for (int j = 0; j < i; ++j) {
-            if (infos[j].poly.containsPoint(center, Qt::OddEvenFill)) {
+            if (infos[j].poly.containsPoint(testPt, Qt::OddEvenFill)) {
                 containmentCount++;
             }
         }
@@ -370,16 +372,20 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
     out << "%FSLAX46Y46*%\n"; // Standard 4.6 decimal format (sub-micron precision)
     out << "%MOMM*%\n";       // Metric units (mm)
     out << "%LPD*%\n";        // Layer Polarity Dark
+    out << "G01*\n";          // Linear interpolation mode
 
     // Generation Software & Date X2 Attributes
     out << "%TF.GenerationSoftware,VioSpice,VioraEDA,1.0.0*%\n";
     out << QString("%%TF.CreationDate,%1*%%\n").arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 
     // Layer Function X2 Attribute (%TF.FileFunction...)
+    const int totalCopperLayers = std::max(2, PCBLayerManager::instance().copperLayerCount());
     if (layerId == PCBLayerManager::TopCopper) {
         out << "%TF.FileFunction,Copper,L1,Top*%\n";
     } else if (layerId == PCBLayerManager::BottomCopper) {
-        out << "%TF.FileFunction,Copper,L2,Bot*%\n";
+        out << QString("%%TF.FileFunction,Copper,L%1,Bot*%%\n").arg(totalCopperLayers);
+    } else if (layerId >= 101 && layerId <= 130) {
+        out << QString("%%TF.FileFunction,Copper,L%1,Inr*%%\n").arg((layerId - 100) + 1);
     } else if (layerId == PCBLayerManager::TopSoldermask) {
         out << "%TF.FileFunction,Soldermask,Top*%\n";
     } else if (layerId == PCBLayerManager::BottomSoldermask) {
@@ -614,7 +620,7 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
         }
         else if (auto* pour = dynamic_cast<CopperPourItem*>(item)) {
             if (isEdgeCuts) {
-                QPolygonF poly = pour->polygon();
+                const QPolygonF poly = pour->mapToScene(pour->polygon());
                 if (poly.size() >= 2) {
                     const int edgeAperture = getAperture(0.10);
                     out << QString("D%1*\n").arg(edgeAperture);
@@ -626,7 +632,7 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
                         writeDraw(out, poly.first().x(), poly.first().y(), decimals);
                     }
                 }
-            } else {
+            } else if (pour->filled()) {
                 writePathAsRegions(out, pour->sceneTransform().map(pour->shape()), decimals);
             }
         }
@@ -656,6 +662,7 @@ bool GerberExporter::generateDrillFile(QGraphicsScene* scene, const QString& fil
         if (!QFile::copy(result.pthFilePath, filePath)) {
             return false;
         }
+        QFile::remove(result.pthFilePath);
     }
     return true;
 }
@@ -679,16 +686,17 @@ bool GerberExporter::exportGerberJobFile(QGraphicsScene* scene,
     const QString cleanName = projectName.isEmpty() ? "VioSpice_Project" : projectName;
     const QString jobFilePath = dir.filePath(cleanName + ".gbrjob");
 
-    // Board Dimensions
-    QRectF bounds = scene->itemsBoundingRect();
+    // Board Dimensions: union all Edge.Cuts items so multi-segment outlines yield full bounds
+    QRectF edgeBounds;
     for (QGraphicsItem* item : scene->items()) {
         if (PCBItem* pcb = dynamic_cast<PCBItem*>(item)) {
             if (pcb->layer() == PCBLayerManager::EdgeCuts) {
-                bounds = pcb->sceneTransform().map(pcb->shape()).boundingRect();
-                break;
+                const QRectF itemRect = pcb->sceneTransform().map(pcb->shape()).boundingRect();
+                edgeBounds = edgeBounds.isNull() ? itemRect : edgeBounds.united(itemRect);
             }
         }
     }
+    const QRectF bounds = edgeBounds.isNull() ? scene->itemsBoundingRect() : edgeBounds;
 
     QJsonObject root;
 
@@ -714,10 +722,15 @@ bool GerberExporter::exportGerberJobFile(QGraphicsScene* scene,
     QJsonObject size;
     size["X"] = std::round(bounds.width() * 1000.0) / 1000.0;
     size["Y"] = std::round(bounds.height() * 1000.0) / 1000.0;
+    const int copperLayers = std::max(2, PCBLayerManager::instance().copperLayerCount());
+    const auto boardStackup = PCBLayerManager::instance().stackup();
+    const double boardThickness = boardStackup.finishThickness > 0.1 ? boardStackup.finishThickness : 1.6;
+    const QString finish = boardStackup.surfaceFinish.isEmpty() ? "None" : boardStackup.surfaceFinish;
+
     genSpecs["Size"] = size;
-    genSpecs["LayerNumber"] = 2;
-    genSpecs["BoardThickness"] = 1.6;
-    genSpecs["Finish"] = "None";
+    genSpecs["LayerNumber"] = copperLayers;
+    genSpecs["BoardThickness"] = boardThickness;
+    genSpecs["Finish"] = finish;
     root["GeneralSpecs"] = genSpecs;
 
     // FilesAttributes
@@ -731,7 +744,11 @@ bool GerberExporter::exportGerberJobFile(QGraphicsScene* scene,
     };
 
     addFileAttr(cleanName + "-F_Cu.gbr", "Copper,L1,Top");
-    addFileAttr(cleanName + "-B_Cu.gbr", "Copper,L2,Bot");
+    for (int i = 1; i <= copperLayers - 2; ++i) {
+        addFileAttr(QString("%1-In%2_Cu.gbr").arg(cleanName).arg(i),
+                    QString("Copper,L%1,Inr").arg(i + 1));
+    }
+    addFileAttr(cleanName + "-B_Cu.gbr", QString("Copper,L%1,Bot").arg(copperLayers));
     addFileAttr(cleanName + "-F_Paste.gbr", "Paste,Top");
     addFileAttr(cleanName + "-B_Paste.gbr", "Paste,Bot");
     addFileAttr(cleanName + "-F_Silkscreen.gbr", "Legend,Top");
@@ -752,10 +769,18 @@ bool GerberExporter::exportGerberJobFile(QGraphicsScene* scene,
         stackup.append(s);
     };
 
+    const int dielectricCount = copperLayers - 1;
+    const double totalCopperThk = copperLayers * 0.035;
+    const double dielectricThk = std::max(0.05, (boardThickness - totalCopperThk - 0.020) / dielectricCount);
+
     addStackup("Legend", "Top Silkscreen", 0.015);
     addStackup("SolderMask", "Top Solder Mask", 0.010);
     addStackup("Copper", "Top Copper", 0.035);
-    addStackup("Dielectric", "FR4 Core Substrate", 1.510, "FR4");
+    for (int i = 1; i <= copperLayers - 2; ++i) {
+        addStackup("Dielectric", QString("FR4 Dielectric %1").arg(i), dielectricThk, "FR4");
+        addStackup("Copper", QString("Inner Copper %1").arg(i), 0.035);
+    }
+    addStackup("Dielectric", "FR4 Core Substrate", dielectricThk, "FR4");
     addStackup("Copper", "Bottom Copper", 0.035);
     addStackup("SolderMask", "Bottom Solder Mask", 0.010);
     addStackup("Legend", "Bottom Silkscreen", 0.015);
