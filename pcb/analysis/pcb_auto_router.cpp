@@ -1832,10 +1832,11 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
 }
 
 double PCBAutoRouter::heuristic(int x1, int y1, int x2, int y2) const {
+    const double w = qMax(1.0, m_config.heuristicWeight);
     if (m_config.optimizeTraceLength) {
-        return m_config.gridSpacing * std::hypot(double(x2 - x1), double(y2 - y1));
+        return w * m_config.gridSpacing * std::hypot(double(x2 - x1), double(y2 - y1));
     }
-    return m_config.gridSpacing * (qAbs(x2 - x1) + qAbs(y2 - y1));
+    return w * m_config.gridSpacing * (qAbs(x2 - x1) + qAbs(y2 - y1));
 }
 
 int PCBAutoRouter::gridLayerIndex(int physicalLayer) const {
@@ -2651,17 +2652,24 @@ int PCBAutoRouter::ripUpWorstTraces(int count, const QSet<QString>& failedNets) 
         }
     }
 
+    QHash<QString, QVector<QPair<QPointF, QPointF>>> traceEndpointsByNet;
+    for (auto* item : m_scene->items()) {
+        if (auto* trace = dynamic_cast<TraceItem*>(item)) {
+            if (trace->layer() == PCBLayerManager::EdgeCuts) continue;
+            traceEndpointsByNet[trace->netName()].append(
+                {trace->mapToScene(trace->startPoint()), trace->mapToScene(trace->endPoint())});
+        }
+    }
+
     QList<ViaItem*> orphanVias;
     for (ViaItem* via : m_routerCreatedVias) {
         if (!via || via->scene() != m_scene) continue;
         const QPointF vPos = via->scenePos();
         bool connected = false;
-        for (auto* item : m_scene->items()) {
-            if (auto* trace = dynamic_cast<TraceItem*>(item)) {
-                if (trace->netName() != via->netName()) continue;
-                const QPointF s = trace->mapToScene(trace->startPoint());
-                const QPointF e = trace->mapToScene(trace->endPoint());
-                if (QLineF(s, vPos).length() < 0.5 || QLineF(e, vPos).length() < 0.5) {
+        auto it = traceEndpointsByNet.constFind(via->netName());
+        if (it != traceEndpointsByNet.constEnd()) {
+            for (const auto& ep : it.value()) {
+                if (QLineF(ep.first, vPos).length() < 0.5 || QLineF(ep.second, vPos).length() < 0.5) {
                     connected = true;
                     break;
                 }
