@@ -94,6 +94,7 @@ public:
         double directionalBiasPenalty = 1.6; // Penalty multiplier for off-direction moves on a layer
         bool allowDiagonals = false;      // Allow 45-degree diagonal moves
         bool optimizeTraceLength = true;  // Prioritize shorter traces
+        double heuristicWeight = 1.0;     // Weighted A* multiplier (>=1.0; 1.25-1.6 speeds up large boards)
 
         // Via geometry and clearance policy
         double viaRadius = 0.40;                  // Via copper/diameter equivalent radius in mm
