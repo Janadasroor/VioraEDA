@@ -122,9 +122,11 @@ void PropertyEditor::addProperty(const QString &name, const QVariant &value, con
         auto *check = new QCheckBox(this);
         check->setChecked(value.toBool() || value.toString() == "True");
         check->setStyleSheet(
-            "QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #8a8a8a; border-radius: 2px; background: #1f1f1f; }"
+            "QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #8a8a8a; border-radius: 3px; background: #1f1f1f; }"
             "QCheckBox::indicator:hover { border-color: #71717a; }"
             "QCheckBox::indicator:checked { background-color: #52525b; border-color: #636363; image: url(:/icons/check.svg); }"
+            "QCheckBox::indicator:indeterminate { background-color: #52525b; border-color: #636363; }"
+            "QCheckBox::indicator:disabled { border-color: #3f3f46; background-color: #27272a; }"
         );
         connect(check, &QCheckBox::toggled, this, [this, name](bool checked) {
             if (!m_blockSignals) Q_EMIT propertyChanged(name, checked);

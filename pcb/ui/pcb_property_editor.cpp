@@ -516,8 +516,12 @@ void PCBPropertyEditor::applyTheme() {
         "QLabel#PropRowLabel { color: %5; font-size: 12px; background: transparent; }"
         "QWidget#PCBPropertyEditor QDoubleSpinBox, QWidget#PCBPropertyEditor QLineEdit, QWidget#PCBPropertyEditor QComboBox { background: %7; color: %4; border: 1px solid %3; border-radius: 4px; padding: 3px 6px; font-size: 11px; }"
         "QWidget#PCBPropertyEditor QDoubleSpinBox:focus, QWidget#PCBPropertyEditor QLineEdit:focus, QWidget#PCBPropertyEditor QComboBox:focus { border-color: %6; }"
-        "QWidget#PCBPropertyEditor QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid %3; border-radius: 3px; background: %7; }"
-        "QWidget#PCBPropertyEditor QCheckBox::indicator:checked { background: %6; border-color: %6; }"
+        "QWidget#PCBPropertyEditor QCheckBox { spacing: 8px; }"
+        "QWidget#PCBPropertyEditor QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid %3; border-radius: 3px; background: %7; }"
+        "QWidget#PCBPropertyEditor QCheckBox::indicator:hover { border-color: %6; }"
+        "QWidget#PCBPropertyEditor QCheckBox::indicator:checked { background: %6; border-color: %6; image: url(:/icons/check.svg); }"
+        "QWidget#PCBPropertyEditor QCheckBox::indicator:indeterminate { background: %6; border-color: %6; }"
+        "QWidget#PCBPropertyEditor QCheckBox::indicator:disabled { background: %2; border-color: %3; }"
     ).arg(winBg, panelBg, border, text, textSec, accent, inputBg, hoverBg));
 
     if (m_previewWidget) m_previewWidget->update();
