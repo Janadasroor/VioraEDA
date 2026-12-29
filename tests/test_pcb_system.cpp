@@ -6,6 +6,7 @@
 #include "test_pcb_system.h"
 #include "../pcb/layers/pcb_layer.h"
 #include "../pcb/items/trace_item.h"
+#include "../pcb/items/shape_item.h"
 #include "../pcb/items/via_item.h"
 #include "../pcb/items/pad_item.h"
 #include "../pcb/items/component_item.h"
@@ -1447,6 +1448,168 @@ void TestPCBSystem::testAutoRouterDialogUndoAndDRCResults() {
     const QString resultText = dlg.m_resultsEdit->toPlainText();
     QVERIFY2(resultText.contains("DRC Check"), "Results tab missing real DRC Check row");
     QVERIFY2(resultText.contains("0 errors"), qPrintable("Expected 0 DRC errors in Results tab, got: " + resultText));
+}
+
+
+void TestPCBSystem::testAutoRouterThinToBoldAndComplexEdges() {
+    QGraphicsScene scene;
+
+    // Configure NetClasses: bold 1.2mm power net vs thin 0.20mm signal nets
+    auto& ncm = NetClassManager::instance();
+    const QJsonObject savedNcm = ncm.toJson();
+    ncm.clear();
+    ncm.addClass(NetClass("PowerBold", 1.20, 0.25, 0.90, 0.45));
+    ncm.addClass(NetClass("SignalThin", 0.20, 0.20, 0.60, 0.30));
+    ncm.assignNetToClass("PWR_BOLD", "PowerBold");
+    ncm.assignNetToClass("SIG_THIN_1", "SignalThin");
+    ncm.assignNetToClass("SIG_THIN_2", "SignalThin");
+    ncm.assignNetToClass("SIG_NEAR_BOLD", "SignalThin");
+
+    // Complex Edge.Cuts outline (40x26 mm):
+    // - L-notch in top-right: (28,0) -> (28,8) -> (40,8)
+    // - Rounded bottom-left corner (PCBShapeItem::Arc, r=4mm centered at (4,22))
+    auto addEdge = [&](QPointF a, QPointF b) {
+        auto* e = new TraceItem(a, b);
+        e->setLayer(PCBLayerManager::EdgeCuts);
+        e->setWidth(0.15);
+        scene.addItem(e);
+    };
+    addEdge(QPointF(0, 0), QPointF(28, 0));
+    addEdge(QPointF(28, 0), QPointF(28, 8));
+    addEdge(QPointF(28, 8), QPointF(40, 8));
+    addEdge(QPointF(40, 8), QPointF(40, 26));
+    addEdge(QPointF(40, 26), QPointF(4, 26));
+    addEdge(QPointF(0, 22), QPointF(0, 0));
+
+    auto* cornerArc = new PCBShapeItem(PCBShapeItem::ShapeKind::Arc, QSizeF(8.0, 8.0));
+    cornerArc->setPos(QPointF(4.0, 22.0));
+    cornerArc->setStartAngleDeg(180.0);
+    cornerArc->setSpanAngleDeg(90.0);
+    cornerArc->setStrokeWidth(0.15);
+    cornerArc->setLayer(PCBLayerManager::EdgeCuts);
+    scene.addItem(cornerArc);
+
+    // Internal circular cutout (diameter 6mm centered at (20, 14))
+    auto* cutout = new PCBShapeItem(PCBShapeItem::ShapeKind::Circle, QSizeF(6.0, 6.0));
+    cutout->setPos(QPointF(20.0, 14.0));
+    cutout->setStrokeWidth(0.15);
+    cutout->setLayer(PCBLayerManager::EdgeCuts);
+    scene.addItem(cutout);
+
+    // Open internal milled slot (8mm horizontal line from (10,7) to (18,7))
+    auto* slot = new PCBShapeItem(PCBShapeItem::ShapeKind::Line, QSizeF(8.0, 0.2));
+    slot->setPos(QPointF(14.0, 7.0));
+    slot->setStrokeWidth(0.15);
+    slot->setLayer(PCBLayerManager::EdgeCuts);
+    scene.addItem(slot);
+
+    auto addSmdPad = [&](QPointF pos, double size, const QString& net) {
+        auto* p = new PadItem(pos, size);
+        p->setDrillSize(0.0);
+        p->setLayer(PCBLayerManager::TopCopper);
+        p->setNetName(net);
+        scene.addItem(p);
+        return p;
+    };
+
+    // Bold 1.2mm power net from large 2.0mm pad to fine-pitch 0.50mm pad
+    // flanked at 1.05mm pitch by thin signal pads (requires pad-entry neck-down!)
+    addSmdPad(QPointF(4.0, 4.0), 2.0, "PWR_BOLD");
+    addSmdPad(QPointF(34.0, 15.00), 0.50, "PWR_BOLD");
+
+    addSmdPad(QPointF(6.0, 13.0), 1.0, "SIG_THIN_1");
+    addSmdPad(QPointF(34.0, 13.95), 0.50, "SIG_THIN_1");
+
+    // SIG_THIN_2 starts above the milled slot (14, 3.5) and ends below/right (34, 16.05)
+    addSmdPad(QPointF(14.0, 3.5), 1.0, "SIG_THIN_2");
+    addSmdPad(QPointF(34.0, 16.05), 0.50, "SIG_THIN_2");
+
+    // Pre-existing manually widened bold trace (1.4mm) + thin net routed nearby
+    auto* preBold = new TraceItem(QPointF(8.0, 21.0), QPointF(18.0, 21.0));
+    preBold->setLayer(PCBLayerManager::TopCopper);
+    preBold->setWidth(1.40);
+    preBold->setNetName("PWR_MANUAL");
+    scene.addItem(preBold);
+
+    addSmdPad(QPointF(6.0, 19.0), 0.8, "SIG_NEAR_BOLD");
+    addSmdPad(QPointF(24.0, 22.0), 0.8, "SIG_NEAR_BOLD");
+
+    PCBAutoRouter router(&scene);
+    PCBAutoRouter::RouterConfig cfg;
+    cfg.gridSpacing = 0.25;
+    cfg.clearance = 0.20;
+    cfg.edgeClearance = 0.35;
+    cfg.enablePadNeckDown = true;
+    cfg.minNeckDownWidth = 0.20;
+    cfg.maxRipUpRounds = 4;
+
+    const auto stats = router.routeAll(cfg);
+
+    // Restore NetClassManager before assertions so later tests aren't affected
+    ncm.fromJson(savedNcm);
+
+    QCOMPARE(stats.totalConnections, 4);
+    QCOMPARE(stats.routedConnections, 4);
+    QCOMPARE(stats.failedConnections, 0);
+
+    // Verify PWR_BOLD has both necked-down (< 0.70mm) and full-bold (>= 1.15mm) segments,
+    // and no trace enters the L-notch, circular cutout, or crosses the open milled slot.
+    bool sawBoldFull = false;
+    bool sawBoldNeck = false;
+    auto segCrossesSlot = [](const QPointF& a, const QPointF& b) -> bool {
+        // Horizontal slot from (10, 7) to (18, 7)
+        const double y0 = 7.0;
+        if ((a.y() - y0) * (b.y() - y0) > 0.0) return false;
+        if (std::abs(b.y() - a.y()) < 1e-6) {
+            return std::abs(a.y() - y0) < 0.2 &&
+                   std::max(a.x(), b.x()) >= 10.0 && std::min(a.x(), b.x()) <= 18.0;
+        }
+        const double t = (y0 - a.y()) / (b.y() - a.y());
+        if (t < 0.0 || t > 1.0) return false;
+        const double xHit = a.x() + t * (b.x() - a.x());
+        return xHit >= 9.95 && xHit <= 18.05;
+    };
+
+    for (auto* item : scene.items()) {
+        auto* tr = dynamic_cast<TraceItem*>(item);
+        if (!tr || tr->layer() == PCBLayerManager::EdgeCuts) continue;
+        const QPointF s = tr->mapToScene(tr->startPoint());
+        const QPointF e = tr->mapToScene(tr->endPoint());
+        const QPointF mid = 0.5 * (s + e);
+
+        if (tr->netName() == "PWR_BOLD") {
+            if (tr->width() >= 1.15) sawBoldFull = true;
+            if (tr->width() <= 0.65) sawBoldNeck = true;
+        }
+
+        // Must not enter L-notch (x > 28 && y < 8)
+        QVERIFY2(!(mid.x() > 28.0 && mid.y() < 8.0), "Trace entered L-notch cutout");
+        // Must not enter internal circular cutout centered at (20, 14), r=3mm
+        QVERIFY2(QLineF(mid, QPointF(20.0, 14.0)).length() > 3.0,
+                 "Trace entered internal circular cutout");
+        // Must not cross open milled slot (10,7)-(18,7)
+        QVERIFY2(!segCrossesSlot(s, e), "Trace sliced across open internal milled slot");
+    }
+
+    QVERIFY2(sawBoldFull, "Expected full-width (>=1.15mm) bold trace segment on PWR_BOLD");
+    QVERIFY2(sawBoldNeck, "Expected automatic pad-entry neck-down (<=0.65mm) on PWR_BOLD");
+
+    // Verify with PCBDRC: 0 clearance, 0 short-circuit, 0 board-edge, 0 unconnected-net errors
+    PCBDRC drc;
+    drc.rules().setMinClearance(0.20);
+    drc.rules().setCopperToEdge(0.30);
+    drc.runQuickCheck(&scene);
+    int severeErrors = 0;
+    for (const auto& v : drc.violations()) {
+        if (v.type() == DRCViolation::ClearanceViolation ||
+            v.type() == DRCViolation::ShortCircuit ||
+            v.type() == DRCViolation::BoardEdgeClearance ||
+            v.type() == DRCViolation::UnconnectedNet) {
+            severeErrors++;
+            qWarning() << "Wave Q DRC violation:" << v.message() << v.location();
+        }
+    }
+    QCOMPARE(severeErrors, 0);
 }
 
 QTEST_MAIN(TestPCBSystem)
