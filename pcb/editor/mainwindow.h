@@ -41,6 +41,7 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
+    void applyTheme();
 
     bool openFile(const QString& filePath);
     void setProjectContext(const QString& projectName, const QString& projectDir);
@@ -140,7 +141,6 @@ private:
     void createDockWidgets();
     void createStatusBar();
     void setupCanvas();
-    void applyTheme();
     void invalidateCachedSceneItems(bool refreshComponents = false);
     void updateGrid();
     void updateLayerLabel();

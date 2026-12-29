@@ -16,6 +16,19 @@
 #include <QDebug>
 #include <QSettings>
 
+namespace {
+QIcon tintCompIcon(const QString& path, const QColor& color) {
+    QIcon icon(path);
+    QPixmap pix = icon.pixmap(QSize(24, 24));
+    if (pix.isNull()) return icon;
+    QPainter painter(&pix);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.fillRect(pix.rect(), color);
+    painter.end();
+    return QIcon(pix);
+}
+} // namespace
+
 PCBComponentsWidget::PCBComponentsWidget(QWidget *parent)
     : QWidget(parent)
 {
@@ -282,7 +295,9 @@ void PCBComponentsWidget::onToggleStandardSection() {
 
 void PCBComponentsWidget::updateSectionHeader(QPushButton* indicator, bool expanded) {
     if (indicator) {
-        indicator->setIcon(QIcon(expanded ? ":/icons/chevron_down.svg" : ":/icons/chevron_right.svg"));
+        PCBTheme* theme = ThemeManager::theme();
+        const QColor col = theme ? theme->textSecondary() : QColor("#a1a1aa");
+        indicator->setIcon(tintCompIcon(expanded ? ":/icons/chevron_down.svg" : ":/icons/chevron_right.svg", col));
     }
 }
 
@@ -349,12 +364,10 @@ void PCBComponentsWidget::applyCompactMode(bool compact) {
         m_actionContainer->hide();
         m_previewView->parentWidget()->hide();
         applyTheme();
-        m_compactToggle->setIcon(QIcon(":/icons/view_cards.svg"));
     } else {
         if (m_actionsVisible) m_actionContainer->show();
         m_previewView->parentWidget()->show();
         applyTheme();
-        m_compactToggle->setIcon(QIcon(":/icons/view_rows.svg"));
     }
 }
 
@@ -577,5 +590,19 @@ void PCBComponentsWidget::applyTheme() {
         "QGraphicsView#CompPreviewView { background-color: %7; border: 1px solid %3; }"
     ).arg(winBg, panelBg, border, text, textSec, accent, canvasBg, inputBg, cardBg, hoverBg).arg(itemPad));
 
+    const QColor iconCol = theme ? theme->textColor() : QColor("#f4f4f5");
+    const QColor secIconCol = theme ? theme->textSecondary() : QColor("#a1a1aa");
+    if (m_compactToggle) {
+        m_compactToggle->setIcon(tintCompIcon(m_compactMode ? ":/icons/view_cards.svg" : ":/icons/view_rows.svg", iconCol));
+    }
+    if (m_actionCardsToggle) {
+        m_actionCardsToggle->setIcon(tintCompIcon(":/icons/eye.svg", iconCol));
+    }
+    if (m_recentIndicator) {
+        m_recentIndicator->setIcon(tintCompIcon(m_recentExpanded ? ":/icons/chevron_down.svg" : ":/icons/chevron_right.svg", secIconCol));
+    }
+    if (m_standardIndicator) {
+        m_standardIndicator->setIcon(tintCompIcon(m_standardExpanded ? ":/icons/chevron_down.svg" : ":/icons/chevron_right.svg", secIconCol));
+    }
     if (m_previewView) m_previewView->applyTheme();
 }

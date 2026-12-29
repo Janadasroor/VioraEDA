@@ -2296,6 +2296,31 @@ void TestPCBSystem::testWaveWThemeDocksChromeAndDialogs() {
     QVERIFY(previewView != nullptr);
     QCOMPARE(previewView->backgroundBrush().color(), lightTheme.canvasBackground());
 
+    // Sidebar toolbar icons load from resources.qrc and tint dark in Light mode, then light in Dark mode
+    QAction* selectAct = nullptr;
+    for (QAction* a : win.findChildren<QAction*>()) {
+        if (a->text() == "Select" && a->property("themeIconPath").toString() == ":/icons/tool_select.svg") {
+            selectAct = a;
+            break;
+        }
+    }
+    QVERIFY(selectAct != nullptr);
+    QImage lightIconImg = selectAct->icon().pixmap(24, 24).toImage();
+    QVERIFY(!lightIconImg.isNull());
+    int lightOpaqueCount = 0;
+    int lightDarkPixels = 0;
+    for (int y = 0; y < lightIconImg.height(); ++y) {
+        for (int x = 0; x < lightIconImg.width(); ++x) {
+            const QColor c = lightIconImg.pixelColor(x, y);
+            if (c.alpha() > 128) {
+                ++lightOpaqueCount;
+                if (c.lightness() < 128) ++lightDarkPixels;
+            }
+        }
+    }
+    QVERIFY2(lightOpaqueCount > 10 && lightDarkPixels == lightOpaqueCount,
+             "Expected Select sidebar icon to be non-empty and dark-tinted in Light theme");
+
     // Status bar uses Light-safe hover and accent colors
     const QString sbQss = win.statusBar()->styleSheet();
     QVERIFY(sbQss.contains("#e2e8f0"));
@@ -2314,6 +2339,21 @@ void TestPCBSystem::testWaveWThemeDocksChromeAndDialogs() {
     QVERIFY(win3d.styleSheet().contains(darkTheme.panelBackground().name(), Qt::CaseInsensitive));
     compWidget->applyTheme();
     QCOMPARE(previewView->backgroundBrush().color(), darkTheme.canvasBackground());
+    win.applyTheme();
+    QImage darkIconImg = selectAct->icon().pixmap(24, 24).toImage();
+    int darkOpaqueCount = 0;
+    int darkLightPixels = 0;
+    for (int y = 0; y < darkIconImg.height(); ++y) {
+        for (int x = 0; x < darkIconImg.width(); ++x) {
+            const QColor c = darkIconImg.pixelColor(x, y);
+            if (c.alpha() > 128) {
+                ++darkOpaqueCount;
+                if (c.lightness() > 128) ++darkLightPixels;
+            }
+        }
+    }
+    QVERIFY2(darkOpaqueCount > 10 && darkLightPixels == darkOpaqueCount,
+             "Expected Select sidebar icon to re-tint light after live switch to Dark theme");
 
     // 5. PCBDiffViewer uses dark text on warning banner when boards differ
     DiffReport diffRep;
