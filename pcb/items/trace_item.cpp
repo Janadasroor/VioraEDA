@@ -108,20 +108,17 @@ void TraceItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option,
     Q_UNUSED(widget)
 
     PCBTheme* theme = ThemeManager::theme();
-    PCBLayer* l = PCBLayerManager::instance().layer(layer());
-    QColor color = l ? l->color() : theme->trace();
-    
+    PCBLayerManager& layerMgr = PCBLayerManager::instance();
+    PCBLayer* l = layerMgr.layer(layer());
+    QColor color = l ? l->color() : (theme ? theme->trace() : QColor(220, 40, 40));
+    color.setAlphaF(color.alphaF() * layerMgr.effectiveLayerOpacity(layer()));
+
     m_pen.setColor(color);
     m_pen.setWidthF(m_model->width());
 
     painter->setPen(m_pen);
     painter->drawLine(QLineF(m_model->start(), m_model->end()));
 
-    // Create a modified option to hide the default Qt selection box
-    QStyleOptionGraphicsItem opt = *option;
-    opt.state &= ~QStyle::State_Selected;
-
-    // Draw professional selection glow
     drawSelectionGlow(painter);
 }
 

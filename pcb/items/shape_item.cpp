@@ -83,8 +83,10 @@ void PCBShapeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* opti
     painter->setRenderHint(QPainter::Antialiasing, true);
 
     PCBTheme* theme = ThemeManager::theme();
-    PCBLayer* layerData = PCBLayerManager::instance().layer(layer());
+    PCBLayerManager& layerMgr = PCBLayerManager::instance();
+    PCBLayer* layerData = layerMgr.layer(layer());
     QColor color = layerData ? layerData->color() : (theme ? theme->trace() : QColor(220, 120, 60));
+    color.setAlphaF(color.alphaF() * layerMgr.effectiveLayerOpacity(layer()));
 
     painter->setPen(QPen(color, std::max(0.12, m_strokeWidth), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter->setBrush(Qt::NoBrush);

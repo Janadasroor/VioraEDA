@@ -151,27 +151,58 @@ void ViaItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, Q
     Q_UNUSED(option)
     Q_UNUSED(widget)
 
-    double radius = m_model->diameter() / 2.0;
-    QRectF ellipseRect(-radius, -radius, m_model->diameter(), m_model->diameter());
-
-    // Draw outer via
-    painter->setPen(m_pen);
-    painter->setBrush(m_brush);
-    painter->drawEllipse(ellipseRect);
-
-    // Draw center hole
-    double holeRadius = m_model->drillSize() / 2.0;
-    QRectF holeRect(-holeRadius, -holeRadius, m_model->drillSize(), m_model->drillSize());
-    painter->setPen(Qt::NoPen);
     PCBTheme* theme = ThemeManager::theme();
-    painter->setBrush(QBrush(theme->drillHoles()));
+    PCBLayerManager& layerMgr = PCBLayerManager::instance();
+    const bool touchesActive = spansLayer(layerMgr.activeLayerId());
+    const double effOpacity = (layerMgr.dimInactiveLayers() && !touchesActive)
+        ? layerMgr.inactiveLayerOpacity()
+        : 1.0;
+
+    const double radius = m_model->diameter() / 2.0;
+    const QRectF ellipseRect(-radius, -radius, m_model->diameter(), m_model->diameter());
+
+    const bool isThrough = spansLayer(PCBLayerManager::TopCopper) && spansLayer(PCBLayerManager::BottomCopper);
+    QColor strokeCol = theme ? theme->viaStroke() : QColor(130, 130, 140);
+    strokeCol.setAlphaF(strokeCol.alphaF() * effOpacity);
+    QPen ringPen(strokeCol, 1.2);
+    ringPen.setCosmetic(true);
+
+    if (isThrough && !m_model->isMicrovia()) {
+        QColor fillCol = theme ? theme->viaFill() : QColor(160, 160, 170);
+        fillCol.setAlphaF(fillCol.alphaF() * effOpacity);
+        painter->setPen(ringPen);
+        painter->setBrush(QBrush(fillCol));
+        painter->drawEllipse(ellipseRect);
+    } else {
+        // Blind / buried / microvia: split annular ring showing startLayer (top half) & endLayer (bottom half)
+        PCBLayer* lStart = layerMgr.layer(m_model->startLayer());
+        PCBLayer* lEnd = layerMgr.layer(m_model->endLayer());
+        QColor topHalf = lStart ? lStart->color() : (theme ? theme->viaFill() : QColor(160, 160, 170));
+        QColor botHalf = lEnd ? lEnd->color() : (theme ? theme->viaFill() : QColor(160, 160, 170));
+        topHalf.setAlphaF(topHalf.alphaF() * effOpacity);
+        botHalf.setAlphaF(botHalf.alphaF() * effOpacity);
+
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QBrush(topHalf));
+        painter->drawPie(ellipseRect, 0, 180 * 16);
+        painter->setBrush(QBrush(botHalf));
+        painter->drawPie(ellipseRect, 180 * 16, 180 * 16);
+
+        painter->setPen(ringPen);
+        painter->setBrush(Qt::NoBrush);
+        painter->drawEllipse(ellipseRect);
+    }
+
+    // Draw center drill bore matching PadItem (canvas cutout + drill rim)
+    const double holeRadius = m_model->drillSize() / 2.0;
+    const QRectF holeRect(-holeRadius, -holeRadius, m_model->drillSize(), m_model->drillSize());
+    QColor boreCol = theme ? theme->canvasBackground() : QColor(10, 10, 12);
+    QColor rimCol = theme ? theme->drillHoles() : QColor(120, 120, 130);
+    rimCol.setAlphaF(rimCol.alphaF() * effOpacity);
+    painter->setPen(QPen(rimCol, 0));
+    painter->setBrush(QBrush(boreCol));
     painter->drawEllipse(holeRect);
 
-    // Create a modified option to hide the default Qt selection box
-    QStyleOptionGraphicsItem opt = *option;
-    opt.state &= ~QStyle::State_Selected;
-
-    // Draw professional selection glow
     drawSelectionGlow(painter);
 }
 

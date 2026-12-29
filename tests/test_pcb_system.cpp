@@ -4,6 +4,8 @@
  */
 
 #include "test_pcb_system.h"
+#include "../pcb/editor/pcb_view.h"
+#include "../pcb/items/ratsnest_item.h"
 #include "../pcb/layers/pcb_layer.h"
 #include "../pcb/items/trace_item.h"
 #include "../pcb/items/shape_item.h"
@@ -2097,6 +2099,90 @@ void TestPCBSystem::testAutoRouterPathFinderAndVippo() {
         QVERIFY(qAbs(cfg.viaRadius - 0.13) < 1e-4);
         QVERIFY(cfg.enableNegotiatedCongestion);
     }
+}
+
+void TestPCBSystem::testBoardAreaThemeColorsOpacityAndDimming() {
+    auto& layerMgr = PCBLayerManager::instance();
+    const PCBTheme::ThemeType origThemeType = ThemeManager::theme() ? ThemeManager::theme()->type() : PCBTheme::Dark;
+
+    // 1. Dark vs Light theme sync on PCBLayerManager
+    ThemeManager::instance().setTheme(PCBTheme::Dark);
+    layerMgr.syncColorsFromTheme(ThemeManager::theme());
+    QCOMPARE(layerMgr.layer(PCBLayerManager::TopSilkscreen)->color(), ThemeManager::theme()->topSilkscreen());
+    QCOMPARE(layerMgr.layer(PCBLayerManager::EdgeCuts)->color(), ThemeManager::theme()->edgeCuts());
+
+    ThemeManager::instance().setTheme(PCBTheme::Light);
+    layerMgr.syncColorsFromTheme(ThemeManager::theme());
+    QCOMPARE(layerMgr.layer(PCBLayerManager::TopSilkscreen)->color(), QColor(40, 40, 40));
+    QCOMPARE(layerMgr.layer(PCBLayerManager::EdgeCuts)->color(), QColor(255, 120, 0));
+
+    // 2. Layer opacity + active-layer dimming (Edge.Cuts stays undimmed)
+    layerMgr.setActiveLayer(PCBLayerManager::TopCopper);
+    layerMgr.layer(PCBLayerManager::BottomCopper)->setOpacity(0.8);
+    layerMgr.setDimInactiveLayers(false);
+    QVERIFY(qAbs(layerMgr.effectiveLayerOpacity(PCBLayerManager::BottomCopper) - 0.8) < 1e-4);
+
+    layerMgr.setDimInactiveLayers(true);
+    QVERIFY(qAbs(layerMgr.effectiveLayerOpacity(PCBLayerManager::TopCopper) - 1.0) < 1e-4);
+    QVERIFY(qAbs(layerMgr.effectiveLayerOpacity(PCBLayerManager::EdgeCuts) - 1.0) < 1e-4);
+    QVERIFY(layerMgr.effectiveLayerOpacity(PCBLayerManager::BottomCopper) < 0.30);
+
+    // Restore defaults
+    layerMgr.setDimInactiveLayers(false);
+    layerMgr.layer(PCBLayerManager::BottomCopper)->setOpacity(1.0);
+
+    // 3. PCBView::drawBackground obeys active PCBTheme canvasBackground (Dark vs Light)
+    QGraphicsScene scene;
+    scene.setSceneRect(-50, -50, 100, 100);
+    auto* comp = new ComponentItem(QPointF(5, 5), "R_0603");
+    scene.addItem(comp);
+    auto* thPad = new PadItem(QPointF(10, 5), 1.4);
+    thPad->setDrillSize(0.7);
+    scene.addItem(thPad);
+    auto* hdiVia = new ViaItem(QPointF(15, 5), 0.30);
+    hdiVia->setDrillSize(0.15);
+    hdiVia->setStartLayer(PCBLayerManager::TopCopper);
+    hdiVia->setEndLayer(101);
+    hdiVia->setMicrovia(true);
+    scene.addItem(hdiVia);
+    auto* rat = new RatsnestItem(QPointF(10, 5), QPointF(15, 5));
+    scene.addItem(rat);
+
+    PCBView view;
+    view.setScene(&scene);
+    view.resize(240, 180);
+
+    ThemeManager::instance().setTheme(PCBTheme::Light);
+    layerMgr.syncColorsFromTheme(ThemeManager::theme());
+    view.resetCachedContent();
+    comp->refreshTheme();
+    QImage lightImg(240, 180, QImage::Format_ARGB32);
+    lightImg.fill(Qt::transparent);
+    {
+        QPainter p(&lightImg);
+        view.render(&p);
+    }
+    const QColor lightCorner = lightImg.pixelColor(2, 2);
+    QVERIFY2(lightCorner.red() > 240 && lightCorner.green() > 240 && lightCorner.blue() > 240,
+             qPrintable(QString("Expected Light theme canvas near white, got %1").arg(lightCorner.name())));
+
+    ThemeManager::instance().setTheme(PCBTheme::Dark);
+    layerMgr.syncColorsFromTheme(ThemeManager::theme());
+    view.resetCachedContent();
+    comp->refreshTheme();
+    QImage darkImg(240, 180, QImage::Format_ARGB32);
+    darkImg.fill(Qt::transparent);
+    {
+        QPainter p(&darkImg);
+        view.render(&p);
+    }
+    const QColor darkCorner = darkImg.pixelColor(2, 2);
+    QVERIFY2(darkCorner.red() < 25 && darkCorner.green() < 25 && darkCorner.blue() < 25,
+             qPrintable(QString("Expected Dark theme canvas near #0a0a0c, got %1").arg(darkCorner.name())));
+
+    // Restore original theme
+    ThemeManager::instance().setTheme(origThemeType);
+    layerMgr.syncColorsFromTheme(ThemeManager::theme());
 }
 
 QTEST_MAIN(TestPCBSystem)
