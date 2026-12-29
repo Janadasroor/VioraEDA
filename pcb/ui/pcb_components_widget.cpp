@@ -340,7 +340,7 @@ void PCBComponentsWidget::updateRecentSection() {
 
             // Icon positioning overlay
             QLabel* iconLabel = new QLabel(btn);
-            iconLabel->setPixmap(QIcon(":/icons/component_file.svg").pixmap(12, 12));
+            iconLabel->setPixmap(tintCompIcon(":/icons/component_file.svg", ThemeManager::theme() ? ThemeManager::theme()->textSecondary() : QColor("#94a3b8")).pixmap(12, 12));
             iconLabel->setGeometry(6, 7, 12, 12);
             iconLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
 
@@ -379,9 +379,11 @@ void PCBComponentsWidget::onToggleActionCards() {
 void PCBComponentsWidget::populate() {
     m_componentList->clear();
     
-    QIcon libIcon(":/icons/folder_open.svg");
-    QIcon catIcon(":/icons/folder_closed.svg");
-    QIcon fpIcon(":/icons/component_file.svg");
+    PCBTheme* theme = ThemeManager::theme();
+    const QColor secCol = theme ? theme->textSecondary() : QColor("#94a3b8");
+    QIcon libIcon = tintCompIcon(":/icons/folder_open.svg", secCol);
+    QIcon catIcon = tintCompIcon(":/icons/folder_closed.svg", secCol);
+    QIcon fpIcon = tintCompIcon(":/icons/component_file.svg", secCol);
 
     auto libraries = FootprintLibraryManager::instance().libraries();
     
@@ -606,8 +608,20 @@ void PCBComponentsWidget::applyTheme() {
     }
     if (m_componentList) {
         const QColor libCol = theme ? theme->textSecondary() : QColor("#94a3b8");
+        const QIcon libIc = tintCompIcon(":/icons/folder_open.svg", libCol);
+        const QIcon catIc = tintCompIcon(":/icons/folder_closed.svg", libCol);
+        const QIcon fpIc = tintCompIcon(":/icons/component_file.svg", libCol);
         for (int i = 0; i < m_componentList->topLevelItemCount(); ++i) {
-            m_componentList->topLevelItem(i)->setForeground(0, QBrush(libCol));
+            QTreeWidgetItem* libItem = m_componentList->topLevelItem(i);
+            libItem->setForeground(0, QBrush(libCol));
+            libItem->setIcon(0, libIc);
+            for (int j = 0; j < libItem->childCount(); ++j) {
+                QTreeWidgetItem* catItem = libItem->child(j);
+                catItem->setIcon(0, catIc);
+                for (int k = 0; k < catItem->childCount(); ++k) {
+                    catItem->child(k)->setIcon(0, fpIc);
+                }
+            }
         }
     }
     if (m_filterCombo) {
