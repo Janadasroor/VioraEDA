@@ -1206,9 +1206,6 @@ void GeminiPanel::onBridgeShowHistoryRequest() {
     }
     
     QMenu menu(this);
-    menu.setStyleSheet("QMenu { background-color: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 4px; } "
-                       "QMenu::item { padding: 4px 20px; border-radius: 4px; } "
-                       "QMenu::item:selected { background-color: #3b82f6; color: white; }");
     
     for (const QFileInfo& info : files) {
         QString title = info.baseName();

@@ -231,22 +231,9 @@ void PCBLayerPanel::onLayerContextMenu(const QPoint& pos) {
     if (!layer) return;
 
     QMenu menu(this);
-    menu.setStyleSheet(R"(
-        QMenu {
-            background: #252526;
-            border: 1px solid #3e3e42;
-            border-radius: 0px;
-            padding: 4px;
-        }
-        QMenu::item {
-            padding: 8px 20px;
-            color: #e4e4e7;
-        }
-        QMenu::item:selected {
-            background: rgba(99, 102, 241, 0.3);
-            border-radius: 4px;
-        }
-    )");
+    if (ThemeManager::theme()) {
+        menu.setStyleSheet(ThemeManager::theme()->widgetStylesheet());
+    }
 
     QAction* setActiveAction = menu.addAction("Set as Active Layer");
     connect(setActiveAction, &QAction::triggered, this, [this, layerId]() {

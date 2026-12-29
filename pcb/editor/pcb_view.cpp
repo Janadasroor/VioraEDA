@@ -442,17 +442,25 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
 
     if (!pcbItem) {
         // ─── KiCad 8 Canvas Context Menu (Right click on empty canvas) ──────
-        QAction* routeAct = menu.addAction("Route Track [X]");
-        QAction* viaAct = menu.addAction("Place Via [V]");
+        QAction* routeAct = menu.addAction("Route Track");
+        routeAct->setShortcut(QKeySequence("X"));
+        QAction* viaAct = menu.addAction("Place Via");
+        viaAct->setShortcut(QKeySequence("V"));
         menu.addSeparator();
-        QAction* addCompAct = menu.addAction("Add Component... [Shift+A]");
-        QAction* addPourAct = menu.addAction("Add Copper Pour [Ctrl+Shift+Z]");
+        QAction* addCompAct = menu.addAction("Add Component...");
+        addCompAct->setShortcut(QKeySequence("Shift+A"));
+        QAction* addPourAct = menu.addAction("Add Copper Pour");
+        addPourAct->setShortcut(QKeySequence("Ctrl+Shift+Z"));
         menu.addSeparator();
-        QAction* fillZonesAct = menu.addAction("Fill All Zones [B]");
-        QAction* unfillZonesAct = menu.addAction("Unfill All Zones [Ctrl+B]");
+        QAction* fillZonesAct = menu.addAction("Fill All Zones");
+        fillZonesAct->setShortcut(QKeySequence("B"));
+        QAction* unfillZonesAct = menu.addAction("Unfill All Zones");
+        unfillZonesAct->setShortcut(QKeySequence("Ctrl+B"));
         menu.addSeparator();
-        QAction* zoomFitAct = menu.addAction("Zoom Fit [Home]");
-        QAction* selectAllAct = menu.addAction("Select All [Ctrl+A]");
+        QAction* zoomFitAct = menu.addAction("Zoom Fit");
+        zoomFitAct->setShortcut(QKeySequence("Home"));
+        QAction* selectAllAct = menu.addAction("Select All");
+        selectAllAct->setShortcut(QKeySequence("Ctrl+A"));
         
         QAction* selectedAct = menu.exec(event->globalPos());
         if (selectedAct == routeAct) setCurrentTool("Trace");
@@ -505,7 +513,7 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
     QAction* flipAct = menu.addAction("Flip (Switch Layer)");
     flipAct->setShortcut(QKeySequence("F"));
 
-    QAction* lockAct = menu.addAction("Lock");
+    QAction* lockAct = menu.addAction("Locked");
     lockAct->setCheckable(true);
     // Check if all selected items are locked
     bool allLocked = true;
@@ -516,10 +524,9 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
         }
     }
     lockAct->setChecked(allLocked);
-    lockAct->setText(allLocked ? "Unlock" : "Lock");
 
     menu.addSeparator();
-    QAction* zoomSelAct = menu.addAction(QIcon::fromTheme("zoom-in"), "Zoom to Selection");
+    QAction* zoomSelAct = menu.addAction("Zoom to Selection");
     
     menu.addSeparator();
     QAction* propsAct = menu.addAction("Properties...");
@@ -531,7 +538,7 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
         targetComp = dynamic_cast<ComponentItem*>(selectedPCBItems.first());
         if (targetComp) {
             menu.addSeparator();
-            fanoutAct = menu.addAction(QIcon(":/icons/tool_gear.svg"), "Fan-out Wizard...");
+            fanoutAct = menu.addAction("Fan-out Wizard...");
         }
     }
 

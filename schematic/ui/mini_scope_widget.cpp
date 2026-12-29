@@ -842,12 +842,6 @@ void MiniScopeWidget::mouseReleaseEvent(QMouseEvent* event) {
 
 void MiniScopeWidget::contextMenuEvent(QContextMenuEvent* event) {
     QMenu menu(this);
-    menu.setStyleSheet(
-        "QMenu { background-color: #1e1e24; color: #f0f0f0; border: 1px solid #444; padding: 4px; }"
-        "QMenu::item { padding: 6px 24px; border-radius: 3px; }"
-        "QMenu::item:selected { background-color: #2563eb; color: #ffffff; }"
-        "QMenu::separator { height: 1px; background: #333; margin: 4px 8px; }"
-    );
 
     // Cursors Submenu
     QMenu* cursorMenu = menu.addMenu("Cursors");
