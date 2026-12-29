@@ -834,11 +834,13 @@ void PCBSelectTool::mouseReleaseEvent(QMouseEvent* event) {
             QList<QPointF> newPositions;
 
             for (auto it = m_initialPositions.begin(); it != m_initialPositions.end(); ++it) {
-                if (it.key()->pos() != it.value()) {
+                PCBItem* item = it.key();
+                if (!item || (view()->scene() && item->scene() != view()->scene())) continue;
+                if (item->pos() != it.value()) {
                     hasMoved = true;
-                    movedItems.append(it.key());
+                    movedItems.append(item);
                     oldPositions.append(it.value());
-                    newPositions.append(it.key()->pos());
+                    newPositions.append(item->pos());
                 }
             }
 

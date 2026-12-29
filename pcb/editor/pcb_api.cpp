@@ -4,6 +4,7 @@
  */
 
 #include "pcb_api.h"
+#include "pad_item.h"
 #include "pcb_commands.h"
 #include "../factories/pcb_item_factory.h"
 #include "../io/pcb_file_io.h"
@@ -103,6 +104,38 @@ bool PCBAPI::setProperty(const QString& reference, const QString& name, const QV
     if (!item) return false;
     
     QVariant oldValue;
+    if (name == "Name") oldValue = item->name();
+    else if (name == "Net") oldValue = item->netName();
+    else if (name == "Layer") oldValue = item->layer();
+    else if (name == "Height (mm)") oldValue = item->height();
+    else if (name == "3D Model Path") oldValue = item->modelPath();
+    else if (name == "3D Model Scale") oldValue = item->modelScale();
+    else if (name == "Locked") oldValue = item->isLocked();
+    else if (name == "Position X (mm)") oldValue = item->x();
+    else if (name == "Position Y (mm)") oldValue = item->y();
+    else if (name == "Rotation (deg)") oldValue = item->rotation();
+    else if (name == "Width (mm)") {
+        if (auto* t = dynamic_cast<TraceItem*>(item)) oldValue = t->width();
+    } else if (name == "Value") {
+        if (auto* c = dynamic_cast<ComponentItem*>(item)) oldValue = c->value();
+    } else if (name == "Component Type") {
+        if (auto* c = dynamic_cast<ComponentItem*>(item)) oldValue = c->componentType();
+    } else if (name == "Diameter (mm)") {
+        if (auto* v = dynamic_cast<ViaItem*>(item)) oldValue = v->diameter();
+        else if (auto* p = dynamic_cast<PadItem*>(item)) oldValue = p->diameter();
+    } else if (name == "Drill Size (mm)") {
+        if (auto* v = dynamic_cast<ViaItem*>(item)) oldValue = v->drillSize();
+        else if (auto* p = dynamic_cast<PadItem*>(item)) oldValue = p->drillSize();
+    } else if (name == "Via Start Layer") {
+        if (auto* v = dynamic_cast<ViaItem*>(item)) oldValue = v->startLayer();
+    } else if (name == "Via End Layer") {
+        if (auto* v = dynamic_cast<ViaItem*>(item)) oldValue = v->endLayer();
+    } else if (name == "Pad Shape") {
+        if (auto* p = dynamic_cast<PadItem*>(item)) oldValue = p->padShape();
+    } else if (name == "Pad Number") {
+        if (auto* p = dynamic_cast<PadItem*>(item)) { if (p->model()) oldValue = p->model()->number(); }
+    }
+
     pushCommand(new PCBPropertyCommand(m_scene, item, name, oldValue, value));
     return true;
 }
@@ -161,10 +194,11 @@ bool PCBAPI::save(const QString& path) {
 }
 
 PCBItem* PCBAPI::findByReference(const QString& reference) const {
+    if (!m_scene) return nullptr;
     for (auto* item : m_scene->items()) {
         if (auto* pItem = dynamic_cast<PCBItem*>(item)) {
             if (auto* comp = dynamic_cast<ComponentItem*>(pItem)) {
-                if (comp->model()->name() == reference) {
+                if (comp->model() && comp->model()->name() == reference) {
                     return pItem;
                 }
             }

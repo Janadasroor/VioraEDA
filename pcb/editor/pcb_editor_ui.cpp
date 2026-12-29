@@ -1506,6 +1506,8 @@ void MainWindow::updateOptionsBar(const QString& toolName) {
     title->setStyleSheet("color: #ec4899; margin-right: 5px;"); // Pink accent for PCB
     m_optionsToolbar->addWidget(title);
 
+    if (!m_view || !m_view->currentTool()) return;
+
     if (toolName == "Trace") {
         PCBTool* tool = m_view->currentTool();
         double currentWidth = tool->toolProperties().value("Trace Width (mm)", 0.25).toDouble();

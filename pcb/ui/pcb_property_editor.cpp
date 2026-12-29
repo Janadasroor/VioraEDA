@@ -316,7 +316,11 @@ void PCBPropertyEditor::populateProperties() {
         return combo;
     };
 
-    auto* item = m_items.first();
+    PCBItem* item = nullptr;
+    for (PCBItem* candidate : m_items) {
+        if (candidate) { item = candidate; break; }
+    }
+    if (!item) return;
     m_previewWidget->setItem(item);
 
     m_blockSignals = true;

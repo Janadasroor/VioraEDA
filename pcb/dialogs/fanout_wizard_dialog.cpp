@@ -13,7 +13,8 @@
 
 FanoutWizardDialog::FanoutWizardDialog(ComponentItem* component, QWidget* parent)
     : QDialog(parent), m_component(component) {
-    setWindowTitle(QString("Fan-out Wizard: %1").arg(component->model()->name()));
+    const QString compName = (component && component->model()) ? component->model()->name() : QStringLiteral("Component");
+    setWindowTitle(QString("Fan-out Wizard: %1").arg(compName));
     resize(400, 450);
     setupUI();
 }

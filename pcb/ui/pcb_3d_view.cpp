@@ -1156,11 +1156,19 @@ void PCB3DView::initializeGL() {
     initPickShader();
     initShadowMap();
 
-    m_vao.create();
-    m_staticVbo.create();
-    m_staticVbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
-    m_staticEbo.create();
-    m_staticEbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+    const bool vaoOk = m_vao.create();
+    const bool vboOk = m_staticVbo.create();
+    if (vboOk) m_staticVbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+    const bool eboOk = m_staticEbo.create();
+    if (eboOk) m_staticEbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+
+    if (!m_shader.isLinked() || !vaoOk || !vboOk || !eboOk) {
+        qWarning() << "PCB3DView: OpenGL resource initialization failed"
+                   << "(shaderLinked=" << m_shader.isLinked()
+                   << "vao=" << vaoOk << "vbo=" << vboOk << "ebo=" << eboOk << ")";
+        m_glSupported = false;
+        return;
+    }
     checkGl("initializeGL");
 }
 

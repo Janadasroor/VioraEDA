@@ -166,7 +166,7 @@ QCursor PCBTraceTool::cursor() const {
 void PCBTraceTool::setTraceWidth(double width) {
     m_traceWidth = width;
     ConfigManager::instance().setToolProperty("trace_tool", "trace_width", m_traceWidth);
-    if (m_isRouting) updatePreview(view()->mapToScene(view()->mapFromGlobal(QCursor::pos())));
+    if (m_isRouting && view()) updatePreview(view()->mapToScene(view()->mapFromGlobal(QCursor::pos())));
 }
 
 void PCBTraceTool::setCurrentLayer(int layer) {
@@ -174,7 +174,7 @@ void PCBTraceTool::setCurrentLayer(int layer) {
         m_currentLayer = layer;
         PCBLayerManager::instance().setActiveLayer(layer);
         ConfigManager::instance().setToolProperty("pcb_editor", "active_layer", layer);
-        if (m_isRouting) updatePreview(view()->mapToScene(view()->mapFromGlobal(QCursor::pos())));
+        if (m_isRouting && view()) updatePreview(view()->mapToScene(view()->mapFromGlobal(QCursor::pos())));
     }
 }
 
@@ -1541,17 +1541,33 @@ void PCBTraceTool::revertShovedItems() {
 
 void PCBTraceTool::commitShovedItems() {
     if (m_shovedItems.isEmpty()) return;
-    QList<PCBItem*> items;
+    QList<PCBItem*> traceItems;
     QList<QPair<QPointF, QPointF>> oldGeoms, newGeoms;
+    QList<PCBItem*> movedVias;
+    QList<QPointF> oldViaPos, newViaPos;
     for (auto* item : m_shovedItems) {
         if (TraceItem* trace = dynamic_cast<TraceItem*>(item)) {
-            items.append(trace);
+            traceItems.append(trace);
             oldGeoms.append(m_originalGeometries[trace]);
             newGeoms.append({trace->startPoint(), trace->endPoint()});
+        } else if (ViaItem* via = dynamic_cast<ViaItem*>(item)) {
+            if (m_originalPositions.contains(via) && via->pos() != m_originalPositions[via]) {
+                movedVias.append(via);
+                oldViaPos.append(m_originalPositions[via]);
+                newViaPos.append(via->pos());
+            }
         }
     }
-    if (!items.isEmpty() && view()->undoStack()) {
-        view()->undoStack()->push(new PCBShoveTracesCommand(view()->scene(), items, oldGeoms, newGeoms));
+    if (view() && view()->undoStack() && (!traceItems.isEmpty() || !movedVias.isEmpty())) {
+        const bool needMacro = !traceItems.isEmpty() && !movedVias.isEmpty();
+        if (needMacro) view()->undoStack()->beginMacro("Shove Obstacles");
+        if (!traceItems.isEmpty()) {
+            view()->undoStack()->push(new PCBShoveTracesCommand(view()->scene(), traceItems, oldGeoms, newGeoms));
+        }
+        if (!movedVias.isEmpty()) {
+            view()->undoStack()->push(new PCBMoveItemCommand(view()->scene(), movedVias, oldViaPos, newViaPos));
+        }
+        if (needMacro) view()->undoStack()->endMacro();
     }
     m_shovedItems.clear();
     m_originalGeometries.clear();

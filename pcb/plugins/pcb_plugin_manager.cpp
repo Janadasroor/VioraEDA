@@ -6,7 +6,9 @@
 #include "pcb_plugin_manager.h"
 #include "../factories/pcb_item_factory.h"
 #include "../tools/pcb_tool_registry.h"
+#include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QDebug>
 #include <QSet>
 
@@ -17,8 +19,10 @@ PCBPluginManager& PCBPluginManager::instance() {
 
 PCBPluginManager::PCBPluginManager(QObject* parent)
     : QObject(parent) {
-    // Add default plugin directories
-    addPluginDirectory(QDir::currentPath() + "/plugins");
+    // Add default plugin directories (avoid untrusted CWD)
+    if (!QCoreApplication::applicationDirPath().isEmpty()) {
+        addPluginDirectory(QCoreApplication::applicationDirPath() + "/plugins");
+    }
     addPluginDirectory(QDir::homePath() + "/ViospiceLib/plugins");
 }
 
@@ -27,42 +31,57 @@ PCBPluginManager::~PCBPluginManager() {
 }
 
 bool PCBPluginManager::loadPlugin(const QString& pluginPath) {
-    QPluginLoader* loader = new QPluginLoader(pluginPath, this);
+    const QFileInfo fi(pluginPath);
+    const QString canonicalPath = fi.canonicalFilePath();
+    if (canonicalPath.isEmpty() || !fi.isFile()) {
+        const QString err = QStringLiteral("Plugin path does not resolve to an existing file");
+        qWarning() << "Failed to load plugin" << pluginPath << ":" << err;
+        emit pluginError(pluginPath, err);
+        return false;
+    }
+
+    QPluginLoader* loader = new QPluginLoader(canonicalPath, this);
 
     if (!loader->load()) {
-        qWarning() << "Failed to load plugin" << pluginPath << ":" << loader->errorString();
-        emit pluginError(pluginPath, loader->errorString());
+        qWarning() << "Failed to load plugin" << canonicalPath << ":" << loader->errorString();
+        emit pluginError(canonicalPath, loader->errorString());
         delete loader;
         return false;
     }
 
     PCBPlugin* plugin = qobject_cast<PCBPlugin*>(loader->instance());
     if (!plugin) {
-        qWarning() << "Plugin" << pluginPath << "does not implement PCBPlugin interface";
+        const QString err = QStringLiteral("Plugin does not implement PCBPlugin interface");
+        qWarning() << "Plugin" << canonicalPath << ":" << err;
+        emit pluginError(canonicalPath, err);
         loader->unload();
         delete loader;
         return false;
     }
+
+    const QString pluginName = plugin->name();
+    if (m_plugins.contains(pluginName)) {
+        const QString err = QStringLiteral("Plugin is already loaded");
+        qWarning() << "Plugin" << pluginName << "is already loaded; skipping duplicate.";
+        emit pluginError(pluginName, err);
+        loader->unload();
+        delete loader;
+        return false;
+    }
+
+    // Snapshot registries BEFORE initialize() so items/tools added during initialize() are tracked
+    const QStringList itemsBefore = PCBItemFactory::instance().registeredTypes();
+    const QStringList toolsBefore = PCBToolRegistry::instance().registeredTools();
 
     // Initialize plugin
     if (!plugin->initialize()) {
-        qWarning() << "Failed to initialize plugin" << plugin->name();
+        const QString err = QStringLiteral("Plugin initialization failed");
+        qWarning() << "Failed to initialize plugin" << pluginName;
+        emit pluginError(pluginName, err);
         loader->unload();
         delete loader;
         return false;
     }
-
-    QString pluginName = plugin->name();
-    if (m_plugins.contains(pluginName)) {
-        qWarning() << "Plugin" << pluginName << "is already loaded; skipping duplicate.";
-        plugin->shutdown();
-        loader->unload();
-        delete loader;
-        return false;
-    }
-
-    const QStringList itemsBefore = PCBItemFactory::instance().registeredTypes();
-    const QStringList toolsBefore = PCBToolRegistry::instance().registeredTools();
 
     // Register plugin items and tools
     plugin->registerItems();

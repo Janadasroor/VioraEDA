@@ -198,6 +198,10 @@ bool PCBFileIO::savePCB(QGraphicsScene* scene, const QString& filePath) {
 }
 
 bool PCBFileIO::loadPCB(QGraphicsScene* scene, const QString& filePath) {
+    if (!scene) {
+        s_lastError = "Target scene is null";
+        return false;
+    }
     BoardModel board;
     if (loadBoard(&board, filePath)) {
         modelToScene(&board, scene);
@@ -208,6 +212,7 @@ bool PCBFileIO::loadPCB(QGraphicsScene* scene, const QString& filePath) {
 
 QJsonObject PCBFileIO::serializeSceneToJson(QGraphicsScene* scene) {
     BoardModel* board = sceneToModel(scene);
+    if (!board) return QJsonObject();
     QJsonObject root = board->toJson();
     delete board;
     return root;

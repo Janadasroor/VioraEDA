@@ -18,7 +18,7 @@
 
 // === PCBAddItemCommand ===
 PCBAddItemCommand::PCBAddItemCommand(QGraphicsScene* scene, PCBItem* item, QUndoCommand* parent)
-    : PCBCommand(scene, QString("Add %1").arg(item->itemTypeName()), parent)
+    : PCBCommand(scene, QString("Add %1").arg(item ? item->itemTypeName() : QStringLiteral("Item")), parent)
     , m_item(item)
     , m_ownsItem(false) {
 }
@@ -83,11 +83,25 @@ void PCBAddItemsCommand::redo() {
 // === PCBRemoveItemCommand ===
 PCBRemoveItemCommand::PCBRemoveItemCommand(QGraphicsScene* scene, QList<PCBItem*> items, QUndoCommand* parent)
     : PCBCommand(scene, QString("Delete %1 item(s)").arg(items.size()), parent)
-    , m_items(items)
     , m_ownsItems(false) {
+    QSet<const QGraphicsItem*> itemSet;
     for (PCBItem* item : items) {
+        if (item) itemSet.insert(item);
+    }
+    for (PCBItem* item : items) {
+        if (!item) continue;
+        bool ancestorIncluded = false;
+        for (QGraphicsItem* anc = item->parentItem(); anc; anc = anc->parentItem()) {
+            if (itemSet.contains(anc)) {
+                ancestorIncluded = true;
+                break;
+            }
+        }
+        if (ancestorIncluded) continue;
+        m_items.append(item);
         m_parents.append(item->parentItem());
     }
+    setText(QString("Delete %1 item(s)").arg(m_items.size()));
 }
 
 PCBRemoveItemCommand::~PCBRemoveItemCommand() {
@@ -102,7 +116,9 @@ void PCBRemoveItemCommand::undo() {
         QGraphicsItem* parent = m_parents[i];
         if (item && m_scene) {
             item->setParentItem(parent);
-            m_scene->addItem(item);
+            if (!parent && item->scene() != m_scene) {
+                m_scene->addItem(item);
+            }
         }
     }
     m_ownsItems = false;
@@ -313,6 +329,7 @@ void PCBPropertyCommand::redo() {
 }
 
 void PCBPropertyCommand::applyValue(const QVariant& value) {
+    if (!m_item) return;
     if (m_propertyName == "Name") m_item->setName(value.toString());
     else if (m_propertyName == "Net") m_item->setNetName(value.toString());
     else if (m_propertyName == "Layer") m_item->setLayer(value.toInt());
