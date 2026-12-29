@@ -64,6 +64,7 @@ private slots:
 
 private:
     void setupUI();
+    void applyTheme();
     void loadDefaultStackup(int layerCount);
     void updateGraphicPreview();
 

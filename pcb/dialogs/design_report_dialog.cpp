@@ -4,6 +4,7 @@
  */
 
 #include "design_report_dialog.h"
+#include "theme_manager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -21,6 +22,7 @@ DesignReportDialog::DesignReportDialog(QGraphicsScene* scene, QWidget* parent)
 {
     setWindowTitle("Generate Design Report");
     resize(750, 650);
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
     setupUI();
     updatePreview();
 }

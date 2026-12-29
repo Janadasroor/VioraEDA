@@ -4,6 +4,7 @@
  */
 
 #include "board_setup_dialog.h"
+#include "theme_manager.h"
 #include "net_class.h"
 #include "../analysis/pcb_ratsnest_manager.h"
 #include <QVBoxLayout>
@@ -48,6 +49,7 @@ double solveMicrostripWidthForImpedance(double targetZ, double hMm, double er, d
 BoardSetupDialog::BoardSetupDialog(QWidget* parent)
     : QDialog(parent) {
     m_currentStackup = PCBLayerManager::instance().stackup();
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
     setupUI();
     updateImpedanceCalculatorDefaults();
     updateTable();

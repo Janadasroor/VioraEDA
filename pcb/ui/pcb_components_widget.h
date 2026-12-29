@@ -26,6 +26,7 @@ public:
     ~PCBComponentsWidget();
 
     void populate();
+    void applyTheme();
 
 signals:
     void footprintSelected(const QString &fpName);

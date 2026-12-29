@@ -193,22 +193,22 @@ void PCBTheme::setupEngineeringTheme() {
 QString PCBTheme::widgetStylesheet() const {
     bool isDark = (m_type != Light);
     
-    // Dynamic values based on theme
-    QString inputBg = isDark ? "#18181b" : "#ffffff";
-    QString inputText = isDark ? m_textColor.name() : "#1e293b"; // Ensure dark text in light theme
-    QString itemHover = isDark ? "#3f3f46" : "#f1f5f9";
-    QString itemSelected = isDark ? m_accentColor.name() : "#e2e8f0";
-    QString headerBg = isDark ? "#27272a" : "#f8fafc";
-    QString menuBg = isDark ? "#18181b" : "#ffffff";
-    QString btnBg = isDark ? "#27272a" : "#ffffff";
-    QString btnHover = isDark ? "#3f3f46" : "#f8fafc";
-    QString scrollHandle = isDark ? "#52525b" : "#cbd5e1";
-    QString indicatorBg = isDark ? "#18181b" : "#ffffff";
-    QString indicatorBorder = isDark ? m_panelBorder.name() : "#94a3b8";
+    // Dynamic values derived from theme tokens so Dark, Light, and Engineering stay distinct
+    QString inputBg = isDark ? m_panelBackground.name() : "#ffffff";
+    QString inputText = isDark ? m_textColor.name() : "#1e293b";
+    QString itemHover = isDark ? m_panelBorder.lighter(115).name() : "#f1f5f9";
+    QString itemSelected = isDark ? m_accentColor.name() : "#dbeafe";
+    QString headerBg = isDark ? m_panelBackground.lighter(120).name() : "#f8fafc";
+    QString menuBg = isDark ? m_panelBackground.name() : "#ffffff";
+    QString btnBg = isDark ? m_panelBackground.lighter(125).name() : "#ffffff";
+    QString btnHover = isDark ? m_panelBorder.lighter(120).name() : "#f1f5f9";
+    QString scrollHandle = isDark ? m_panelBorder.lighter(150).name() : "#cbd5e1";
+    QString indicatorBg = isDark ? m_panelBackground.name() : "#ffffff";
+    QString indicatorBorder = isDark ? m_panelBorder.lighter(130).name() : "#94a3b8";
     QString indicatorHover = m_accentColor.name();
-    QString indicatorDisabledBg = isDark ? "#27272a" : "#e2e8f0";
-    QString indicatorDisabledBorder = isDark ? "#52525b" : "#cbd5e1";
-    QString indicatorCheckedBg = isDark ? "#52525b" : "#cbd5e1";
+    QString indicatorDisabledBg = isDark ? m_panelBackground.lighter(120).name() : "#e2e8f0";
+    QString indicatorDisabledBorder = isDark ? m_panelBorder.lighter(135).name() : "#cbd5e1";
+    QString indicatorCheckedBg = isDark ? m_panelBorder.lighter(145).name() : "#cbd5e1";
 
     return QString(
         "QWidget {"
@@ -444,8 +444,8 @@ QString PCBTheme::toolbarStylesheet() const {
 
 QString PCBTheme::dockStylesheet() const {
     bool isDark = (m_type != Light);
-    QString titleBg = isDark ? m_panelBackground.darker(110).name() : m_panelBackground.darker(105).name();
-    QString tabSelectedBg = isDark ? "#1a1a1c" : "#cbd5e1";
+    QString titleBg = isDark ? m_windowBackground.name() : m_panelBackground.darker(104).name();
+    QString tabSelectedBg = isDark ? m_panelBackground.lighter(115).name() : "#e2e8f0";
     
     return QString(
         "QDockWidget {"
@@ -487,7 +487,7 @@ QString PCBTheme::dockStylesheet() const {
 
 QString PCBTheme::statusBarStylesheet() const {
     bool isDark = (m_type != Light);
-    QString bg = isDark ? "#151515" : "#f8f9fa";
+    QString bg = isDark ? m_panelBackground.darker(115).name() : m_panelBackground.name();
     
     return QString(
         "QStatusBar {"
@@ -510,14 +510,14 @@ void PCBTheme::applyToWidget(QWidget* widget) const {
     QPalette palette = widget->palette();
     palette.setColor(QPalette::Window, m_windowBackground);
     palette.setColor(QPalette::WindowText, m_textColor);
-    QColor inputBgColor = (m_type == Light) ? Qt::white : QColor(24, 24, 27);
+    QColor inputBgColor = (m_type == Light) ? Qt::white : m_panelBackground;
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);
     palette.setColor(QPalette::Highlight, m_accentColor);
     palette.setColor(QPalette::HighlightedText, Qt::white);
     
     // Explicitly set disabled colors to muted grey
-    QColor disabledColor(100, 100, 100);
+    QColor disabledColor = (m_type == Light) ? QColor(148, 163, 184) : QColor(113, 113, 122);
     palette.setColor(QPalette::Disabled, QPalette::WindowText, disabledColor);
     palette.setColor(QPalette::Disabled, QPalette::Text, disabledColor);
     palette.setColor(QPalette::Disabled, QPalette::Base, inputBgColor.darker(110));
@@ -537,14 +537,14 @@ void PCBTheme::applyToApplication() const {
     QPalette palette = qApp->palette();
     palette.setColor(QPalette::Window, m_windowBackground);
     palette.setColor(QPalette::WindowText, m_textColor);
-    QColor inputBgColor = (m_type == Light) ? Qt::white : QColor(24, 24, 27);
+    QColor inputBgColor = (m_type == Light) ? Qt::white : m_panelBackground;
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);
     palette.setColor(QPalette::Highlight, m_accentColor);
     palette.setColor(QPalette::HighlightedText, Qt::white);
     
     // Explicitly set disabled colors to muted grey
-    QColor disabledColor(100, 100, 100);
+    QColor disabledColor = (m_type == Light) ? QColor(148, 163, 184) : QColor(113, 113, 122);
     palette.setColor(QPalette::Disabled, QPalette::WindowText, disabledColor);
     palette.setColor(QPalette::Disabled, QPalette::Text, disabledColor);
     palette.setColor(QPalette::Disabled, QPalette::Base, inputBgColor.darker(110));

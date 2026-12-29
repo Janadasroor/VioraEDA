@@ -4,6 +4,7 @@
  */
 
 #include "pcb_diff_viewer.h"
+#include "theme_manager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -20,6 +21,7 @@ PCBDiffViewer::PCBDiffViewer(const DiffReport& report, QGraphicsScene* sceneA, Q
     setWindowTitle(QString("Board Comparison: %1 vs %2")
         .arg(report.boardAName, report.boardBName));
     resize(900, 650);
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
     setupUI();
 }
 
@@ -39,8 +41,9 @@ void PCBDiffViewer::setupUI() {
     QLabel* banner = new QLabel(bannerText);
     banner->setWordWrap(true);
     banner->setStyleSheet(QString(
-        "padding: 12px; font-size: 14px; background: %1; color: white; border-radius: 4px;")
-        .arg(m_report.identical ? "#28a745" : "#ffc107"));
+        "padding: 12px; font-size: 14px; font-weight: 600; background: %1; color: %2; border-radius: 4px;")
+        .arg(m_report.identical ? "#28a745" : "#f59e0b",
+             m_report.identical ? "#ffffff" : "#1e293b"));
     mainLayout->addWidget(banner);
 
     // Tabs

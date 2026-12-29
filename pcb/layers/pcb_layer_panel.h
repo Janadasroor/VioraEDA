@@ -32,6 +32,7 @@ signals:
 public slots:
     void refreshLayers();
     void selectLayer(int layerId);
+    void applyTheme();
 
 private slots:
     void onLayerItemClicked(QTreeWidgetItem* item, int column);

@@ -4,6 +4,7 @@
  */
 
 #include "layer_stackup_dialog.h"
+#include "theme_manager.h"
 #include "../analysis/signal_integrity_engine.h"
 #include <QHeaderView>
 #include <QFormLayout>
@@ -19,7 +20,7 @@
 LayerStackupGraphicWidget::LayerStackupGraphicWidget(QWidget* parent)
     : QWidget(parent) {
     setMinimumHeight(240);
-    setStyleSheet("background-color: #121214; border: 1px solid #27272a; border-radius: 6px;");
+    setObjectName("StackupGraphicWidget");
 }
 
 void LayerStackupGraphicWidget::setLayers(const QVector<StackupLayer>& layers) {
@@ -115,8 +116,9 @@ LayerStackupDialog::LayerStackupDialog(QWidget* parent)
     : QDialog(parent) {
     setWindowTitle("PCB Board Layer Stackup & High-Speed Impedance Calculator");
     resize(960, 680);
-    setStyleSheet("QDialog { background-color: #18181b; color: #f4f4f5; }");
+    setObjectName("LayerStackupDialog");
     setupUI();
+    applyTheme();
     loadDefaultStackup(4);
 }
 
@@ -137,7 +139,6 @@ void LayerStackupDialog::setupUI() {
         "High-Speed 8-Layer Stackup (1.6mm)",
         "Flexible 2-Layer Polyimide (0.2mm)"
     });
-    m_presetCombo->setStyleSheet("QComboBox { background: #27272a; color: white; padding: 4px 10px; border: 1px solid #3f3f46; border-radius: 4px; }");
     connect(m_presetCombo, &QComboBox::currentTextChanged, this, &LayerStackupDialog::onPresetSelected);
     presetLayout->addWidget(m_presetCombo, 1);
 
@@ -145,7 +146,6 @@ void LayerStackupDialog::setupUI() {
     m_layerCountCombo = new QComboBox(this);
     m_layerCountCombo->addItems({"2 Layers", "4 Layers", "6 Layers", "8 Layers", "10 Layers", "16 Layers", "32 Layers"});
     m_layerCountCombo->setCurrentIndex(1); // 4 layers
-    m_layerCountCombo->setStyleSheet("QComboBox { background: #27272a; color: white; padding: 4px 10px; border: 1px solid #3f3f46; border-radius: 4px; }");
     connect(m_layerCountCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         int counts[] = {2, 4, 6, 8, 10, 16, 32};
         onLayerCountChanged(counts[idx]);
@@ -156,11 +156,6 @@ void LayerStackupDialog::setupUI() {
 
     // ── Main Content Split (Tabs: Table & Graphic & Calculator) ────────────
     QTabWidget* tabs = new QTabWidget(this);
-    tabs->setStyleSheet(R"(
-        QTabWidget::pane { border: 1px solid #27272a; background: #18181b; }
-        QTabBar::tab { background: #27272a; color: #a1a1aa; padding: 8px 16px; border-top-left-radius: 4px; border-top-right-radius: 4px; }
-        QTabBar::tab:selected { background: #3b82f6; color: white; font-weight: bold; }
-    )");
 
     // Tab 1: Layer Table & Graphic Diagram
     QWidget* tab1 = new QWidget(tabs);
@@ -173,10 +168,6 @@ void LayerStackupDialog::setupUI() {
     m_table->setHorizontalHeaderLabels({"Layer Name", "Type", "Material", "Thickness (mm)", "Copper Wt", "εr (Er)", "Loss Tan"});
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     m_table->verticalHeader()->setVisible(false);
-    m_table->setStyleSheet(R"(
-        QTableWidget { background-color: #121214; gridline-color: #27272a; color: #f4f4f5; border: 1px solid #27272a; }
-        QHeaderView::section { background-color: #27272a; color: #d4d4d8; font-weight: bold; padding: 6px; border: none; }
-    )");
     connect(m_table, &QTableWidget::itemChanged, this, &LayerStackupDialog::onTableDataChanged);
 
     tab1Layout->addWidget(m_table, 3);
@@ -192,7 +183,6 @@ void LayerStackupDialog::setupUI() {
     tab2Layout->setContentsMargins(16, 16, 16, 16);
 
     QGroupBox* impBox = new QGroupBox("High-Speed Microstrip & Differential Pair Impedance Solver", tab2);
-    impBox->setStyleSheet("QGroupBox { font-weight: bold; color: #3b82f6; border: 1px solid #27272a; border-radius: 6px; margin-top: 10px; padding-top: 15px; }");
 
     QFormLayout* form = new QFormLayout(impBox);
     form->setSpacing(12);
@@ -201,7 +191,6 @@ void LayerStackupDialog::setupUI() {
     m_targetImpedanceSpin->setRange(20.0, 200.0);
     m_targetImpedanceSpin->setValue(50.0);
     m_targetImpedanceSpin->setSuffix(" Ω");
-    m_targetImpedanceSpin->setStyleSheet("QDoubleSpinBox { background: #27272a; color: white; padding: 4px; }");
     connect(m_targetImpedanceSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &LayerStackupDialog::calculateImpedance);
 
     m_traceWidthSpin = new QDoubleSpinBox(this);
@@ -209,7 +198,6 @@ void LayerStackupDialog::setupUI() {
     m_traceWidthSpin->setSingleStep(0.05);
     m_traceWidthSpin->setValue(0.25);
     m_traceWidthSpin->setSuffix(" mm");
-    m_traceWidthSpin->setStyleSheet("QDoubleSpinBox { background: #27272a; color: white; padding: 4px; }");
     connect(m_traceWidthSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &LayerStackupDialog::calculateImpedance);
 
     m_diffGapSpin = new QDoubleSpinBox(this);
@@ -217,14 +205,13 @@ void LayerStackupDialog::setupUI() {
     m_diffGapSpin->setSingleStep(0.05);
     m_diffGapSpin->setValue(0.18);
     m_diffGapSpin->setSuffix(" mm");
-    m_diffGapSpin->setStyleSheet("QDoubleSpinBox { background: #27272a; color: white; padding: 4px; }");
     connect(m_diffGapSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &LayerStackupDialog::calculateImpedance);
 
     m_calcResultLabel = new QLabel("Single-Ended Impedance (Z₀): 50.2 Ω", this);
-    m_calcResultLabel->setStyleSheet("font-size: 14px; font-weight: bold; color: #10b981; padding: 6px;");
+    m_calcResultLabel->setObjectName("StackupResultSuccess");
 
     m_calcDiffResultLabel = new QLabel("Differential Pair Impedance (Zdiff): 98.6 Ω", this);
-    m_calcDiffResultLabel->setStyleSheet("font-size: 14px; font-weight: bold; color: #3b82f6; padding: 6px;");
+    m_calcDiffResultLabel->setObjectName("StackupResultAccent");
 
     form->addRow("Target Impedance:", m_targetImpedanceSpin);
     form->addRow("Trace Width (w):", m_traceWidthSpin);
@@ -242,16 +229,16 @@ void LayerStackupDialog::setupUI() {
     // ── Bottom Summary & Buttons ───────────────────────────────────────────
     QHBoxLayout* bottomLayout = new QHBoxLayout();
     m_totalThicknessLabel = new QLabel("Total Board Thickness: 1.60 mm", this);
-    m_totalThicknessLabel->setStyleSheet("font-size: 13px; font-weight: bold; color: #3b82f6;");
+    m_totalThicknessLabel->setObjectName("StackupTotalLabel");
     bottomLayout->addWidget(m_totalThicknessLabel);
     bottomLayout->addStretch();
 
     QPushButton* cancelBtn = new QPushButton("Cancel", this);
-    cancelBtn->setStyleSheet("QPushButton { background: #27272a; color: white; padding: 6px 16px; border-radius: 4px; } QPushButton:hover { background: #3f3f46; }");
+    cancelBtn->setObjectName("StackupCancelBtn");
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
 
     QPushButton* okBtn = new QPushButton("Apply Stackup", this);
-    okBtn->setStyleSheet("QPushButton { background: #3b82f6; color: white; font-weight: bold; padding: 6px 20px; border-radius: 4px; } QPushButton:hover { background: #2563eb; }");
+    okBtn->setObjectName("StackupOkBtn");
     connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
 
     bottomLayout->addWidget(cancelBtn);
@@ -477,4 +464,34 @@ void LayerStackupDialog::calculateImpedance() {
             .arg(zdiff, 0, 'f', 1)
             .arg(s, 0, 'f', 2));
     }
+}
+
+void LayerStackupDialog::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    if (theme) theme->applyToWidget(this);
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QString winBg = theme ? theme->windowBackground().name() : "#141417";
+    const QString panelBg = theme ? theme->panelBackground().name() : "#18181b";
+    const QString border = theme ? theme->panelBorder().name() : "#27272a";
+    const QString text = theme ? theme->textColor().name() : "#f4f4f5";
+    const QString textSec = theme ? theme->textSecondary().name() : "#a1a1aa";
+    const QString accent = theme ? theme->accentColor().name() : "#2563eb";
+    const QString accentHover = theme ? theme->accentHover().name() : "#3b82f6";
+    const QString success = theme ? theme->successColor().name() : "#10b981";
+    const QString inputBg = isLight ? "#ffffff" : (theme ? theme->panelBackground().lighter(120).name() : "#27272a");
+    const QString hoverBg = isLight ? "#f1f5f9" : (theme ? theme->panelBorder().lighter(120).name() : "#3f3f46");
+
+    setStyleSheet((theme ? theme->widgetStylesheet() : QString()) + QString(
+        "QDialog#LayerStackupDialog { background-color: %1; color: %4; }"
+        "QWidget#StackupGraphicWidget { background-color: %2; border: 1px solid %3; border-radius: 6px; }"
+        "QLabel#StackupResultSuccess { font-size: 14px; font-weight: bold; color: %8; padding: 6px; background: transparent; }"
+        "QLabel#StackupResultAccent { font-size: 14px; font-weight: bold; color: %6; padding: 6px; background: transparent; }"
+        "QLabel#StackupTotalLabel { font-size: 13px; font-weight: bold; color: %6; background: transparent; }"
+        "QPushButton#StackupCancelBtn { background: %9; color: %4; border: 1px solid %3; padding: 6px 16px; border-radius: 4px; }"
+        "QPushButton#StackupCancelBtn:hover { background: %10; }"
+        "QPushButton#StackupOkBtn { background: %6; color: white; font-weight: bold; padding: 6px 20px; border-radius: 4px; border: none; }"
+        "QPushButton#StackupOkBtn:hover { background: %7; }"
+        "QTableWidget { background: %2; color: %4; gridline-color: %3; border: 1px solid %3; }"
+        "QHeaderView::section { background: %9; color: %5; padding: 5px; border: 1px solid %3; }"
+    ).arg(winBg, panelBg, border, text, textSec, accent, accentHover, success, inputBg, hoverBg));
 }

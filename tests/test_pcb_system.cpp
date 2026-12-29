@@ -5,6 +5,15 @@
 
 #include "test_pcb_system.h"
 #include "pcb/editor/mainwindow.h"
+#include "pcb/dialogs/pcb_diff_viewer.h"
+#include "pcb/ui/pcb_3d_window.h"
+#include "pcb/dialogs/layer_stackup_dialog.h"
+#include "pcb/ui/pcb_components_widget.h"
+#include "pcb/drc/pcb_design_rules_editor.h"
+#include "pcb/drc/pcb_drc_panel.h"
+#include "pcb/ui/pcb_property_editor.h"
+#include "core/ui/selection_filter_widget.h"
+#include "pcb/layers/pcb_layer_panel.h"
 #include <QAction>
 #include <QMenu>
 #include <QMenuBar>
@@ -2244,6 +2253,75 @@ void TestPCBSystem::testBoardAreaThemeColorsOpacityAndDimming() {
     // Restore original theme
     ThemeManager::instance().setTheme(origThemeType);
     layerMgr.syncColorsFromTheme(ThemeManager::theme());
+}
+
+
+void TestPCBSystem::testWaveWThemeDocksChromeAndDialogs() {
+    const PCBTheme::ThemeType origType = ThemeManager::theme() ? ThemeManager::theme()->type() : PCBTheme::Dark;
+
+    // 1. Dark, Light, and Engineering themes produce distinct chrome stylesheets
+    PCBTheme darkTheme(PCBTheme::Dark);
+    PCBTheme lightTheme(PCBTheme::Light);
+    PCBTheme engTheme(PCBTheme::Engineering);
+    QVERIFY(darkTheme.widgetStylesheet() != lightTheme.widgetStylesheet());
+    QVERIFY(darkTheme.widgetStylesheet() != engTheme.widgetStylesheet());
+    QVERIFY(darkTheme.dockStylesheet() != engTheme.dockStylesheet());
+    QVERIFY(darkTheme.statusBarStylesheet() != lightTheme.statusBarStylesheet());
+
+    // 2. MainWindow + all 6 docks in Light theme contain no hardcoded dark #121212/#1a1a1a/#18181b overrides
+    ThemeManager::instance().setTheme(PCBTheme::Light);
+    MainWindow win;
+    const QString lightBg = lightTheme.panelBackground().name();
+
+    auto* layerPanel = win.findChild<PCBLayerPanel*>();
+    auto* selFilter  = win.findChild<SelectionFilterWidget*>();
+    auto* propEd     = win.findChild<Flux::PCBPropertyEditor*>();
+    auto* drcPanel   = win.findChild<PCBDRCPanel*>();
+    DRCRules testRules;
+    Flux::PCBDesignRulesEditor rulesEd(testRules);
+    auto* compWidget = win.findChild<PCBComponentsWidget*>();
+    QVERIFY(layerPanel && selFilter && propEd && drcPanel && compWidget);
+
+    for (QWidget* dockWidget : QList<QWidget*>{layerPanel, selFilter, propEd, drcPanel, &rulesEd, compWidget}) {
+        const QString qss = dockWidget->styleSheet();
+        QVERIFY2(qss.contains(lightBg, Qt::CaseInsensitive),
+                 qPrintable(QString("Dock %1 missing Light panelBackground %2").arg(dockWidget->objectName(), lightBg)));
+        QVERIFY2(!qss.contains("#121212") && !qss.contains("#1a1a1a") && !qss.contains("#18181b"),
+                 qPrintable(QString("Dock %1 still has hardcoded dark QSS in Light theme").arg(dockWidget->objectName())));
+    }
+
+    // Status bar uses Light-safe hover and accent colors
+    const QString sbQss = win.statusBar()->styleSheet();
+    QVERIFY(sbQss.contains("#e2e8f0"));
+    QVERIFY(!sbQss.contains("#2d2d30"));
+
+    // 3. LayerStackupDialog follows Light theme cleanly
+    LayerStackupDialog stackDlg;
+    QVERIFY(stackDlg.styleSheet().contains(lightBg, Qt::CaseInsensitive));
+    QVERIFY(!stackDlg.styleSheet().contains("#18181b"));
+
+    // 4. PCB3DWindow follows Light theme and live-switches to Dark via ThemeManager callback
+    QGraphicsScene dummyScene;
+    PCB3DWindow win3d(&dummyScene);
+    QVERIFY(win3d.styleSheet().contains(lightBg, Qt::CaseInsensitive));
+    ThemeManager::instance().setTheme(PCBTheme::Dark);
+    QVERIFY(win3d.styleSheet().contains(darkTheme.panelBackground().name(), Qt::CaseInsensitive));
+
+    // 5. PCBDiffViewer uses dark text on warning banner when boards differ
+    DiffReport diffRep;
+    diffRep.identical = false;
+    PCBDiffViewer diffDlg(diffRep, &dummyScene, nullptr);
+    bool foundAccessibleBanner = false;
+    for (QLabel* lbl : diffDlg.findChildren<QLabel*>()) {
+        if (lbl->styleSheet().contains("#f59e0b") && lbl->styleSheet().contains("#1e293b")) {
+            foundAccessibleBanner = true;
+        }
+    }
+    QVERIFY(foundAccessibleBanner);
+
+    // Restore original theme
+    ThemeManager::instance().setTheme(origType);
+    PCBLayerManager::instance().syncColorsFromTheme(ThemeManager::theme());
 }
 
 QTEST_MAIN(TestPCBSystem)

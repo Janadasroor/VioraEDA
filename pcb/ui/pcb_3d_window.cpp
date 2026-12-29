@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "pcb_3d_window.h"
+#include "theme_manager.h"
 #include "../drc/pcb_drc.h"
 #include "../mcad/mcad_exporter.h"
 #include "config_manager.h"
@@ -44,17 +45,10 @@ PCB3DWindow::PCB3DWindow(QGraphicsScene* scene, QWidget* parent)
     setCentralWidget(m_view);
     connect(m_view, &PCB3DView::componentPicked, this, &PCB3DWindow::componentPicked);
 
-    setStyleSheet(
-        "QMainWindow { background: #10151b; }"
-        "QToolBar { background: #151b22; border-bottom: 1px solid #2c3642; spacing: 6px; padding: 6px; }"
-        "QToolButton { color: #d0d7de; background: #1f2933; border: 1px solid #2f3a46; border-radius: 6px; padding: 4px 9px; }"
-        "QToolButton:hover { background: #273342; }"
-        "QToolButton:checked { background: #1f6feb; border-color: #388bfd; color: white; }"
-        "QLabel { color: #9fb0c0; font-size: 11px; font-weight: 600; }"
-        "QComboBox, QSlider { background: #1f2933; color: #d0d7de; border: 1px solid #2f3a46; border-radius: 5px; }"
-    );
-
-    statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; font-size: 11px; }");
+    setObjectName("PCB3DWindow");
+    applyTheme();
+    ThemeManager::instance().registerThemeCallback(this, [this]() { applyTheme(); });
+statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; font-size: 11px; }");
     statusBar()->showMessage(QStringLiteral("1-9 load view · Ctrl+1-9 save view · F fit · R reset"));
     connect(m_view, &PCB3DView::statusUpdated, this, [this](const QString& msg) {
         statusBar()->showMessage(msg, 6000);
@@ -452,7 +446,6 @@ PCB3DWindow::PCB3DWindow(QGraphicsScene* scene, QWidget* parent)
     addDockWidget(Qt::RightDockWidgetArea, appearanceDock);
 }
 
-PCB3DWindow::~PCB3DWindow() = default;
 
 void PCB3DWindow::updateView() {
     refreshNetList();
@@ -537,4 +530,33 @@ void PCB3DWindow::refreshComponentList() {
     }
     m_focusCombo->setCurrentIndex(idx);
     m_focusCombo->blockSignals(false);
+}
+PCB3DWindow::~PCB3DWindow() {
+    ThemeManager::instance().unregisterThemeCallback(this);
+}
+
+void PCB3DWindow::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QString winBg = theme ? theme->windowBackground().name() : "#10151b";
+    const QString panelBg = theme ? theme->panelBackground().name() : "#151b22";
+    const QString border = theme ? theme->panelBorder().name() : "#2c3642";
+    const QString text = theme ? theme->textColor().name() : "#d0d7de";
+    const QString textSec = theme ? theme->textSecondary().name() : "#9fb0c0";
+    const QString accent = theme ? theme->accentColor().name() : "#2563eb";
+    const QString btnBg = isLight ? "#ffffff" : (theme ? theme->panelBackground().lighter(120).name() : "#1f2933");
+    const QString btnHover = isLight ? "#f1f5f9" : (theme ? theme->panelBorder().lighter(120).name() : "#2a3542");
+
+    setStyleSheet(QString(
+        "QMainWindow#PCB3DWindow { background: %1; color: %4; }"
+        "QMainWindow#PCB3DWindow QToolBar { background: %2; border-bottom: 1px solid %3; spacing: 6px; padding: 6px; }"
+        "QMainWindow#PCB3DWindow QToolButton { color: %4; background: %6; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; }"
+        "QMainWindow#PCB3DWindow QToolButton:hover { background: %7; border-color: %5; }"
+        "QMainWindow#PCB3DWindow QToolButton:checked { background: %5; color: white; border-color: %5; }"
+    ).arg(winBg, panelBg, border, text, accent, btnBg, btnHover));
+
+    if (statusBar()) {
+        statusBar()->setStyleSheet(QString("QStatusBar { background: %1; color: %2; border-top: 1px solid %3; font-size: 11px; }")
+            .arg(panelBg, textSec, border));
+    }
 }

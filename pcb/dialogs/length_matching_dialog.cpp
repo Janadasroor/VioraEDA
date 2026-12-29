@@ -4,6 +4,7 @@
  */
 
 #include "length_matching_dialog.h"
+#include "theme_manager.h"
 #include "../analysis/length_measurement_engine.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -21,6 +22,7 @@ LengthMatchingDialog::LengthMatchingDialog(QGraphicsScene* scene, QWidget* paren
 {
     setWindowTitle("High-Speed Length Matching");
     resize(1000, 650);
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
     setupUI();
     refreshAll();
 
