@@ -4,6 +4,7 @@
   * SPDX-License-Identifier: Apache-2.0
   */
 #include "gerber_export_dialog.h"
+#include "theme_manager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -22,6 +23,7 @@ GerberExportDialog::GerberExportDialog(Mode mode, QWidget* parent)
     : QDialog(parent)
     , m_mode(mode)
 {
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
     setupUI();
     populateLayers();
 }

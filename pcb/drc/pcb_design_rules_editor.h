@@ -22,6 +22,7 @@ class PCBDesignRulesEditor : public QWidget {
     Q_OBJECT
 public:
     explicit PCBDesignRulesEditor(DRCRules& rules, QWidget* parent = nullptr);
+    void applyTheme();
 
 signals:
     void rulesChanged();

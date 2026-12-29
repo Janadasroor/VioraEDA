@@ -18,6 +18,7 @@ public:
 
     bool isFilterEnabled(const QString& type) const;
     void setFilterEnabled(const QString& type, bool enabled);
+    void applyTheme();
 
 Q_SIGNALS:
     void filterChanged();

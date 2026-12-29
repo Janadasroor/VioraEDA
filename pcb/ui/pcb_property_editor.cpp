@@ -4,6 +4,7 @@
  */
 
 #include "pcb_property_editor.h"
+#include "theme_manager.h"
 #include "../items/pcb_item.h"
 #include "../items/trace_item.h"
 #include "../items/component_item.h"
@@ -34,7 +35,7 @@ namespace Flux {
 
 PreviewWidget::PreviewWidget(QWidget* parent) : QWidget(parent) {
     setFixedHeight(120);
-    setStyleSheet("background: #18181b; border-bottom: 1px solid #27272a;");
+    setObjectName("PropPreviewWidget");
 }
 
 void PreviewWidget::setItem(PCBItem* item) {
@@ -45,9 +46,13 @@ void PreviewWidget::setItem(PCBItem* item) {
 void PreviewWidget::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    
+    PCBTheme* theme = ThemeManager::theme();
+    painter.fillRect(rect(), theme ? theme->panelBackground() : QColor(24, 24, 27));
+    painter.setPen(theme ? theme->panelBorder() : QColor(39, 39, 42));
+    painter.drawLine(0, height() - 1, width(), height() - 1);
+
     if (!m_item) {
-        painter.setPen(QColor(113, 113, 122));
+        painter.setPen(theme ? theme->textSecondary() : QColor(113, 113, 122));
         painter.drawText(rect(), Qt::AlignCenter, "No selection");
         return;
     }
@@ -81,7 +86,7 @@ PropertyRow::PropertyRow(const QString& label, QWidget* editor, QWidget* parent)
     layout->setSpacing(8);
 
     QLabel* labelWidget = new QLabel(label);
-    labelWidget->setStyleSheet("color: #a1a1aa; font-size: 12px;");
+    labelWidget->setObjectName("PropRowLabel");
     labelWidget->setFixedWidth(120);
     
     layout->addWidget(labelWidget);
@@ -105,22 +110,7 @@ PropertySection::PropertySection(const QString& title, QWidget* parent)
     m_headerBtn = new QPushButton(title.toUpper());
     m_headerBtn->setCheckable(true);
     m_headerBtn->setChecked(true);
-    m_headerBtn->setStyleSheet(
-        "QPushButton {"
-        "   background: #1a1a1a;"
-        "   color: #a1a1aa;"
-        "   border: none;"
-        "   border-top: 1px solid #333333;"
-        "   border-bottom: 1px solid #121212;"
-        "   text-align: left;"
-        "   padding: 8px 12px;"
-        "   font-size: 9px;"
-        "   font-weight: 700;"
-        "   letter-spacing: 0.8px;"
-        "}"
-        "QPushButton:hover { background: #27272a; color: #ffffff; }"
-        "QPushButton:checked { color: #3b82f6; }"
-    );
+    m_headerBtn->setObjectName("PropSectionHeader");
 
     m_container = new QWidget();
     m_rowsLayout = new QVBoxLayout(m_container);
@@ -167,38 +157,29 @@ void PropertySection::filterRows(const QString& filter) {
 PCBPropertyEditor::PCBPropertyEditor(QWidget* parent)
     : QWidget(parent) {
     setupUi();
+    applyTheme();
 }
 
 void PCBPropertyEditor::setupUi() {
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    setStyleSheet("background: #09090b; border-left: 1px solid #27272a;");
+    setObjectName("PCBPropertyEditor");
 
     // Header with Search
     QWidget* header = new QWidget();
     header->setFixedHeight(70);
-    header->setStyleSheet("background-color: #1a1a1a; border-bottom: 1px solid #333333;");
+    header->setObjectName("PropHeader");
     QVBoxLayout* headerLayout = new QVBoxLayout(header);
     headerLayout->setContentsMargins(12, 10, 12, 10);
     headerLayout->setSpacing(6);
     
     QLabel* title = new QLabel("PROPERTIES");
-    title->setStyleSheet("color: #71717a; font-weight: 800; font-size: 10px; letter-spacing: 1.2px;");
+    title->setObjectName("PropTitle");
     
     m_searchEdit = new QLineEdit();
     m_searchEdit->setPlaceholderText("Search properties...");
-    m_searchEdit->setStyleSheet(
-        "QLineEdit {"
-        "   background: #121212;"
-        "   color: #e4e4e7;"
-        "   border: 1px solid #333333;"
-        "   border-radius: 4px;"
-        "   padding: 5px 10px;"
-        "   font-size: 11px;"
-        "}"
-        "QLineEdit:focus { border-color: #3b82f6; }"
-    );
+    m_searchEdit->setObjectName("PropSearchEdit");
     connect(m_searchEdit, &QLineEdit::textChanged, this, &PCBPropertyEditor::onSearchChanged);
 
     headerLayout->addWidget(title);
@@ -265,12 +246,6 @@ void PCBPropertyEditor::populateProperties() {
         spin->setRange(-10000, 10000);
         spin->setDecimals(3);
         spin->setValue(val);
-        spin->setStyleSheet(
-            "QDoubleSpinBox {"
-            "   background: #18181b; color: #fff; border: 1px solid #27272a;"
-            "   border-radius: 4px; padding: 2px 8px; font-size: 12px;"
-            "}"
-        );
         connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), [this, name](double v) {
             if (!m_blockSignals) emit propertyChanged(name, v);
         });
@@ -279,12 +254,6 @@ void PCBPropertyEditor::populateProperties() {
 
     auto createEdit = [&](const QString& val, const QString& name) {
         auto* edit = new QLineEdit(val);
-        edit->setStyleSheet(
-            "QLineEdit {"
-            "   background: #18181b; color: #fff; border: 1px solid #27272a;"
-            "   border-radius: 4px; padding: 2px 8px; font-size: 12px;"
-            "}"
-        );
         connect(edit, &QLineEdit::editingFinished, [this, edit, name]() {
             if (!m_blockSignals) emit propertyChanged(name, edit->text());
         });
@@ -294,16 +263,6 @@ void PCBPropertyEditor::populateProperties() {
     auto createBoolCheckBox = [&](bool val, const QString& name) {
         auto* check = new QCheckBox();
         check->setChecked(val);
-        check->setStyleSheet(
-            "QCheckBox::indicator {"
-            "   width: 16px; height: 16px; border: 1px solid #27272a;"
-            "   border-radius: 4px; background: #18181b;"
-            "}"
-            "QCheckBox::indicator:checked {"
-            "   background: #3b82f6; border-color: #3b82f6;"
-            "   image: url(:/icons/check.svg);"
-            "}"
-        );
         connect(check, &QCheckBox::toggled, [this, name](bool v) {
             if (!m_blockSignals) emit propertyChanged(name, v);
         });
@@ -314,12 +273,6 @@ void PCBPropertyEditor::populateProperties() {
         auto* combo = new QComboBox();
         combo->addItems(options);
         combo->setCurrentText(current);
-        combo->setStyleSheet(
-            "QComboBox {"
-            "   background: #18181b; color: #fff; border: 1px solid #27272a;"
-            "   border-radius: 4px; padding: 2px 8px; font-size: 12px;"
-            "}"
-        );
         connect(combo, &QComboBox::currentTextChanged, [this, name](const QString& v) {
             if (!m_blockSignals) emit propertyChanged(name, v);
         });
@@ -330,12 +283,6 @@ void PCBPropertyEditor::populateProperties() {
         auto* combo = new QComboBox();
         combo->setEditable(true);
         combo->setInsertPolicy(QComboBox::NoInsert);
-        combo->setStyleSheet(
-            "QComboBox {"
-            "   background: #18181b; color: #fff; border: 1px solid #27272a;"
-            "   border-radius: 4px; padding: 2px 8px; font-size: 12px;"
-            "}"
-        );
 
         QSet<QString> netSet;
         for (PCBItem* pcbItem : m_items) {
@@ -400,13 +347,6 @@ void PCBPropertyEditor::populateProperties() {
 
         int selectedIdx = layerIds.indexOf(currentLayer);
         if (selectedIdx >= 0) combo->setCurrentIndex(selectedIdx);
-
-        combo->setStyleSheet(
-            "QComboBox {"
-            "   background: #18181b; color: #fff; border: 1px solid #27272a;"
-            "   border-radius: 4px; padding: 2px 8px; font-size: 12px;"
-            "}"
-        );
         connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), [this, name, layerIds](int idx) {
             if (!m_blockSignals && idx >= 0 && idx < layerIds.size()) {
                 emit propertyChanged(name, layerIds[idx]);
@@ -549,6 +489,38 @@ void PCBPropertyEditor::onSearchChanged(const QString& text) {
     for (auto* section : m_sections) {
         section->filterRows(text);
     }
+}
+
+
+void PCBPropertyEditor::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QString winBg = theme ? theme->windowBackground().name() : "#141417";
+    const QString panelBg = theme ? theme->panelBackground().name() : "#18181b";
+    const QString border = theme ? theme->panelBorder().name() : "#27272a";
+    const QString text = theme ? theme->textColor().name() : "#f4f4f5";
+    const QString textSec = theme ? theme->textSecondary().name() : "#a1a1aa";
+    const QString accent = theme ? theme->accentColor().name() : "#2563eb";
+    const QString inputBg = isLight ? "#ffffff" : panelBg;
+    const QString hoverBg = isLight ? "#f1f5f9" : (theme ? theme->panelBorder().lighter(115).name() : "#27272a");
+
+    setStyleSheet(QString(
+        "QWidget#PCBPropertyEditor { background: %1; border-left: 1px solid %3; }"
+        "QWidget#PropHeader { background-color: %2; border-bottom: 1px solid %3; }"
+        "QLabel#PropTitle { color: %5; font-weight: 800; font-size: 10px; letter-spacing: 1.2px; background: transparent; }"
+        "QLineEdit#PropSearchEdit { background: %7; color: %4; border: 1px solid %3; border-radius: 4px; padding: 5px 10px; font-size: 11px; }"
+        "QLineEdit#PropSearchEdit:focus { border-color: %6; }"
+        "QPushButton#PropSectionHeader { background: %2; color: %5; border: none; border-top: 1px solid %3; border-bottom: 1px solid %3; text-align: left; padding: 8px 12px; font-size: 9px; font-weight: 700; letter-spacing: 0.8px; }"
+        "QPushButton#PropSectionHeader:hover { background: %8; color: %4; }"
+        "QPushButton#PropSectionHeader:checked { color: %6; }"
+        "QLabel#PropRowLabel { color: %5; font-size: 12px; background: transparent; }"
+        "QWidget#PCBPropertyEditor QDoubleSpinBox, QWidget#PCBPropertyEditor QLineEdit, QWidget#PCBPropertyEditor QComboBox { background: %7; color: %4; border: 1px solid %3; border-radius: 4px; padding: 3px 6px; font-size: 11px; }"
+        "QWidget#PCBPropertyEditor QDoubleSpinBox:focus, QWidget#PCBPropertyEditor QLineEdit:focus, QWidget#PCBPropertyEditor QComboBox:focus { border-color: %6; }"
+        "QWidget#PCBPropertyEditor QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid %3; border-radius: 3px; background: %7; }"
+        "QWidget#PCBPropertyEditor QCheckBox::indicator:checked { background: %6; border-color: %6; }"
+    ).arg(winBg, panelBg, border, text, textSec, accent, inputBg, hoverBg));
+
+    if (m_previewWidget) m_previewWidget->update();
 }
 
 } // namespace Flux

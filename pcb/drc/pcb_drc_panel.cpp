@@ -4,6 +4,7 @@
  */
 
 #include "pcb_drc_panel.h"
+#include "theme_manager.h"
 #include <QHBoxLayout>
 
 PCBDRCPanel::PCBDRCPanel(QWidget* parent)
@@ -11,6 +12,7 @@ PCBDRCPanel::PCBDRCPanel(QWidget* parent)
     , m_scene(nullptr)
 {
     setupUI();
+    applyTheme();
 
     // Connect DRC signals
     connect(&m_drc, &PCBDRC::checkStarted, this, &PCBDRCPanel::onCheckStarted);
@@ -22,55 +24,47 @@ PCBDRCPanel::PCBDRCPanel(QWidget* parent)
 }
 
 void PCBDRCPanel::setupUI() {
+    setObjectName("PCBDRCPanel");
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
     // Header
     QWidget* header = new QWidget(this);
+    header->setObjectName("DRCHeader");
     header->setFixedHeight(50);
-    header->setStyleSheet("background-color: #1a1a1a; border-bottom: 1px solid #333333;");
     QHBoxLayout* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(15, 0, 15, 0);
-    
+
     QLabel* titleLabel = new QLabel("DESIGN RULE CHECK");
-    titleLabel->setStyleSheet("color: #a1a1aa; font-weight: 800; font-size: 10px; letter-spacing: 1.2px;");
+    titleLabel->setObjectName("DRCTitle");
     headerLayout->addWidget(titleLabel);
     headerLayout->addStretch();
-    
+
     layout->addWidget(header);
 
     // Status Area
     QWidget* statusArea = new QWidget(this);
-    statusArea->setStyleSheet("background-color: #161618; border-bottom: 1px solid #27272a;");
+    statusArea->setObjectName("DRCStatusArea");
     QVBoxLayout* statusLayout = new QVBoxLayout(statusArea);
     statusLayout->setContentsMargins(12, 12, 12, 12);
     statusLayout->setSpacing(8);
 
     m_statusLabel = new QLabel("Ready to run DRC");
-    m_statusLabel->setStyleSheet("color: #d4d4d8; font-size: 11px; font-weight: 600;");
+    m_statusLabel->setObjectName("DRCStatusLabel");
     statusLayout->addWidget(m_statusLabel);
 
     m_progressBar = new QProgressBar();
+    m_progressBar->setObjectName("DRCProgressBar");
     m_progressBar->setRange(0, 100);
     m_progressBar->setValue(0);
     m_progressBar->setVisible(false);
     m_progressBar->setTextVisible(false);
     m_progressBar->setFixedHeight(4);
-    m_progressBar->setStyleSheet(R"(
-        QProgressBar {
-            background: #27272a;
-            border: none;
-            border-radius: 2px;
-        }
-        QProgressBar::chunk {
-            background-color: #6366f1;
-            border-radius: 2px;
-        }
-    )");
     statusLayout->addWidget(m_progressBar);
 
     m_summaryLabel = new QLabel();
+    m_summaryLabel->setObjectName("DRCSummaryLabel");
     m_summaryLabel->setVisible(false);
     statusLayout->addWidget(m_summaryLabel);
 
@@ -78,74 +72,65 @@ void PCBDRCPanel::setupUI() {
 
     // Violation list
     m_violationList = new QListWidget();
+    m_violationList->setObjectName("DRCViolationList");
     m_violationList->setFrameShape(QFrame::NoFrame);
-    m_violationList->setStyleSheet(R"(
-        QListWidget {
-            background: #121212;
-            border: none;
-            outline: none;
-        }
-        QListWidget::item {
-            padding: 12px;
-            border-bottom: 1px solid #1a1a1a;
-            color: #e4e4e7;
-            font-size: 11px;
-        }
-        QListWidget::item:selected {
-            background-color: rgba(99, 102, 241, 0.15);
-            color: #ffffff;
-            border-left: 2px solid #6366f1;
-        }
-        QListWidget::item:hover:!selected {
-            background: rgba(255, 255, 255, 0.02);
-        }
-    )");
     connect(m_violationList, &QListWidget::itemClicked, this, &PCBDRCPanel::onViolationSelected);
     layout->addWidget(m_violationList, 1);
 
     // Footer with buttons
     QWidget* footer = new QWidget(this);
-    footer->setStyleSheet("background: #1a1a1a; border-top: 1px solid #333333;");
+    footer->setObjectName("DRCFooter");
     QHBoxLayout* footerLayout = new QHBoxLayout(footer);
     footerLayout->setContentsMargins(12, 12, 12, 12);
     footerLayout->setSpacing(8);
 
     m_runButton = new QPushButton("Run Check");
-    m_runButton->setStyleSheet(R"(
-        QPushButton {
-            background-color: #6366f1;
-            border: none;
-            border-radius: 4px;
-            padding: 6px 16px;
-            color: white;
-            font-weight: 700;
-            font-size: 11px;
-        }
-        QPushButton:hover { background-color: #818cf8; }
-        QPushButton:pressed { background-color: #4f46e5; }
-        QPushButton:disabled { background-color: #3f3f46; color: #71717a; }
-    )");
+    m_runButton->setObjectName("DRCRunButton");
     connect(m_runButton, &QPushButton::clicked, this, &PCBDRCPanel::runCheck);
     footerLayout->addWidget(m_runButton);
 
     m_clearButton = new QPushButton("Clear");
-    m_clearButton->setStyleSheet(R"(
-        QPushButton {
-            background: #27272a;
-            border: 1px solid #3f3f46;
-            border-radius: 4px;
-            padding: 6px 16px;
-            color: #d4d4d8;
-            font-size: 11px;
-            font-weight: 600;
-        }
-        QPushButton:hover { background: #3f3f46; border-color: #52525b; }
-    )");
+    m_clearButton->setObjectName("DRCClearButton");
     connect(m_clearButton, &QPushButton::clicked, this, &PCBDRCPanel::clearResults);
     footerLayout->addWidget(m_clearButton);
 
     footerLayout->addStretch();
     layout->addWidget(footer);
+}
+
+void PCBDRCPanel::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QString panelBg = theme ? theme->panelBackground().name() : "#18181b";
+    const QString winBg = theme ? theme->windowBackground().name() : "#141417";
+    const QString border = theme ? theme->panelBorder().name() : "#27272a";
+    const QString text = theme ? theme->textColor().name() : "#f4f4f5";
+    const QString textSec = theme ? theme->textSecondary().name() : "#a1a1aa";
+    const QString accent = theme ? theme->accentColor().name() : "#2563eb";
+    const QString accentHover = theme ? theme->accentHover().name() : "#3b82f6";
+    const QString btnBg = isLight ? "#ffffff" : (theme ? theme->panelBackground().lighter(125).name() : "#27272a");
+    const QString btnHover = isLight ? "#f1f5f9" : (theme ? theme->panelBorder().lighter(120).name() : "#3f3f46");
+    const QString itemHover = isLight ? "rgba(15, 23, 42, 0.04)" : "rgba(255, 255, 255, 0.04)";
+    const QString itemSel = isLight ? "rgba(37, 99, 235, 0.12)" : "rgba(59, 130, 246, 0.18)";
+
+    setStyleSheet(QString(
+        "QWidget#DRCHeader, QWidget#DRCFooter { background-color: %1; border-bottom: 1px solid %3; }"
+        "QWidget#DRCFooter { border-bottom: none; border-top: 1px solid %3; }"
+        "QLabel#DRCTitle { color: %5; font-weight: 800; font-size: 10px; letter-spacing: 1.2px; background: transparent; }"
+        "QWidget#DRCStatusArea { background-color: %1; border-bottom: 1px solid %3; }"
+        "QLabel#DRCStatusLabel { color: %4; font-size: 11px; font-weight: 600; background: transparent; }"
+        "QProgressBar#DRCProgressBar { background: %3; border: none; border-radius: 2px; }"
+        "QProgressBar#DRCProgressBar::chunk { background-color: %6; border-radius: 2px; }"
+        "QListWidget#DRCViolationList { background: %2; border: none; outline: none; }"
+        "QListWidget#DRCViolationList::item { padding: 12px; border-bottom: 1px solid %3; color: %4; font-size: 11px; }"
+        "QListWidget#DRCViolationList::item:selected { background-color: %11; color: %4; border-left: 2px solid %6; }"
+        "QListWidget#DRCViolationList::item:hover:!selected { background: %10; }"
+        "QPushButton#DRCRunButton { background-color: %6; border: none; border-radius: 4px; padding: 6px 16px; color: white; font-weight: 700; font-size: 11px; }"
+        "QPushButton#DRCRunButton:hover { background-color: %7; }"
+        "QPushButton#DRCRunButton:disabled { background-color: %3; color: %5; }"
+        "QPushButton#DRCClearButton { background: %8; border: 1px solid %3; border-radius: 4px; padding: 6px 16px; color: %4; font-size: 11px; font-weight: 600; }"
+        "QPushButton#DRCClearButton:hover { background: %9; border-color: %6; }"
+    ).arg(panelBg, winBg, border, text, textSec, accent, accentHover, btnBg, btnHover, itemHover, itemSel));
 }
 
 void PCBDRCPanel::runCheck() {

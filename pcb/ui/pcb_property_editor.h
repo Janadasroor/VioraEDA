@@ -44,6 +44,7 @@ public:
     void setPCBItems(const QList<PCBItem*>& items);
     void setPCBTool(class PCBTool* tool) { Q_UNUSED(tool); }
     void clear();
+    void applyTheme();
 
 signals:
     void propertyChanged(const QString& name, const QVariant& value);
@@ -91,6 +92,7 @@ public:
     explicit PropertySection(const QString& title, QWidget* parent = nullptr);
     void addRow(PropertyRow* row);
     void clear();
+    void applyTheme();
     void setTitle(const QString& title);
     void setExpanded(bool expanded);
     void filterRows(const QString& filter);

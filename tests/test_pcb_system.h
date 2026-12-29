@@ -84,6 +84,7 @@ private slots:
     void testAutoRouterFinePitchEscapeAndNonCopperPads();
     void testAutoRouterPathFinderAndVippo();
     void testBoardAreaThemeColorsOpacityAndDimming();
+    void testWaveWThemeDocksChromeAndDialogs();
 };
 
 #endif // TEST_PCB_SYSTEM_H

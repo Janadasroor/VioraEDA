@@ -113,8 +113,9 @@ void ThemeManager::setTheme(PCBTheme::ThemeType type) {
     m_theme->applyToApplication();
     Q_EMIT themeChanged();
 
-    for (auto it = m_themeCallbacks.begin(); it != m_themeCallbacks.end(); ++it) {
-        if (it.value()) it.value();
+    const auto callbacks = m_themeCallbacks.values();
+    for (const auto& cb : callbacks) {
+        if (cb) cb();
     }
 
     if (qApp) {
@@ -145,8 +146,9 @@ void ThemeManager::setTheme(PCBTheme* theme) {
 
     Q_EMIT themeChanged();
 
-    for (auto it = m_themeCallbacks.begin(); it != m_themeCallbacks.end(); ++it) {
-        if (it.value()) it.value();
+    const auto callbacks = m_themeCallbacks.values();
+    for (const auto& cb : callbacks) {
+        if (cb) cb();
     }
 
     if (qApp) {

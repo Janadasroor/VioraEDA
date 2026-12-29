@@ -110,9 +110,37 @@ void MainWindow::applyTheme() {
         dock->setStyleSheet(theme->dockStylesheet());
     }
     
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const QString hoverBg = isLight ? "#e2e8f0" : theme->panelBorder().lighter(115).name();
+    const QString widthCol = isLight ? "#059669" : "#10b981";
+    const QString viaCol   = isLight ? "#b45309" : "#f59e0b";
+    const QString sepCol   = theme->panelBorder().name();
+
     if (statusBar()) {
-        statusBar()->setStyleSheet(theme->statusBarStylesheet());
+        statusBar()->setStyleSheet(theme->statusBarStylesheet() + QString(
+            "QComboBox#StatusWidthCombo { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 140px; color: %1; }"
+            "QComboBox#StatusWidthCombo:hover { background: %3; }"
+            "QComboBox#StatusViaCombo { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 145px; color: %2; }"
+            "QComboBox#StatusViaCombo:hover { background: %3; }"
+            "QPushButton#StatusThemeBtn { color: %4; font-weight: bold; border: none; padding: 0 5px; background: transparent; }"
+            "QPushButton#StatusThemeBtn:hover { color: %5; }"
+        ).arg(widthCol, viaCol, hoverBg, theme->textSecondary().name(), theme->textColor().name()));
+
+        for (auto* sep : statusBar()->findChildren<QFrame*>("StatusSeparator")) {
+            sep->setStyleSheet(QString("QFrame { background-color: %1; margin: 4px 8px; border: none; }").arg(sepCol));
+        }
     }
+    for (auto* extBtn : findChildren<QToolButton*>("ToolbarExtBtn")) {
+        extBtn->setStyleSheet(QString("QToolButton { background: %1; border-radius: 4px; padding: 2px; }").arg(hoverBg));
+    }
+
+    // Fan out theme refresh to all PCB docks
+    if (m_layerPanel) m_layerPanel->applyTheme();
+    if (m_selectionFilter) m_selectionFilter->applyTheme();
+    if (m_propertyEditor) m_propertyEditor->applyTheme();
+    if (m_drcPanel) m_drcPanel->applyTheme();
+    if (m_rulesEditor) m_rulesEditor->applyTheme();
+    if (m_componentsPanel) m_componentsPanel->applyTheme();
     
     // Sync board layer palette with active theme
     PCBLayerManager::instance().syncColorsFromTheme(theme);
@@ -556,7 +584,7 @@ void MainWindow::createToolBar() {
         if (QToolButton* extBtn = toolbar->findChild<QToolButton*>("qt_toolbar_ext_button")) {
             extBtn->setIcon(getThemeIcon(":/icons/chevron_down.svg"));
             extBtn->setToolTip("Hidden Tools");
-            extBtn->setStyleSheet("QToolButton { background: #2d2d30; border-radius: 4px; padding: 2px; }");
+            extBtn->setObjectName("ToolbarExtBtn");
         }
     });
 
@@ -1123,7 +1151,7 @@ void MainWindow::createStatusBar() {
     widthCombo->addItem("Trace: 2.00mm (High Power)", 2.00);
     widthCombo->setCurrentIndex(1);
     widthCombo->setToolTip("Quick Track Width Selection");
-    widthCombo->setStyleSheet("QComboBox { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 140px; color: #10b981; } QComboBox:hover { background: #2d2d30; }");
+    widthCombo->setObjectName("StatusWidthCombo");
     connect(widthCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, widthCombo](int index){
         double w = widthCombo->itemData(index).toDouble();
         if (m_view && m_view->currentTool()) {
@@ -1139,7 +1167,7 @@ void MainWindow::createStatusBar() {
     viaCombo->addItem("Via: 1.2 / 0.6 mm (Power)", QPointF(1.2, 0.6));
     viaCombo->setCurrentIndex(1);
     viaCombo->setToolTip("Quick Via Diameter & Drill Selection");
-    viaCombo->setStyleSheet("QComboBox { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 145px; color: #f59e0b; } QComboBox:hover { background: #2d2d30; }");
+    viaCombo->setObjectName("StatusViaCombo");
     connect(viaCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, viaCombo](int index){
         QPointF sizes = viaCombo->itemData(index).toPointF();
         if (m_view && m_view->currentTool()) {
@@ -1163,7 +1191,7 @@ void MainWindow::createStatusBar() {
     QPushButton* themeBtn = new QPushButton("Theme");
     themeBtn->setFlat(true);
     themeBtn->setCursor(Qt::PointingHandCursor);
-    themeBtn->setStyleSheet("QPushButton { color: #a1a1aa; font-weight: bold; border: none; padding: 0 5px; } QPushButton:hover { color: white; }");
+    themeBtn->setObjectName("StatusThemeBtn");
     connect(themeBtn, &QPushButton::clicked, this, []() {
         auto& tm = ThemeManager::instance();
         if (tm.currentTheme()->type() == PCBTheme::Engineering) tm.setTheme(PCBTheme::Dark);
@@ -1298,6 +1326,7 @@ QWidget* MainWindow::createStatusSeparator() {
     separator->setFixedWidth(1);
     bool isDark = (ThemeManager::theme() && ThemeManager::theme()->type() != PCBTheme::Light);
     QString sepColor = isDark ? "#3f3f46" : "#d1d5db";
+    separator->setObjectName("StatusSeparator");
     separator->setStyleSheet(QString("QFrame { background-color: %1; margin: 4px 8px; border: none; }").arg(sepColor));
     return separator;
 }

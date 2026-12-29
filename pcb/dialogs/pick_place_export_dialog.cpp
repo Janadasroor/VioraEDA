@@ -4,6 +4,7 @@
  */
 
 #include "pick_place_export_dialog.h"
+#include "theme_manager.h"
 #include "../core/visuals/theme_manager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -20,6 +21,7 @@ PickPlaceExportDialog::PickPlaceExportDialog(QWidget* parent)
 {
     setWindowTitle("Export Pick and Place File");
     resize(520, 550);
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
     setupUI();
     updatePreview();
 }
