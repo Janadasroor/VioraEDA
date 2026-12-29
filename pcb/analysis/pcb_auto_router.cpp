@@ -231,8 +231,7 @@ PCBAutoRouter::RouteStats PCBAutoRouter::routeAll(const RouterConfig& config) {
             QVector<AStarNode> path;
             bool ok = findPath(conn, path);
 
-            if (ok && !path.isEmpty()) {
-                convertPathToTraces(path, conn);
+            if (ok && !path.isEmpty() && convertPathToTraces(path, conn)) {
                 emit connectionRouted(conn.netName, m_currentConnection, passTotal);
             } else {
                 stillFailed.append(conn);
@@ -290,8 +289,8 @@ bool PCBAutoRouter::routeNet(const QString& netName, const RouterConfig& config)
     bool allOk = true;
     for (const auto& conn : connections) {
         QVector<AStarNode> path;
-        if (findPath(conn, path) && !path.isEmpty()) {
-            convertPathToTraces(path, conn);
+        if (findPath(conn, path) && !path.isEmpty() && convertPathToTraces(path, conn)) {
+            // committed
         } else {
             allOk = false;
         }
@@ -680,13 +679,26 @@ void PCBAutoRouter::markPadOnGrid(PadItem* pad) {
     const int yMin = qBound(0, qMin(gMin.y(), gMax.y()), m_gridHeight - 1);
     const int yMax = qBound(0, qMax(gMin.y(), gMax.y()), m_gridHeight - 1);
 
+    const double halfGrid = m_config.gridSpacing * 0.5;
+    const QRectF cellHitRect = sceneRect.adjusted(-halfGrid * 0.45, -halfGrid * 0.45, halfGrid * 0.45, halfGrid * 0.45);
+    const QPoint gCenter = sceneToGrid(sceneRect.center());
+    const int cx = qBound(0, gCenter.x(), m_gridWidth - 1);
+    const int cy = qBound(0, gCenter.y(), m_gridHeight - 1);
+
     const int padGridLayer = gridLayerIndex(pad->layer());
     for (int l = 0; l < m_gridLayers; ++l) {
         if (!isTH && l != padGridLayer) continue;
+        bool markedAny = false;
         for (int y = yMin; y <= yMax; ++y) {
             for (int x = xMin; x <= xMax; ++x) {
-                markCellOccupied(x, y, l, pad->netName());
+                if (cellHitRect.contains(gridToScene(x, y))) {
+                    markCellOccupied(x, y, l, pad->netName());
+                    markedAny = true;
+                }
             }
+        }
+        if (!markedAny) {
+            markCellOccupied(cx, cy, l, pad->netName());
         }
     }
 }
@@ -852,6 +864,9 @@ void PCBAutoRouter::markObstacles() {
             markViaOnGrid(via, true);
         }
     }
+
+    // Build 2D spatial pad index for fast local clearance & via keepout queries
+    buildPadSpatialIndex();
 
     // Build exact per-cell Edge.Cuts distance field after m_cachedPads is populated
     buildEdgeDistanceField();
@@ -1263,6 +1278,174 @@ QList<PCBAutoRouter::UnroutedConnection> PCBAutoRouter::findUnroutedConnections(
 // A* Pathfinding (with neck-down escape zones & full-board detour fallback)
 // ============================================================================
 
+void PCBAutoRouter::buildPadSpatialIndex() {
+    m_padBuckets.clear();
+    m_padBucketSizeMm = qMax(1.5, m_config.gridSpacing * 6.0);
+    const double invB = 1.0 / m_padBucketSizeMm;
+
+    for (int i = 0; i < m_cachedPads.size(); ++i) {
+        const QRectF& r = m_cachedPads[i].sceneRect;
+        const int bx0 = static_cast<int>(std::floor(r.left() * invB));
+        const int bx1 = static_cast<int>(std::floor(r.right() * invB));
+        const int by0 = static_cast<int>(std::floor(r.top() * invB));
+        const int by1 = static_cast<int>(std::floor(r.bottom() * invB));
+        for (int by = by0; by <= by1; ++by) {
+            for (int bx = bx0; bx <= bx1; ++bx) {
+                const qint64 key = (static_cast<qint64>(bx) << 32) ^ static_cast<quint32>(by);
+                m_padBuckets[key].append(i);
+            }
+        }
+    }
+}
+
+QVector<int> PCBAutoRouter::queryPadIndicesInRect(const QRectF& rect) const {
+    QVector<int> result;
+    if (m_padBuckets.isEmpty()) return result;
+
+    const double invB = 1.0 / m_padBucketSizeMm;
+    const int bx0 = static_cast<int>(std::floor(rect.left() * invB));
+    const int bx1 = static_cast<int>(std::floor(rect.right() * invB));
+    const int by0 = static_cast<int>(std::floor(rect.top() * invB));
+    const int by1 = static_cast<int>(std::floor(rect.bottom() * invB));
+
+    if (bx0 == bx1 && by0 == by1) {
+        const qint64 key = (static_cast<qint64>(bx0) << 32) ^ static_cast<quint32>(by0);
+        auto it = m_padBuckets.constFind(key);
+        if (it != m_padBuckets.constEnd()) return it.value();
+        return result;
+    }
+
+    QSet<int> seen;
+    for (int by = by0; by <= by1; ++by) {
+        for (int bx = bx0; bx <= bx1; ++bx) {
+            const qint64 key = (static_cast<qint64>(bx) << 32) ^ static_cast<quint32>(by);
+            auto it = m_padBuckets.constFind(key);
+            if (it == m_padBuckets.constEnd()) continue;
+            for (int idx : it.value()) {
+                if (!seen.contains(idx)) {
+                    seen.insert(idx);
+                    result.append(idx);
+                }
+            }
+        }
+    }
+    return result;
+}
+
+QVector<PCBAutoRouter::EscapeCandidate> PCBAutoRouter::collectSafeEscapeCells(
+    const QPointF& padPos, int padLayer, bool isTH,
+    const QString& netName, double clearance, double neckWidth) const
+{
+    QVector<EscapeCandidate> results;
+    QPoint gCenter = sceneToGrid(padPos);
+    gCenter.setX(qBound(0, gCenter.x(), m_gridWidth - 1));
+    gCenter.setY(qBound(0, gCenter.y(), m_gridHeight - 1));
+
+    const double halfW = neckWidth * 0.5;
+    const double reqCl = qMax(0.0, clearance);
+    const double shortFloor = 0.005; // strictly no physical short with any foreign pad/via/edge
+
+    QVector<int> layersToCheck;
+    if (isTH && m_gridLayers > 1) {
+        for (int l = 0; l < m_gridLayers; ++l) layersToCheck.append(l);
+    } else {
+        layersToCheck.append(qBound(0, padLayer, m_gridLayers - 1));
+    }
+
+    // Determine pad's own half-dimensions so elongated fine-pitch pads (QFN/SO-DIMM/M.2) escape past their tips
+    double padHalfW = 0.25, padHalfH = 0.25;
+    {
+        const QRectF probe(padPos.x() - 0.1, padPos.y() - 0.1, 0.2, 0.2);
+        for (int pIdx : queryPadIndicesInRect(probe)) {
+            const auto& cp = m_cachedPads[pIdx];
+            if (cp.netName == netName && cp.sceneRect.contains(padPos)) {
+                padHalfW = qMax(padHalfW, cp.sceneRect.width() * 0.5);
+                padHalfH = qMax(padHalfH, cp.sceneRect.height() * 0.5);
+            }
+        }
+    }
+    const int radX = qBound(1, static_cast<int>(std::ceil((padHalfW + m_config.clearance + m_config.gridSpacing) / m_config.gridSpacing)), 5);
+    const int radY = qBound(1, static_cast<int>(std::ceil((padHalfH + m_config.clearance + m_config.gridSpacing) / m_config.gridSpacing)), 5);
+    const double maxEscapeDist = std::hypot(padHalfW, padHalfH) + m_config.gridSpacing * 2.5 + m_config.clearance;
+
+    for (int l : layersToCheck) {
+        const int physLayer = (l >= 0 && l < m_activeLayers.size()) ? m_activeLayers[l] : -1;
+        QVector<EscapeCandidate> passableFullCl;
+        QVector<EscapeCandidate> passableShortFree;
+        EscapeCandidate bestCenterFallback;
+        bool hasCenterFallback = false;
+
+        for (int dy = -radY; dy <= radY; ++dy) {
+            const int gy = gCenter.y() + dy;
+            if (gy < 0 || gy >= m_gridHeight) continue;
+            for (int dx = -radX; dx <= radX; ++dx) {
+                const int gx = gCenter.x() + dx;
+                if (gx < 0 || gx >= m_gridWidth) continue;
+
+                const GridCell* cell = cellAt(gx, gy, l);
+                if (!cell || cell->isBoardEdge) continue;
+                if (!cell->netName.isEmpty() && cell->netName != netName) continue;
+
+                const QPointF gPos = gridToScene(gx, gy);
+                const double dist = QLineF(padPos, gPos).length();
+                if (dist > maxEscapeDist) continue;
+
+                // Evaluate best short-free stub from padPos to gPos
+                QVector<QPointF> stub = makeLegalStub(padPos, gPos, QPointF(), true,
+                                                      physLayer, netName, reqCl, neckWidth);
+                const double gap = stubMinForeignClearance(stub, physLayer, netName, halfW);
+                if (gap <= shortFloor) {
+                    continue; // Reject any candidate whose stub shorts a foreign pad/via/edge
+                }
+
+                const bool passable = isCellPassable(gx, gy, l, netName, nullptr, halfW);
+                EscapeCandidate cand;
+                cand.x = gx;
+                cand.y = gy;
+                cand.layer = l;
+                cand.minGap = gap;
+                cand.stubCost = dist + ((gap < reqCl - 1e-4) ? (reqCl - gap) * 8.0 : 0.0);
+
+                if (passable) {
+                    if (gap >= reqCl - 1e-4) {
+                        passableFullCl.append(cand);
+                    } else {
+                        passableShortFree.append(cand);
+                    }
+                } else if (dx == 0 && dy == 0) {
+                    bestCenterFallback = cand;
+                    hasCenterFallback = true;
+                }
+            }
+        }
+
+        auto sortByCost = [](const EscapeCandidate& a, const EscapeCandidate& b) {
+            return a.stubCost < b.stubCost;
+        };
+        std::sort(passableFullCl.begin(), passableFullCl.end(), sortByCost);
+        std::sort(passableShortFree.begin(), passableShortFree.end(), sortByCost);
+
+        // Keep up to 4 best passable escape cells per layer
+        int added = 0;
+        for (const auto& c : passableFullCl) {
+            results.append(c);
+            if (++added >= 4) break;
+        }
+        if (added < 2) {
+            for (const auto& c : passableShortFree) {
+                results.append(c);
+                if (++added >= 3) break;
+            }
+        }
+        if (hasCenterFallback && added < 3) {
+            bestCenterFallback.stubCost += 0.25;
+            results.append(bestCenterFallback);
+        }
+    }
+
+    return results;
+}
+
 double PCBAutoRouter::computeNeckWidth(double targetWidth, double padMinDim) const {
     if (!m_config.enablePadNeckDown || targetWidth <= padMinDim * 1.02) {
         return targetWidth;
@@ -1336,29 +1519,38 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
         return (idx >= 0 && idx < totalCells) ? idx : -1;
     };
 
-    if (startIsTH && m_gridLayers > 1) {
-        for (int l = 0; l < m_gridLayers; ++l) {
-            AStarNode startNode;
-            startNode.x = gStart.x(); startNode.y = gStart.y(); startNode.layer = l;
-            startNode.gCost = 0.0;
-            startNode.hCost = heuristic(gStart.x(), gStart.y(), gEnd.x(), gEnd.y());
-            startNode.viaCount = 0;
-            const int nodeIdx = nodes.size();
-            nodes.append(startNode);
-            const int idxKey = flatIndex(startNode.x, startNode.y, startNode.layer);
-            if (idxKey >= 0) openMap[idxKey] = nodeIdx;
+    const QVector<EscapeCandidate> startEscapes = collectSafeEscapeCells(
+        conn.start, startLayer, startIsTH, conn.netName, conn.startClearance, startNeckW);
+    const QVector<EscapeCandidate> endEscapes = collectSafeEscapeCells(
+        conn.end, endLayer, endIsTH, conn.netName, conn.startClearance, endNeckW);
+
+    if (startEscapes.isEmpty() || endEscapes.isEmpty()) {
+        return false;
+    }
+
+    // Build fast goal lookup set from verified short-free end escape cells
+    QSet<int> goalKeys;
+    for (const auto& ec : endEscapes) {
+        const int gk = flatIndex(ec.x, ec.y, ec.layer);
+        if (gk >= 0) goalKeys.insert(gk);
+    }
+
+    for (const auto& sc : startEscapes) {
+        const int idxKey = flatIndex(sc.x, sc.y, sc.layer);
+        if (idxKey < 0) continue;
+        AStarNode startNode;
+        startNode.x = sc.x;
+        startNode.y = sc.y;
+        startNode.layer = sc.layer;
+        startNode.gCost = sc.stubCost;
+        startNode.hCost = heuristic(sc.x, sc.y, gEnd.x(), gEnd.y());
+        startNode.viaCount = 0;
+        const int nodeIdx = nodes.size();
+        nodes.append(startNode);
+        if (openMap[idxKey] < 0 || startNode.gCost < nodes[openMap[idxKey]].gCost) {
+            openMap[idxKey] = nodeIdx;
             openQueue.push({startNode.fCost(), startNode.x, startNode.y, startNode.layer});
         }
-    } else {
-        AStarNode startNode;
-        startNode.x = gStart.x(); startNode.y = gStart.y(); startNode.layer = startLayer;
-        startNode.gCost = 0.0;
-        startNode.hCost = heuristic(gStart.x(), gStart.y(), gEnd.x(), gEnd.y());
-        startNode.viaCount = 0;
-        nodes.append(startNode);
-        const int idxKey = flatIndex(startNode.x, startNode.y, startNode.layer);
-        if (idxKey >= 0) openMap[idxKey] = 0;
-        openQueue.push({startNode.fCost(), startNode.x, startNode.y, startNode.layer});
     }
 
     static const int dx4[] = {0, 0, 1, -1};
@@ -1392,11 +1584,9 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
 
         const AStarNode current = nodes[currentIdx];
 
-        if (current.x == gEnd.x() && current.y == gEnd.y()) {
-            if (endIsTH || current.layer == endLayer) {
-                goalNodeIdx = currentIdx;
-                break;
-            }
+        if (goalKeys.contains(cKey)) {
+            goalNodeIdx = currentIdx;
+            break;
         }
 
         closedSet[cKey] = 1;
@@ -1501,7 +1691,8 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
                 }
             }
 
-            const bool isGoalCell = (nx == gEnd.x() && ny == gEnd.y() && (endIsTH || current.layer == endLayer));
+            const int nKeyCheck = flatIndex(nx, ny, current.layer);
+            const bool isGoalCell = (nKeyCheck >= 0 && goalKeys.contains(nKeyCheck));
             if (isGoalCell) {
                 const GridCell* gc = cellAt(nx, ny, current.layer);
                 if (!gc || (!gc->netName.isEmpty() && gc->netName != conn.netName)) continue;
@@ -1712,16 +1903,23 @@ bool PCBAutoRouter::isViaPassable(int cx, int cy, const QString& netName, double
         }
     }
 
-    // 2. Cached pad/drill keepout check (SMD pads only block if inside via Z-span)
-    const double keepoutMargin = m_config.viaRadius + effViaClearance + m_config.viaDrillKeepoutRadius;
-    for (const auto& pad : m_cachedPads) {
+    // 2. Spatial-indexed pad/drill keepout check (SMD pads only block if inside via Z-span)
+    const double foreignKeepout = qMax(m_config.viaRadius + effViaClearance + 0.01, m_config.viaDrillKeepoutRadius);
+    const double sameNetKeepout = m_config.viaDrillKeepoutRadius;
+    const double queryR = qMax(foreignKeepout, sameNetKeepout);
+    const QRectF viaQueryRect(pos.x() - queryR, pos.y() - queryR, queryR * 2.0, queryR * 2.0);
+    const QVector<int> nearbyPads = queryPadIndicesInRect(viaQueryRect);
+    for (int pIdx : nearbyPads) {
+        const auto& pad = m_cachedPads[pIdx];
         if (!pad.isTH && m_config.allowBlindBuriedVias) {
             const int padLayerIdx = gridLayerIndex(pad.physicalLayer);
             if (padLayerIdx >= 0 && (padLayerIdx < zMin || padLayerIdx > zMax)) {
                 continue;
             }
         }
-        if (pad.sceneRect.adjusted(-keepoutMargin, -keepoutMargin, keepoutMargin, keepoutMargin).contains(pos)) {
+        const bool isSameNet = (!pad.netName.isEmpty() && pad.netName == netName);
+        const double kMargin = isSameNet ? sameNetKeepout : foreignKeepout;
+        if (pad.sceneRect.adjusted(-kMargin, -kMargin, kMargin, kMargin).contains(pos)) {
             return false;
         }
     }
@@ -1860,16 +2058,54 @@ double PCBAutoRouter::segmentMinForeignAndEdgeClearance(const QPointF& a, const 
     double minGap = std::numeric_limits<double>::max();
     if (QLineF(a, b).length() < 0.01) return minGap;
 
-    for (const auto& pad : m_cachedPads) {
+    const double padQueryExpand = halfWidth + qMax(m_maxNetClearance, m_config.clearance) + 1.0;
+    const QRectF segBox(QPointF(qMin(a.x(), b.x()) - padQueryExpand, qMin(a.y(), b.y()) - padQueryExpand),
+                        QPointF(qMax(a.x(), b.x()) + padQueryExpand, qMax(a.y(), b.y()) + padQueryExpand));
+    const QVector<int> nearbyPads = queryPadIndicesInRect(segBox);
+    for (int pIdx : nearbyPads) {
+        const auto& pad = m_cachedPads[pIdx];
         if (!pad.netName.isEmpty() && pad.netName == netName) continue;
         if (!pad.isTH && physicalLayer >= 0 && pad.physicalLayer != physicalLayer) continue;
         const double d = segmentToRectDist(a, b, pad.sceneRect) - halfWidth;
         if (d < minGap) minGap = d;
     }
+    const int segLayerIdx = (physicalLayer >= 0) ? gridLayerIndex(physicalLayer) : -1;
     for (const auto& via : m_cachedVias) {
         if (!via.netName.isEmpty() && via.netName == netName) continue;
+        if (m_config.allowBlindBuriedVias && segLayerIdx >= 0 &&
+            (segLayerIdx < via.startLayerIdx || segLayerIdx > via.endLayerIdx)) {
+            continue;
+        }
         const double d = std::sqrt(pointToSegmentDistSq(via.scenePos, a, b)) - via.radius - halfWidth;
         if (d < minGap) minGap = d;
+    }
+    // Check foreign routed traces occupying nearby grid cells on this layer
+    if (segLayerIdx >= 0 && segLayerIdx < m_gridLayers && m_gridWidth > 0 && m_gridHeight > 0) {
+        const double segLen = QLineF(a, b).length();
+        const int steps = qMax(1, static_cast<int>(std::ceil(segLen / qMax(0.05, m_config.gridSpacing * 0.4))));
+        const int rad = qMax(1, static_cast<int>(std::ceil((halfWidth + m_config.clearance + m_config.gridSpacing * 0.5) / m_config.gridSpacing)));
+        for (int s = 0; s <= steps; ++s) {
+            const double t = double(s) / double(steps);
+            const QPointF pt = a + (b - a) * t;
+            const QPoint gp = sceneToGrid(pt);
+            for (int dy = -rad; dy <= rad; ++dy) {
+                const int ny = gp.y() + dy;
+                if (ny < 0 || ny >= m_gridHeight) continue;
+                for (int dx = -rad; dx <= rad; ++dx) {
+                    const int nx = gp.x() + dx;
+                    if (nx < 0 || nx >= m_gridWidth) continue;
+                    const GridCell* c = cellAt(nx, ny, segLayerIdx);
+                    if (!c || !c->traceOccupied) continue;
+                    if (!c->netName.isEmpty() && c->netName == netName) continue;
+                    const double otherHalfW = c->netName.isEmpty()
+                        ? (m_config.gridSpacing * 0.5)
+                        : (netRuleFor(c->netName).maxExistingWidth * 0.5);
+                    const QPointF cp = gridToScene(nx, ny);
+                    const double d = std::sqrt(pointToSegmentDistSq(cp, a, b)) - otherHalfW - halfWidth;
+                    if (d < minGap) minGap = d;
+                }
+            }
+        }
     }
     if (m_hasAnyEdges) {
         for (const auto& seg : m_boardEdgeSegments) {
@@ -2025,16 +2261,16 @@ void PCBAutoRouter::rebuildCommittedEdgeSet() {
     }
 }
 
-void PCBAutoRouter::convertPathToTraces(const QVector<AStarNode>& path, const UnroutedConnection& conn) {
-    if (path.size() < 2) return;
+bool PCBAutoRouter::convertPathToTraces(const QVector<AStarNode>& path, const UnroutedConnection& conn) {
+    if (path.isEmpty()) return false;
 
     const double startNeckW = computeNeckWidth(conn.traceWidth, conn.startPadMinDim);
     const double endNeckW = computeNeckWidth(conn.traceWidth, conn.endPadMinDim);
 
-    // Start escape stub (automatically necked down if bold trace enters smaller pad)
+    // Pre-compute and validate BOTH escape stubs before committing any copper to the scene
     const QPointF firstGridPos = gridToScene(path[0].x, path[0].y);
     const int startLayer = m_activeLayers[path[0].layer];
-    const QPointF startNeighbor = gridToScene(path[1].x, path[1].y);
+    const QPointF startNeighbor = (path.size() >= 2) ? gridToScene(path[1].x, path[1].y) : conn.end;
 
     QVector<QPointF> startStub;
     if (m_config.useLegalAngleEscapeStubs) {
@@ -2042,6 +2278,24 @@ void PCBAutoRouter::convertPathToTraces(const QVector<AStarNode>& path, const Un
                                   startLayer, conn.netName, conn.startClearance, startNeckW);
     } else {
         startStub = {conn.start, firstGridPos};
+    }
+
+    const QPointF lastGridPos = gridToScene(path.last().x, path.last().y);
+    const int finalLayer = m_activeLayers[path.last().layer];
+    const QPointF endNeighbor = (path.size() >= 2) ? gridToScene(path[path.size() - 2].x, path[path.size() - 2].y) : conn.start;
+
+    QVector<QPointF> endStub;
+    if (m_config.useLegalAngleEscapeStubs) {
+        endStub = makeLegalStub(conn.end, lastGridPos, endNeighbor, false,
+                                finalLayer, conn.netName, conn.startClearance, endNeckW);
+    } else {
+        endStub = {conn.end, lastGridPos};
+    }
+
+    // Zero-short guard: refuse to emit any escape stub that physically shorts a foreign pad/via/edge
+    if (stubMinForeignClearance(startStub, startLayer, conn.netName, startNeckW * 0.5) <= 0.005 ||
+        stubMinForeignClearance(endStub, finalLayer, conn.netName, endNeckW * 0.5) <= 0.005) {
+        return false;
     }
 
     for (int i = 1; i < startStub.size(); ++i) {
@@ -2101,19 +2355,6 @@ void PCBAutoRouter::convertPathToTraces(const QVector<AStarNode>& path, const Un
         createTraceFromPoints(segmentPoints, conn, startNeckW, endNeckW);
     }
 
-    // End escape stub (automatically necked down if bold trace enters smaller pad)
-    const QPointF lastGridPos = gridToScene(path.last().x, path.last().y);
-    const int finalLayer = m_activeLayers[path.last().layer];
-    const QPointF endNeighbor = gridToScene(path[path.size() - 2].x, path[path.size() - 2].y);
-
-    QVector<QPointF> endStub;
-    if (m_config.useLegalAngleEscapeStubs) {
-        endStub = makeLegalStub(conn.end, lastGridPos, endNeighbor, false,
-                                finalLayer, conn.netName, conn.startClearance, endNeckW);
-    } else {
-        endStub = {conn.end, lastGridPos};
-    }
-
     std::reverse(endStub.begin(), endStub.end());
 
     for (int i = 1; i < endStub.size(); ++i) {
@@ -2123,6 +2364,7 @@ void PCBAutoRouter::convertPathToTraces(const QVector<AStarNode>& path, const Un
             m_stats.totalTraceLength += QLineF(endStub[i - 1], endStub[i]).length();
         }
     }
+    return true;
 }
 
 void PCBAutoRouter::createTraceFromPoints(const QVector<AStarNode>& points, const UnroutedConnection& conn,
