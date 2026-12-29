@@ -18,6 +18,8 @@
 #include <QSize>
 #include <QPainterPath>
 #include <functional>
+#include <vector>
+#include <cstdint>
 
 class TraceItem;
 class ViaItem;
@@ -158,12 +160,12 @@ signals:
 
 private:
     struct GridCell {
-        bool blocked = false;            // Obstacle (pad, copper pour, keepout, foreign copper)
-        bool isBoardEdge = false;        // Outside closed Edge.Cuts contour
-        bool traceOccupied = false;      // Existing trace
-        double occupancyCost = 0.0;      // Soft cost penalty
-        int layer = 0;                   // Grid layer index
-        QString netName;                 // Owning net name (empty = anonymous/multi-net)
+        int32_t netId = 0;               // 0 = empty/un-netted/multi-net; 1..N = net index
+        float occupancyCost = 0.0f;      // Soft cost penalty
+        uint8_t blocked = 0;             // Obstacle (pad, copper pour, keepout, foreign copper)
+        uint8_t isBoardEdge = 0;         // Outside closed Edge.Cuts contour
+        uint8_t traceOccupied = 0;       // Existing trace
+        uint8_t nearBlocked = 0;         // 1 = at least one blocked cell within m_nearHaloRadius
     };
 
     struct NetRule {
@@ -175,6 +177,7 @@ private:
     struct CachedPad {
         QRectF sceneRect;
         QString netName;
+        int32_t netId = 0;
         int physicalLayer = 0;
         bool isTH = false;
     };
@@ -183,6 +186,7 @@ private:
         QPointF scenePos;
         double radius = 0.4;
         QString netName;
+        int32_t netId = 0;
         int startLayerIdx = 0;
         int endLayerIdx = 0;
     };
@@ -219,7 +223,12 @@ private:
     void buildGrid();
     void extractBoardOutline();
     void cacheNetRules();
+    int32_t getOrRegisterNetId(const QString& netName);
+    int32_t netIdFor(const QString& netName) const;
     NetRule netRuleFor(const QString& netName) const;
+    inline const NetRule& netRuleById(int32_t netId) const {
+        return (netId >= 0 && netId < m_netRulesById.size()) ? m_netRulesById[netId] : m_netRulesById[0];
+    }
     void markObstacles();
     void markExistingTraces();
     void markPadOnGrid(PadItem* pad);
@@ -241,12 +250,12 @@ private:
     // A* pathfinding
     bool findPath(const UnroutedConnection& conn, QVector<AStarNode>& outPath);
     bool findPathBounded(const UnroutedConnection& conn, QVector<AStarNode>& outPath,
-                         int bMinX, int bMaxX, int bMinY, int bMaxY);
+                         int bMinX, int bMaxX, int bMinY, int bMaxY, bool* hitBoundsOut = nullptr);
     double heuristic(int x1, int y1, int x2, int y2) const;
-    bool isCellPassable(int x, int y, int layer, const QString& netName,
+    bool isCellPassable(int x, int y, int layer, int32_t netId,
                         QSet<QString>* blockingOut = nullptr,
                         double overrideHalfWidth = -1.0) const;
-    bool isViaPassable(int cx, int cy, const QString& netName, double* penaltyOut = nullptr, int fromLayerIdx = -1, int toLayerIdx = -1) const;
+    bool isViaPassable(int cx, int cy, int32_t netId, double* penaltyOut = nullptr, int fromLayerIdx = -1, int toLayerIdx = -1) const;
     QList<AStarNode> getNeighbors(const AStarNode& node, const QString& netName) const;
 
     struct EscapeCandidate {
@@ -257,9 +266,84 @@ private:
         double minGap = 0.0;
     };
 
-    // Spatial pad index for fast O(1) local clearance & via keepout queries
+    // Zero-allocation 2D spatial pad & via indices for fast O(1) local queries
     void buildPadSpatialIndex();
-    QVector<int> queryPadIndicesInRect(const QRectF& rect) const;
+    void indexViaInSpatialGrid(int viaIdx);
+    template <typename Fn>
+    void forEachPadInRect(const QRectF& rect, Fn&& fn) const {
+        if (m_padBuckets.isEmpty()) return;
+        const double invB = 1.0 / m_padBucketSizeMm;
+        const int bx0 = static_cast<int>(std::floor(rect.left() * invB));
+        const int bx1 = static_cast<int>(std::floor(rect.right() * invB));
+        const int by0 = static_cast<int>(std::floor(rect.top() * invB));
+        const int by1 = static_cast<int>(std::floor(rect.bottom() * invB));
+        if (bx0 == bx1 && by0 == by1) {
+            const qint64 key = (static_cast<qint64>(bx0) << 32) ^ static_cast<quint32>(by0);
+            auto it = m_padBuckets.constFind(key);
+            if (it == m_padBuckets.constEnd()) return;
+            for (int idx : it.value()) {
+                if (!fn(idx)) return;
+            }
+            return;
+        }
+        if (++m_padVisitStamp == 0) {
+            std::fill(m_padVisitGen.begin(), m_padVisitGen.end(), 0u);
+            m_padVisitStamp = 1;
+        }
+        const uint32_t stamp = m_padVisitStamp;
+        for (int by = by0; by <= by1; ++by) {
+            for (int bx = bx0; bx <= bx1; ++bx) {
+                const qint64 key = (static_cast<qint64>(bx) << 32) ^ static_cast<quint32>(by);
+                auto it = m_padBuckets.constFind(key);
+                if (it == m_padBuckets.constEnd()) continue;
+                for (int idx : it.value()) {
+                    if (m_padVisitGen[idx] != stamp) {
+                        m_padVisitGen[idx] = stamp;
+                        if (!fn(idx)) return;
+                    }
+                }
+            }
+        }
+    }
+    template <typename Fn>
+    void forEachViaInRect(const QRectF& rect, Fn&& fn) const {
+        if (m_viaBuckets.isEmpty()) return;
+        const double invB = 1.0 / m_viaBucketSizeMm;
+        const int bx0 = static_cast<int>(std::floor(rect.left() * invB));
+        const int bx1 = static_cast<int>(std::floor(rect.right() * invB));
+        const int by0 = static_cast<int>(std::floor(rect.top() * invB));
+        const int by1 = static_cast<int>(std::floor(rect.bottom() * invB));
+        if (bx0 == bx1 && by0 == by1) {
+            const qint64 key = (static_cast<qint64>(bx0) << 32) ^ static_cast<quint32>(by0);
+            auto it = m_viaBuckets.constFind(key);
+            if (it == m_viaBuckets.constEnd()) return;
+            for (int idx : it.value()) {
+                if (!fn(idx)) return;
+            }
+            return;
+        }
+        if (m_viaVisitGen.size() < static_cast<size_t>(m_cachedVias.size())) {
+            m_viaVisitGen.resize(static_cast<size_t>(m_cachedVias.size()), 0u);
+        }
+        if (++m_viaVisitStamp == 0) {
+            std::fill(m_viaVisitGen.begin(), m_viaVisitGen.end(), 0u);
+            m_viaVisitStamp = 1;
+        }
+        const uint32_t stamp = m_viaVisitStamp;
+        for (int by = by0; by <= by1; ++by) {
+            for (int bx = bx0; bx <= bx1; ++bx) {
+                const qint64 key = (static_cast<qint64>(bx) << 32) ^ static_cast<quint32>(by);
+                auto it = m_viaBuckets.constFind(key);
+                if (it == m_viaBuckets.constEnd()) continue;
+                for (int idx : it.value()) {
+                    if (m_viaVisitGen[idx] != stamp) {
+                        m_viaVisitGen[idx] = stamp;
+                        if (!fn(idx)) return;
+                    }
+                }
+            }
+        }
+    }
 
     // Fine-pitch safe pad escape discovery
     QVector<EscapeCandidate> collectSafeEscapeCells(const QPointF& padPos, int padLayer, bool isTH,
@@ -316,21 +400,38 @@ private:
     QVector<QPair<QPointF, QPointF>> m_boardEdgeSegments;
     QVector<float> m_edgeDistGrid;        // [y * m_gridWidth + x]: mm to nearest edge, -1 if outside board
 
-    // Cached rules and geometry
+    // Cached rules and geometry (integer netId tables for zero-hash hot loops)
     QHash<QString, NetRule> m_netRules;
+    QHash<QString, int32_t> m_netIdByName;
+    QVector<QString> m_netNameById;
+    QVector<NetRule> m_netRulesById;
     double m_maxNetClearance = 0.2;
     QVector<CachedPad> m_cachedPads;
     QVector<CachedVia> m_cachedVias;
     double m_padBucketSizeMm = 2.0;
+    double m_viaBucketSizeMm = 2.0;
     QHash<qint64, QVector<int>> m_padBuckets;
+    QHash<qint64, QVector<int>> m_viaBuckets;
+    mutable std::vector<uint32_t> m_padVisitGen;
+    mutable uint32_t m_padVisitStamp = 0;
+    mutable std::vector<uint32_t> m_viaVisitGen;
+    mutable uint32_t m_viaVisitStamp = 0;
 
     // Grid
-    QVector<GridCell> m_grid;             // Flat grid: [layer][y][x]
+    QVector<GridCell> m_grid;             // Flat grid: [layer][y][x] (12 bytes/cell)
     int m_gridWidth = 0;
     int m_gridHeight = 0;
     int m_gridLayers = 2;
+    int m_nearHaloRadius = 3;
     double m_gridOriginX = 0.0;
     double m_gridOriginY = 0.0;
+
+    // Generation-stamped reusable A* scratch buffers (zero per-connection heap allocations)
+    std::vector<uint32_t> m_astarOpenGen;
+    std::vector<int> m_astarOpenIdx;
+    std::vector<uint32_t> m_astarClosedGen;
+    uint32_t m_astarStamp = 0;
+    std::vector<AStarNode> m_astarNodes;
 
     int m_currentConnection = 0;
     int m_totalConnections = 0;
