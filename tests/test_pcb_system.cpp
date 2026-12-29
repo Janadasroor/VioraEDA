@@ -9,6 +9,7 @@
 #include "pcb/ui/pcb_3d_window.h"
 #include "pcb/dialogs/layer_stackup_dialog.h"
 #include "pcb/ui/pcb_components_widget.h"
+#include "pcb/ui/footprint_preview_view.h"
 #include "pcb/drc/pcb_design_rules_editor.h"
 #include "pcb/drc/pcb_drc_panel.h"
 #include "pcb/ui/pcb_property_editor.h"
@@ -2290,6 +2291,11 @@ void TestPCBSystem::testWaveWThemeDocksChromeAndDialogs() {
                  qPrintable(QString("Dock %1 still has hardcoded dark QSS in Light theme").arg(dockWidget->objectName())));
     }
 
+    // FootprintPreviewView uses Light canvasBackground() even when empty
+    auto* previewView = compWidget->findChild<FootprintPreviewView*>();
+    QVERIFY(previewView != nullptr);
+    QCOMPARE(previewView->backgroundBrush().color(), lightTheme.canvasBackground());
+
     // Status bar uses Light-safe hover and accent colors
     const QString sbQss = win.statusBar()->styleSheet();
     QVERIFY(sbQss.contains("#e2e8f0"));
@@ -2306,6 +2312,8 @@ void TestPCBSystem::testWaveWThemeDocksChromeAndDialogs() {
     QVERIFY(win3d.styleSheet().contains(lightBg, Qt::CaseInsensitive));
     ThemeManager::instance().setTheme(PCBTheme::Dark);
     QVERIFY(win3d.styleSheet().contains(darkTheme.panelBackground().name(), Qt::CaseInsensitive));
+    compWidget->applyTheme();
+    QCOMPARE(previewView->backgroundBrush().color(), darkTheme.canvasBackground());
 
     // 5. PCBDiffViewer uses dark text on warning banner when boards differ
     DiffReport diffRep;

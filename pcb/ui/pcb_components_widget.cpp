@@ -577,5 +577,5 @@ void PCBComponentsWidget::applyTheme() {
         "QGraphicsView#CompPreviewView { background-color: %7; border: 1px solid %3; }"
     ).arg(winBg, panelBg, border, text, textSec, accent, canvasBg, inputBg, cardBg, hoverBg).arg(itemPad));
 
-    if (m_previewView) m_previewView->viewport()->update();
+    if (m_previewView) m_previewView->applyTheme();
 }
