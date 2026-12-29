@@ -249,12 +249,29 @@ private:
     bool isViaPassable(int cx, int cy, const QString& netName, double* penaltyOut = nullptr, int fromLayerIdx = -1, int toLayerIdx = -1) const;
     QList<AStarNode> getNeighbors(const AStarNode& node, const QString& netName) const;
 
+    struct EscapeCandidate {
+        int x = 0;
+        int y = 0;
+        int layer = 0;
+        double stubCost = 0.0;
+        double minGap = 0.0;
+    };
+
+    // Spatial pad index for fast O(1) local clearance & via keepout queries
+    void buildPadSpatialIndex();
+    QVector<int> queryPadIndicesInRect(const QRectF& rect) const;
+
+    // Fine-pitch safe pad escape discovery
+    QVector<EscapeCandidate> collectSafeEscapeCells(const QPointF& padPos, int padLayer, bool isTH,
+                                                    const QString& netName, double clearance,
+                                                    double neckWidth) const;
+
     // Path conversion & mixed-width neck-down
     double computeNeckWidth(double targetWidth, double padMinDim) const;
     double segmentMinForeignAndEdgeClearance(const QPointF& a, const QPointF& b,
                                              int physicalLayer, const QString& netName,
                                              double halfWidth) const;
-    void convertPathToTraces(const QVector<AStarNode>& path, const UnroutedConnection& conn);
+    bool convertPathToTraces(const QVector<AStarNode>& path, const UnroutedConnection& conn);
     void createTraceFromPoints(const QVector<AStarNode>& points, const UnroutedConnection& conn,
                                double startNeckW, double endNeckW);
     TraceItem* createTraceSegment(QPointF start, QPointF end, int layer, const QString& netName, double width);
@@ -304,6 +321,8 @@ private:
     double m_maxNetClearance = 0.2;
     QVector<CachedPad> m_cachedPads;
     QVector<CachedVia> m_cachedVias;
+    double m_padBucketSizeMm = 2.0;
+    QHash<qint64, QVector<int>> m_padBuckets;
 
     // Grid
     QVector<GridCell> m_grid;             // Flat grid: [layer][y][x]

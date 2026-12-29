@@ -232,6 +232,18 @@ bool PCBDRC::checkItemClearance(PCBItem* item1, PCBItem* item2, double minCleara
     // Skip items on the same net (they can touch/overlap)
     if (!item1->netName().isEmpty() && item1->netName() == item2->netName()) return false;
 
+    // Skip compound/multi-primitive pads belonging to the same footprint pin number
+    if (auto* pA = dynamic_cast<PadItem*>(item1)) {
+        if (auto* pB = dynamic_cast<PadItem*>(item2)) {
+            if (pA->parentItem() && pA->parentItem() == pB->parentItem() &&
+                pA->model() && pB->model() &&
+                !pA->model()->number().isEmpty() &&
+                pA->model()->number() == pB->model()->number()) {
+                return false;
+            }
+        }
+    }
+
     QPainterPath path1 = item1->sceneTransform().map(item1->shape());
     QPainterPath path2 = item2->sceneTransform().map(item2->shape());
 

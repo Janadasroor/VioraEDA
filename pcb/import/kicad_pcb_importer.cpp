@@ -674,10 +674,42 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
             // Parse Pads inside footprint in local (unrotated) footprint coordinates
             for (const auto& sub : child.children) {
                 if (sub.name.compare("pad", Qt::CaseInsensitive) == 0) {
+                    const QString padType = (sub.values.size() >= 2) ? sub.values[1].toLower() : QString();
+                    const SExp* padLayers = sub.child("layers");
                     const SExp* padAt = sub.child("at");
                     const SExp* padSize = sub.child("size");
                     const SExp* padDrill = sub.child("drill");
                     const SExp* padNet = sub.child("net");
+
+                    // Filter non-copper pads (paste/mask/silkscreen apertures) and non-plated mechanical holes
+                    bool hasCopperLayer = true;
+                    int explicitCopperLayer = -1;
+                    if (padLayers) {
+                        QStringList lTokens = padLayers->values;
+                        if (lTokens.isEmpty() && !padLayers->value.isEmpty()) {
+                            lTokens = padLayers->value.split(' ', Qt::SkipEmptyParts);
+                        }
+                        if (!lTokens.isEmpty()) {
+                            hasCopperLayer = false;
+                            bool hasTopCu = false, hasBotCu = false, hasWildcardCu = false;
+                            for (QString tok : lTokens) {
+                                tok.remove('"');
+                                if (tok.endsWith(".Cu", Qt::CaseInsensitive)) {
+                                    hasCopperLayer = true;
+                                    if (tok.compare("*.Cu", Qt::CaseInsensitive) == 0) hasWildcardCu = true;
+                                    else if (tok.compare("F.Cu", Qt::CaseInsensitive) == 0) hasTopCu = true;
+                                    else if (tok.compare("B.Cu", Qt::CaseInsensitive) == 0) hasBotCu = true;
+                                }
+                            }
+                            if (!hasWildcardCu) {
+                                if (hasTopCu && !hasBotCu) explicitCopperLayer = PCBLayerManager::TopCopper;
+                                else if (hasBotCu && !hasTopCu) explicitCopperLayer = PCBLayerManager::BottomCopper;
+                            }
+                        }
+                    }
+                    if (!hasCopperLayer || padType == "np_thru_hole") {
+                        continue;
+                    }
 
                     double padW = 1.0, padH = 1.0;
                     if (padSize) {
@@ -729,7 +761,7 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
                     }
                     PadItem* pad = new PadItem(padModel);
                     pad->setOwned(true);
-                    pad->setLayer(comp->layer());
+                    pad->setLayer(explicitCopperLayer >= 0 ? explicitCopperLayer : comp->layer());
                     pad->setParentItem(comp);
                     if (padDrill && !padDrill->values.isEmpty()) {
                         // Handle (drill 0.8) and (drill oval 0.8 1.2)

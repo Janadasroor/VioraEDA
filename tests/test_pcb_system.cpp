@@ -1763,4 +1763,114 @@ void TestPCBSystem::testAutoRouter8LayerStackupAndBlindBuriedVias() {
     lm.setCopperLayerCount(savedLayerCount);
 }
 
+
+void TestPCBSystem::testAutoRouterFinePitchEscapeAndNonCopperPads() {
+    // 1. Verify KiCad importer skips non-copper paste/mask apertures & np_thru_hole mechanical holes
+    {
+        QTemporaryFile kFile;
+        QVERIFY(kFile.open());
+        const QByteArray kicadPcb = R"KICAD(
+(kicad_pcb (version 20240108) (generator pcbnew)
+  (net 0 "")
+  (net 1 "GND")
+  (net 2 "SIG_A")
+  (footprint "Test:QFN_With_Paste" (layer "F.Cu") (at 10 10)
+    (property "Reference" "U1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd roundrect (at -1.8 0) (size 0.5 0.25) (layers "F.Cu" "F.Paste" "F.Mask") (net 2 "SIG_A"))
+    (pad "EP" smd rect (at 0 0) (size 2.0 2.0) (layers "F.Cu" "F.Mask") (net 1 "GND"))
+    (pad "" smd custom (at -0.4 -0.4) (size 0.6 0.6) (layers "F.Paste"))
+    (pad "" smd custom (at 0.4 0.4) (size 0.6 0.6) (layers "F.Paste"))
+    (pad "" np_thru_hole circle (at 3.0 0) (size 1.0 1.0) (drill 1.0) (layers "*.Cu" "*.Mask"))
+  )
+)
+)KICAD";
+        kFile.write(kicadPcb);
+        kFile.flush();
+
+        QGraphicsScene impScene;
+        const auto imp = KiCadPCBImporter::importKiCadPCB(kFile.fileName(), &impScene);
+        QVERIFY(imp.success);
+
+        int padCount = 0;
+        for (auto* it : impScene.items()) {
+            if (dynamic_cast<PadItem*>(it)) padCount++;
+        }
+        // Only the 2 real copper pads ("1" and "EP") should be imported; 2 paste-only + 1 np_thru_hole skipped
+        QCOMPARE(padCount, 2);
+
+        PCBDRC drc;
+        drc.rules().setMinClearance(0.12);
+        drc.runQuickCheck(&impScene);
+        int shorts = 0;
+        for (const auto& v : drc.violations()) {
+            if (v.severity() == DRCViolation::Error && v.type() == DRCViolation::ShortCircuit) shorts++;
+        }
+        QCOMPARE(shorts, 0);
+    }
+
+    // 2. Verify fine-pitch 0.45mm IC row escapes cleanly without snap-stub shorts on 0.25mm grid
+    {
+        QGraphicsScene scene;
+        auto addEdge = [&](QPointF a, QPointF b) {
+            auto* tr = new TraceItem(a, b, 0.1); tr->setLayer(PCBLayerManager::EdgeCuts);
+            scene.addItem(tr);
+        };
+        addEdge({0, 0}, {24, 0});
+        addEdge({24, 0}, {24, 18});
+        addEdge({24, 18}, {0, 18});
+        addEdge({0, 18}, {0, 0});
+
+        auto addSmdPad = [&](QPointF pos, QSizeF sz, const QString& net, int layer) {
+            auto* pm = new Flux::Model::PadModel();
+            pm->setPos(pos);
+            pm->setSize(sz);
+            pm->setShape("Rect");
+            auto* pad = new PadItem(pm);
+            pad->setOwned(true);
+            pad->setLayer(layer);
+            pad->setNetName(net);
+            scene.addItem(pad);
+            return pad;
+        };
+
+        // 5-pin fine-pitch row at 0.45mm pitch (0.20mm pad width, 0.25mm gap)
+        for (int i = 0; i < 5; ++i) {
+            const QString net = QString("FP_%1").arg(i);
+            addSmdPad(QPointF(6.0 + i * 0.45, 9.0), QSizeF(0.20, 0.65), net, PCBLayerManager::TopCopper);
+            addSmdPad(QPointF(14.0 + i * 1.5, 4.0 + i * 2.5), QSizeF(0.60, 0.60), net, PCBLayerManager::TopCopper);
+        }
+
+        PCBAutoRouter router(&scene);
+        PCBAutoRouter::RouterConfig cfg;
+        cfg.targetLayerCount = 4;
+        cfg.allowBlindBuriedVias = true;
+        cfg.gridSpacing = 0.25;
+        cfg.clearance = 0.12;
+        cfg.viaClearance = 0.15;
+        cfg.edgeClearance = 0.25;
+        cfg.viaRadius = 0.20;
+        cfg.viaToViaSpacing = 0.45;
+        cfg.viaDrillKeepoutRadius = 0.15;
+        cfg.enablePadNeckDown = true;
+        cfg.minNeckDownWidth = 0.12;
+        cfg.allowDiagonals = true;
+        cfg.maxRipUpRounds = 2;
+        cfg.maxIterations = 8000;
+        cfg.reportProgress = false;
+
+        const auto stats = router.routeAll(cfg);
+        QVERIFY2(stats.routedConnections >= 4, qPrintable(QString("Expected >=4/5 fine-pitch nets routed, got %1").arg(stats.routedConnections)));
+
+        PCBDRC drc;
+        drc.rules().setMinClearance(0.12);
+        drc.rules().setCopperToEdge(0.25);
+        drc.runQuickCheck(&scene);
+        int shorts = 0;
+        for (const auto& v : drc.violations()) {
+            if (v.severity() == DRCViolation::Error && v.type() == DRCViolation::ShortCircuit) shorts++;
+        }
+        QCOMPARE(shorts, 0);
+    }
+}
+
 QTEST_MAIN(TestPCBSystem)
