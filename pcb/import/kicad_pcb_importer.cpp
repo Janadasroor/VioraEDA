@@ -522,7 +522,6 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
         // Graphic Text (gr_text)
         else if (child.name.compare("gr_text", Qt::CaseInsensitive) == 0) {
             QString txtVal = !child.values.isEmpty() ? child.values[0] : child.value;
-            txtVal.remove('"');
 
             const SExp* atNode = child.child("at");
             const SExp* layerNode = child.child("layer");
@@ -589,7 +588,6 @@ KiCadPCBImporter::ImportStats KiCadPCBImporter::importKiCadPCB(const QString& fi
 
             if (textNode) {
                 QString txtVal = !textNode->values.isEmpty() ? textNode->values[0] : textNode->value;
-                txtVal.remove('"');
                 const SExp* atNode = textNode->child("at");
                 if (atNode && !txtVal.isEmpty()) {
                     QStringList atPts = atNode->value.split(' ', Qt::SkipEmptyParts);
