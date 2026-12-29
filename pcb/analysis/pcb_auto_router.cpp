@@ -143,17 +143,25 @@ PCBAutoRouter::RouteStats PCBAutoRouter::routeAll(const RouterConfig& config) {
     if (!m_scene) return m_stats;
 
     m_config = config;
+    if (m_config.allowViaInPad) {
+        m_config.allowBlindBuriedVias = true;
+    }
+    const RouterConfig baseConfig = m_config;
     m_stats = RouteStats();
     m_running = true;
     m_stopRequested = false;
     m_blockingNets.clear();
     m_routerCreatedTraces.clear();
     m_routerCreatedVias.clear();
+    m_allowNegotiatedOverlap = false;
+    m_negotiatedConflictNets.clear();
+    m_historyCost.clear();
 
     // Step 1: Build routing grid, Edge.Cuts distance field, and net caches
     cacheNetRules();
     extractBoardOutline();
     buildGrid();
+    m_historyCost.assign(m_grid.size(), 0.0f);
     markObstacles();
     rebuildCommittedEdgeSet();
 
@@ -211,12 +219,13 @@ PCBAutoRouter::RouteStats PCBAutoRouter::routeAll(const RouterConfig& config) {
         }
 
         m_currentConnection = 0;
-        RouterConfig passConfig = config;
+        RouterConfig passConfig = baseConfig;
         if (isFinalAggressive) {
-            passConfig.maxIterations = qMax(config.maxIterations * 2, config.maxIterations);
+            passConfig.maxIterations = qMax(baseConfig.maxIterations * 2, baseConfig.maxIterations);
             passConfig.allowDiagonals = true;
         }
         m_config = passConfig;
+        m_allowNegotiatedOverlap = false;
         m_blockingNets.clear();
 
         QList<UnroutedConnection> stillFailed;
@@ -246,6 +255,122 @@ PCBAutoRouter::RouteStats PCBAutoRouter::routeAll(const RouterConfig& config) {
 
         connections = stillFailed;
         if (connections.isEmpty()) break;
+
+        // PathFinder Negotiated Congestion rounds right after Initial Pass when enabled
+        if (isInitial && baseConfig.enableNegotiatedCongestion && !connections.isEmpty() && !m_stopRequested) {
+            const int pfRounds = qMax(1, baseConfig.maxNegotiationRounds);
+            for (int pf = 0; pf < pfRounds && !connections.isEmpty() && !m_stopRequested; ++pf) {
+                emit progressChanged(progress(),
+                    QString("PathFinder negotiation round %1/%2").arg(pf + 1).arg(pfRounds));
+
+                m_config = baseConfig;
+                m_config.allowDiagonals = true;
+                m_allowNegotiatedOverlap = true;
+                m_presentCongestionCost = 8.0 * std::pow(1.6, pf);
+                const float historyStep = 2.5f * static_cast<float>(pf + 1);
+                m_blockingNets.clear();
+
+                QSet<QString> roundConflictNets;
+                QSet<QString> stillBlockedNets;
+
+                for (int ci = 0; ci < connections.size() && !m_stopRequested; ++ci) {
+                    const auto& conn = connections[ci];
+                    QVector<AStarNode> path;
+                    if (findPath(conn, path) && !path.isEmpty()) {
+                        // Detect which router-created foreign nets this negotiated path overlaps
+                        const int32_t connNetId = netIdFor(conn.netName);
+                        bool overlapped = false;
+                        for (const auto& node : path) {
+                            const int layerOff = node.layer * m_gridHeight * m_gridWidth;
+                            const int y0 = qMax(0, node.y - 1);
+                            const int y1 = qMin(m_gridHeight - 1, node.y + 1);
+                            const int x0 = qMax(0, node.x - 1);
+                            const int x1 = qMin(m_gridWidth - 1, node.x + 1);
+                            for (int ny = y0; ny <= y1; ++ny) {
+                                for (int nx = x0; nx <= x1; ++nx) {
+                                    const int idx = layerOff + ny * m_gridWidth + nx;
+                                    const GridCell& gc = m_grid[idx];
+                                    if (gc.traceOccupied && (gc.blocked & 2) == 0 &&
+                                        gc.netId != 0 && gc.netId != connNetId) {
+                                        overlapped = true;
+                                        if (gc.netId < m_netNameById.size()) {
+                                            roundConflictNets.insert(m_netNameById[gc.netId]);
+                                        }
+                                        if (idx < static_cast<int>(m_historyCost.size())) {
+                                            m_historyCost[idx] += historyStep;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (overlapped) {
+                            roundConflictNets.insert(conn.netName);
+                        } else {
+                            // Clean path even in negotiated mode: commit immediately!
+                            convertPathToTraces(path, conn);
+                        }
+                    } else {
+                        stillBlockedNets.insert(conn.netName);
+                    }
+                }
+
+                // Also accumulate history cost on blockers of unroutable nets
+                if (!stillBlockedNets.isEmpty()) {
+                    QSet<QString> blockerTargets;
+                    for (const QString& fn : stillBlockedNets) {
+                        blockerTargets.unite(m_blockingNets.value(fn));
+                    }
+                    accumulatePathFinderHistory(blockerTargets, historyStep * 0.6f);
+                    for (const QString& bn : blockerTargets) {
+                        if (roundConflictNets.size() < baseConfig.maxRipUpCount) {
+                            roundConflictNets.insert(bn);
+                        }
+                    }
+                }
+
+                m_allowNegotiatedOverlap = false;
+                if (roundConflictNets.isEmpty()) {
+                    connections = findUnroutedConnections();
+                    break;
+                }
+
+                // Rip conflicted router nets, rebuild grid preserving m_historyCost, and re-route strictly!
+                const int ripped = ripUpSpecificNets(roundConflictNets);
+                m_stats.ripUpCount += ripped;
+                if (ripped <= 0) {
+                    connections = findUnroutedConnections();
+                    break;
+                }
+
+                buildGrid();
+                markObstacles();
+                rebuildCommittedEdgeSet();
+                connections = findUnroutedConnections();
+
+                // Strict legalization pass using updated m_historyCost (failed nets prioritized first!)
+                std::stable_sort(connections.begin(), connections.end(),
+                    [&](const UnroutedConnection& a, const UnroutedConnection& b) {
+                        const bool aFailed = stillBlockedNets.contains(a.netName);
+                        const bool bFailed = stillBlockedNets.contains(b.netName);
+                        if (aFailed != bFailed) return aFailed;
+                        return QLineF(a.start, a.end).length() < QLineF(b.start, b.end).length();
+                    });
+
+                QList<UnroutedConnection> pfStillFailed;
+                for (int ci = 0; ci < connections.size() && !m_stopRequested; ++ci) {
+                    const auto& conn = connections[ci];
+                    QVector<AStarNode> path;
+                    if (findPath(conn, path) && !path.isEmpty() && convertPathToTraces(path, conn)) {
+                        // legally committed
+                    } else {
+                        pfStillFailed.append(conn);
+                    }
+                }
+                connections = pfStillFailed;
+            }
+            m_allowNegotiatedOverlap = false;
+            if (connections.isEmpty()) break;
+        }
     }
 
     m_stats.failedNets.clear();
@@ -272,6 +397,11 @@ bool PCBAutoRouter::routeNet(const QString& netName, const RouterConfig& config)
     if (!m_scene) return false;
 
     m_config = config;
+    if (m_config.allowViaInPad) {
+        m_config.allowBlindBuriedVias = true;
+    }
+    m_allowNegotiatedOverlap = false;
+    m_historyCost.clear();
     m_routerCreatedTraces.clear();
     m_routerCreatedVias.clear();
 
@@ -766,7 +896,7 @@ void PCBAutoRouter::markCopperPourOnGrid(CopperPourItem* pour) {
 void PCBAutoRouter::markViaOnGrid(ViaItem* via, bool appendToCache) {
     if (!via) return;
     const QPointF center = via->scenePos();
-    const double radius = qMax(via->diameter() * 0.5, 0.15);
+    const double radius = qMax(via->diameter() * 0.5, 0.10);
 
     if (appendToCache) {
         CachedVia cv;
@@ -851,11 +981,12 @@ void PCBAutoRouter::markTraceOnGrid(TraceItem* trace) {
     const int yMin = qBound(0, qMin(gMin.y(), gMax.y()), m_gridHeight - 1);
     const int yMax = qBound(0, qMax(gMin.y(), gMax.y()), m_gridHeight - 1);
 
+    const bool isFixedTrace = !m_routerCreatedTraces.contains(trace);
     for (int y = yMin; y <= yMax; ++y) {
         for (int x = xMin; x <= xMax; ++x) {
             const QPointF pt = gridToScene(x, y);
             if (pointToSegmentDistSq(pt, p1, p2) <= halfWSq + 1e-6) {
-                markCellOccupied(x, y, layerIdx, trace->netName());
+                markCellOccupied(x, y, layerIdx, trace->netName(), isFixedTrace);
                 GridCell* cell = cellAt(x, y, layerIdx);
                 if (cell) {
                     cell->traceOccupied = true;
@@ -876,7 +1007,7 @@ void PCBAutoRouter::markTraceOnGrid(TraceItem* trace) {
     int x = gStart.x(), y = gStart.y();
     while (true) {
         if (isValidCell(x, y, layerIdx)) {
-            markCellOccupied(x, y, layerIdx, trace->netName());
+            markCellOccupied(x, y, layerIdx, trace->netName(), isFixedTrace);
             GridCell* cell = cellAt(x, y, layerIdx);
             if (cell) {
                 cell->traceOccupied = true;
@@ -938,25 +1069,29 @@ bool PCBAutoRouter::isValidCell(int x, int y, int layer) const {
     return x >= 0 && x < m_gridWidth && y >= 0 && y < m_gridHeight && layer >= 0 && layer < m_gridLayers;
 }
 
-void PCBAutoRouter::markCellOccupied(int x, int y, int layer, const QString& netName) {
+void PCBAutoRouter::markCellOccupied(int x, int y, int layer, const QString& netName, bool isFixed) {
     if (!isValidCell(x, y, layer)) return;
     const int layerOff = layer * m_gridHeight * m_gridWidth;
     GridCell* cell = &m_grid[layerOff + y * m_gridWidth + x];
 
     const bool wasBlocked = (cell->blocked != 0);
+    const uint8_t mask = isFixed ? static_cast<uint8_t>(3) : static_cast<uint8_t>(1);
     const int32_t nid = getOrRegisterNetId(netName);
 
     if (nid == 0) {
-        cell->blocked = 1;
+        cell->blocked |= mask;
         cell->netId = 0;
     } else if (wasBlocked && cell->netId == 0) {
+        cell->blocked |= mask;
         return;
     } else if (cell->netId == 0) {
         cell->netId = nid;
-        cell->blocked = 1;
+        cell->blocked |= mask;
     } else if (cell->netId != nid) {
         cell->netId = 0;
-        cell->blocked = 1;
+        cell->blocked |= mask;
+    } else {
+        cell->blocked |= mask;
     }
 
     if (!wasBlocked && cell->blocked) {
@@ -1477,6 +1612,40 @@ QVector<PCBAutoRouter::EscapeCandidate> PCBAutoRouter::collectSafeEscapeCells(
                 if (++added >= 3) break;
             }
         }
+        // HDI Microvia-in-Pad (VIPPO): if pad center can drop a blind microvia to an adjacent inner layer,
+        // include gCenter on this outer layer so A* can immediately dive off trapped fine-pitch SMD pads.
+        if (m_config.allowViaInPad && !isTH && m_gridLayers >= 2) {
+            const GridCell* centerCell = cellAt(gCenter.x(), gCenter.y(), l);
+            if (centerCell && !centerCell->isBoardEdge &&
+                (centerCell->netId == 0 || centerCell->netId == netId)) {
+                const int adjL = (l == 0) ? 1 : (l == m_gridLayers - 1 ? m_gridLayers - 2 : -1);
+                if (adjL >= 0 && isViaPassable(gCenter.x(), gCenter.y(), netId, nullptr, l, adjL)) {
+                    const QPointF gPos = gridToScene(gCenter.x(), gCenter.y());
+                    QVector<QPointF> stub = makeLegalStub(padPos, gPos, QPointF(), true,
+                                                          physLayer, netName, reqCl, neckWidth);
+                    const double gap = stubMinForeignClearance(stub, physLayer, netName, halfW);
+                    if (gap > shortFloor) {
+                        bool alreadyPresent = false;
+                        for (const auto& existing : results) {
+                            if (existing.x == gCenter.x() && existing.y == gCenter.y() && existing.layer == l) {
+                                alreadyPresent = true;
+                                break;
+                            }
+                        }
+                        if (!alreadyPresent) {
+                            EscapeCandidate vippo;
+                            vippo.x = gCenter.x();
+                            vippo.y = gCenter.y();
+                            vippo.layer = l;
+                            vippo.minGap = gap;
+                            vippo.stubCost = QLineF(padPos, gPos).length() + 0.15;
+                            results.append(vippo);
+                            added++;
+                        }
+                    }
+                }
+            }
+        }
         if (hasCenterFallback && added < 3) {
             bestCenterFallback.stubCost += 0.25;
             results.append(bestCenterFallback);
@@ -1645,7 +1814,7 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
 
         m_astarClosedGen[cKey] = stamp;
 
-        auto relaxNeighbor = [&](int nx, int ny, int nLayer, bool isVia, double viaExtraCost) {
+        auto relaxNeighbor = [&](int nx, int ny, int nLayer, bool isVia, double viaExtraCost, double congestionExtra = 0.0) {
             const int nKey = flatIndex(nx, ny, nLayer);
             if (nKey < 0 || m_astarClosedGen[nKey] == stamp) return;
 
@@ -1694,6 +1863,10 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
 
             const GridCell* cell = cellAt(nx, ny, nLayer);
             if (cell) moveCost += cell->occupancyCost;
+            if (nKey >= 0 && nKey < static_cast<int>(m_historyCost.size())) {
+                moveCost += static_cast<double>(m_historyCost[nKey]);
+            }
+            moveCost += congestionExtra;
 
             const double tentativeG = current.gCost + moveCost;
             const bool isOpen = (m_astarOpenGen[nKey] == stamp);
@@ -1751,16 +1924,19 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
 
             const int nKeyCheck = flatIndex(nx, ny, current.layer);
             const bool isGoalCell = (nKeyCheck >= 0 && goalKeys.contains(nKeyCheck));
+            double congestionPen = 0.0;
             if (isGoalCell) {
                 const GridCell* gc = cellAt(nx, ny, current.layer);
                 if (!gc || (gc->netId != 0 && gc->netId != connNetId)) continue;
             } else {
-                if (!isCellPassable(nx, ny, current.layer, connNetId, &blockingSet, effHalfW)) continue;
+                if (!isCellPassable(nx, ny, current.layer, connNetId, &blockingSet, effHalfW, &congestionPen)) continue;
                 if (dxArr[i] != 0 && dyArr[i] != 0) {
-                    if (!isCellPassable(current.x + dxArr[i], current.y, current.layer, connNetId, nullptr, effHalfW) ||
-                        !isCellPassable(current.x, current.y + dyArr[i], current.layer, connNetId, nullptr, effHalfW)) {
+                    double diagPen1 = 0.0, diagPen2 = 0.0;
+                    if (!isCellPassable(current.x + dxArr[i], current.y, current.layer, connNetId, nullptr, effHalfW, &diagPen1) ||
+                        !isCellPassable(current.x, current.y + dyArr[i], current.layer, connNetId, nullptr, effHalfW, &diagPen2)) {
                         continue;
                     }
+                    congestionPen += 0.5 * (diagPen1 + diagPen2);
                 }
             }
 
@@ -1771,7 +1947,7 @@ bool PCBAutoRouter::findPathBounded(const UnroutedConnection& conn, QVector<ASta
                 }
             }
 
-            relaxNeighbor(nx, ny, current.layer, false, 0.0);
+            relaxNeighbor(nx, ny, current.layer, false, 0.0, congestionPen);
         }
 
         // Via transitions: enforce maxViasPerNet, blind/buried Z-span, and multi-layer load spreading
@@ -1850,7 +2026,9 @@ int PCBAutoRouter::gridLayerIndex(int physicalLayer) const {
 
 bool PCBAutoRouter::isCellPassable(int x, int y, int layer, int32_t netId,
                                    QSet<QString>* blockingOut,
-                                   double overrideHalfWidth) const {
+                                   double overrideHalfWidth,
+                                   double* congestionPenaltyOut) const {
+    if (congestionPenaltyOut) *congestionPenaltyOut = 0.0;
     if (!isValidCell(x, y, layer)) return false;
 
     const int layerOff = layer * m_gridHeight * m_gridWidth;
@@ -1861,7 +2039,12 @@ bool PCBAutoRouter::isCellPassable(int x, int y, int layer, int32_t netId,
         if (blockingOut && cell->netId < m_netNameById.size()) {
             blockingOut->insert(m_netNameById[cell->netId]);
         }
-        return false;
+        // In PathFinder negotiation mode, router-created traces (blocked bit 1 == 0) are soft-negotiable
+        if (m_allowNegotiatedOverlap && cell->traceOccupied && (cell->blocked & 2) == 0) {
+            if (congestionPenaltyOut) *congestionPenaltyOut += m_presentCongestionCost;
+        } else {
+            return false;
+        }
     }
 
     const NetRule& ruleA = netRuleById(netId);
@@ -1894,6 +2077,7 @@ bool PCBAutoRouter::isCellPassable(int x, int y, int layer, int32_t netId,
     const int y1 = qMin(m_gridHeight - 1, y + k);
     const int x0 = qMax(0, x - k);
     const int x1 = qMin(m_gridWidth - 1, x + k);
+    bool chargedNeighborPenalty = false;
 
     for (int ny = y0; ny <= y1; ++ny) {
         const int dy = ny - y;
@@ -1920,7 +2104,14 @@ bool PCBAutoRouter::isCellPassable(int x, int y, int layer, int32_t netId,
                     if (blockingOut && neighbor.netId < m_netNameById.size()) {
                         blockingOut->insert(m_netNameById[neighbor.netId]);
                     }
-                    return false;
+                    if (m_allowNegotiatedOverlap && neighbor.traceOccupied && (neighbor.blocked & 2) == 0) {
+                        if (!chargedNeighborPenalty && congestionPenaltyOut) {
+                            *congestionPenaltyOut += m_presentCongestionCost * 0.6;
+                            chargedNeighborPenalty = true;
+                        }
+                    } else {
+                        return false;
+                    }
                 }
             }
         }
@@ -1995,7 +2186,9 @@ bool PCBAutoRouter::isViaPassable(int cx, int cy, int32_t netId, double* penalty
     if (viaBlocked) return false;
 
     // 2. Zero-allocation spatial pad/drill keepout check (SMD pads only block if inside via Z-span)
-    const double foreignKeepout = qMax(m_config.viaRadius + effViaClearance + 0.01, m_config.viaDrillKeepoutRadius);
+    const double foreignKeepout = m_config.allowViaInPad
+        ? (m_config.viaRadius + effViaClearance + 0.01)
+        : qMax(m_config.viaRadius + effViaClearance + 0.01, m_config.viaDrillKeepoutRadius);
     const double sameNetKeepout = m_config.viaDrillKeepoutRadius;
     const double queryR = qMax(foreignKeepout, sameNetKeepout);
     bool padBlocked = false;
@@ -2010,6 +2203,10 @@ bool PCBAutoRouter::isViaPassable(int cx, int cy, int32_t netId, double* penalty
                 }
             }
             const bool isSameNet = (pad.netId != 0 && pad.netId == netId);
+            // HDI VIPPO: microvias are permitted inside same-net SMD pads (TH pads still keep drill clearance)
+            if (m_config.allowViaInPad && isSameNet && !pad.isTH) {
+                return true;
+            }
             const double kMargin = isSameNet ? sameNetKeepout : foreignKeepout;
             if (pad.sceneRect.adjusted(-kMargin, -kMargin, kMargin, kMargin).contains(pos)) {
                 padBlocked = true;
@@ -2054,10 +2251,14 @@ bool PCBAutoRouter::isViaPassable(int cx, int cy, int32_t netId, double* penalty
 
                 const double distSq = double(r2) * spacingSq;
 
+                // On outer pad layers in VIPPO mode, exact geometric foreign-pad clearance was already
+                // verified in Step 2; avoid rejecting quantized adjacent pad cells while keeping traces/pours strict
+                const bool skipQuantizedPadHalo = m_config.allowViaInPad && !cell.traceOccupied &&
+                                                  (l == zMin || l == zMax) && r2 > 0 && cell.netId != 0;
                 if (cell.netId == 0) {
                     if (distSq < hardMinSq) return false;
                 } else if (cell.netId != netId) {
-                    if (distSq < hardMinSq) return false;
+                    if (!skipQuantizedPadHalo && distSq < hardMinSq) return false;
                     if (penaltyOut && distSq < prefSq) {
                         const double dist = std::sqrt(distSq);
                         const double deficit = preferred - dist;
@@ -2596,8 +2797,19 @@ ViaItem* PCBAutoRouter::createVia(QPointF pos, int startLayer, int endLayer, con
 
     const NetClass nc = NetClassManager::instance().getClassForNet(netName);
     if (via->model()) {
-        if (nc.viaDiameter > 0.001) via->model()->setDiameter(nc.viaDiameter);
-        if (nc.viaDrill > 0.001) via->model()->setDrillSize(nc.viaDrill);
+        double dia = (nc.viaDiameter > 0.001) ? nc.viaDiameter : 0.6;
+        double drill = (nc.viaDrill > 0.001) ? nc.viaDrill : 0.3;
+        if (m_config.allowBlindBuriedVias || m_config.allowViaInPad) {
+            if (m_config.viaRadius > 0.05) {
+                dia = qMin(dia, m_config.viaRadius * 2.0);
+            }
+            drill = qMax(0.10, qMin(drill, dia * 0.55));
+        } else if (m_config.viaRadius > 0.05 && m_config.viaRadius * 2.0 < dia) {
+            dia = m_config.viaRadius * 2.0;
+            drill = qMax(0.15, qMin(drill, dia * 0.55));
+        }
+        via->model()->setDiameter(dia);
+        via->model()->setDrillSize(drill);
     }
 
     m_scene->addItem(via);
@@ -2651,6 +2863,81 @@ int PCBAutoRouter::ripUpWorstTraces(int count, const QSet<QString>& failedNets) 
             removed++;
         }
     }
+
+    QHash<QString, QVector<QPair<QPointF, QPointF>>> traceEndpointsByNet;
+    for (auto* item : m_scene->items()) {
+        if (auto* trace = dynamic_cast<TraceItem*>(item)) {
+            if (trace->layer() == PCBLayerManager::EdgeCuts) continue;
+            traceEndpointsByNet[trace->netName()].append(
+                {trace->mapToScene(trace->startPoint()), trace->mapToScene(trace->endPoint())});
+        }
+    }
+
+    QList<ViaItem*> orphanVias;
+    for (ViaItem* via : m_routerCreatedVias) {
+        if (!via || via->scene() != m_scene) continue;
+        const QPointF vPos = via->scenePos();
+        bool connected = false;
+        auto it = traceEndpointsByNet.constFind(via->netName());
+        if (it != traceEndpointsByNet.constEnd()) {
+            for (const auto& ep : it.value()) {
+                if (QLineF(ep.first, vPos).length() < 0.5 || QLineF(ep.second, vPos).length() < 0.5) {
+                    connected = true;
+                    break;
+                }
+            }
+        }
+        if (!connected) orphanVias.append(via);
+    }
+
+    for (ViaItem* via : orphanVias) {
+        m_routerCreatedVias.remove(via);
+        m_scene->removeItem(via);
+        delete via;
+        removed++;
+    }
+
+    return removed;
+}
+
+void PCBAutoRouter::accumulatePathFinderHistory(const QSet<QString>& conflictNets, float historyStep) {
+    if (conflictNets.isEmpty() || m_historyCost.size() != m_grid.size() || historyStep <= 0.0f) {
+        return;
+    }
+    QSet<int32_t> targetIds;
+    for (const QString& n : conflictNets) {
+        const int32_t nid = netIdFor(n);
+        if (nid > 0) targetIds.insert(nid);
+    }
+    if (targetIds.isEmpty()) return;
+
+    const size_t total = m_grid.size();
+    for (size_t idx = 0; idx < total; ++idx) {
+        const GridCell& gc = m_grid[idx];
+        if (gc.traceOccupied && (gc.blocked & 2) == 0 && targetIds.contains(gc.netId)) {
+            m_historyCost[idx] += historyStep;
+        }
+    }
+}
+
+int PCBAutoRouter::ripUpSpecificNets(const QSet<QString>& netsToRip) {
+    if (netsToRip.isEmpty() || m_routerCreatedTraces.isEmpty()) return 0;
+
+    int removed = 0;
+    QList<TraceItem*> toRemove;
+    for (auto* trace : m_routerCreatedTraces) {
+        if (trace && trace->scene() == m_scene && netsToRip.contains(trace->netName())) {
+            toRemove.append(trace);
+        }
+    }
+    for (TraceItem* t : toRemove) {
+        m_routerCreatedTraces.remove(t);
+        m_scene->removeItem(t);
+        delete t;
+        removed++;
+    }
+
+    if (removed == 0) return 0;
 
     QHash<QString, QVector<QPair<QPointF, QPointF>>> traceEndpointsByNet;
     for (auto* item : m_scene->items()) {

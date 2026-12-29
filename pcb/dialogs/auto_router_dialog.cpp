@@ -235,6 +235,14 @@ void AutoRouterDialog::setupOptionsTab() {
     m_blindBuriedViasCheck = new QCheckBox("Blind/Buried Vias (HDI)", this);
     m_blindBuriedViasCheck->setChecked(false);
     layerBtnLayout->addWidget(m_blindBuriedViasCheck);
+
+    m_viaInPadCheck = new QCheckBox("Via-in-Pad (HDI VIPPO)", this);
+    m_viaInPadCheck->setChecked(false);
+    m_viaInPadCheck->setToolTip("Allow blind laser microvias directly inside fine-pitch SMD pads (automatically enables HDI vias).");
+    connect(m_viaInPadCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked && m_blindBuriedViasCheck) m_blindBuriedViasCheck->setChecked(true);
+    });
+    layerBtnLayout->addWidget(m_viaInPadCheck);
     layerBtnLayout->addStretch();
     layerMainLayout->addLayout(layerBtnLayout);
 
@@ -263,6 +271,11 @@ void AutoRouterDialog::setupOptionsTab() {
     m_optimizeLengthCheck = new QCheckBox("Optimize for shortest trace length (Euclidean heuristic)");
     m_optimizeLengthCheck->setChecked(true);
     advLayout->addWidget(m_optimizeLengthCheck);
+
+    m_negotiatedCongestionCheck = new QCheckBox("PathFinder negotiated congestion routing (iterative history-based rip-up)", this);
+    m_negotiatedCongestionCheck->setChecked(false);
+    m_negotiatedCongestionCheck->setToolTip("Negotiates congested corridors across rounds using persistent history costs, followed by a strict DRC-clean legalization pass.");
+    advLayout->addWidget(m_negotiatedCongestionCheck);
 
     layout->addWidget(advGroup);
 
@@ -422,6 +435,17 @@ PCBAutoRouter::RouterConfig AutoRouterDialog::collectConfig() {
     }
     if (m_blindBuriedViasCheck) {
         config.allowBlindBuriedVias = m_blindBuriedViasCheck->isChecked();
+    }
+    if (m_viaInPadCheck) {
+        config.allowViaInPad = m_viaInPadCheck->isChecked();
+        if (config.allowViaInPad) {
+            config.allowBlindBuriedVias = true;
+            config.viaRadius = 0.13;
+            config.viaToViaSpacing = 0.35;
+        }
+    }
+    if (m_negotiatedCongestionCheck) {
+        config.enableNegotiatedCongestion = m_negotiatedCongestionCheck->isChecked();
     }
 
     config.enabledLayerIds.clear();

@@ -89,6 +89,9 @@ public:
         int targetLayerCount = 0;         // 0 = use PCBLayerManager count; or explicit 2/4/6/8..32
         QSet<int> enabledLayerIds;        // Active stackup copper layers (F.Cu, B.Cu, In1.Cu..In30.Cu)
         bool allowBlindBuriedVias = false;// false = through-hole vias; true = HDI blind/buried vias
+        bool allowViaInPad = false;       // HDI microvia-in-pad (VIPPO) for fine-pitch SMD pads
+        bool enableNegotiatedCongestion = false; // PathFinder iterative history-based congestion negotiation
+        int maxNegotiationRounds = 4;     // PathFinder negotiation rounds before final strict legalization
         double layerLoadBalanceWeight = 0.08; // Mild load-spreading weight across 4-8+ layers
         bool enableDirectionalBias = true; // Apply orthogonal Manhattan direction preference per layer
         double directionalBiasPenalty = 1.6; // Penalty multiplier for off-direction moves on a layer
@@ -163,7 +166,7 @@ private:
     struct GridCell {
         int32_t netId = 0;               // 0 = empty/un-netted/multi-net; 1..N = net index
         float occupancyCost = 0.0f;      // Soft cost penalty
-        uint8_t blocked = 0;             // Obstacle (pad, copper pour, keepout, foreign copper)
+        uint8_t blocked = 0;             // Bit 0: occupied; Bit 1: fixed hard obstacle (pad/pour/user-trace)
         uint8_t isBoardEdge = 0;         // Outside closed Edge.Cuts contour
         uint8_t traceOccupied = 0;       // Existing trace
         uint8_t nearBlocked = 0;         // 1 = at least one blocked cell within m_nearHaloRadius
@@ -242,7 +245,7 @@ private:
     GridCell* cellAt(int x, int y, int layer);
     const GridCell* cellAt(int x, int y, int layer) const;
     bool isValidCell(int x, int y, int layer) const;
-    void markCellOccupied(int x, int y, int layer, const QString& netName);
+    void markCellOccupied(int x, int y, int layer, const QString& netName, bool isFixed = true);
 
     // Coordinate conversion
     QPointF gridToScene(int gx, int gy) const;
@@ -255,7 +258,8 @@ private:
     double heuristic(int x1, int y1, int x2, int y2) const;
     bool isCellPassable(int x, int y, int layer, int32_t netId,
                         QSet<QString>* blockingOut = nullptr,
-                        double overrideHalfWidth = -1.0) const;
+                        double overrideHalfWidth = -1.0,
+                        double* congestionPenaltyOut = nullptr) const;
     bool isViaPassable(int cx, int cy, int32_t netId, double* penaltyOut = nullptr, int fromLayerIdx = -1, int toLayerIdx = -1) const;
     QList<AStarNode> getNeighbors(const AStarNode& node, const QString& netName) const;
 
@@ -433,6 +437,14 @@ private:
     std::vector<uint32_t> m_astarClosedGen;
     uint32_t m_astarStamp = 0;
     std::vector<AStarNode> m_astarNodes;
+
+    // PathFinder negotiated congestion state (persists across rip-up/negotiation rounds)
+    std::vector<float> m_historyCost;
+    bool m_allowNegotiatedOverlap = false;
+    double m_presentCongestionCost = 12.0;
+    QSet<QString> m_negotiatedConflictNets;
+    void accumulatePathFinderHistory(const QSet<QString>& conflictNets, float historyStep);
+    int ripUpSpecificNets(const QSet<QString>& netsToRip);
 
     int m_currentConnection = 0;
     int m_totalConnections = 0;

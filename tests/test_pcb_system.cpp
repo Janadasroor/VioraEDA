@@ -1939,4 +1939,164 @@ void TestPCBSystem::testAutoRouterFinePitchEscapeAndNonCopperPads() {
     }
 }
 
+void TestPCBSystem::testAutoRouterPathFinderAndVippo() {
+    // Part 1: Trapped center SMD pad in a dense 3x3 ring escapes cleanly via HDI VIPPO microvia
+    {
+        QGraphicsScene scene;
+        PCBLayerManager::instance().setCopperLayerCount(4);
+
+        // 20x20 mm board outline
+        auto addEdge = [&](QPointF a, QPointF b) {
+            auto* e = new TraceItem(a, b, 0.15);
+            e->setLayer(PCBLayerManager::EdgeCuts);
+            scene.addItem(e);
+        };
+        addEdge({0, 0}, {20, 0});
+        addEdge({20, 0}, {20, 20});
+        addEdge({20, 20}, {0, 20});
+        addEdge({0, 20}, {0, 0});
+
+        // 3x3 fine-pitch BGA-like SMD pad ring centered at (6.0, 6.0), pitch 0.75 mm, pad 0.40x0.40 mm
+        // Outer 8 pads belong to GND_RING; center pad at (6.0, 6.0) belongs to TRAPPED_SIG
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                auto* p = new PadItem(QPointF(6.0 + dx * 0.75, 6.0 + dy * 0.75), 0.40);
+                p->setDrillSize(0.0);
+                p->setLayer(PCBLayerManager::TopCopper);
+                p->setNetName((dx == 0 && dy == 0) ? "TRAPPED_SIG" : "GND_RING");
+                scene.addItem(p);
+            }
+        }
+        // Destination pad for TRAPPED_SIG on F.Cu at (14.0, 6.0)
+        auto* dst = new PadItem(QPointF(14.0, 6.0), 0.60);
+        dst->setDrillSize(0.0);
+        dst->setLayer(PCBLayerManager::TopCopper);
+        dst->setNetName("TRAPPED_SIG");
+        scene.addItem(dst);
+
+        PCBAutoRouter router(&scene);
+        PCBAutoRouter::RouterConfig cfg;
+        cfg.targetLayerCount = 4;
+        cfg.allowViaInPad = true;
+        cfg.viaRadius = 0.13;
+        cfg.viaToViaSpacing = 0.35;
+        cfg.gridSpacing = 0.25;
+        cfg.clearance = 0.12;
+        cfg.viaClearance = 0.12;
+        cfg.edgeClearance = 0.25;
+        cfg.enablePadNeckDown = true;
+        cfg.minNeckDownWidth = 0.12;
+        cfg.allowDiagonals = true;
+        cfg.maxIterations = 12000;
+        cfg.reportProgress = false;
+
+        const bool ok = router.routeNet("TRAPPED_SIG", cfg);
+        QVERIFY2(ok, "VIPPO should escape trapped center SMD pad onto inner layer");
+
+        // Verify created microvia honors configured viaRadius (diameter <= 0.26 mm)
+        int microviaCount = 0;
+        for (auto* item : scene.items()) {
+            if (auto* via = dynamic_cast<ViaItem*>(item)) {
+                QVERIFY2(via->diameter() <= 0.27, qPrintable(QString("Expected microvia <= 0.26mm, got %1").arg(via->diameter())));
+                microviaCount++;
+            }
+        }
+        QVERIFY2(microviaCount >= 1, "Expected at least one HDI microvia for VIPPO escape");
+
+        PCBDRC drc;
+        drc.rules().setMinClearance(0.12);
+        drc.rules().setCopperToEdge(0.25);
+        drc.runQuickCheck(&scene);
+        int shorts = 0;
+        for (const auto& v : drc.violations()) {
+            if (v.severity() == DRCViolation::Error && v.type() == DRCViolation::ShortCircuit) shorts++;
+        }
+        QCOMPARE(shorts, 0);
+    }
+
+    // Part 2: PathFinder negotiated congestion + strict final legalization guarantees 0 DRC shorts
+    {
+        QGraphicsScene scene;
+        PCBLayerManager::instance().setCopperLayerCount(2);
+
+        auto addEdge = [&](QPointF a, QPointF b) {
+            auto* e = new TraceItem(a, b, 0.15);
+            e->setLayer(PCBLayerManager::EdgeCuts);
+            scene.addItem(e);
+        };
+        addEdge({0, 0}, {30, 0});
+        addEdge({30, 0}, {30, 14});
+        addEdge({30, 14}, {0, 14});
+        addEdge({0, 14}, {0, 0});
+
+        // 4 crossing nets in a narrow corridor
+        for (int i = 0; i < 4; ++i) {
+            const QString net = QString("PF_NET_%1").arg(i);
+            auto* p1 = new PadItem(QPointF(3.0, 3.0 + i * 2.5), 0.8);
+            p1->setDrillSize(0.0);
+            p1->setLayer(PCBLayerManager::TopCopper);
+            p1->setNetName(net);
+            scene.addItem(p1);
+
+            auto* p2 = new PadItem(QPointF(27.0, 3.0 + (3 - i) * 2.5), 0.8);
+            p2->setDrillSize(0.0);
+            p2->setLayer(PCBLayerManager::TopCopper);
+            p2->setNetName(net);
+            scene.addItem(p2);
+        }
+
+        PCBAutoRouter router(&scene);
+        PCBAutoRouter::RouterConfig cfg;
+        cfg.targetLayerCount = 2;
+        cfg.gridSpacing = 0.5;
+        cfg.clearance = 0.20;
+        cfg.viaClearance = 0.20;
+        cfg.edgeClearance = 0.30;
+        cfg.enableNegotiatedCongestion = true;
+        cfg.maxNegotiationRounds = 3;
+        cfg.maxRipUpRounds = 2;
+        cfg.heuristicWeight = 1.25;
+        cfg.maxIterations = 10000;
+        cfg.reportProgress = false;
+
+        const auto stats = router.routeAll(cfg);
+        QCOMPARE(stats.routedConnections, 4);
+        QCOMPARE(stats.failedConnections, 0);
+
+        PCBDRC drc;
+        drc.rules().setMinClearance(0.20);
+        drc.rules().setCopperToEdge(0.30);
+        drc.runQuickCheck(&scene);
+        int shorts = 0, clErrors = 0;
+        for (const auto& v : drc.violations()) {
+            if (v.severity() == DRCViolation::Error) {
+                if (v.type() == DRCViolation::ShortCircuit) shorts++;
+                if (v.type() == DRCViolation::ClearanceViolation) clErrors++;
+            }
+        }
+        QCOMPARE(shorts, 0);
+        QCOMPARE(clErrors, 0);
+    }
+
+    // Part 3: AutoRouterDialog exposes VIPPO & PathFinder checkboxes cleanly
+    {
+        QGraphicsScene scene;
+        AutoRouterDialog dlg(&scene);
+        QVERIFY(dlg.m_viaInPadCheck != nullptr);
+        QVERIFY(dlg.m_negotiatedCongestionCheck != nullptr);
+        QVERIFY(!dlg.m_viaInPadCheck->isChecked());
+        QVERIFY(!dlg.m_negotiatedCongestionCheck->isChecked());
+
+        dlg.m_viaInPadCheck->setChecked(true);
+        QVERIFY(dlg.m_blindBuriedViasCheck->isChecked());
+        dlg.m_negotiatedCongestionCheck->setChecked(true);
+
+        const auto cfg = dlg.collectConfig();
+        QVERIFY(cfg.allowViaInPad);
+        QVERIFY(cfg.allowBlindBuriedVias);
+        QVERIFY(qAbs(cfg.viaRadius - 0.13) < 1e-4);
+        QVERIFY(cfg.enableNegotiatedCongestion);
+    }
+}
+
 QTEST_MAIN(TestPCBSystem)
