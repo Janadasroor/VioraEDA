@@ -109,6 +109,15 @@ void MainWindow::applyTheme() {
     for (auto dock : findChildren<QDockWidget*>()) {
         dock->setStyleSheet(theme->dockStylesheet());
     }
+    for (QTabBar* tb : findChildren<QTabBar*>()) {
+        QFont f = tb->font();
+        f.setPixelSize(11);
+        f.setWeight(QFont::DemiBold);
+        tb->setFont(f);
+        tb->setElideMode(Qt::ElideNone);
+        tb->setExpanding(false);
+        tb->setUsesScrollButtons(false);
+    }
     
     const bool isLight = (theme->type() == PCBTheme::Light);
     const QString hoverBg = isLight ? "#e2e8f0" : theme->panelBorder().lighter(115).name();
@@ -944,10 +953,19 @@ void MainWindow::ensureRightBottomDockTabs() {
     tabifyDockWidget(m_layerDock, m_geminiDock);
     setTabPosition(Qt::RightDockWidgetArea, QTabWidget::South);
     m_layerDock->raise();
-    for (QTabBar* tb : findChildren<QTabBar*>()) {
-        tb->setElideMode(Qt::ElideNone);
-        tb->setExpanding(false);
-    }
+    auto configureDockTabBars = [this]() {
+        for (QTabBar* tb : findChildren<QTabBar*>()) {
+            QFont f = tb->font();
+            f.setPixelSize(11);
+            f.setWeight(QFont::DemiBold);
+            tb->setFont(f);
+            tb->setElideMode(Qt::ElideNone);
+            tb->setExpanding(false);
+            tb->setUsesScrollButtons(false);
+        }
+    };
+    configureDockTabBars();
+    QTimer::singleShot(0, this, configureDockTabBars);
 }
 
 void MainWindow::ensureGeminiPanelInitialized() {
