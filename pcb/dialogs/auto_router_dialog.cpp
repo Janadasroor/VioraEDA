@@ -92,6 +92,18 @@ void AutoRouterDialog::setupOptionsTab() {
     m_netFilterCombo->addItems({"All Unrouted Nets", "Signal Nets Only", "Power & Ground Nets Only"});
     execLayout->addRow("Net Target Scope:", m_netFilterCombo);
 
+    m_routingPresetCombo = new QComboBox();
+    m_routingPresetCombo->addItems({
+        "Fast (Quick Draft)",
+        "Balanced (Recommended)",
+        "Thorough (High Completion)",
+        "Custom"
+    });
+    m_routingPresetCombo->setToolTip("Tunes weighted A*, iteration budget, and rip-up passes for speed vs. completion rate.");
+    connect(m_routingPresetCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &AutoRouterDialog::applyRoutingPreset);
+    execLayout->addRow("Routing Preset:", m_routingPresetCombo);
+
     layout->addWidget(execGroup);
 
     // 2. Grid & Clearance Geometry Card
@@ -129,16 +141,44 @@ void AutoRouterDialog::setupOptionsTab() {
     m_clearanceSpin->setSuffix(" mm");
     gridLayout->addRow("Clearance Spacing:", m_clearanceSpin);
 
+    m_heuristicWeightSpin = new QDoubleSpinBox();
+    m_heuristicWeightSpin->setRange(1.0, 2.5);
+    m_heuristicWeightSpin->setDecimals(2);
+    m_heuristicWeightSpin->setSingleStep(0.05);
+    m_heuristicWeightSpin->setValue(1.25);
+    m_heuristicWeightSpin->setToolTip("Weighted A* heuristic multiplier (1.00 = exact shortest path; 1.25–1.60 = faster convergence on large dense boards).");
+    gridLayout->addRow("Weighted A* Factor:", m_heuristicWeightSpin);
+
     m_maxIterSpin = new QSpinBox();
     m_maxIterSpin->setRange(1000, 1000000);
     m_maxIterSpin->setSingleStep(10000);
-    m_maxIterSpin->setValue(50000);
+    m_maxIterSpin->setValue(30000);
     gridLayout->addRow("Max A* Iterations:", m_maxIterSpin);
 
     m_maxRipUpRoundsSpin = new QSpinBox();
     m_maxRipUpRoundsSpin->setRange(0, 20);
-    m_maxRipUpRoundsSpin->setValue(3);
+    m_maxRipUpRoundsSpin->setValue(2);
     gridLayout->addRow("Max Rip-Up Retries:", m_maxRipUpRoundsSpin);
+
+    m_maxRipUpCountSpin = new QSpinBox();
+    m_maxRipUpCountSpin->setRange(10, 2000);
+    m_maxRipUpCountSpin->setSingleStep(50);
+    m_maxRipUpCountSpin->setValue(250);
+    gridLayout->addRow("Max Rip-Up Traces/Round:", m_maxRipUpCountSpin);
+
+    auto markCustomPreset = [this]() {
+        if (!m_applyingPreset && m_routingPresetCombo && m_routingPresetCombo->currentIndex() != 3) {
+            m_applyingPreset = true;
+            m_routingPresetCombo->setCurrentIndex(3);
+            m_applyingPreset = false;
+        }
+    };
+    connect(m_heuristicWeightSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, markCustomPreset);
+    connect(m_maxIterSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, markCustomPreset);
+    connect(m_maxRipUpRoundsSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, markCustomPreset);
+    connect(m_maxRipUpCountSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, markCustomPreset);
+
+    m_routingPresetCombo->setCurrentIndex(1); // Balanced (Recommended)
 
     layout->addWidget(gridGroup);
 
@@ -327,12 +367,51 @@ void AutoRouterDialog::rebuildLayerCheckboxes() {
     }
 }
 
+void AutoRouterDialog::applyRoutingPreset(int presetIndex) {
+    if (m_applyingPreset || !m_heuristicWeightSpin || !m_maxIterSpin ||
+        !m_maxRipUpRoundsSpin || !m_maxRipUpCountSpin) {
+        return;
+    }
+    if (presetIndex < 0 || presetIndex > 2) return; // Custom
+
+    m_applyingPreset = true;
+    switch (presetIndex) {
+        case 0: // Fast (Quick Draft)
+            m_heuristicWeightSpin->setValue(1.60);
+            m_maxIterSpin->setValue(15000);
+            m_maxRipUpRoundsSpin->setValue(1);
+            m_maxRipUpCountSpin->setValue(150);
+            break;
+        case 1: // Balanced (Recommended)
+            m_heuristicWeightSpin->setValue(1.25);
+            m_maxIterSpin->setValue(30000);
+            m_maxRipUpRoundsSpin->setValue(2);
+            m_maxRipUpCountSpin->setValue(250);
+            break;
+        case 2: // Thorough (High Completion)
+            m_heuristicWeightSpin->setValue(1.60);
+            m_maxIterSpin->setValue(50000);
+            m_maxRipUpRoundsSpin->setValue(3);
+            m_maxRipUpCountSpin->setValue(400);
+            break;
+        default:
+            break;
+    }
+    m_applyingPreset = false;
+}
+
 PCBAutoRouter::RouterConfig AutoRouterDialog::collectConfig() {
     PCBAutoRouter::RouterConfig config;
     config.gridSpacing = m_gridSpacingSpin->value();
     config.clearance = m_clearanceSpin->value();
+    if (m_heuristicWeightSpin) {
+        config.heuristicWeight = m_heuristicWeightSpin->value();
+    }
     config.maxIterations = m_maxIterSpin->value();
     config.maxRipUpRounds = m_maxRipUpRoundsSpin->value();
+    if (m_maxRipUpCountSpin) {
+        config.maxRipUpCount = m_maxRipUpCountSpin->value();
+    }
     config.allowDiagonals = m_diagonalCheck->isChecked();
     config.optimizeTraceLength = m_optimizeLengthCheck->isChecked();
     config.enableDirectionalBias = m_directionalBiasCheck->isChecked();

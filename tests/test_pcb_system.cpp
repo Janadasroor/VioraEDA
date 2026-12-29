@@ -1442,6 +1442,39 @@ void TestPCBSystem::testAutoRouterDialogUndoAndDRCResults() {
     scene.addItem(preTrace);
 
     AutoRouterDialog dlg(&scene, nullptr, &undoStack);
+
+    // Verify Fast / Balanced / Thorough presets and manual Custom transition
+    QVERIFY(dlg.m_routingPresetCombo != nullptr);
+    QVERIFY(dlg.m_heuristicWeightSpin != nullptr);
+    QVERIFY(dlg.m_maxRipUpCountSpin != nullptr);
+    QCOMPARE(dlg.m_routingPresetCombo->currentIndex(), 1); // Balanced default
+    {
+        const auto cfgBal = dlg.collectConfig();
+        QVERIFY(std::abs(cfgBal.heuristicWeight - 1.25) < 1e-4);
+        QCOMPARE(cfgBal.maxIterations, 30000);
+        QCOMPARE(cfgBal.maxRipUpRounds, 2);
+        QCOMPARE(cfgBal.maxRipUpCount, 250);
+    }
+    dlg.m_routingPresetCombo->setCurrentIndex(0); // Fast
+    {
+        const auto cfgFast = dlg.collectConfig();
+        QVERIFY(std::abs(cfgFast.heuristicWeight - 1.60) < 1e-4);
+        QCOMPARE(cfgFast.maxIterations, 15000);
+        QCOMPARE(cfgFast.maxRipUpRounds, 1);
+        QCOMPARE(cfgFast.maxRipUpCount, 150);
+    }
+    dlg.m_routingPresetCombo->setCurrentIndex(2); // Thorough
+    {
+        const auto cfgThor = dlg.collectConfig();
+        QVERIFY(std::abs(cfgThor.heuristicWeight - 1.60) < 1e-4);
+        QCOMPARE(cfgThor.maxIterations, 50000);
+        QCOMPARE(cfgThor.maxRipUpRounds, 3);
+        QCOMPARE(cfgThor.maxRipUpCount, 400);
+    }
+    dlg.m_heuristicWeightSpin->setValue(1.40);
+    QCOMPARE(dlg.m_routingPresetCombo->currentIndex(), 3); // Custom
+    QVERIFY(std::abs(dlg.collectConfig().heuristicWeight - 1.40) < 1e-4);
+
     dlg.m_ripUpCheck->setChecked(true);
     dlg.m_gridSpacingSpin->setValue(0.5);
     dlg.m_clearanceSpin->setValue(0.2);

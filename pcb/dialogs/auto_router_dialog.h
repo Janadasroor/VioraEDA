@@ -63,15 +63,20 @@ private:
     QTabWidget* m_tabs;
 
     // Execution & Net Filtering Options
+    void applyRoutingPreset(int presetIndex);
     QCheckBox* m_ripUpCheck;
     QComboBox* m_netFilterCombo;
+    QComboBox* m_routingPresetCombo = nullptr;
+    bool m_applyingPreset = false;
 
     // Grid & Geometry Options
     QDoubleSpinBox* m_gridSpacingSpin;
     QDoubleSpinBox* m_clearanceSpin;
     QDoubleSpinBox* m_traceWidthSpin = nullptr;
+    QDoubleSpinBox* m_heuristicWeightSpin = nullptr;
     QSpinBox* m_maxIterSpin;
     QSpinBox* m_maxRipUpRoundsSpin;
+    QSpinBox* m_maxRipUpCountSpin = nullptr;
 
     // Stackup Layer Controls
     void rebuildLayerCheckboxes();
