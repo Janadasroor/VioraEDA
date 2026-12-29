@@ -142,22 +142,37 @@ void AutoRouterDialog::setupOptionsTab() {
 
     layout->addWidget(gridGroup);
 
-    // 3. Stackup Copper Layers Card
+    // 3. Stackup Copper Layers Card (2 / 4 / 6 / 8 Layers)
     QGroupBox* layerGroup = new QGroupBox("Stackup Routing Layers");
     QVBoxLayout* layerMainLayout = new QVBoxLayout(layerGroup);
-    QHBoxLayout* layerLayout = new QHBoxLayout();
 
-    m_layerChecks.clear();
-    const auto copperLayers = PCBLayerManager::instance().copperLayers();
-    for (const PCBLayer* layer : copperLayers) {
-        if (!layer) continue;
-        QCheckBox* chk = new QCheckBox(layer->name(), this);
-        chk->setChecked(true);
-        m_layerChecks[layer->id()] = chk;
-        layerLayout->addWidget(chk);
-    }
-    layerLayout->addStretch();
-    layerMainLayout->addLayout(layerLayout);
+    QHBoxLayout* stackPresetLayout = new QHBoxLayout();
+    stackPresetLayout->addWidget(new QLabel("Copper Stackup:", this));
+    m_layerCountCombo = new QComboBox(this);
+    m_layerCountCombo->addItem("2 Layers (F.Cu, B.Cu)", 2);
+    m_layerCountCombo->addItem("4 Layers (F.Cu, In1..In2, B.Cu)", 4);
+    m_layerCountCombo->addItem("6 Layers (F.Cu, In1..In4, B.Cu)", 6);
+    m_layerCountCombo->addItem("8 Layers (F.Cu, In1..In6, B.Cu)", 8);
+    const int curCount = PCBLayerManager::instance().copperLayerCount();
+    int presetIdx = m_layerCountCombo->findData(curCount);
+    if (presetIdx < 0) presetIdx = 0;
+    m_layerCountCombo->setCurrentIndex(presetIdx);
+    connect(m_layerCountCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        const int count = m_layerCountCombo->itemData(idx).toInt();
+        if (count >= 2) {
+            PCBLayerManager::instance().setCopperLayerCount(count);
+            rebuildLayerCheckboxes();
+        }
+    });
+    stackPresetLayout->addWidget(m_layerCountCombo);
+    stackPresetLayout->addStretch();
+    layerMainLayout->addLayout(stackPresetLayout);
+
+    m_layerChecksGrid = new QGridLayout();
+    m_layerChecksGrid->setHorizontalSpacing(12);
+    m_layerChecksGrid->setVerticalSpacing(4);
+    layerMainLayout->addLayout(m_layerChecksGrid);
+    rebuildLayerCheckboxes();
 
     QHBoxLayout* layerBtnLayout = new QHBoxLayout();
     m_selectAllLayersBtn = new QPushButton("Select All Layers", this);
@@ -176,6 +191,10 @@ void AutoRouterDialog::setupOptionsTab() {
         }
     });
     layerBtnLayout->addWidget(m_topBottomOnlyBtn);
+
+    m_blindBuriedViasCheck = new QCheckBox("Blind/Buried Vias (HDI)", this);
+    m_blindBuriedViasCheck->setChecked(false);
+    layerBtnLayout->addWidget(m_blindBuriedViasCheck);
     layerBtnLayout->addStretch();
     layerMainLayout->addLayout(layerBtnLayout);
 
@@ -287,6 +306,27 @@ void AutoRouterDialog::setupResultsTab() {
     m_tabs->addTab(scrollArea, "Results");
 }
 
+void AutoRouterDialog::rebuildLayerCheckboxes() {
+    if (!m_layerChecksGrid) return;
+    while (QLayoutItem* item = m_layerChecksGrid->takeAt(0)) {
+        if (QWidget* w = item->widget()) {
+            w->deleteLater();
+        }
+        delete item;
+    }
+    m_layerChecks.clear();
+    const auto copperLayers = PCBLayerManager::instance().copperLayers();
+    const int cols = 4;
+    for (int i = 0; i < copperLayers.size(); ++i) {
+        const PCBLayer* layer = copperLayers[i];
+        if (!layer) continue;
+        QCheckBox* chk = new QCheckBox(layer->name(), this);
+        chk->setChecked(true);
+        m_layerChecks[layer->id()] = chk;
+        m_layerChecksGrid->addWidget(chk, i / cols, i % cols);
+    }
+}
+
 PCBAutoRouter::RouterConfig AutoRouterDialog::collectConfig() {
     PCBAutoRouter::RouterConfig config;
     config.gridSpacing = m_gridSpacingSpin->value();
@@ -297,6 +337,13 @@ PCBAutoRouter::RouterConfig AutoRouterDialog::collectConfig() {
     config.optimizeTraceLength = m_optimizeLengthCheck->isChecked();
     config.enableDirectionalBias = m_directionalBiasCheck->isChecked();
     config.directionalBiasPenalty = m_biasPenaltySpin->value();
+
+    if (m_layerCountCombo) {
+        config.targetLayerCount = m_layerCountCombo->currentData().toInt();
+    }
+    if (m_blindBuriedViasCheck) {
+        config.allowBlindBuriedVias = m_blindBuriedViasCheck->isChecked();
+    }
 
     config.enabledLayerIds.clear();
     for (auto it = m_layerChecks.cbegin(); it != m_layerChecks.cend(); ++it) {
@@ -481,6 +528,19 @@ void AutoRouterDialog::displayResults(const PCBAutoRouter::RouteStats& stats) {
     html += QString("<tr><td><b>Rip-Ups Performed</b></td><td>%1</td></tr>").arg(stats.ripUpCount);
     html += QString("<tr><td><b>Total Trace Length</b></td><td>%1 mm</td></tr>").arg(stats.totalTraceLength, 0, 'f', 2);
     html += QString("<tr><td><b>A* Iterations</b></td><td>%1</td></tr>").arg(stats.iterations);
+    if (!stats.tracesPerLayer.isEmpty()) {
+        QStringList layerParts;
+        for (const PCBLayer* l : PCBLayerManager::instance().copperLayers()) {
+            if (!l) continue;
+            const int cnt = stats.tracesPerLayer.value(l->id(), 0);
+            if (cnt > 0) layerParts << QString("%1: %2").arg(l->name()).arg(cnt);
+        }
+        if (!layerParts.isEmpty()) {
+            html += QString("<tr><td><b>Active Layers (%1)</b></td><td>%2</td></tr>")
+                    .arg(stats.activeLayerCount)
+                    .arg(layerParts.join(", "));
+        }
+    }
     html += QString("<tr><td><b>DRC Check</b></td><td style='color: %1;'><b>%2 errors, %3 warnings</b></td></tr>")
             .arg(drcErrors > 0 ? "#ff5555" : (drcWarnings > 0 ? "#ffaa00" : "#55ff55"))
             .arg(drcErrors)

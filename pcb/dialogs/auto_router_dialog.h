@@ -21,6 +21,7 @@
 #include "pcb_auto_router.h"
 
 class QGraphicsScene;
+class QGridLayout;
 class QUndoStack;
 class TestPCBSystem;
 
@@ -73,9 +74,13 @@ private:
     QSpinBox* m_maxRipUpRoundsSpin;
 
     // Stackup Layer Controls
+    void rebuildLayerCheckboxes();
+    QComboBox* m_layerCountCombo = nullptr;
+    QGridLayout* m_layerChecksGrid = nullptr;
     QMap<int, QCheckBox*> m_layerChecks;
     QPushButton* m_selectAllLayersBtn;
     QPushButton* m_topBottomOnlyBtn;
+    QCheckBox* m_blindBuriedViasCheck = nullptr;
 
     // Topology & Bias Controls
     QCheckBox* m_directionalBiasCheck;

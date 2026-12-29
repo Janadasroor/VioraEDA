@@ -1612,4 +1612,155 @@ void TestPCBSystem::testAutoRouterThinToBoldAndComplexEdges() {
     QCOMPARE(severeErrors, 0);
 }
 
+
+void TestPCBSystem::testAutoRouter8LayerStackupAndBlindBuriedVias() {
+    auto& lm = PCBLayerManager::instance();
+    const int savedLayerCount = lm.copperLayerCount();
+    // Start from 2 layers to prove targetLayerCount=8 auto-expands stackup
+    lm.setCopperLayerCount(2);
+
+    QGraphicsScene scene;
+    auto addEdge = [&](QPointF a, QPointF b) {
+        auto* e = new TraceItem(a, b);
+        e->setLayer(PCBLayerManager::EdgeCuts);
+        e->setWidth(0.15);
+        scene.addItem(e);
+    };
+    addEdge(QPointF(0, 0), QPointF(34, 0));
+    addEdge(QPointF(34, 0), QPointF(34, 26));
+    addEdge(QPointF(34, 26), QPointF(0, 26));
+    addEdge(QPointF(0, 26), QPointF(0, 0));
+
+    auto addSmdPad = [&](QPointF pos, double size, const QString& net, int layer = PCBLayerManager::TopCopper) {
+        auto* p = new PadItem(pos, size);
+        p->setDrillSize(0.0);
+        p->setLayer(layer);
+        p->setNetName(net);
+        scene.addItem(p);
+    };
+
+    // 8-net horizontal crossing bus (left -> right) + 6-net vertical crossing bus (top -> bottom)
+    // Plus a top-layer copper keepout strip down the center so inner layers In1..In6 are actively used.
+    auto* keepout = new TraceItem(QPointF(17.0, 2.0), QPointF(17.0, 24.0));
+    keepout->setLayer(PCBLayerManager::TopCopper);
+    keepout->setWidth(1.2);
+    keepout->setNetName("SHIELD_TOP");
+    scene.addItem(keepout);
+
+    for (int i = 0; i < 8; ++i) {
+        const double y = 4.0 + i * 2.5;
+        const QString net = QString("H_BUS_%1").arg(i);
+        addSmdPad(QPointF(4.0, y), 0.8, net, PCBLayerManager::TopCopper);
+        addSmdPad(QPointF(30.0, y), 0.8, net, PCBLayerManager::TopCopper);
+    }
+    for (int i = 0; i < 6; ++i) {
+        const double x = 8.0 + i * 3.6;
+        const QString net = QString("V_BUS_%1").arg(i);
+        addSmdPad(QPointF(x, 3.0), 0.8, net, PCBLayerManager::TopCopper);
+        addSmdPad(QPointF(x, 23.0), 0.8, net, PCBLayerManager::TopCopper);
+    }
+
+    PCBAutoRouter router(&scene);
+    PCBAutoRouter::RouterConfig cfg;
+    cfg.targetLayerCount = 8;
+    cfg.allowBlindBuriedVias = false;
+    cfg.gridSpacing = 0.25;
+    cfg.clearance = 0.20;
+    cfg.viaClearance = 0.25;
+    cfg.edgeClearance = 0.30;
+    cfg.maxRipUpRounds = 3;
+    cfg.maxViasPerNet = 4;
+    cfg.reportProgress = false;
+
+    const auto stats = router.routeAll(cfg);
+
+    QCOMPARE(stats.activeLayerCount, 8);
+    QCOMPARE(lm.copperLayerCount(), 8);
+    QCOMPARE(stats.totalConnections, 14);
+    QCOMPARE(stats.routedConnections, 14);
+    QCOMPARE(stats.failedConnections, 0);
+
+    // Verify inner layers (101..106) are genuinely utilized
+    int innerLayerTraces = 0;
+    int distinctLayersUsed = 0;
+    for (auto it = stats.tracesPerLayer.cbegin(); it != stats.tracesPerLayer.cend(); ++it) {
+        if (it.value() > 0) {
+            distinctLayersUsed++;
+            if (it.key() >= 101 && it.key() <= 106) {
+                innerLayerTraces += it.value();
+            }
+        }
+    }
+    QVERIFY2(innerLayerTraces > 0, "Expected traces routed on inner copper layers In1.Cu..In6.Cu");
+    QVERIFY2(distinctLayersUsed >= 4, qPrintable(QString("Expected >=4 copper layers utilized, got %1").arg(distinctLayersUsed)));
+
+    // Verify all vias are standard through-hole (TopCopper..BottomCopper) when allowBlindBuriedVias=false
+    for (auto* item : scene.items()) {
+        if (auto* via = dynamic_cast<ViaItem*>(item)) {
+            QCOMPARE(via->startLayer(), PCBLayerManager::TopCopper);
+            QCOMPARE(via->endLayer(), PCBLayerManager::BottomCopper);
+        }
+    }
+
+    // Verify with PCBDRC across all 8 copper layers: 0 severe errors
+    PCBDRC drc;
+    drc.rules().setMinClearance(0.20);
+    drc.rules().setCopperToEdge(0.25);
+    drc.runQuickCheck(&scene);
+    int severeErrors = 0;
+    for (const auto& v : drc.violations()) {
+        if (v.type() == DRCViolation::ClearanceViolation ||
+            v.type() == DRCViolation::ShortCircuit ||
+            v.type() == DRCViolation::BoardEdgeClearance ||
+            v.type() == DRCViolation::UnconnectedNet) {
+            severeErrors++;
+            qWarning() << "8-Layer DRC violation:" << v.message() << v.location();
+        }
+    }
+    QCOMPARE(severeErrors, 0);
+
+    // Part 2: Verify AutoRouterDialog 8-layer stackup preset & HDI blind/buried via option
+    QGraphicsScene dlgScene;
+    auto addDlgEdge = [&](QPointF a, QPointF b) {
+        auto* e = new TraceItem(a, b);
+        e->setLayer(PCBLayerManager::EdgeCuts);
+        e->setWidth(0.15);
+        dlgScene.addItem(e);
+    };
+    addDlgEdge(QPointF(0, 0), QPointF(24, 0));
+    addDlgEdge(QPointF(24, 0), QPointF(24, 16));
+    addDlgEdge(QPointF(24, 16), QPointF(0, 16));
+    addDlgEdge(QPointF(0, 16), QPointF(0, 0));
+
+    auto* dp1 = new PadItem(QPointF(4, 8), 0.9);
+    dp1->setDrillSize(0.0);
+    dp1->setLayer(PCBLayerManager::TopCopper);
+    dp1->setNetName("HDI_NET");
+    dlgScene.addItem(dp1);
+
+    auto* dp2 = new PadItem(QPointF(20, 8), 0.9);
+    dp2->setDrillSize(0.0);
+    dp2->setLayer(PCBLayerManager::BottomCopper);
+    dp2->setNetName("HDI_NET");
+    dlgScene.addItem(dp2);
+
+    lm.setCopperLayerCount(2);
+    QUndoStack undoStack;
+    AutoRouterDialog dlg(&dlgScene, nullptr, &undoStack);
+    const int idx8 = dlg.m_layerCountCombo->findData(8);
+    QVERIFY(idx8 >= 0);
+    dlg.m_layerCountCombo->setCurrentIndex(idx8);
+    QCOMPARE(dlg.m_layerChecks.size(), 8);
+    dlg.m_blindBuriedViasCheck->setChecked(true);
+    dlg.m_gridSpacingSpin->setValue(0.5);
+    dlg.onStartRouting();
+
+    const QString res = dlg.m_resultsEdit->toPlainText();
+    QVERIFY2(res.contains("Active Layers (8)"), qPrintable("Expected Active Layers (8) in Results, got: " + res));
+    QVERIFY2(res.contains("0 errors"), qPrintable("Expected 0 DRC errors in 8-layer HDI Results, got: " + res));
+
+    // Restore original stackup count
+    lm.setCopperLayerCount(savedLayerCount);
+}
+
 QTEST_MAIN(TestPCBSystem)

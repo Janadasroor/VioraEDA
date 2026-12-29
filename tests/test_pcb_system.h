@@ -80,6 +80,7 @@ private slots:
     void testAutoRouterClearanceEdgeCutsMaxViasAndDRC();
     void testAutoRouterDialogUndoAndDRCResults();
     void testAutoRouterThinToBoldAndComplexEdges();
+    void testAutoRouter8LayerStackupAndBlindBuriedVias();
 };
 
 #endif // TEST_PCB_SYSTEM_H
