@@ -43,6 +43,7 @@ public:
     void setSize(const QSizeF& size);
 
     void setLayer(int layer) override;
+    void refreshTheme();
 
     // QGraphicsItem interface
     QRectF boundingRect() const override;

@@ -249,13 +249,16 @@ void CopperPourItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* op
     Q_UNUSED(widget);
     
     PCBTheme* theme = ThemeManager::theme();
-    PCBLayer* l = PCBLayerManager::instance().layer(layer());
-    QColor baseColor = l ? l->color() : theme->trace();
-    
-    // Fill with semi-transparent copper color
+    PCBLayerManager& layerMgr = PCBLayerManager::instance();
+    PCBLayer* l = layerMgr.layer(layer());
+    QColor baseColor = l ? l->color() : (theme ? theme->trace() : QColor(220, 40, 40));
+    const double effOpacity = layerMgr.effectiveLayerOpacity(layer());
+
+    // Fill with semi-transparent copper color honoring layer opacity & active-layer dimming
     QColor fillColor = baseColor;
-    fillColor.setAlpha(120);
-    
+    fillColor.setAlpha(qBound(12, static_cast<int>(120 * effOpacity), 255));
+    baseColor.setAlphaF(baseColor.alphaF() * effOpacity);
+
     painter->setPen(QPen(baseColor, 0.1, Qt::SolidLine));
 
     if (m_model->pourType() == CopperPourModel::SolidPour) {

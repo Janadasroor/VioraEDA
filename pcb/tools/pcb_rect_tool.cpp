@@ -75,9 +75,9 @@ void PCBRectTool::mousePressEvent(QMouseEvent* event) {
             QColor color = QColor(200, 50, 50, 100);
             if (PCBLayer* layer = PCBLayerManager::instance().layer(m_layerId)) {
                 color = layer->color();
-                color.setAlpha(110);
+                color.setAlpha(185);
             }
-            m_previewRect->setPen(QPen(color.darker(), 0, Qt::DashLine));
+            m_previewRect->setPen(QPen(color, 0, Qt::DashLine));
             m_previewRect->setBrush(Qt::NoBrush);
             m_previewRect->setZValue(1000);
             view()->scene()->addItem(m_previewRect);

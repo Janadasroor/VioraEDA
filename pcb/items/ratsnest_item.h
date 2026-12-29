@@ -7,6 +7,7 @@
 #define RATSNESTITEM_H
 
 #include "pcb_item.h"
+#include "theme_manager.h"
 #include <QPen>
 #include <QPainter>
 
@@ -30,8 +31,10 @@ public:
     }
 
     void paint(QPainter *painter, const QStyleOptionGraphicsItem*, QWidget*) override {
-        // Use a high-contrast, bright cyan for visibility on dark backgrounds
-        QPen p(QColor(0, 255, 255, 160), 0.2, Qt::DashLine);
+        PCBTheme* theme = ThemeManager::theme();
+        const bool isLight = (theme && theme->type() == PCBTheme::Light);
+        const QColor ratColor = isLight ? QColor(14, 116, 144, 195) : QColor(0, 225, 255, 175);
+        QPen p(ratColor, 1.0, Qt::DashLine);
         p.setCosmetic(true);
         painter->setPen(p);
         painter->drawLine(m_p1, m_p2);

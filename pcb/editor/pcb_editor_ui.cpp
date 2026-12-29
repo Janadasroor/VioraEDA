@@ -114,9 +114,28 @@ void MainWindow::applyTheme() {
         statusBar()->setStyleSheet(theme->statusBarStylesheet());
     }
     
+    // Sync board layer palette with active theme
+    PCBLayerManager::instance().syncColorsFromTheme(theme);
+
     if (m_view) {
         m_view->setBackgroundBrush(QBrush(theme->canvasBackground()));
+        m_view->resetCachedContent();
     }
+    if (m_scene) {
+        for (QGraphicsItem* item : m_scene->items()) {
+            if (auto* comp = dynamic_cast<ComponentItem*>(item)) {
+                comp->refreshTheme();
+            } else if (auto* via = dynamic_cast<ViaItem*>(item)) {
+                via->setCacheMode(QGraphicsItem::NoCache);
+                via->setCacheMode(QGraphicsItem::DeviceCoordinateCache);
+                via->update();
+            } else {
+                item->update();
+            }
+        }
+        m_scene->update();
+    }
+    onActiveLayerChanged(PCBLayerManager::instance().activeLayerId());
 }
 
 void MainWindow::setupCanvas() {

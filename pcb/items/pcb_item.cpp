@@ -24,17 +24,20 @@ void PCBItem::drawSelectionGlow(QPainter* painter) const {
     QPainterPath p = shape();
     if (p.isEmpty()) p.addRect(boundingRect());
 
-    // Outer Glow (faint)
+    // Cosmetic screen-space glow: crisp at any zoom level and never bleeds across fine-pitch pads
     QColor outerGlow = selColor;
-    outerGlow.setAlpha(40);
-    painter->setPen(QPen(outerGlow, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    outerGlow.setAlpha(55);
+    QPen outerPen(outerGlow, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    outerPen.setCosmetic(true);
+    painter->setPen(outerPen);
     painter->setBrush(Qt::NoBrush);
     painter->drawPath(p);
 
-    // Inner Glow (stronger)
     QColor innerGlow = selColor;
-    innerGlow.setAlpha(120);
-    painter->setPen(QPen(innerGlow, 0.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    innerGlow.setAlpha(175);
+    QPen innerPen(innerGlow, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    innerPen.setCosmetic(true);
+    painter->setPen(innerPen);
     painter->drawPath(p);
 
     painter->restore();

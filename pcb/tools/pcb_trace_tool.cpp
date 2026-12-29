@@ -435,7 +435,8 @@ void PCBTraceTool::startTrace(QPointF pos) {
 
     m_siRadarText = new QGraphicsSimpleTextItem();
     m_siRadarText->setZValue(2100);
-    m_siRadarText->setBrush(QColor(255, 255, 255));
+    PCBTheme* radarTheme = ThemeManager::theme();
+    m_siRadarText->setBrush(radarTheme ? radarTheme->textColor() : QColor(255, 255, 255));
     m_siRadarText->setFont(QFont("Inter", 8));
     view()->scene()->addItem(m_siRadarText);
 
@@ -951,7 +952,9 @@ void PCBTraceTool::updateSIRadar(const QPointF& pos) {
             text += QString("\nCrosstalk: %1% to %2").arg(couplingStr, results.nearestVictimNet);
             m_siRadarText->setBrush(results.crosstalkCoupling > 0.05 ? Qt::red : QColor(255, 165, 0));
         } else {
-            m_siRadarText->setBrush(QColor(0, 255, 255)); // Cyan for safe
+            PCBTheme* rt = ThemeManager::theme();
+            const bool isLight = (rt && rt->type() == PCBTheme::Light);
+            m_siRadarText->setBrush(isLight ? QColor(14, 116, 144) : QColor(0, 255, 255));
         }
 
         m_siRadarText->setText(text);

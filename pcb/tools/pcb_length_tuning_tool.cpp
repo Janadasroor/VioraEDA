@@ -5,6 +5,7 @@
 
 #include "pcb_length_tuning_tool.h"
 #include "pcb_view.h"
+#include "theme_manager.h"
 #include "trace_item.h"
 #include "pcb_commands.h"
 #include <QMouseEvent>
@@ -52,7 +53,9 @@ void PCBLengthTuningTool::mousePressEvent(QMouseEvent* event) {
         m_isActive = true;
         if (!m_previewPath) {
             m_previewPath = new QGraphicsPathItem();
-            m_previewPath->setPen(QPen(Qt::yellow, m_targetTrace->width(), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            PCBTheme* theme = ThemeManager::theme();
+            const QColor previewCol = (theme && theme->type() == PCBTheme::Light) ? QColor(217, 119, 6) : QColor(255, 215, 40);
+            m_previewPath->setPen(QPen(previewCol, m_targetTrace->width(), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             m_previewPath->setZValue(2000);
             view()->scene()->addItem(m_previewPath);
         }

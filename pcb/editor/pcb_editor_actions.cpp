@@ -220,12 +220,15 @@ void MainWindow::onActiveLayerChanged(int layerId) {
         int idx = m_layerCombo->findData(layerId);
         if (idx != -1) m_layerCombo->setCurrentIndex(idx);
         
-        QString colorStr = (layerId == 0) ? "#ef4444" : "#3b82f6";
+        PCBLayer* l = PCBLayerManager::instance().layer(layerId);
+        const QString colorStr = l ? l->color().name() : ((layerId == 0) ? "#ef4444" : "#3b82f6");
+        PCBTheme* theme = ThemeManager::theme();
+        const QString hoverBg = (theme && theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#2d2d30";
         m_layerCombo->setStyleSheet(QString(
             "QComboBox { border: none; padding: 2px 10px; background: transparent; font-weight: 500; min-width: 140px; color: %1; }"
-            "QComboBox:hover { background: #2d2d30; }"
+            "QComboBox:hover { background: %2; }"
             "QComboBox::drop-down { border: none; }"
-        ).arg(colorStr));
+        ).arg(colorStr, hoverBg));
         m_layerCombo->blockSignals(false);
     }
 
