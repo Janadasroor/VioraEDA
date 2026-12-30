@@ -598,35 +598,49 @@ void SymbolEditor::applyTheme() {
             "}"
         ).arg(focusColor);
     }
-    toolbarStyle += QString("QToolButton { color: %1; } QToolButton:checked { color: %1; }")
-                        .arg(theme->type() == PCBTheme::Light ? textSec : fg);
+    toolbarStyle += QString(
+        "QToolBar#TopToolbar { spacing: 4px; padding: 4px 8px; }"
+        "QToolBar#TopToolbar QToolButton { color: %1; min-width: 28px; min-height: 28px; padding: 5px; border-radius: 6px; }"
+        "QToolBar#LeftToolBar { spacing: 4px; padding: 6px 4px; }"
+        "QToolBar#LeftToolBar QToolButton { color: %1; min-width: 32px; min-height: 32px; padding: 6px; border-radius: 7px; }"
+        "QToolButton:checked { color: %1; }"
+    ).arg(theme->type() == PCBTheme::Light ? textSec : fg);
     if (m_toolbar) m_toolbar->setStyleSheet(toolbarStyle);
     if (m_leftToolbar) m_leftToolbar->setStyleSheet(toolbarStyle);
     auto makePanelIcon = [](const QString& type) -> QIcon {
-        auto drawState = [&](const QColor& color) {
-            QPixmap px(32, 32);
+        auto drawState = [&](const QColor& strokeCol, const QColor& accentCol, qreal opacity) {
+            QPixmap px(64, 64);
             px.fill(Qt::transparent);
+            px.setDevicePixelRatio(2.0);
             QPainter p(&px);
-            p.setRenderHint(QPainter::Antialiasing);
-            p.setPen(QPen(color, 2));
-            p.drawRect(6, 8, 20, 16);
-            p.setBrush(color);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setOpacity(opacity);
+
+            QColor fillBg = strokeCol;
+            fillBg.setAlpha(22);
+            p.setPen(QPen(strokeCol, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(fillBg);
+            p.drawRoundedRect(QRectF(5.5, 7.5, 21.0, 17.0), 3.0, 3.0);
+
+            QColor paneFill = accentCol;
+            paneFill.setAlpha(95);
+            p.setPen(QPen(accentCol, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(paneFill);
             if (type == "left") {
-                p.drawRect(6, 8, 6, 16);
+                p.drawRoundedRect(QRectF(5.5, 7.5, 6.5, 17.0), 2.5, 2.5);
             } else if (type == "bottom") {
-                p.drawRect(6, 18, 20, 6);
+                p.drawRoundedRect(QRectF(5.5, 18.0, 21.0, 6.5), 2.5, 2.5);
             } else if (type == "right") {
-                p.drawRect(20, 8, 6, 16);
+                p.drawRoundedRect(QRectF(20.0, 7.5, 6.5, 17.0), 2.5, 2.5);
             }
             p.end();
             return px;
         };
         QColor normalColor = ThemeManager::theme() ? ThemeManager::theme()->textColor() : Qt::white;
-        QColor disabledColor = normalColor;
-        disabledColor.setAlphaF(0.36);
+        QColor accentColor = ThemeManager::theme() ? ThemeManager::theme()->accentColor() : QColor("#38bdf8");
         QIcon ic;
-        ic.addPixmap(drawState(normalColor), QIcon::Normal, QIcon::Off);
-        ic.addPixmap(drawState(disabledColor), QIcon::Disabled, QIcon::Off);
+        ic.addPixmap(drawState(normalColor, accentColor, 1.0), QIcon::Normal, QIcon::Off);
+        ic.addPixmap(drawState(normalColor, accentColor, 0.35), QIcon::Disabled, QIcon::Off);
         return ic;
     };
     auto retintActionList = [this, &makePanelIcon](const QList<QAction*>& actions) {
@@ -1079,6 +1093,10 @@ QIcon SymbolEditor::getThemeIcon(const QString& path, bool tinted) {
                 svg.replace("#cccccc", neutralDarkOnLight, Qt::CaseInsensitive);
                 // Deepen neon dark-theme accents for crisp WCAG contrast on white
                 svg.replace("#18ffff", "#0891b2", Qt::CaseInsensitive);
+                svg.replace("#38bdf8", "#0284c7", Qt::CaseInsensitive);
+                svg.replace("#06b6d4", "#0891b2", Qt::CaseInsensitive);
+                svg.replace("#10b981", "#059669", Qt::CaseInsensitive);
+                svg.replace("#f59e0b", "#d97706", Qt::CaseInsensitive);
                 svg.replace("#ffd740", "#d97706", Qt::CaseInsensitive);
                 svg.replace("#448aff", "#2563eb", Qt::CaseInsensitive);
                 svg.replace("#ff5252", "#dc2626", Qt::CaseInsensitive);
@@ -1515,7 +1533,7 @@ void SymbolEditor::createMenuBar() {
 void SymbolEditor::createToolBar() {
     m_toolbar = new QToolBar("Utilities", this);
     m_toolbar->setObjectName("TopToolbar");
-    m_toolbar->setIconSize(QSize(20, 20));
+    m_toolbar->setIconSize(QSize(18, 18));
     m_toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_toolbar->setMovable(false);
     m_toolbar->setStyleSheet(
@@ -1557,7 +1575,7 @@ void SymbolEditor::createToolBar() {
 
     m_leftToolbar = new QToolBar("Drawing Tools", this);
     m_leftToolbar->setOrientation(Qt::Vertical);
-    m_leftToolbar->setIconSize(QSize(22, 22));
+    m_leftToolbar->setIconSize(QSize(20, 20));
     m_leftToolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_leftToolbar->setMovable(false);
     m_leftToolbar->setObjectName("LeftToolBar");
