@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "pcb_3d_window.h"
+#include "../dialogs/pcb_dialog_style.h"
 #include "theme_manager.h"
 #include "../drc/pcb_drc.h"
 #include "../mcad/mcad_exporter.h"
@@ -47,9 +48,7 @@ PCB3DWindow::PCB3DWindow(QGraphicsScene* scene, QWidget* parent)
     connect(m_view, &PCB3DView::componentPicked, this, &PCB3DWindow::componentPicked);
 
     setObjectName("PCB3DWindow");
-    applyTheme();
     ThemeManager::instance().registerThemeCallback(this, [this]() { applyTheme(); });
-statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; font-size: 11px; }");
     statusBar()->showMessage(QStringLiteral("1-9 load view · Ctrl+1-9 save view · F fit · R reset"));
     connect(m_view, &PCB3DView::statusUpdated, this, [this](const QString& msg) {
         statusBar()->showMessage(msg, 6000);
@@ -57,6 +56,8 @@ statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; fo
 
     QToolBar* toolbar = addToolBar("3D Controls");
     toolbar->setMovable(false);
+    toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toolbar->setIconSize(QSize(16, 16));
 
     auto addToggle = [&](const QString& name, bool checked, auto slot) {
         QAction* a = toolbar->addAction(name);
@@ -205,6 +206,7 @@ statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; fo
     });
 
     QAction* drcToggle = toolbar->addAction("DRC");
+    drcToggle->setProperty("themeIconPath", QStringLiteral(":/icons/tool_drc.svg"));
     drcToggle->setCheckable(true);
     connect(drcToggle, &QAction::toggled, this, [this, scene](bool on) {
         if (on && scene) {
@@ -239,9 +241,11 @@ statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; fo
     QAction* reset = toolbar->addAction("Reset Camera");
     connect(reset, &QAction::triggered, this, [this]() { m_view->resetCamera(); });
     QAction* fit = toolbar->addAction("Fit Board");
+    fit->setProperty("themeIconPath", QStringLiteral(":/icons/view_zoom_components.svg"));
     connect(fit, &QAction::triggered, this, [this]() { m_view->fitBoard(); });
 
     QAction* measureToggle = toolbar->addAction("Measure");
+    measureToggle->setProperty("themeIconPath", QStringLiteral(":/icons/tool_measure.svg"));
     measureToggle->setCheckable(true);
     measureToggle->setToolTip("Measure distance on board plane (click two points)");
     connect(measureToggle, &QAction::toggled, this, [this](bool on) {
@@ -362,16 +366,17 @@ statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; fo
     toolbar->addSeparator();
 
     QAction* collisionCheck = toolbar->addAction("Check Collisions");
+    collisionCheck->setProperty("themeIconPath", QStringLiteral(":/icons/tool_check.svg"));
     connect(collisionCheck, &QAction::triggered, this, [this]() {
         const int pairs = m_view->detectComponentCollisions();
         if (m_collisionLabel) {
             if (pairs > 0) {
                 m_collisionLabel->setText(QString("Collisions: %1 pair(s)").arg(pairs));
-                m_collisionLabel->setStyleSheet("color: #ff6b6b; font-weight: 700;");
+                m_collisionLabel->setStyleSheet(QString("color: %1; font-weight: 700;").arg(PcbDialogStyle::statusErrorColor()));
                 statusBar()->showMessage(QString("Component collision check: %1 overlapping pair(s) found").arg(pairs), 8000);
             } else {
                 m_collisionLabel->setText("Collisions: none");
-                m_collisionLabel->setStyleSheet("color: #7fe28a; font-weight: 700;");
+                m_collisionLabel->setStyleSheet(QString("color: %1; font-weight: 700;").arg(PcbDialogStyle::statusSuccessColor()));
                 statusBar()->showMessage("Component collision check: no overlaps", 8000);
             }
         }
@@ -431,8 +436,9 @@ statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; fo
         QPushButton* b = new QPushButton("Color", row);
         b->setMinimumWidth(72);
         auto setBtnColor = [b](const QColor& c) {
-            b->setStyleSheet(QString("QPushButton { background-color: %1; color: #10151b; font-weight: 600; }")
-                                 .arg(c.name()));
+            const QString fg = (c.lightness() > 140) ? QStringLiteral("#0b1120") : QStringLiteral("#ffffff");
+            b->setStyleSheet(QString("QPushButton { background-color: %1; color: %2; font-weight: 600; border-radius: 4px; padding: 3px 8px; }")
+                                 .arg(c.name(), fg));
         };
         setBtnColor(initial);
         QObject::connect(b, &QPushButton::clicked, this, [this, b, setBtnColor, apply]() {
@@ -453,6 +459,7 @@ statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; fo
     av->addStretch();
     appearanceDock->setWidget(appearance);
     addDockWidget(Qt::RightDockWidgetArea, appearanceDock);
+    applyTheme();
 }
 
 
@@ -553,6 +560,7 @@ void PCB3DWindow::applyTheme() {
     const QString text = theme ? theme->textColor().name() : "#d0d7de";
     const QString textSec = theme ? theme->textSecondary().name() : "#9fb0c0";
     const QString accent = theme ? theme->accentColor().name() : "#2563eb";
+    const QString accentFg = PcbDialogStyle::accentForeground(theme);
     const QString btnBg = isLight ? "#ffffff" : (theme ? theme->panelBackground().lighter(120).name() : "#1f2933");
     const QString btnHover = isLight ? "#f1f5f9" : (theme ? theme->panelBorder().lighter(120).name() : "#2a3542");
 
@@ -561,8 +569,16 @@ void PCB3DWindow::applyTheme() {
         "QMainWindow#PCB3DWindow QToolBar { background: %2; border-bottom: 1px solid %3; spacing: 6px; padding: 6px; }"
         "QMainWindow#PCB3DWindow QToolButton { color: %4; background: %6; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; }"
         "QMainWindow#PCB3DWindow QToolButton:hover { background: %7; border-color: %5; }"
-        "QMainWindow#PCB3DWindow QToolButton:checked { background: %5; color: white; border-color: %5; }"
-    ).arg(winBg, panelBg, border, text, accent, btnBg, btnHover));
+        "QMainWindow#PCB3DWindow QToolButton:checked { background: %5; color: %8; border-color: %5; }"
+    ).arg(winBg, panelBg, border, text, accent, btnBg, btnHover, accentFg));
+
+    const QColor iconCol = theme ? theme->textColor() : QColor("#d0d7de");
+    for (QAction* act : findChildren<QAction*>()) {
+        const QString iconPath = act->property("themeIconPath").toString();
+        if (!iconPath.isEmpty()) {
+            act->setIcon(PcbDialogStyle::tintedIcon(iconPath, iconCol, 16));
+        }
+    }
 
     if (statusBar()) {
         statusBar()->setStyleSheet(QString("QStatusBar { background: %1; color: %2; border-top: 1px solid %3; font-size: 11px; }")

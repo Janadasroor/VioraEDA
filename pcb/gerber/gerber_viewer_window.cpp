@@ -4,6 +4,8 @@
  */
 
 #include "gerber_viewer_window.h"
+#include "theme_manager.h"
+#include "../dialogs/pcb_dialog_style.h"
 #include "gerber_parser.h"
 #include "config_manager.h"
 #include <QVBoxLayout>
@@ -56,12 +58,16 @@ QColor gerberLayerColor(const QString& fileName) {
 GerberViewerWindow::GerberViewerWindow(QWidget* parent)
     : QMainWindow(parent),
       m_backgroundColor(ConfigManager::instance().toolProperty("gerber_viewer", "background_color", QColor(Qt::black)).value<QColor>()) {
+    setObjectName("GerberViewerWindow");
     setWindowTitle("Viora EDA - Gerber Viewer");
     resize(1100, 750);
     setupUI();
+    applyTheme();
+    ThemeManager::instance().registerThemeCallback(this, [this]() { applyTheme(); });
 }
 
 GerberViewerWindow::~GerberViewerWindow() {
+    ThemeManager::instance().unregisterThemeCallback(this);
     qDeleteAll(m_loadedLayers);
 }
 
@@ -69,8 +75,11 @@ void GerberViewerWindow::setupUI() {
     // Toolbar
     QToolBar* toolbar = addToolBar("Files");
     toolbar->setMovable(false);
+    toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toolbar->setIconSize(QSize(16, 16));
     
     QAction* openAct = toolbar->addAction("Open Gerber Files...");
+    openAct->setProperty("themeIconPath", QStringLiteral(":/icons/folder_closed.svg"));
     connect(openAct, &QAction::triggered, this, &GerberViewerWindow::onOpenFiles);
 
     QAction* backgroundAct = toolbar->addAction("Background...");
@@ -87,6 +96,7 @@ void GerberViewerWindow::setupUI() {
     connect(dcodeAct, &QAction::toggled, this, [this](bool on) { if (m_view) m_view->setShowDCodes(on); });
 
     QAction* measureAct = toolbar->addAction("Measure (M)");
+    measureAct->setProperty("themeIconPath", QStringLiteral(":/icons/tool_measure.svg"));
     measureAct->setCheckable(true);
     connect(measureAct, &QAction::toggled, this, [this](bool on) { if (m_view) m_view->setMeasureMode(on); });
 
@@ -100,21 +110,33 @@ void GerberViewerWindow::setupUI() {
     toolbar->addWidget(spacer);
     
     QAction* zoomFitAct = toolbar->addAction("Zoom Fit");
+    zoomFitAct->setProperty("themeIconPath", QStringLiteral(":/icons/view_zoom_components.svg"));
     connect(zoomFitAct, &QAction::triggered, [this](){ 
-        if (m_tabWidget->currentIndex() == 0) m_view->zoomFit(); 
-        else m_3dView->fitToBoard();
+        if (m_tabWidget->currentIndex() == 0) {
+            if (m_view) m_view->zoomFit();
+        } else if (m_3dView) {
+            m_3dView->fitToBoard();
+        }
     });
     
     QAction* zoomInAct = toolbar->addAction("Zoom In");
+    zoomInAct->setProperty("themeIconPath", QStringLiteral(":/icons/view_zoom_in.svg"));
     connect(zoomInAct, &QAction::triggered, [this](){ 
-        if (m_tabWidget->currentIndex() == 0) m_view->scale(1.2, 1.2); 
-        else m_3dView->zoomIn();
+        if (m_tabWidget->currentIndex() == 0) {
+            if (m_view) m_view->scale(1.2, 1.2);
+        } else if (m_3dView) {
+            m_3dView->zoomIn();
+        }
     });
     
     QAction* zoomOutAct = toolbar->addAction("Zoom Out");
+    zoomOutAct->setProperty("themeIconPath", QStringLiteral(":/icons/view_zoom_out.svg"));
     connect(zoomOutAct, &QAction::triggered, [this](){ 
-        if (m_tabWidget->currentIndex() == 0) m_view->scale(1.0/1.2, 1.0/1.2); 
-        else m_3dView->zoomOut();
+        if (m_tabWidget->currentIndex() == 0) {
+            if (m_view) m_view->scale(1.0/1.2, 1.0/1.2);
+        } else if (m_3dView) {
+            m_3dView->zoomOut();
+        }
     });
 
     // Main Tabbed Views
@@ -140,12 +162,50 @@ void GerberViewerWindow::setupUI() {
     // Layer List Dock
     QDockWidget* dock = new QDockWidget("Layers", this);
     m_layerList = new QListWidget(this);
-    m_layerList->setStyleSheet("QListWidget { background-color: #1e1e1e; color: #ccc; }");
+    m_layerList->setObjectName("GerberLayerList");
     connect(m_layerList, &QListWidget::itemChanged, this, &GerberViewerWindow::onLayerToggled);
     dock->setWidget(m_layerList);
     addDockWidget(Qt::LeftDockWidgetArea, dock);
 
     statusBar()->showMessage("Ready");
+}
+
+void GerberViewerWindow::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = PcbDialogStyle::isLightTheme(theme);
+    const QString winBg = theme ? theme->windowBackground().name() : "#141417";
+    const QString panelBg = theme ? theme->panelBackground().name() : "#18181b";
+    const QString border = theme ? theme->panelBorder().name() : "#27272a";
+    const QString text = theme ? theme->textColor().name() : "#d8d8dc";
+    const QString textSec = theme ? theme->textSecondary().name() : "#a1a1aa";
+    const QString accent = PcbDialogStyle::accentColor(theme);
+    const QString accentFg = PcbDialogStyle::accentForeground(theme);
+    const QString btnBg = isLight ? "#ffffff" : (theme ? theme->panelBackground().lighter(120).name() : "#222227");
+    const QString btnHover = isLight ? "#f1f5f9" : (theme ? theme->panelBorder().lighter(120).name() : "#2e2e35");
+
+    setStyleSheet(QString(
+        "QMainWindow#GerberViewerWindow { background: %1; color: %4; }"
+        "QMainWindow#GerberViewerWindow QToolBar { background: %2; border-bottom: 1px solid %3; spacing: 6px; padding: 6px; }"
+        "QMainWindow#GerberViewerWindow QToolButton { color: %4; background: %6; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; }"
+        "QMainWindow#GerberViewerWindow QToolButton:hover { background: %7; border-color: %5; }"
+        "QMainWindow#GerberViewerWindow QToolButton:checked { background: %5; color: %8; border-color: %5; }"
+        "QListWidget#GerberLayerList { background: %2; color: %4; border: none; }"
+        "QDockWidget { color: %4; }"
+        "QDockWidget::title { background: %2; padding: 6px 10px; border-bottom: 1px solid %3; }"
+    ).arg(winBg, panelBg, border, text, accent, btnBg, btnHover, accentFg));
+
+    const QColor iconCol = theme ? theme->textColor() : QColor("#d8d8dc");
+    for (QAction* act : findChildren<QAction*>()) {
+        const QString iconPath = act->property("themeIconPath").toString();
+        if (!iconPath.isEmpty()) {
+            act->setIcon(PcbDialogStyle::tintedIcon(iconPath, iconCol, 16));
+        }
+    }
+
+    if (statusBar()) {
+        statusBar()->setStyleSheet(QString("QStatusBar { background: %1; color: %2; border-top: 1px solid %3; font-size: 11px; }")
+            .arg(panelBg, textSec, border));
+    }
 }
 
 void GerberViewerWindow::onOpenFiles() {
