@@ -13,6 +13,11 @@
 #include "symbols/editor/symbol_canvas.h"
 #include "symbols/editor/symbol_properties_panel.h"
 #include "symbols/pin_table_dialog.h"
+#include "symbols/analysis/symbol_engine.h"
+#include "symbols/kicad_symbol_exporter.h"
+#include "symbols/kicad_symbol_importer.h"
+#include "symbols/ui/symbol_preview_widget.h"
+#include "core/visuals/theme_manager.h"
 
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -224,6 +229,109 @@ void TestSymbolEditorE2E::testPinTableDialogNullSafety() {
     QCOMPARE(res.size(), 1);
     QCOMPARE(res.first().value("name").toString(), QString("IN"));
     QCOMPARE(res.first().value("visible").toBool(), true);
+}
+
+void TestSymbolEditorE2E::testMultiUnitAndDeMorganSRC() {
+    SymbolDefinition def("DualOpAmp");
+    def.setReferencePrefix("U");
+    def.setUnitCount(2);
+
+    // Same (x, y) in Unit 1 vs Unit 2 must NOT trigger false-positive overlap
+    SymbolPrimitive u1In = SymbolPrimitive::createPin(QPointF(-30, -15), 2, "IN-", "Right");
+    u1In.setUnit(1); u1In.setBodyStyle(1);
+    SymbolPrimitive u2In = SymbolPrimitive::createPin(QPointF(-30, -15), 6, "IN-", "Right");
+    u2In.setUnit(2); u2In.setBodyStyle(1);
+    // Same (x, y) in Unit 1 Standard vs De Morgan must NOT trigger false-positive overlap
+    SymbolPrimitive u1DeMorgan = SymbolPrimitive::createPin(QPointF(-30, -15), 2, "IN-", "Right");
+    u1DeMorgan.setUnit(1); u1DeMorgan.setBodyStyle(2);
+
+    // Alphanumeric pins A1 and B2 must NOT collide as 0
+    SymbolPrimitive pA1 = SymbolPrimitive::createPin(QPointF(-30, 15), 1, "SDA", "Right");
+    pA1.data["number"] = "A1"; pA1.data["num"] = "A1"; pA1.setUnit(1); pA1.setBodyStyle(1);
+    SymbolPrimitive pB2 = SymbolPrimitive::createPin(QPointF(-30, 30), 2, "SCL", "Right");
+    pB2.data["number"] = "B2"; pB2.data["num"] = "B2"; pB2.setUnit(1); pB2.setBodyStyle(1);
+
+    def.addPrimitive(u1In);
+    def.addPrimitive(u2In);
+    def.addPrimitive(u1DeMorgan);
+    def.addPrimitive(pA1);
+    def.addPrimitive(pB2);
+
+    const auto cleanViolations = Flux::Analysis::SymbolEngine::checkSymbol(def);
+    for (const auto& v : cleanViolations) {
+        QVERIFY2(v.severity != Flux::Analysis::SymbolViolation::Error,
+                 qPrintable(QString("Unexpected SRC error: %1").arg(v.message)));
+    }
+
+    // Now add a real duplicate pin number inside Unit 1 Standard -> must be caught even when unitCount == 2!
+    SymbolPrimitive dup = SymbolPrimitive::createPin(QPointF(30, 0), 2, "DUP", "Left");
+    dup.setUnit(1); dup.setBodyStyle(1);
+    def.addPrimitive(dup);
+
+    const auto dupViolations = Flux::Analysis::SymbolEngine::checkSymbol(def);
+    bool foundDup = false;
+    for (const auto& v : dupViolations) {
+        if (v.message.contains("Duplicate Pin Number")) foundDup = true;
+    }
+    QVERIFY2(foundDup, "Expected SRC to detect duplicate pin number in multi-unit symbol");
+}
+
+void TestSymbolEditorE2E::testKiCadSymbolExportAndRoundTrip() {
+    SymbolDefinition sym("WaveAT_IC");
+    sym.setReferencePrefix("U");
+    sym.setDefaultFootprint("Package_SO:SOIC-8");
+    sym.setDescription("Wave AT round-trip test IC");
+    sym.addPrimitive(SymbolPrimitive::createRect(QRectF(-20, -20, 40, 40)));
+    SymbolPrimitive p1 = SymbolPrimitive::createPin(QPointF(-40, -10), 1, "IN+", "Right");
+    p1.data["number"] = "A1";
+    p1.data["num"] = "A1";
+    p1.data["electricalType"] = "Input";
+    sym.addPrimitive(p1);
+    SymbolPrimitive p2 = SymbolPrimitive::createPin(QPointF(40, 0), 2, "OUT", "Left");
+    p2.data["electricalType"] = "Output";
+    sym.addPrimitive(p2);
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString path = tmp.filePath("wave_at_test.kicad_sym");
+
+    QString err;
+    QVERIFY2(KicadSymbolExporter::exportSymbol(sym, path, &err), qPrintable(err));
+
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString text = QString::fromUtf8(f.readAll());
+    QVERIFY(text.contains("(kicad_symbol_lib"));
+    QVERIFY(text.contains("(symbol \"WaveAT_IC\""));
+    QVERIFY(text.contains("(number \"A1\""));
+    QVERIFY(text.contains("(pin input line"));
+    QVERIFY(text.contains("(pin output line"));
+
+    // Re-import via KicadSymbolImporter
+    const QMap<QString, SymbolDefinition> imported = KicadSymbolImporter::importLibrary(path);
+    QVERIFY(imported.contains("WaveAT_IC"));
+    const SymbolDefinition re = imported.value("WaveAT_IC");
+    QCOMPARE(re.name(), QString("WaveAT_IC"));
+    QVERIFY(re.pinPrimitive("A1") != nullptr);
+    QVERIFY(re.pinPrimitive("OUT") != nullptr);
+}
+
+void TestSymbolEditorE2E::testSymbolPreviewWidgetEngineeringTheme() {
+    ThemeManager::instance().setTheme(PCBTheme::Engineering);
+    SymbolDefinition sym("PreviewEng");
+    sym.addPrimitive(SymbolPrimitive::createRect(QRectF(-20, -20, 40, 40)));
+    sym.addPrimitive(SymbolPrimitive::createPin(QPointF(-40, 0), 1, "P1", "Right"));
+
+    SymbolPreviewWidget preview;
+    preview.resize(160, 120);
+    preview.setSymbol(sym);
+    QPixmap pm = preview.grab();
+    QVERIFY(!pm.isNull());
+    QImage img = pm.toImage();
+    // Corner pixel should reflect Engineering canvasBackground (6, 11, 22), not hardcoded (30, 30, 35)
+    const QColor corner = img.pixelColor(2, 2);
+    QCOMPARE(corner, ThemeManager::theme()->canvasBackground());
+    ThemeManager::instance().setTheme(PCBTheme::Dark);
 }
 
 QTEST_MAIN(TestSymbolEditorE2E)

@@ -345,7 +345,7 @@ void SymbolEditorView::mouseMoveEvent(QMouseEvent* event) {
  void SymbolEditorView::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::MiddleButton) {
         m_isPanning = false;
-        setCursor(Qt::ArrowCursor);
+        SymbolEditorView::setCurrentTool(m_currentTool);
         event->accept();
         return;
     }
@@ -360,9 +360,7 @@ void SymbolEditorView::mouseMoveEvent(QMouseEvent* event) {
 
         if (m_isDrawing) {
             if (m_currentTool == 13) { // Pen tool
-                QPointF releasePos = snapToGrid(mapToScene(event->pos()));
                 Q_EMIT penPointFinished();
-                Q_EMIT penPointAdded(m_penPressPos);
                 m_penIsDragging = false;
             } else {
                 clearPinAlignmentGuides();
@@ -426,9 +424,8 @@ void SymbolEditorView::contextMenuEvent(QContextMenuEvent* event) {
 
 void SymbolEditorView::drawForeground(QPainter* painter, const QRectF& rect) {
     QGraphicsView::drawForeground(painter, rect);
-    if (!m_showVGuide && !m_showHGuide) return;
-
-    PCBTheme* theme = ThemeManager::theme();
+    const bool drawCrosshair = m_snapCursorCrosshair && m_hasMousePos;
+    if (!m_showVGuide && !m_showHGuide && !drawCrosshair) return;
     QColor guideColor = QColor(239, 68, 68); // Red for high visibility
     guideColor.setAlpha(220);
 

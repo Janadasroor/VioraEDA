@@ -59,7 +59,7 @@ void SymbolPreviewWidget::drawMiniAvrBlock(QPainter* painter, const QRectF& rect
     PCBTheme* theme = ThemeManager::theme();
     const QColor txtColor = theme ? theme->textColor() : QColor(244, 244, 245);
     const QColor lineClr = theme ? theme->schematicLine() : QColor(200, 200, 210);
-    const bool isDark = theme ? theme->type() == PCBTheme::Dark : true;
+    const bool isDark = theme ? (theme->type() != PCBTheme::Light) : true;
 
     // Background gradient (theme-aware)
     QLinearGradient bgGrad(blockRect.topLeft(), blockRect.bottomLeft());
@@ -172,7 +172,7 @@ void SymbolPreviewWidget::paintEvent(QPaintEvent* event) {
     painter.setRenderHint(QPainter::Antialiasing);
 
     PCBTheme* theme = ThemeManager::theme();
-    QColor bg = (theme && theme->type() == PCBTheme::Light) ? QColor(255, 255, 255) : QColor(30, 30, 35);
+    QColor bg = theme ? theme->canvasBackground() : QColor(30, 30, 35);
     QColor border = theme ? theme->panelBorder() : QColor(100, 100, 100);
     QColor accent = theme ? theme->accentColor() : QColor(59, 130, 246);
     QColor fg = theme ? theme->textColor() : Qt::white;
@@ -329,10 +329,11 @@ void SymbolPreviewWidget::drawPrimitive(QPainter* p, const SymbolPrimitive& prim
     switch (prim.type) {
         case SymbolPrimitive::Line: {
             QPen pen(fg, 1.2 / scale, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-            if (prim.data.contains("style")) {
-                pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
-            }
-            if (prim.data.contains("width")) {
+            const QString ls = prim.data.contains("lineStyle") ? prim.data.value("lineStyle").toString() : prim.data.value("style").toString();
+            if (!ls.isEmpty()) pen.setStyle(parseLineStyle(ls));
+            if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.2) / scale);
+            } else if (prim.data.contains("width")) {
                 pen.setWidthF(prim.data.value("width").toDouble(1.2) / scale);
             }
             p->setPen(pen);
@@ -455,7 +456,7 @@ void SymbolPreviewWidget::drawPrimitive(QPainter* p, const SymbolPrimitive& prim
             break;
         }
         case SymbolPrimitive::Image: {
-            QString base64 = prim.data["base64"].toString();
+            QString base64 = prim.data.contains("image") ? prim.data["image"].toString() : prim.data["base64"].toString();
             if (!base64.isEmpty()) {
                 QImage img;
                 img.loadFromData(QByteArray::fromBase64(base64.toLatin1()));

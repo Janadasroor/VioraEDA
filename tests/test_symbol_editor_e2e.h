@@ -22,6 +22,9 @@ private slots:
     void testSymbolEditorClearSceneAndBezierMove();
     void testPlaceInSchematicSingleEmission();
     void testPinTableDialogNullSafety();
+    void testMultiUnitAndDeMorganSRC();
+    void testKiCadSymbolExportAndRoundTrip();
+    void testSymbolPreviewWidgetEngineeringTheme();
 };
 
 #endif // TEST_SYMBOL_EDITOR_E2E_H

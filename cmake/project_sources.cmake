@@ -114,6 +114,8 @@ set(SYMBOLS_SOURCES
     symbols/pin_modes_dialog.h
     symbols/kicad_symbol_importer.cpp
     symbols/kicad_symbol_importer.h
+    symbols/kicad_symbol_exporter.cpp
+    symbols/kicad_symbol_exporter.h
     symbols/ltspice_symbol_importer.cpp
     symbols/ltspice_symbol_importer.h
     symbols/ui/symbol_preview_widget.cpp

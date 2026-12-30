@@ -945,6 +945,9 @@ void SymbolCanvas::finalizePenPath() {
         return;
     }
     m_penFinalizing = true;
+    if (m_editor && m_editor->m_undoStack) {
+        m_editor->m_undoStack->beginMacro("Draw Pen Path");
+    }
     
     for (int i = 0; i < m_penPoints.size(); ++i) {
         PenPoint& p1 = m_penPoints[i];
@@ -973,6 +976,9 @@ void SymbolCanvas::finalizePenPath() {
         }
     }
     
+    if (m_editor && m_editor->m_undoStack) {
+        m_editor->m_undoStack->endMacro();
+    }
     clearPenState();
 }
 
@@ -1300,6 +1306,13 @@ void SymbolCanvas::onSelectionChanged() {
 
 
 void SymbolCanvas::setCurrentTool(int tool) {
+    m_polyPoints.clear();
+    if (tool != 13 && !m_penPoints.isEmpty()) {
+        clearPenState();
+    }
+    if (tool != 0) {
+        clearResizeHandles();
+    }
     SymbolEditorView::setCurrentTool(tool);
     if (m_toolManager) {
         m_toolManager->setActiveTool(tool);

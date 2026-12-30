@@ -18,7 +18,7 @@ class SymbolEditorView : public QGraphicsView {
 public:
     explicit SymbolEditorView(QWidget* parent = nullptr);
     
-    void setCurrentTool(int tool);
+    virtual void setCurrentTool(int tool);
     int currentTool() const { return m_currentTool; }
     
     QPointF snapToGrid(QPointF pos) const;
