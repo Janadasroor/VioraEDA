@@ -179,6 +179,9 @@
         <file>icons/tool_reload.svg</file>
         <file>icons/tool_route.svg</file>
         <file>icons/tool_trace.svg</file>
+        <file>icons/tool_drc.svg</file>
+        <file>icons/tool_flip_layer.svg</file>
+        <file>icons/tool_more.svg</file>
         <file>icons/toolbar_erase.png</file>
         <file>icons/toolbar_netlist.png</file>
         <file>icons/view_cards.svg</file>

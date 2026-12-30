@@ -501,7 +501,7 @@ void MainWindow::createToolBar() {
     toolIconPaths["Select"] = ":/icons/tool_select.svg";
     toolIconPaths["Erase"] = ":/icons/tool_erase.svg";
     toolIconPaths["Zoom Area"] = ":/icons/tool_zoom_area.svg";
-    toolIconPaths["Trace"] = ":/icons/tool_wire.svg";
+    toolIconPaths["Trace"] = ":/icons/tool_trace.svg";
     toolIconPaths["Diff Pair"] = ":/icons/tool_diff_pair.svg";
     toolIconPaths["Length Tuning"] = ":/icons/tool_meander.svg";
     toolIconPaths["Pad"] = ":/icons/tool_pad.svg";
@@ -600,8 +600,9 @@ void MainWindow::createToolBar() {
     // 5. More Tools Button (Global Access)
     QToolButton* moreBtn = new QToolButton(toolbar);
     moreBtn->setObjectName("MoreToolsButton");
-    moreBtn->setIcon(getThemeIcon(":/icons/chevron_down.svg"));
-    moreBtn->setProperty("themeIconPath", ":/icons/chevron_down.svg");
+    moreBtn->setIcon(getThemeIcon(":/icons/tool_more.svg"));
+    moreBtn->setProperty("themeIconPath", ":/icons/tool_more.svg");
+    moreBtn->setStyleSheet("QToolButton#MoreToolsButton::menu-indicator { image: none; width: 0px; }");
     moreBtn->setToolTip("All Tools...");
     moreBtn->setPopupMode(QToolButton::InstantPopup);
     QMenu* moreMenu = new QMenu(moreBtn);
@@ -637,8 +638,8 @@ void MainWindow::createToolBar() {
     connect(deleteAction, &QAction::triggered, this, &MainWindow::onDeleteSelection);
 
     toolbar->addSeparator();
-    QAction* drcToolbarAction = toolbar->addAction(getThemeIcon(":/icons/check.svg"), "DRC");
-    drcToolbarAction->setProperty("themeIconPath", ":/icons/check.svg");
+    QAction* drcToolbarAction = toolbar->addAction(getThemeIcon(":/icons/tool_drc.svg"), "DRC");
+    drcToolbarAction->setProperty("themeIconPath", ":/icons/tool_drc.svg");
     drcToolbarAction->setToolTip("Run Design Rule Check (Shift+D)");
     connect(drcToolbarAction, &QAction::triggered, this, &MainWindow::onRunDRC);
 
@@ -667,8 +668,8 @@ void MainWindow::createToolBar() {
     connect(mirrorAction, &QAction::triggered, this, &MainWindow::onMirror);
     addAction(mirrorAction);
 
-    QAction* flipAction = toolbar->addAction(getThemeIcon(":/icons/flip_v.svg"), "Flip Layer");
-    flipAction->setProperty("themeIconPath", ":/icons/flip_v.svg");
+    QAction* flipAction = toolbar->addAction(getThemeIcon(":/icons/tool_flip_layer.svg"), "Flip Layer");
+    flipAction->setProperty("themeIconPath", ":/icons/tool_flip_layer.svg");
     flipAction->setToolTip("Flip selected items to opposite layer (F)");
     flipAction->setShortcut(QKeySequence("F"));
     connect(flipAction, &QAction::triggered, this, &MainWindow::onFlip);
@@ -716,13 +717,7 @@ void MainWindow::createToolBar() {
     
     updatePropertyBar();
 
-    toolbar->addSeparator();
-
-    QAction* view3DAct = toolbar->addAction(getThemeIcon(":/icons/tool_3d.svg"), "3D View");
-    view3DAct->setProperty("themeIconPath", ":/icons/tool_3d.svg");
-    view3DAct->setToolTip("Open PCB 3D Preview (Alt+3)");
-    view3DAct->setShortcut(QKeySequence("Alt+3"));
-    connect(view3DAct, &QAction::triggered, this, &MainWindow::onToggle3DView);
+    // 3D View lives on TopMainToolbar with Alt+3 shortcut to avoid duplicating it here.
 
     // ─── Top Main Menu Bar Replacement ──────────────────────────────────────────
     QToolBar *topToolbar = addToolBar("Top Main Config");
@@ -732,10 +727,14 @@ void MainWindow::createToolBar() {
     topToolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     
     if (m_undoAction) {
+        m_undoAction->setIcon(getThemeIcon(":/icons/undo.svg"));
+        m_undoAction->setProperty("themeIconPath", ":/icons/undo.svg");
         m_undoAction->setToolTip("Undo last action (Ctrl+Z)");
         topToolbar->addAction(m_undoAction);
     }
     if (m_redoAction) {
+        m_redoAction->setIcon(getThemeIcon(":/icons/redo.svg"));
+        m_redoAction->setProperty("themeIconPath", ":/icons/redo.svg");
         m_redoAction->setToolTip("Redo last action (Ctrl+Shift+Z)");
         topToolbar->addAction(m_redoAction);
     }
@@ -834,6 +833,7 @@ void MainWindow::createToolBar() {
     QAction* top3DAct = topToolbar->addAction(getThemeIcon(":/icons/tool_3d.svg"), "3D View");
     top3DAct->setProperty("themeIconPath", ":/icons/tool_3d.svg");
     top3DAct->setToolTip("Open PCB 3D Preview (Alt+3)");
+    top3DAct->setShortcut(QKeySequence("Alt+3"));
     connect(top3DAct, &QAction::triggered, this, &MainWindow::onToggle3DView);
 
     QAction* topAutoRouterAct = topToolbar->addAction(getThemeIcon(":/icons/tool_route.svg"), "Auto-Router");
@@ -1419,75 +1419,89 @@ QIcon MainWindow::getThemeIcon(const QString& path) {
 }
 
 QIcon MainWindow::createPCBIcon(const QString& name) {
-    QPixmap pixmap(32, 32);
+    QPixmap pixmap(64, 64);
+    pixmap.setDevicePixelRatio(2.0);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
     QColor color = Qt::white;
     if (ThemeManager::theme()) {
         color = ThemeManager::theme()->textColor();
     }
-    QPen pen(color, 2);
+    const QColor accent = ThemeManager::theme() ? ThemeManager::theme()->accentColor() : color;
+    QPen pen(color, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     painter.setPen(pen);
 
     if (name == "Align Left") {
-        painter.drawLine(4, 4, 4, 28);
-        painter.drawRect(6, 8, 10, 4);
-        painter.drawRect(6, 16, 20, 4);
+        painter.drawLine(5, 5, 5, 27);
+        painter.drawRoundedRect(9, 8, 10, 5, 1.5, 1.5);
+        painter.drawRoundedRect(9, 17, 18, 5, 1.5, 1.5);
     } else if (name == "Align Right") {
-        painter.drawLine(28, 4, 28, 28);
-        painter.drawRect(18, 8, 10, 4);
-        painter.drawRect(8, 16, 20, 4);
+        painter.drawLine(27, 5, 27, 27);
+        painter.drawRoundedRect(13, 8, 10, 5, 1.5, 1.5);
+        painter.drawRoundedRect(5, 17, 18, 5, 1.5, 1.5);
     } else if (name == "Align Top") {
-        painter.drawLine(4, 4, 28, 4);
-        painter.drawRect(8, 6, 4, 10);
-        painter.drawRect(16, 6, 4, 20);
+        painter.drawLine(5, 5, 27, 5);
+        painter.drawRoundedRect(8, 9, 5, 10, 1.5, 1.5);
+        painter.drawRoundedRect(17, 9, 5, 18, 1.5, 1.5);
     } else if (name == "Align Bottom") {
-        painter.drawLine(4, 28, 28, 28);
-        painter.drawRect(8, 18, 4, 10);
-        painter.drawRect(16, 8, 4, 20);
+        painter.drawLine(5, 27, 27, 27);
+        painter.drawRoundedRect(8, 13, 5, 10, 1.5, 1.5);
+        painter.drawRoundedRect(17, 5, 5, 18, 1.5, 1.5);
     } else if (name == "Center X") {
-        painter.setPen(QPen(color, 1, Qt::DashLine));
-        painter.drawLine(16, 2, 16, 30);
+        painter.setPen(QPen(color, 1.5, Qt::DashLine, Qt::RoundCap));
+        painter.drawLine(16, 4, 16, 28);
         painter.setPen(pen);
-        painter.drawRect(10, 8, 12, 4);
-        painter.drawRect(6, 18, 20, 4);
+        painter.drawRoundedRect(10, 8, 12, 5, 1.5, 1.5);
+        painter.drawRoundedRect(6, 18, 20, 5, 1.5, 1.5);
     } else if (name == "Center Y") {
-        painter.setPen(QPen(color, 1, Qt::DashLine));
-        painter.drawLine(2, 16, 30, 16);
+        painter.setPen(QPen(color, 1.5, Qt::DashLine, Qt::RoundCap));
+        painter.drawLine(4, 16, 28, 16);
         painter.setPen(pen);
-        painter.drawRect(8, 10, 4, 12);
-        painter.drawRect(18, 6, 4, 20);
+        painter.drawRoundedRect(8, 10, 5, 12, 1.5, 1.5);
+        painter.drawRoundedRect(18, 6, 5, 20, 1.5, 1.5);
     } else if (name == "Distribute H") {
-        painter.drawLine(4, 4, 4, 28);
-        painter.drawLine(28, 4, 28, 28);
-        painter.drawRect(10, 12, 4, 8);
-        painter.drawRect(18, 12, 4, 8);
+        painter.drawLine(5, 5, 5, 27);
+        painter.drawLine(27, 5, 27, 27);
+        painter.drawRoundedRect(10, 11, 4, 10, 1.2, 1.2);
+        painter.drawRoundedRect(18, 11, 4, 10, 1.2, 1.2);
     } else if (name == "Distribute V") {
-        painter.drawLine(4, 4, 28, 4);
-        painter.drawLine(4, 28, 28, 28);
-        painter.drawRect(12, 10, 8, 4);
-        painter.drawRect(12, 18, 8, 4);
+        painter.drawLine(5, 5, 27, 5);
+        painter.drawLine(5, 27, 27, 27);
+        painter.drawRoundedRect(11, 10, 10, 4, 1.2, 1.2);
+        painter.drawRoundedRect(11, 18, 10, 4, 1.2, 1.2);
     } else if (name == "High Contrast") {
         painter.setBrush(Qt::NoBrush);
-        painter.drawEllipse(6, 6, 20, 20);
+        painter.drawEllipse(QRectF(6, 6, 20, 20));
         painter.setBrush(color);
-        painter.drawPie(6, 6, 20, 20, 90 * 16, 180 * 16);
+        painter.drawPie(QRectF(6, 6, 20, 20), 90 * 16, 180 * 16);
     } else if (name == "Panel Sidebar Left") {
-        painter.drawRect(6, 8, 20, 16);
-        painter.setBrush(ThemeManager::theme() ? ThemeManager::theme()->accentColor() : color);
-        painter.drawRect(6, 8, 6, 16);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(accent);
+        painter.drawRoundedRect(QRectF(5, 7, 7, 18), 2.0, 2.0);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(5, 7, 22, 18), 2.5, 2.5);
+        painter.drawLine(12, 7, 12, 25);
     } else if (name == "Panel Bottom") {
-        painter.drawRect(6, 8, 20, 16);
-        painter.setBrush(ThemeManager::theme() ? ThemeManager::theme()->accentColor() : color);
-        painter.drawRect(6, 18, 20, 6);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(accent);
+        painter.drawRoundedRect(QRectF(5, 19, 22, 6), 2.0, 2.0);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(5, 7, 22, 18), 2.5, 2.5);
+        painter.drawLine(5, 19, 27, 19);
     } else if (name == "Panel Sidebar Right") {
-        painter.drawRect(6, 8, 20, 16);
-        painter.setBrush(ThemeManager::theme() ? ThemeManager::theme()->accentColor() : color);
-        painter.drawRect(20, 8, 6, 16);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(accent);
+        painter.drawRoundedRect(QRectF(20, 7, 7, 18), 2.0, 2.0);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(5, 7, 22, 18), 2.5, 2.5);
+        painter.drawLine(20, 7, 20, 25);
     } else {
-        painter.drawText(pixmap.rect(), Qt::AlignCenter, name.left(1));
+        painter.drawText(QRect(0, 0, 32, 32), Qt::AlignCenter, name.left(1));
     }
 
     return QIcon(pixmap);
