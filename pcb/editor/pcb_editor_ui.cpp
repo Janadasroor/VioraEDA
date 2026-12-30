@@ -943,6 +943,63 @@ void MainWindow::createToolBar() {
     addAlignAct("Distribute V", "Distribute Vertically", QKeySequence(), &MainWindow::onDistributeV);
 }
 
+namespace {
+class DockTabBarFixFilter : public QObject {
+public:
+    explicit DockTabBarFixFilter(QMainWindow* win) : QObject(win), m_win(win) {}
+
+    static void configureTabBar(QTabBar* tb) {
+        if (!tb) return;
+        QFont f = tb->font();
+        const bool fontNeedsUpdate = (f.pixelSize() != 11 || f.weight() != QFont::DemiBold);
+        if (fontNeedsUpdate) {
+            f.setPixelSize(11);
+            f.setWeight(QFont::DemiBold);
+            tb->setFont(f);
+        }
+        if (tb->elideMode() != Qt::ElideNone) {
+            tb->setElideMode(Qt::ElideNone);
+        }
+        if (tb->expanding()) {
+            tb->setExpanding(false);
+        }
+        if (tb->usesScrollButtons()) {
+            tb->setUsesScrollButtons(false);
+        }
+    }
+
+    void configureAll() {
+        if (!m_win) return;
+        for (QTabBar* tb : m_win->findChildren<QTabBar*>()) {
+            configureTabBar(tb);
+            if (!tb->property("_vioraTabBarFiltered").toBool()) {
+                tb->setProperty("_vioraTabBarFiltered", true);
+                tb->installEventFilter(this);
+            }
+        }
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == m_win) {
+            const QEvent::Type t = event->type();
+            if (t == QEvent::ChildPolished || t == QEvent::Show || t == QEvent::LayoutRequest) {
+                configureAll();
+            }
+        } else if (auto* tb = qobject_cast<QTabBar*>(watched)) {
+            const QEvent::Type t = event->type();
+            if (t == QEvent::Show || t == QEvent::Polish || t == QEvent::StyleChange || t == QEvent::LayoutRequest) {
+                configureTabBar(tb);
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QMainWindow* m_win = nullptr;
+};
+} // namespace
+
 void MainWindow::ensureRightBottomDockTabs() {
     if (!m_layerDock || !m_propertiesDock || !m_drcDock || !m_geminiDock) {
         return;
@@ -954,19 +1011,15 @@ void MainWindow::ensureRightBottomDockTabs() {
     tabifyDockWidget(m_layerDock, m_geminiDock);
     setTabPosition(Qt::RightDockWidgetArea, QTabWidget::South);
     m_layerDock->raise();
-    auto configureDockTabBars = [this]() {
-        for (QTabBar* tb : findChildren<QTabBar*>()) {
-            QFont f = tb->font();
-            f.setPixelSize(11);
-            f.setWeight(QFont::DemiBold);
-            tb->setFont(f);
-            tb->setElideMode(Qt::ElideNone);
-            tb->setExpanding(false);
-            tb->setUsesScrollButtons(false);
-        }
-    };
-    configureDockTabBars();
-    QTimer::singleShot(0, this, configureDockTabBars);
+
+    auto* filter = static_cast<DockTabBarFixFilter*>(findChild<QObject*>("DockTabBarFixFilter"));
+    if (!filter) {
+        filter = new DockTabBarFixFilter(this);
+        filter->setObjectName("DockTabBarFixFilter");
+        installEventFilter(filter);
+    }
+    filter->configureAll();
+    QTimer::singleShot(0, filter, [filter]() { filter->configureAll(); });
 }
 
 void MainWindow::ensureGeminiPanelInitialized() {
