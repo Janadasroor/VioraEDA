@@ -122,8 +122,9 @@ void MainWindow::applyTheme() {
     
     const bool isLight = (theme->type() == PCBTheme::Light);
     const QString hoverBg = isLight ? "#e2e8f0" : theme->panelBorder().lighter(115).name();
-    const QString widthCol = isLight ? "#059669" : "#10b981";
-    const QString viaCol   = isLight ? "#b45309" : "#f59e0b";
+    const QString widthCol = isLight ? "#047857" : "#34d399";
+    const QString viaCol   = isLight ? "#b45309" : "#e5b55c";
+    const QString layerCol = isLight ? "#b91c1c" : "#f87171";
     const QString sepCol   = theme->panelBorder().name();
 
     if (statusBar()) {
@@ -132,9 +133,12 @@ void MainWindow::applyTheme() {
             "QComboBox#StatusWidthCombo:hover { background: %3; }"
             "QComboBox#StatusViaCombo { border: none; padding: 2px 8px; background: transparent; font-weight: 500; min-width: 145px; color: %2; }"
             "QComboBox#StatusViaCombo:hover { background: %3; }"
+            "QComboBox#StatusLayerCombo { border: none; padding: 2px 10px; background: transparent; font-weight: 500; min-width: 140px; color: %6; }"
+            "QComboBox#StatusLayerCombo:hover { background: %3; }"
+            "QComboBox#StatusLayerCombo::drop-down { border: none; }"
             "QPushButton#StatusThemeBtn { color: %4; font-weight: bold; border: none; padding: 0 5px; background: transparent; }"
             "QPushButton#StatusThemeBtn:hover { color: %5; }"
-        ).arg(widthCol, viaCol, hoverBg, theme->textSecondary().name(), theme->textColor().name()));
+        ).arg(widthCol, viaCol, hoverBg, theme->textSecondary().name(), theme->textColor().name(), layerCol));
 
         for (auto* sep : statusBar()->findChildren<QFrame*>("StatusSeparator")) {
             sep->setStyleSheet(QString("QFrame { background-color: %1; margin: 4px 8px; border: none; }").arg(sepCol));
@@ -1107,7 +1111,7 @@ void MainWindow::createDockWidgets() {
     QLabel* placeholder = new QLabel("AI Assistant panel will initialize when opened.", geminiScroll);
     placeholder->setAlignment(Qt::AlignCenter);
     placeholder->setWordWrap(true);
-    placeholder->setStyleSheet("color: #888888; padding: 24px;");
+    placeholder->setStyleSheet(QString("color: %1; padding: 24px;").arg(ThemeManager::theme() ? ThemeManager::theme()->textSecondary().name() : "#94a3b8"));
 
     geminiScroll->setWidget(placeholder);
     m_geminiDock->setWidget(geminiScroll);
@@ -1227,12 +1231,8 @@ void MainWindow::createStatusBar() {
             m_layerCombo->addItem(layer.name(), layer.id());
         }
     }
+    m_layerCombo->setObjectName("StatusLayerCombo");
     m_layerCombo->setToolTip("Select Active Routing Layer");
-    m_layerCombo->setStyleSheet(
-        "QComboBox { border: none; padding: 2px 10px; background: transparent; font-weight: 500; min-width: 140px; color: #ef4444; }"
-        "QComboBox:hover { background: #2d2d30; }"
-        "QComboBox::drop-down { border: none; }"
-    );
     connect(m_layerCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index){
         int layerId = m_layerCombo->itemData(index).toInt();
         onActiveLayerChanged(layerId);
@@ -1585,7 +1585,8 @@ void MainWindow::updateOptionsBar(const QString& toolName) {
     clearToolbarWidgets(m_optionsToolbar);
     
     QLabel* title = new QLabel("<b>" + toolName.toUpper() + " SETTINGS:</b>  ");
-    title->setStyleSheet("color: #ec4899; margin-right: 5px;"); // Pink accent for PCB
+    const QString optAccent = ThemeManager::theme() ? (ThemeManager::theme()->type() == PCBTheme::Light ? ThemeManager::theme()->accentColor().name() : ThemeManager::theme()->accentHover().name()) : "#3b82f6";
+    title->setStyleSheet(QString("color: %1; margin-right: 5px;").arg(optAccent));
     m_optionsToolbar->addWidget(title);
 
     if (!m_view || !m_view->currentTool()) return;

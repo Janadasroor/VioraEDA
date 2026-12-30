@@ -25,7 +25,7 @@ void PCBTheme::setupDarkTheme() {
     m_windowBackground = QColor(20, 20, 23);      // Deeper Zinc 950
     m_panelBackground = QColor(24, 24, 27);       // Zinc 900
     m_panelBorder = QColor(39, 39, 42);           // Zinc 800
-    m_textColor = QColor(244, 244, 245);          // Zinc 100
+    m_textColor = QColor(216, 216, 220);          // Softened Zinc 200 (calm ~12.4:1)
     m_textSecondary = QColor(161, 161, 170);      // Zinc 400
     m_accentColor = QColor(37, 99, 235);          // Blue 600
     m_accentHover = QColor(59, 130, 246);         // Blue 500
@@ -81,7 +81,7 @@ void PCBTheme::setupLightTheme() {
     m_windowBackground = QColor(255, 255, 255);   // Pure White
     m_panelBackground = QColor(248, 250, 252);    // Slate 50
     m_panelBorder = QColor(226, 232, 240);        // Slate 200
-    m_textColor = QColor(15, 23, 42);             // Slate 900
+    m_textColor = QColor(30, 41, 59);             // Softened Slate 800 (calm ~14.0:1)
     m_textSecondary = QColor(71, 85, 105);        // Slate 600
     m_accentColor = QColor(37, 99, 235);          // Blue 600
     m_accentHover = QColor(29, 78, 216);          // Blue 700
@@ -209,6 +209,7 @@ QString PCBTheme::widgetStylesheet() const {
     QString indicatorDisabledBg = isDark ? m_panelBackground.lighter(120).name() : "#e2e8f0";
     QString indicatorDisabledBorder = isDark ? m_panelBorder.lighter(135).name() : "#cbd5e1";
     QString indicatorCheckedBg = m_accentColor.name();
+    QString accentText = (m_type == Engineering) ? "#0b1120" : "#ffffff";
 
     return QString(
         "QWidget {"
@@ -250,7 +251,7 @@ QString PCBTheme::widgetStylesheet() const {
         "}"
         "QMenu::item:selected {"
         "   background-color: %5;"
-        "   color: white;"
+        "   color: %6;"
         "}"
         "QMenu::item:disabled {"
         "   color: %8;"
@@ -429,7 +430,7 @@ QString PCBTheme::widgetStylesheet() const {
      .arg(m_panelBackground.name())       // 3
      .arg(m_panelBorder.name())           // 4
      .arg(m_accentColor.name())           // 5
-     .arg("#ffffff")                      // 6
+     .arg(accentText)                     // 6
      .arg(menuBg)                         // 7
      .arg(m_textSecondary.name())         // 8
      .arg(itemHover)                      // 9

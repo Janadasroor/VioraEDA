@@ -258,8 +258,10 @@ void PCBComponentsWidget::setupRecentSection() {
         
         QPushButton* clearBtn = new QPushButton("Clear", m_recentHeader);
         clearBtn->setCursor(Qt::PointingHandCursor);
-        clearBtn->setStyleSheet("QPushButton { color: #71717a; font-size: 10px; border: none; background: transparent; padding: 0 8px; }"
-                                "QPushButton:hover { color: #3b82f6; }");
+        const QString clrFg = ThemeManager::theme() ? ThemeManager::theme()->textSecondary().name() : "#94a3b8";
+        const QString clrHover = ThemeManager::theme() ? ThemeManager::theme()->accentColor().name() : "#3b82f6";
+        clearBtn->setStyleSheet(QString("QPushButton { color: %1; font-size: 10px; border: none; background: transparent; padding: 0 8px; }"
+                                        "QPushButton:hover { color: %2; }").arg(clrFg, clrHover));
         connect(clearBtn, &QPushButton::clicked, this, &PCBComponentsWidget::onClearRecent);
         recentHeaderLayout->addWidget(clearBtn);
     }
