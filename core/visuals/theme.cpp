@@ -552,6 +552,8 @@ void PCBTheme::applyToWidget(QWidget* widget) const {
     QPalette palette = widget->palette();
     palette.setColor(QPalette::Window, m_windowBackground);
     palette.setColor(QPalette::WindowText, m_textColor);
+    palette.setColor(QPalette::ButtonText, m_textColor);
+    palette.setColor(QPalette::PlaceholderText, m_textSecondary);
     QColor inputBgColor = (m_type == Light) ? Qt::white : m_panelBackground;
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);
@@ -579,6 +581,8 @@ void PCBTheme::applyToApplication() const {
     QPalette palette = qApp->palette();
     palette.setColor(QPalette::Window, m_windowBackground);
     palette.setColor(QPalette::WindowText, m_textColor);
+    palette.setColor(QPalette::ButtonText, m_textColor);
+    palette.setColor(QPalette::PlaceholderText, m_textSecondary);
     QColor inputBgColor = (m_type == Light) ? Qt::white : m_panelBackground;
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);

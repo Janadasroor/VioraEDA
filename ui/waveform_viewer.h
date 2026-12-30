@@ -112,6 +112,7 @@ public:
     void setWindowTime(double seconds) { m_windowTime = seconds; }
     int maxDataSize() const { return m_maxDataSize; }
     void setMaxDataSize(int points) { m_maxDataSize = points; }
+    void applyTheme() { setupStyle(); }
 
     struct SignalExport {
         QString name;

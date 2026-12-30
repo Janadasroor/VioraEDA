@@ -1,3 +1,5 @@
+#include <QSvgRenderer>
+#include <QFile>
 /*
  * Copyright 2026 Janada Sroor
  * SPDX-License-Identifier: Apache-2.0
@@ -96,34 +98,81 @@ void SchematicEditor::createMenuBar() {
 }
 
 QIcon SchematicEditor::getThemeIcon(const QString& path) {
-    QIcon icon(path);
-    if (!ThemeManager::theme()) return icon;
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QColor fgColor = theme ? theme->textColor() : QColor("#e2e8f0");
 
-    // List of icons that should keep their original multi-color design
+    // Multi-color probe/instrument icons keep their native palette
     static const QStringList multiColorIcons = {
         "probe", "ammeter", "voltmeter", "power_meter", "scissor", "n-v-probe", "p-v-probe"
     };
-
-    bool isMultiColor = false;
+    bool isNativeMulti = false;
     for (const auto& tag : multiColorIcons) {
         if (path.contains(tag, Qt::CaseInsensitive)) {
-            isMultiColor = true;
+            isNativeMulti = true;
             break;
         }
     }
 
-    if (isMultiColor) {
-        return icon;
+    if (path.endsWith(".svg", Qt::CaseInsensitive)) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) {
+            QByteArray data = f.readAll();
+            if (!isNativeMulti) {
+                QString svgText = QString::fromUtf8(data);
+                const QString fgHex = fgColor.name();
+                svgText.replace("currentColor", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#e2e8f0", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#cbd5e1", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#ffffff", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#cccccc", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#d4d4d4", fgHex, Qt::CaseInsensitive);
+                if (isLight) {
+                    // WCAG AA contrast accent remapping on light surfaces
+                    svgText.replace("#38bdf8", "#0284c7", Qt::CaseInsensitive);
+                    svgText.replace("#60a5fa", "#2563eb", Qt::CaseInsensitive);
+                    svgText.replace("#06b6d4", "#0284c7", Qt::CaseInsensitive);
+                    svgText.replace("#34d399", "#059669", Qt::CaseInsensitive);
+                    svgText.replace("#22c55e", "#16a34a", Qt::CaseInsensitive);
+                    svgText.replace("#facc15", "#ca8a04", Qt::CaseInsensitive);
+                    svgText.replace("#f59e0b", "#d97706", Qt::CaseInsensitive);
+                    svgText.replace("#fbbf24", "#d97706", Qt::CaseInsensitive);
+                    svgText.replace("#f87171", "#dc2626", Qt::CaseInsensitive);
+                    svgText.replace("#a78bfa", "#7c3aed", Qt::CaseInsensitive);
+                }
+                data = svgText.toUtf8();
+            }
+
+            QSvgRenderer renderer(data);
+            if (renderer.isValid()) {
+                auto renderState = [&](qreal opacity) {
+                    QPixmap px(64, 64);
+                    px.fill(Qt::transparent);
+                    px.setDevicePixelRatio(2.0);
+                    QPainter p(&px);
+                    p.setRenderHint(QPainter::Antialiasing, true);
+                    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                    p.setOpacity(opacity);
+                    renderer.render(&p, QRectF(0, 0, 32, 32));
+                    return px;
+                };
+                QIcon out;
+                out.addPixmap(renderState(1.0), QIcon::Normal, QIcon::Off);
+                out.addPixmap(renderState(1.0), QIcon::Normal, QIcon::On);
+                out.addPixmap(renderState(1.0), QIcon::Active, QIcon::Off);
+                out.addPixmap(renderState(0.38), QIcon::Disabled, QIcon::Off);
+                return out;
+            }
+        }
     }
 
-    // Tint monochrome icons for the active theme so they remain visible on both
-    // light and dark backgrounds.
+    QIcon icon(path);
+    if (isNativeMulti || !theme) return icon;
     QPixmap pixmap = icon.pixmap(QSize(32, 32));
     if (pixmap.isNull()) return icon;
-
     QPainter painter(&pixmap);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    painter.fillRect(pixmap.rect(), ThemeManager::theme()->textColor());
+    painter.fillRect(pixmap.rect(), fgColor);
     painter.end();
     return QIcon(pixmap);
 }
@@ -892,10 +941,11 @@ void SchematicEditor::createToolBar() {
     bool isLight = theme && theme->type() == PCBTheme::Light;
     
     QLabel* filterLabel = new QLabel(" Filter: ");
-    filterLabel->setStyleSheet(QString("font-size: 11px; color: %1;").arg(theme ? theme->textSecondary().name() : "#6b7280"));
+    filterLabel->setObjectName("tbMetaLabel");
     mainToolbar->addWidget(filterLabel);
 
     QComboBox* filterCombo = new QComboBox();
+    filterCombo->setObjectName("tbPillCombo");
     filterCombo->addItems({"All", "Components Only", "Wires Only"});
     filterCombo->setToolTip("Selection Filter");
     filterCombo->setStyleSheet(QString(
@@ -1124,11 +1174,14 @@ void SchematicEditor::createToolBar() {
     
     // Add grid size to Main Toolbar
     mainToolbar->addSeparator();
-    mainToolbar->addWidget(new QLabel("  Grid: "));
+    auto* gridLabel = new QLabel(" Grid: ");
+    gridLabel->setObjectName("tbMetaLabel");
+    mainToolbar->addWidget(gridLabel);
     auto* gridCombo = new QComboBox();
+    gridCombo->setObjectName("tbPillCombo");
     gridCombo->addItems({"1.0", "2.5", "5.0", "10.0", "25.0", "50.0"});
     gridCombo->setCurrentText(QString::number(m_view ? m_view->gridSize() : 10.0, 'f', 1));
-    gridCombo->setFixedWidth(60);
+    gridCombo->setMinimumWidth(72);
     connect(gridCombo, &QComboBox::currentTextChanged, this, [this](const QString& text){
         if (m_view) {
             m_view->setGridSize(text.toDouble());
@@ -1249,20 +1302,7 @@ void SchematicEditor::createToolBar() {
         }
     });
     moreBtn->setMenu(moreMenu);
-    moreBtn->setStyleSheet(
-        "QToolButton {"
-        "  background-color: #2d2d30;"
-        "  border: 1px solid #6a6a6a;"
-        "  border-radius: 4px;"
-        "  min-height: 24px;"
-        "  min-width: 24px;"
-        "  padding: 4px;"
-        "}"
-        "QToolButton:hover {"
-        "  background-color: #3c3c3c;"
-        "  border-color: #8a8a8a;"
-        "}"
-    );
+    moreBtn->setFixedSize(28, 28);
     // Keep this button near the top so it stays visible on small screens.
     if (QAction* anchor = m_toolActions.value("Zoom Area", nullptr)) {
         schToolbar->insertWidget(anchor, moreBtn);
@@ -1857,15 +1897,16 @@ void SchematicEditor::createStatusBar() {
 
     // Coordinate display with icon
     m_coordLabel = new QLabel("X: 0.00  Y: 0.00 mm");
-    m_coordLabel->setMinimumWidth(200);
+    m_coordLabel->setObjectName("statusPill");
+    m_coordLabel->setMinimumWidth(160);
     statusBar()->addWidget(m_coordLabel);
 
     m_netLabel = new QLabel("Net: (none)");
-    m_netLabel->setMinimumWidth(150);
+    m_netLabel->setObjectName("statusPill");
     statusBar()->addWidget(m_netLabel);
 
     m_remoteLabel = new QLabel("Remote: Off");
-    m_remoteLabel->setMinimumWidth(180);
+    m_remoteLabel->setObjectName("statusMuted");
     m_remoteLabel->setStyleSheet("color: #6b7280;"); // Muted gray when off
     statusBar()->addWidget(m_remoteLabel);
 
@@ -1919,12 +1960,9 @@ void SchematicEditor::createStatusBar() {
 
     // Theme Switcher
     QPushButton* themeBtn = new QPushButton("Theme");
+    themeBtn->setObjectName("themeSwitchBtn");
     themeBtn->setFlat(true);
     themeBtn->setCursor(Qt::PointingHandCursor);
-    themeBtn->setStyleSheet(
-        "QPushButton { color: #8b949e; font-weight: 600; border: none; padding: 2px 8px; border-radius: 4px; background: #21262d; }"
-        "QPushButton:hover { color: #ffffff; background: #30363d; }"
-    );
     connect(themeBtn, &QPushButton::clicked, this, []() {
         auto& tm = ThemeManager::instance();
         if (tm.currentTheme()->type() == PCBTheme::Engineering) tm.setTheme(PCBTheme::Dark);
@@ -1935,7 +1973,7 @@ void SchematicEditor::createStatusBar() {
 
 
     // Ready message
-    statusBar()->showMessage("Ready - Select a component or tool to begin", 5000);
+    // Canvas HUD displays live Ready state; avoid overlapping permanent/left status widgets.
 }
 
 void SchematicEditor::createDrawingToolbar() {
@@ -3393,4 +3431,103 @@ void SchematicEditor::setupExtensionsMenu(QMenu* extensionsMenu) {
         action->setParent(this);
         extensionsMenu->addAction(action);
     }
+}
+
+void SchematicEditor::setupCanvasHud() {
+    if (!m_view || !m_view->viewport()) return;
+    m_view->viewport()->installEventFilter(this);
+
+    m_canvasHudTop = new QFrame(m_view->viewport());
+    m_canvasHudTop->setObjectName("canvasHudTop");
+    auto* topLay = new QHBoxLayout(m_canvasHudTop);
+    topLay->setContentsMargins(10, 5, 10, 5);
+    topLay->setSpacing(8);
+
+    m_hudSchTitle = new QLabel("Schematic 1", m_canvasHudTop);
+    m_hudSchTitle->setObjectName("hudSchTitle");
+    m_hudSchMeta = new QLabel("•  A4  •  Grid 10.0", m_canvasHudTop);
+    m_hudSchMeta->setObjectName("hudSchMeta");
+    m_hudErcBadge = new QLabel("✓ Ready", m_canvasHudTop);
+    m_hudErcBadge->setObjectName("hudErcOk");
+
+    topLay->addWidget(m_hudSchTitle);
+    topLay->addWidget(m_hudSchMeta);
+    topLay->addWidget(m_hudErcBadge);
+    m_canvasHudTop->adjustSize();
+    m_canvasHudTop->show();
+
+    m_canvasHudBottom = new QFrame(m_view->viewport());
+    m_canvasHudBottom->setObjectName("canvasHudBottom");
+    auto* botLay = new QHBoxLayout(m_canvasHudBottom);
+    botLay->setContentsMargins(6, 4, 6, 4);
+    botLay->setSpacing(2);
+
+    auto* zOutBtn = new QPushButton("-", m_canvasHudBottom);
+    zOutBtn->setToolTip("Zoom Out");
+    zOutBtn->setCursor(Qt::PointingHandCursor);
+    connect(zOutBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomOut);
+
+    auto* zFitBtn = new QPushButton("Fit", m_canvasHudBottom);
+    zFitBtn->setToolTip("Zoom to Fit Schematic");
+    zFitBtn->setCursor(Qt::PointingHandCursor);
+    connect(zFitBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomFit);
+
+    auto* zInBtn = new QPushButton("+", m_canvasHudBottom);
+    zInBtn->setToolTip("Zoom In");
+    zInBtn->setCursor(Qt::PointingHandCursor);
+    connect(zInBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomIn);
+
+    auto* ercBtn = new QPushButton("ERC", m_canvasHudBottom);
+    ercBtn->setToolTip("Run Electrical Rules Check");
+    ercBtn->setCursor(Qt::PointingHandCursor);
+    connect(ercBtn, &QPushButton::clicked, this, &SchematicEditor::onRunERC);
+
+    auto* runBtn = new QPushButton("▶ Run", m_canvasHudBottom);
+    runBtn->setObjectName("hudRunBtn");
+    runBtn->setToolTip("Run SPICE Simulation (F8)");
+    runBtn->setCursor(Qt::PointingHandCursor);
+    connect(runBtn, &QPushButton::clicked, this, &SchematicEditor::onRunSimulation);
+
+    botLay->addWidget(zOutBtn);
+    botLay->addWidget(zFitBtn);
+    botLay->addWidget(zInBtn);
+    botLay->addWidget(ercBtn);
+    botLay->addWidget(runBtn);
+    m_canvasHudBottom->adjustSize();
+    m_canvasHudBottom->show();
+
+    updateCanvasHudInfo();
+    repositionCanvasHud();
+}
+
+void SchematicEditor::repositionCanvasHud() {
+    if (!m_view || !m_view->viewport()) return;
+    const QSize vp = m_view->viewport()->size();
+    if (m_canvasHudTop) {
+        m_canvasHudTop->adjustSize();
+        m_canvasHudTop->move(12, 12);
+        m_canvasHudTop->raise();
+    }
+    if (m_canvasHudBottom) {
+        m_canvasHudBottom->adjustSize();
+        m_canvasHudBottom->move(qMax(12, vp.width() - m_canvasHudBottom->width() - 12),
+                                qMax(12, vp.height() - m_canvasHudBottom->height() - 12));
+        m_canvasHudBottom->raise();
+    }
+}
+
+void SchematicEditor::updateCanvasHudInfo() {
+    if (!m_canvasHudTop) return;
+    QString title = "Schematic 1";
+    if (m_workspaceTabs && m_workspaceTabs->currentIndex() >= 0) {
+        const QString t = m_workspaceTabs->tabText(m_workspaceTabs->currentIndex()).trimmed();
+        if (!t.isEmpty()) title = t;
+    }
+    if (m_hudSchTitle) m_hudSchTitle->setText(title);
+    if (m_hudSchMeta) {
+        const QString pg = m_currentPageSize.isEmpty() ? "A4" : m_currentPageSize;
+        const double gs = m_view ? m_view->gridSize() : 10.0;
+        m_hudSchMeta->setText(QString("•  %1  •  Grid %2").arg(pg).arg(gs, 0, 'f', 1));
+    }
+    repositionCanvasHud();
 }

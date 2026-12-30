@@ -32,6 +32,7 @@ public:
     void populate();
     void focusSearch();
     void setUsedModels(const QSet<QString>& used);
+    void applyTheme();
 
 Q_SIGNALS:
     void toolSelected(const QString &toolName);

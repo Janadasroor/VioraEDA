@@ -282,6 +282,7 @@ SchematicEditor::SchematicEditor(QWidget *parent)
     }
     
     // Theme and grid
+    setupCanvasHud();
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &SchematicEditor::applyTheme);
     applyTheme();
 
@@ -422,6 +423,10 @@ bool SchematicEditor::eventFilter(QObject* watched, QEvent* event) {
         }
     }
 
+    if (m_view && watched == m_view->viewport() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        repositionCanvasHud();
+    }
     if (handlePlacementModeEvent(watched, event)) {
         return true;
     }

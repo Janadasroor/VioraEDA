@@ -281,6 +281,9 @@ private:
     void applyTheme();
     void updateGrid();
     void updatePageFrame();
+    void setupCanvasHud();
+    void repositionCanvasHud();
+    void updateCanvasHudInfo();
     void buildHierarchyTree(QTreeWidgetItem* parent, const QString& filePath, int depth);
     void clearSimulationOverlays();
     void connectSimulationSignals();
@@ -331,6 +334,11 @@ private:
     QTemporaryFile *m_activeNetlistTempFile = nullptr;
     QGraphicsScene *m_scene;
     SchematicView *m_view;
+    QFrame* m_canvasHudTop = nullptr;
+    QLabel* m_hudSchTitle = nullptr;
+    QLabel* m_hudSchMeta = nullptr;
+    QLabel* m_hudErcBadge = nullptr;
+    QFrame* m_canvasHudBottom = nullptr;
     NetManager *m_netManager;
     SchematicLayoutOptimizer *m_layoutOptimizer;
 

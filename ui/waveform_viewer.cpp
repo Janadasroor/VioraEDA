@@ -719,7 +719,7 @@ void WaveformViewer::setupUi() {
     auto *toolbar = new QToolBar("Waveform Controls", this);
     toolbar->setObjectName("waveformToolbar");
     toolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    toolbar->setMinimumHeight(24);
+    toolbar->setFixedHeight(32);
 
     toolbar->addAction("Z+", QKeySequence(), this, &WaveformViewer::zoomIn);
     toolbar->addAction("Z-", QKeySequence(), this, &WaveformViewer::zoomOut);
@@ -740,7 +740,7 @@ void WaveformViewer::setupUi() {
     toolbar->addWidget(spacer);
 
     m_sourceLabel = new QLabel("Source: None", this);
-    m_sourceLabel->setStyleSheet("color: #bae6fd; font-weight: bold; font-size: 10px; margin-right: 10px;");
+    m_sourceLabel->setObjectName("waveformSourceLabel");
     toolbar->addWidget(m_sourceLabel);
 
     layout->addWidget(toolbar);
@@ -820,6 +820,15 @@ void WaveformViewer::setupStyle() {
     const QString accent = theme ? theme->accentColor().name() : "#2563eb";
     const QString hover = isDark ? "#333333" : "#e5e7eb";
 
+    if (m_sourceLabel) {
+        const QString srcCol = isDark ? "#7dd3fc" : "#0369a1";
+        m_sourceLabel->setStyleSheet(QString("QLabel#waveformSourceLabel { color: %1; font-weight: 700; font-size: 10px; padding-right: 10px; background: transparent; }").arg(srcCol));
+        QPalette pal = m_sourceLabel->palette();
+        pal.setColor(QPalette::WindowText, QColor(srcCol));
+        pal.setColor(QPalette::ButtonText, QColor(srcCol));
+        pal.setColor(QPalette::Text, QColor(srcCol));
+        m_sourceLabel->setPalette(pal);
+    }
     if (auto* toolbar = findChild<QToolBar*>("waveformToolbar")) {
         toolbar->setStyleSheet(QString(
             "QToolBar { spacing: 2px; padding: 0px 2px; background: %1; border-bottom: 1px solid %2; }"
