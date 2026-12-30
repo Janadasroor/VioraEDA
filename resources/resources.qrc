@@ -38,7 +38,10 @@
         <file>icons/tool_zoom_area.svg</file>
         <file>icons/tool_rotate.svg</file>
         <file>icons/tool_rotate_ccw.svg</file>
+        <file>icons/tool_ai_sparkle.svg</file>
+        <file>icons/tool_copy.svg</file>
         <file>icons/tool_duplicate.svg</file>
+        <file>icons/tool_paste.svg</file>
         <file>icons/tool_delete.svg</file>
         <file>icons/tool_stop.svg</file>
         <file>icons/tool_pause.svg</file>
@@ -119,6 +122,7 @@
         <file>icons/ai_wizard.png</file>
         <file>icons/tool_run.png</file>
         <file>icons/tool_src.png</file>
+        <file>icons/tool_src.svg</file>
         <file>icons/tool_wizard.png</file>
         <file>icons/tool_drc.png</file>
         <file>icons/tool_3d.png</file>

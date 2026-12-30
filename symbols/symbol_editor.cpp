@@ -601,17 +601,57 @@ void SymbolEditor::applyTheme() {
                         .arg(theme->type() == PCBTheme::Light ? textSec : fg);
     if (m_toolbar) m_toolbar->setStyleSheet(toolbarStyle);
     if (m_leftToolbar) m_leftToolbar->setStyleSheet(toolbarStyle);
-    auto retintActions = [this](QToolBar* toolbar) {
-        if (!toolbar) return;
-        for (QAction* action : toolbar->actions()) {
-            const QString iconPath = action ? action->property("iconPath").toString() : QString();
+    auto makePanelIcon = [](const QString& type) -> QIcon {
+        auto drawState = [&](const QColor& color) {
+            QPixmap px(32, 32);
+            px.fill(Qt::transparent);
+            QPainter p(&px);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(color, 2));
+            p.drawRect(6, 8, 20, 16);
+            p.setBrush(color);
+            if (type == "left") {
+                p.drawRect(6, 8, 6, 16);
+            } else if (type == "bottom") {
+                p.drawRect(6, 18, 20, 6);
+            } else if (type == "right") {
+                p.drawRect(20, 8, 6, 16);
+            }
+            p.end();
+            return px;
+        };
+        QColor normalColor = ThemeManager::theme() ? ThemeManager::theme()->textColor() : Qt::white;
+        QColor disabledColor = normalColor;
+        disabledColor.setAlphaF(0.36);
+        QIcon ic;
+        ic.addPixmap(drawState(normalColor), QIcon::Normal, QIcon::Off);
+        ic.addPixmap(drawState(disabledColor), QIcon::Disabled, QIcon::Off);
+        return ic;
+    };
+    auto retintActionList = [this, &makePanelIcon](const QList<QAction*>& actions) {
+        for (QAction* action : actions) {
+            if (!action) continue;
+            const QString iconPath = action->property("iconPath").toString();
             if (!iconPath.isEmpty()) {
                 action->setIcon(getThemeIcon(iconPath));
+            } else {
+                const QString panelType = action->property("panelIconType").toString();
+                if (!panelType.isEmpty()) {
+                    action->setIcon(makePanelIcon(panelType));
+                }
+            }
+            if (QMenu* sub = action->menu()) {
+                for (QAction* subAct : sub->actions()) {
+                    if (!subAct) continue;
+                    const QString subPath = subAct->property("iconPath").toString();
+                    if (!subPath.isEmpty()) subAct->setIcon(getThemeIcon(subPath));
+                }
             }
         }
     };
-    retintActions(m_toolbar);
-    retintActions(m_leftToolbar);
+    if (m_toolbar) retintActionList(m_toolbar->actions());
+    if (m_leftToolbar) retintActionList(m_leftToolbar->actions());
+    if (menuBar()) retintActionList(menuBar()->actions());
     
     if (m_statusBar) {
         QString statusSS = theme->statusBarStylesheet();
@@ -1004,20 +1044,36 @@ void SymbolEditor::onImportSpiceSubcircuit() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 QIcon SymbolEditor::getThemeIcon(const QString& path, bool tinted) {
-    QIcon icon(path);
-    if (!tinted || !ThemeManager::theme()) {
-        return icon;
+    QIcon srcIcon(path);
+    QPixmap base = srcIcon.pixmap(QSize(64, 64));
+    if (base.isNull() || !ThemeManager::theme()) {
+        return srcIcon;
     }
 
-    // Use a larger pixmap for better scaling/High-DPI support
-    QPixmap pixmap = icon.pixmap(QSize(64, 64));
-    if (pixmap.isNull()) return icon;
+    auto makeTinted = [](const QPixmap& src, const QColor& color) {
+        QPixmap out = src;
+        QPainter p(&out);
+        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        p.fillRect(out.rect(), color);
+        p.end();
+        return out;
+    };
 
-    QPainter painter(&pixmap);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    painter.fillRect(pixmap.rect(), ThemeManager::theme()->textColor());
-    painter.end();
-    return QIcon(pixmap);
+    QColor normalColor = ThemeManager::theme()->textColor();
+    QColor disabledColor = normalColor;
+    disabledColor.setAlphaF(0.36);
+
+    QIcon themed;
+    if (tinted) {
+        themed.addPixmap(makeTinted(base, normalColor), QIcon::Normal, QIcon::Off);
+        themed.addPixmap(makeTinted(base, normalColor), QIcon::Active, QIcon::Off);
+        themed.addPixmap(makeTinted(base, normalColor), QIcon::Selected, QIcon::Off);
+        themed.addPixmap(makeTinted(base, disabledColor), QIcon::Disabled, QIcon::Off);
+    } else {
+        themed.addPixmap(base, QIcon::Normal, QIcon::Off);
+        themed.addPixmap(makeTinted(base, disabledColor), QIcon::Disabled, QIcon::Off);
+    }
+    return themed;
 }
 
 void SymbolEditor::setupUI() {
@@ -1173,6 +1229,7 @@ void SymbolEditor::setupUI() {
     // Left sidebar toggle (hides both Library + Wizard docks)
     {
         QAction* leftToggle = new QAction(makePanelIcon("left"), "Toggle Left Sidebar", this);
+        leftToggle->setProperty("panelIconType", "left");
         leftToggle->setToolTip("Toggle Left Sidebar");
         leftToggle->setCheckable(true);
         leftToggle->setChecked(true);
@@ -1191,6 +1248,7 @@ void SymbolEditor::setupUI() {
     // Bottom panel toggle (hides Pin + JSON Source + Rule Checker docks)
     {
         QAction* bottomToggle = new QAction(makePanelIcon("bottom"), "Toggle Bottom Panel", this);
+        bottomToggle->setProperty("panelIconType", "bottom");
         bottomToggle->setToolTip("Toggle Bottom Panel");
         bottomToggle->setCheckable(true);
         bottomToggle->setChecked(true);
@@ -1210,6 +1268,7 @@ void SymbolEditor::setupUI() {
     if (m_propsDock) {
         QAction* propsToggle = m_propsDock->toggleViewAction();
         propsToggle->setIcon(makePanelIcon("right"));
+        propsToggle->setProperty("panelIconType", "right");
         propsToggle->setText("Toggle Right Sidebar");
         propsToggle->setToolTip("Toggle Right Sidebar");
         m_toolbar->addAction(propsToggle);
@@ -1255,24 +1314,37 @@ void SymbolEditor::createMenuBar() {
     mb->setStyleSheet("QMenuBar { background-color: #2d2d30; color: #ccc; } "
                       "QMenuBar::item:selected { background-color: #3e3e42; }");
 
+    auto addMenuIconAction = [&](QMenu* menu, const QString& iconPath, const QString& text,
+                                 const QKeySequence& shortcut, auto slot) -> QAction* {
+        QAction* act = menu->addAction(getThemeIcon(iconPath), text, shortcut, this, slot);
+        act->setProperty("iconPath", iconPath);
+        return act;
+    };
+
     // --- File Menu ---
     QMenu* fileMenu = mb->addMenu("&File");
-    fileMenu->addAction(getThemeIcon(":/icons/tool_new.svg", false), "&New Symbol", QKeySequence::New, this, &SymbolEditor::onNewSymbol);
-    fileMenu->addAction(getThemeIcon(":/icons/tool_save.svg", false), "&Save", QKeySequence::Save, this, &SymbolEditor::onSave);
-    fileMenu->addAction(getThemeIcon(":/icons/tool_save_as.svg", false), "Save As...", QKeySequence(), this, &SymbolEditor::onExportVioSym);
-    fileMenu->addAction(getThemeIcon(":/icons/tool_gear.svg", false), "Save as Wizard Template...", QKeySequence(), this, &SymbolEditor::onWizardSaveTemplate);
-    fileMenu->addAction(getThemeIcon(":/icons/tool_refresh.svg"), "Refresh Libraries", QKeySequence::Refresh, this, &SymbolEditor::onRefreshLibraries);
+    addMenuIconAction(fileMenu, ":/icons/tool_new.svg", "&New Symbol", QKeySequence::New, &SymbolEditor::onNewSymbol);
+    addMenuIconAction(fileMenu, ":/icons/tool_save.svg", "&Save", QKeySequence::Save, &SymbolEditor::onSave);
+    addMenuIconAction(fileMenu, ":/icons/tool_save_as.svg", "Save As...", QKeySequence(), &SymbolEditor::onExportVioSym);
+    addMenuIconAction(fileMenu, ":/icons/tool_gear.svg", "Save as Wizard Template...", QKeySequence(), &SymbolEditor::onWizardSaveTemplate);
+    addMenuIconAction(fileMenu, ":/icons/tool_refresh.svg", "Refresh Libraries", QKeySequence::Refresh, &SymbolEditor::onRefreshLibraries);
     fileMenu->addSeparator();
-    fileMenu->addAction(getThemeIcon(":/icons/nav_schematic.svg", false), "&Place in Schematic", QKeySequence(), this, &SymbolEditor::onPlaceInSchematic);
+    addMenuIconAction(fileMenu, ":/icons/nav_schematic.svg", "&Place in Schematic", QKeySequence(), &SymbolEditor::onPlaceInSchematic);
     fileMenu->addSeparator();
     fileMenu->addAction("Close", QKeySequence::Close, this, &QWidget::close);
 
     // --- Edit Menu ---
     QMenu* editMenu = mb->addMenu("&Edit");
-    editMenu->addAction(m_undoStack->createUndoAction(this, "&Undo"));
-    editMenu->addAction(m_undoStack->createRedoAction(this, "&Redo"));
+    QAction* menuUndo = m_undoStack->createUndoAction(this, "&Undo");
+    menuUndo->setIcon(getThemeIcon(":/icons/undo.svg"));
+    menuUndo->setProperty("iconPath", ":/icons/undo.svg");
+    editMenu->addAction(menuUndo);
+    QAction* menuRedo = m_undoStack->createRedoAction(this, "&Redo");
+    menuRedo->setIcon(getThemeIcon(":/icons/redo.svg"));
+    menuRedo->setProperty("iconPath", ":/icons/redo.svg");
+    editMenu->addAction(menuRedo);
     editMenu->addSeparator();
-    editMenu->addAction(getThemeIcon(":/icons/tool_delete.svg"), "&Delete", QKeySequence::Delete, this, &SymbolEditor::onDelete);
+    addMenuIconAction(editMenu, ":/icons/tool_delete.svg", "&Delete", QKeySequence::Delete, &SymbolEditor::onDelete);
     QAction* selectAllAct = editMenu->addAction("Select &All");
     selectAllAct->setShortcut(QKeySequence::SelectAll);
     connect(selectAllAct, &QAction::triggered, this, [this]() {
@@ -1282,8 +1354,8 @@ void SymbolEditor::createMenuBar() {
 
     // --- AI Menu ---
     QMenu* aiMenu = mb->addMenu("&AI");
-    aiMenu->addAction(getThemeIcon(":/icons/ai_wizard.png", false), "Generate Pins from Datasheet Text...", QKeySequence(), this, &SymbolEditor::onAIDatasheetImport);
-    aiMenu->addAction(getThemeIcon(":/icons/tool_sheet.svg"), "Import SPICE Subcircuit...", QKeySequence(), this, &SymbolEditor::onImportSpiceSubcircuit);
+    addMenuIconAction(aiMenu, ":/icons/tool_ai_sparkle.svg", "Generate Pins from Datasheet Text...", QKeySequence(), &SymbolEditor::onAIDatasheetImport);
+    addMenuIconAction(aiMenu, ":/icons/tool_sheet.svg", "Import SPICE Subcircuit...", QKeySequence(), &SymbolEditor::onImportSpiceSubcircuit);
 
     // --- View Menu (The core request) ---
     QMenu* viewMenu = mb->addMenu("&View");
@@ -1522,7 +1594,7 @@ void SymbolEditor::createToolBar() {
     saveTplAction->setToolTip("Save current symbol as IC Wizard template");
     connect(saveTplAction, &QAction::triggered, this, &SymbolEditor::onWizardSaveTemplate);
 
-    QAction* runAction = addTopAction("Run Simulation", ":/icons/tool_run.png");
+    QAction* runAction = addTopAction("Run Simulation", ":/icons/tool_run.svg");
     runAction->setToolTip("Run spice simulation on current symbol (F5)");
     runAction->setShortcut(QKeySequence("F5"));
 
@@ -1589,7 +1661,7 @@ void SymbolEditor::createToolBar() {
     connect(flipV, &QAction::triggered, this, &SymbolEditor::onFlipV);
     this->addAction(flipV);
 
-    auto* srcAct = addTopAction("Run SRC", ":/icons/tool_src.png");
+    auto* srcAct = addTopAction("Run SRC", ":/icons/tool_src.svg");
     srcAct->setToolTip("Run Symbol Rule Checker (F7)");
     srcAct->setShortcut(QKeySequence("F7"));
     connect(srcAct, &QAction::triggered, this, &SymbolEditor::onRunSRC);
@@ -3769,7 +3841,7 @@ void SymbolEditor::onCanvasContextMenu(const QPoint& pos) {
             item->setSelected(true);
         }
         menu.addAction(getThemeIcon(":/icons/tool_duplicate.svg"), "Duplicate", this, &SymbolEditor::onDuplicate);
-        menu.addAction(getThemeIcon(":/icons/undo.svg"), "Copy", this, &SymbolEditor::onCopy);
+        menu.addAction(getThemeIcon(":/icons/tool_copy.svg"), "Copy", this, &SymbolEditor::onCopy);
         menu.addSeparator();
         menu.addAction(getThemeIcon(":/icons/tool_rotate.svg"), "Rotate 90° CW", this, &SymbolEditor::onRotateCW);
         menu.addAction(getThemeIcon(":/icons/tool_rotate_ccw.svg"), "Rotate 90° CCW", this, &SymbolEditor::onRotateCCW);
@@ -3786,13 +3858,13 @@ void SymbolEditor::onCanvasContextMenu(const QPoint& pos) {
         menu.addAction(getThemeIcon(":/icons/tool_delete.svg"), "Delete", this, &SymbolEditor::onDelete);
     } else {
         // Empty space context menu
-        menu.addAction(getThemeIcon(":/icons/toolbar_new.png"), "New Symbol", this, &SymbolEditor::onNewSymbol);
-        menu.addAction(getThemeIcon(":/icons/check.svg"), "Save to Library", this, &SymbolEditor::onSaveToLibrary);
-        menu.addAction(getThemeIcon(":/icons/toolbar_file.png"), "Save As...", this, &SymbolEditor::onExportVioSym);
-        menu.addAction(getThemeIcon(":/icons/schematic_editor.png"), "Place in Schematic", this, &SymbolEditor::onPlaceInSchematic);
+        menu.addAction(getThemeIcon(":/icons/tool_new.svg"), "New Symbol", this, &SymbolEditor::onNewSymbol);
+        menu.addAction(getThemeIcon(":/icons/tool_save.svg"), "Save to Library", this, &SymbolEditor::onSaveToLibrary);
+        menu.addAction(getThemeIcon(":/icons/tool_save_as.svg"), "Save As...", this, &SymbolEditor::onExportVioSym);
+        menu.addAction(getThemeIcon(":/icons/nav_schematic.svg"), "Place in Schematic", this, &SymbolEditor::onPlaceInSchematic);
         
         menu.addSeparator();
-        menu.addAction(getThemeIcon(":/icons/redo.svg"), "Paste", this, &SymbolEditor::onPaste);
+        menu.addAction(getThemeIcon(":/icons/tool_paste.svg"), "Paste", this, &SymbolEditor::onPaste);
         menu.addAction("Select All", QKeySequence::SelectAll, [this](){ 
             for (auto* it : m_canvas->scene()->items()) it->setSelected(true); 
         });
@@ -3827,7 +3899,7 @@ void SymbolEditor::onCanvasContextMenu(const QPoint& pos) {
         });
         addMenu->addSeparator();
         addMenu->addAction(getThemeIcon(":/icons/tool_anchor.svg"), "Set Anchor Point", [this]() { if (auto* a = m_toolActions.value("Anchor")) a->trigger(); });
-        addMenu->addAction(getThemeIcon(":/icons/toolbar_refresh.png"), "Import Image", this, &SymbolEditor::onImportImage);
+        addMenu->addAction(getThemeIcon(":/icons/tool_image.svg"), "Import Image", this, &SymbolEditor::onImportImage);
 
         menu.addSeparator();
         QAction* snapAct = menu.addAction(getThemeIcon(":/icons/snap_grid.svg"), "Magnet Pull (Snapping)");
