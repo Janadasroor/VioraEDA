@@ -253,8 +253,17 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::updateCoordinates(QPointF pos) {
-    if (m_coordLabel)
-        m_coordLabel->setText(QString("X: %1mm  Y: %2mm").arg(pos.x(), 0, 'f', 2).arg(pos.y(), 0, 'f', 2));
+    if (!m_coordLabel) return;
+    if (m_view && m_view->displayMil()) {
+        const double kToMil = 1000.0 / 25.4;
+        m_coordLabel->setText(QString("X: %1mil  Y: %2mil")
+            .arg(pos.x() * kToMil, 0, 'f', 1)
+            .arg(pos.y() * kToMil, 0, 'f', 1));
+    } else {
+        m_coordLabel->setText(QString("X: %1mm  Y: %2mm")
+            .arg(pos.x(), 0, 'f', 2)
+            .arg(pos.y(), 0, 'f', 2));
+    }
 }
 
 void MainWindow::handleIncomingECO() {

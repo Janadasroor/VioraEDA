@@ -40,6 +40,16 @@ public:
     void setGridSize(double size) { m_gridSize = size; update(); }
     double gridSize() const { return m_gridSize; }
 
+    void setShowRulers(bool enabled) { m_showRulers = enabled; viewport()->update(); }
+    bool showRulers() const { return m_showRulers; }
+    void setShowMinimap(bool enabled) { m_showMinimap = enabled; viewport()->update(); }
+    bool showMinimap() const { return m_showMinimap; }
+    void setShowCrosshair(bool enabled) { m_showCrosshair = enabled; viewport()->update(); }
+    bool showCrosshair() const { return m_showCrosshair; }
+    void setDisplayMil(bool mil) { m_displayMil = mil; viewport()->update(); }
+    bool displayMil() const { return m_displayMil; }
+    void invalidateMinimap() { m_minimapDirty = true; viewport()->update(); }
+
 signals:
     void coordinatesChanged(QPointF pos);
     void toolChanged(const QString& toolName);
@@ -54,6 +64,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
+    void leaveEvent(QEvent *event) override;
     void drawBackground(QPainter *painter, const QRectF &rect) override;
     void drawForeground(QPainter *painter, const QRectF &rect) override;
 
@@ -75,6 +86,21 @@ private:
 
     void updateAutoScroll(const QPoint& pos);
     void stopAutoScroll();
+    QRectF minimapRect() const;
+    bool panToMinimapPos(const QPoint& vpPos);
+    void ensureMinimapCache();
+
+    bool m_showRulers = true;
+    bool m_showMinimap = true;
+    bool m_showCrosshair = false;
+    bool m_displayMil = false;
+    bool m_hasCursorPos = false;
+    QPoint m_cursorViewportPos;
+    bool m_isMinimapDragging = false;
+    bool m_minimapDirty = true;
+    int m_minimapItemCount = -1;
+    QRectF m_minimapSceneBounds;
+    QPixmap m_minimapCache;
 };
 
 #endif // PCBVIEW_H

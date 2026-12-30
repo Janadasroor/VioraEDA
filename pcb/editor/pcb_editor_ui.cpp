@@ -68,6 +68,7 @@
 #include "settings_dialog.h"
 #include "config_manager.h"
 #include <QTreeWidget>
+#include <QTabWidget>
 #include <QLineEdit>
 #include <QActionGroup>
 #include <QToolButton>
@@ -136,6 +137,12 @@ void MainWindow::applyTheme() {
             "QComboBox#StatusLayerCombo { border: none; padding: 2px 10px; background: transparent; font-weight: 500; min-width: 140px; color: %6; }"
             "QComboBox#StatusLayerCombo:hover { background: %3; }"
             "QComboBox#StatusLayerCombo::drop-down { border: none; }"
+            "QComboBox#StatusGridCombo { border: none; padding: 2px 10px; background: transparent; font-weight: 500; min-width: 115px; color: %6; }"
+            "QComboBox#StatusGridCombo:hover { background: %3; }"
+            "QComboBox#StatusGridCombo::drop-down { border: none; }"
+            "QPushButton#StatusUnitsBtn { color: %4; font-weight: 600; border: 1px solid transparent; border-radius: 3px; padding: 1px 6px; background: transparent; }"
+            "QPushButton#StatusUnitsBtn:hover { color: %5; background: %3; }"
+            "QLabel#StatusRatsnestLabel { color: %1; font-weight: 600; padding: 0 8px; }"
             "QPushButton#StatusThemeBtn { color: %4; font-weight: bold; border: none; padding: 0 5px; background: transparent; }"
             "QPushButton#StatusThemeBtn:hover { color: %5; }"
         ).arg(widthCol, viaCol, hoverBg, theme->textSecondary().name(), theme->textColor().name(), layerCol));
@@ -190,6 +197,29 @@ void MainWindow::applyTheme() {
     if (m_view) {
         m_view->setBackgroundBrush(QBrush(theme->canvasBackground()));
         m_view->resetCachedContent();
+        m_view->invalidateMinimap();
+    }
+    if (m_explorerDock) {
+        const QString panelBg = theme->panelBackground().name();
+        const QString inputBg = isLight ? QStringLiteral("#ffffff") : theme->windowBackground().name();
+        const QString border = theme->panelBorder().name();
+        const QString txt = theme->textColor().name();
+        const QString txtSec = theme->textSecondary().name();
+        const QString acc = theme->accentColor().name();
+        if (QWidget* w = m_explorerDock->widget()) {
+            w->setStyleSheet(QString(
+                "QWidget#DesignExplorerRoot { background: %1; color: %4; }"
+                "QTabWidget::pane { background: %1; border: none; }"
+                "QTabBar::tab { background: %1; color: %5; border: none; border-bottom: 2px solid transparent; padding: 5px 12px; font-weight: 600; }"
+                "QTabBar::tab:selected { color: %4; border-bottom-color: %6; }"
+                "QLineEdit { background: %2; color: %4; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; }"
+                "QTreeWidget { background: %2; color: %4; border: 1px solid %3; border-radius: 4px; font-size: 11px; }"
+                "QHeaderView::section { background: %1; color: %5; border: none; border-bottom: 1px solid %3; padding: 4px 6px; font-size: 10px; font-weight: 600; }"
+                "QPushButton { background: %2; color: %4; border: 1px solid %3; border-radius: 4px; padding: 3px 8px; font-size: 11px; }"
+                "QPushButton:hover { border-color: %6; }"
+                "QLabel { color: %5; font-size: 11px; }"
+            ).arg(panelBg, inputBg, border, txt, txtSec, acc));
+        }
     }
     for (QAction* act : findChildren<QAction*>()) {
         const QString iconPath = act->property("themeIconPath").toString();
@@ -875,6 +905,30 @@ void MainWindow::createToolBar() {
     topAutoRouterAct->setShortcut(QKeySequence("Ctrl+Shift+R"));
     connect(topAutoRouterAct, &QAction::triggered, this, &MainWindow::onAutoRoute);
 
+    topToolbar->addSeparator();
+
+    auto addCanvasToggleBtn = [&](const QString& label, const QString& tip, bool initOn, const QKeySequence& ks, auto onToggle) {
+        QToolButton* tb = new QToolButton(this);
+        tb->setText(label);
+        tb->setToolTip(tip);
+        tb->setCheckable(true);
+        tb->setChecked(initOn);
+        tb->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        if (!ks.isEmpty()) tb->setShortcut(ks);
+        connect(tb, &QToolButton::toggled, this, onToggle);
+        topToolbar->addWidget(tb);
+        return tb;
+    };
+    addCanvasToggleBtn("Rulers", "Toggle live mm/mil edge rulers", true, QKeySequence(), [this](bool on) {
+        if (m_view) m_view->setShowRulers(on);
+    });
+    addCanvasToggleBtn("Minimap", "Toggle interactive board navigator minimap", true, QKeySequence(), [this](bool on) {
+        if (m_view) m_view->setShowMinimap(on);
+    });
+    addCanvasToggleBtn("Crosshair", "Toggle full-viewport precision crosshair (X)", false, QKeySequence("X"), [this](bool on) {
+        if (m_view) m_view->setShowCrosshair(on);
+    });
+
     // --- PANEL TOGGLES (VS CODE STYLE) ---
     QWidget* spacer = new QWidget();
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -1157,6 +1211,175 @@ void MainWindow::createDockWidgets() {
     m_libraryDock->setWidget(m_componentsPanel);
     addDockWidget(Qt::LeftDockWidgetArea, m_libraryDock);
 
+    // === Left Side Tab 2: Design Explorer (Nets & Placed Parts) ===
+    m_explorerDock = new QDockWidget("Design Explorer", this);
+    m_explorerDock->setObjectName("DesignExplorerDock");
+    m_explorerDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    m_explorerDock->setAllowedAreas(Qt::AllDockWidgetAreas);
+
+    QWidget* expRoot = new QWidget(m_explorerDock);
+    expRoot->setObjectName("DesignExplorerRoot");
+    QVBoxLayout* expLay = new QVBoxLayout(expRoot);
+    expLay->setContentsMargins(6, 6, 6, 6);
+    expLay->setSpacing(6);
+
+    QTabWidget* expTabs = new QTabWidget(expRoot);
+
+    // Nets Tab
+    QWidget* netsPage = new QWidget(expTabs);
+    QVBoxLayout* netsLay = new QVBoxLayout(netsPage);
+    netsLay->setContentsMargins(2, 6, 2, 2);
+    netsLay->setSpacing(6);
+    m_explorerNetsSearch = new QLineEdit(netsPage);
+    m_explorerNetsSearch->setPlaceholderText("Filter nets...");
+    m_explorerNetsSearch->setClearButtonEnabled(true);
+    netsLay->addWidget(m_explorerNetsSearch);
+
+    m_explorerNetsTree = new QTreeWidget(netsPage);
+    m_explorerNetsTree->setHeaderLabels({"Net", "Pads", "Traces"});
+    m_explorerNetsTree->setRootIsDecorated(false);
+    m_explorerNetsTree->setUniformRowHeights(true);
+    m_explorerNetsTree->header()->setStretchLastSection(false);
+    m_explorerNetsTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_explorerNetsTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_explorerNetsTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    netsLay->addWidget(m_explorerNetsTree, 1);
+
+    QPushButton* clearNetHlBtn = new QPushButton("Clear Net Highlight", netsPage);
+    connect(clearNetHlBtn, &QPushButton::clicked, this, [this]() {
+        m_netHighlightEnabled = false;
+        m_highlightedNet.clear();
+        clearNetHighlighting();
+        if (m_explorerNetsTree) m_explorerNetsTree->clearSelection();
+    });
+    netsLay->addWidget(clearNetHlBtn);
+    expTabs->addTab(netsPage, "Nets");
+
+    connect(m_explorerNetsSearch, &QLineEdit::textChanged, this, [this](const QString& q) {
+        if (!m_explorerNetsTree) return;
+        const QString needle = q.trimmed();
+        for (int i = 0; i < m_explorerNetsTree->topLevelItemCount(); ++i) {
+            auto* it = m_explorerNetsTree->topLevelItem(i);
+            it->setHidden(!needle.isEmpty() && !it->text(0).contains(needle, Qt::CaseInsensitive));
+        }
+    });
+    connect(m_explorerNetsTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
+        if (!item || !m_scene) return;
+        const QString net = item->text(0);
+        m_highlightedNet = net;
+        m_netHighlightEnabled = true;
+        applyNetHighlighting();
+        QRectF bounds;
+        for (QGraphicsItem* gi : m_scene->items()) {
+            if (auto* pi = dynamic_cast<PCBItem*>(gi)) {
+                if (pi->netName() == net) {
+                    bounds = bounds.isNull() ? pi->sceneBoundingRect() : bounds.united(pi->sceneBoundingRect());
+                }
+            }
+        }
+        if (!bounds.isNull() && m_view) m_view->centerOn(bounds.center());
+    });
+    connect(m_explorerNetsTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
+        if (!item || !m_scene || !m_view) return;
+        const QString net = item->text(0);
+        QRectF bounds;
+        for (QGraphicsItem* gi : m_scene->items()) {
+            if (auto* pi = dynamic_cast<PCBItem*>(gi)) {
+                if (pi->netName() == net) {
+                    bounds = bounds.isNull() ? pi->sceneBoundingRect() : bounds.united(pi->sceneBoundingRect());
+                }
+            }
+        }
+        if (!bounds.isNull()) {
+            m_view->fitInView(bounds.adjusted(-5, -5, 5, 5), Qt::KeepAspectRatio);
+        }
+    });
+
+    // Placed Parts Tab
+    QWidget* partsPage = new QWidget(expTabs);
+    QVBoxLayout* partsLay = new QVBoxLayout(partsPage);
+    partsLay->setContentsMargins(2, 6, 2, 2);
+    partsLay->setSpacing(6);
+    m_explorerPartsSearch = new QLineEdit(partsPage);
+    m_explorerPartsSearch->setPlaceholderText("Filter placed parts...");
+    m_explorerPartsSearch->setClearButtonEnabled(true);
+    partsLay->addWidget(m_explorerPartsSearch);
+
+    m_explorerPartsTree = new QTreeWidget(partsPage);
+    m_explorerPartsTree->setHeaderLabels({"Ref", "Type", "Side"});
+    m_explorerPartsTree->setRootIsDecorated(false);
+    m_explorerPartsTree->setUniformRowHeights(true);
+    m_explorerPartsTree->header()->setStretchLastSection(false);
+    m_explorerPartsTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_explorerPartsTree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_explorerPartsTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    partsLay->addWidget(m_explorerPartsTree, 1);
+    expTabs->addTab(partsPage, "Parts");
+
+    connect(m_explorerPartsSearch, &QLineEdit::textChanged, this, [this](const QString& q) {
+        if (!m_explorerPartsTree) return;
+        const QString needle = q.trimmed();
+        for (int i = 0; i < m_explorerPartsTree->topLevelItemCount(); ++i) {
+            auto* it = m_explorerPartsTree->topLevelItem(i);
+            const bool match = needle.isEmpty()
+                || it->text(0).contains(needle, Qt::CaseInsensitive)
+                || it->text(1).contains(needle, Qt::CaseInsensitive);
+            it->setHidden(!match);
+        }
+    });
+    auto focusPartItem = [this](QTreeWidgetItem* item, bool zoomFit) {
+        if (!item || !m_scene || !m_view) return;
+        const QString ref = item->text(0);
+        for (QGraphicsItem* gi : m_scene->items()) {
+            if (auto* comp = dynamic_cast<ComponentItem*>(gi)) {
+                if (comp->name() == ref) {
+                    m_scene->clearSelection();
+                    comp->setSelected(true);
+                    if (zoomFit) {
+                        m_view->fitInView(comp->sceneBoundingRect().adjusted(-4, -4, 4, 4), Qt::KeepAspectRatio);
+                    } else {
+                        m_view->centerOn(comp);
+                    }
+                    break;
+                }
+            }
+        }
+    };
+    connect(m_explorerPartsTree, &QTreeWidget::itemClicked, this, [focusPartItem](QTreeWidgetItem* item, int) {
+        focusPartItem(item, false);
+    });
+    connect(m_explorerPartsTree, &QTreeWidget::itemDoubleClicked, this, [focusPartItem](QTreeWidgetItem* item, int) {
+        focusPartItem(item, true);
+    });
+
+    expLay->addWidget(expTabs, 1);
+
+    QHBoxLayout* expFooter = new QHBoxLayout();
+    expFooter->setContentsMargins(2, 0, 2, 0);
+    m_explorerSummaryLabel = new QLabel("0 parts · 0 nets", expRoot);
+    QPushButton* expRefreshBtn = new QPushButton("Refresh", expRoot);
+    connect(expRefreshBtn, &QPushButton::clicked, this, &MainWindow::refreshDesignExplorer);
+    expFooter->addWidget(m_explorerSummaryLabel, 1);
+    expFooter->addWidget(expRefreshBtn);
+    expLay->addLayout(expFooter);
+
+    m_explorerDock->setWidget(expRoot);
+    addDockWidget(Qt::LeftDockWidgetArea, m_explorerDock);
+    tabifyDockWidget(m_libraryDock, m_explorerDock);
+    m_libraryDock->raise();
+
+    m_explorerRefreshTimer = new QTimer(this);
+    m_explorerRefreshTimer->setSingleShot(true);
+    m_explorerRefreshTimer->setInterval(300);
+    connect(m_explorerRefreshTimer, &QTimer::timeout, this, &MainWindow::refreshDesignExplorer);
+    if (m_scene) {
+        connect(m_scene, &QGraphicsScene::changed, this, [this](const QList<QRectF>&) {
+            if (m_explorerRefreshTimer && !m_explorerRefreshTimer->isActive()) {
+                m_explorerRefreshTimer->start();
+            }
+        });
+    }
+
     connect(m_componentsPanel, &PCBComponentsWidget::footprintSelected, this, [this](const QString& fpName){
         m_view->setCurrentTool("Component");
         PCBTool* current = m_view->currentTool();
@@ -1236,11 +1459,7 @@ void MainWindow::createStatusBar() {
     m_gridCombo->addItem("Grid: 5.0mm", 5.0);
     m_gridCombo->setCurrentIndex(7); // Default to 2.54mm
     m_gridCombo->setToolTip("Select Snap Grid Size");
-    m_gridCombo->setStyleSheet(
-        "QComboBox { border: none; padding: 2px 10px; background: transparent; font-weight: 500; min-width: 120px; }"
-        "QComboBox:hover { background: #2d2d30; }"
-        "QComboBox::drop-down { border: none; }"
-    );
+    m_gridCombo->setObjectName("StatusGridCombo");
     
     connect(m_gridCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index){
         double size = m_gridCombo->itemData(index).toDouble();
@@ -1313,6 +1532,26 @@ void MainWindow::createStatusBar() {
     statusBar()->addPermanentWidget(m_layerCombo);
     statusBar()->addWidget(createStatusSeparator());
     statusBar()->addPermanentWidget(m_selectionInfoLabel, 1);
+    statusBar()->addWidget(createStatusSeparator());
+
+    m_ratsnestLabel = new QLabel("Unrouted: 0");
+    m_ratsnestLabel->setObjectName("StatusRatsnestLabel");
+    m_ratsnestLabel->setToolTip("Unrouted airwires (ratsnest connections)");
+    statusBar()->addPermanentWidget(m_ratsnestLabel);
+    statusBar()->addWidget(createStatusSeparator());
+
+    m_unitsBtn = new QPushButton("mm");
+    m_unitsBtn->setFlat(true);
+    m_unitsBtn->setCursor(Qt::PointingHandCursor);
+    m_unitsBtn->setObjectName("StatusUnitsBtn");
+    m_unitsBtn->setToolTip("Switch display units between mm and mil");
+    connect(m_unitsBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_view) return;
+        const bool nextMil = !m_view->displayMil();
+        m_view->setDisplayMil(nextMil);
+        m_unitsBtn->setText(nextMil ? "mil" : "mm");
+    });
+    statusBar()->addPermanentWidget(m_unitsBtn);
     statusBar()->addWidget(createStatusSeparator());
 
     QPushButton* themeBtn = new QPushButton("Theme");
@@ -2054,5 +2293,76 @@ void MainWindow::updatePropertyBar() {
         }
     } else {
         m_propertyBar->addWidget(new QLabel(QString(" MULTI-SELECTION (%1 items)").arg(selected.size())));
+    }
+}
+
+
+void MainWindow::refreshDesignExplorer() {
+    if (!m_scene) return;
+    struct NetStats { int pads = 0; int traces = 0; };
+    QMap<QString, NetStats> netMap;
+    struct PartRow { QString ref; QString type; QString side; };
+    QList<PartRow> parts;
+    int airwires = 0;
+
+    for (QGraphicsItem* gi : m_scene->items()) {
+        if (dynamic_cast<RatsnestItem*>(gi)) {
+            ++airwires;
+            continue;
+        }
+        if (auto* comp = dynamic_cast<ComponentItem*>(gi)) {
+            const QString t = comp->componentType().isEmpty() ? comp->value() : comp->componentType();
+            const QString side = (comp->layer() == 1) ? QStringLiteral("Bot") : QStringLiteral("Top");
+            parts.append({comp->name(), t, side});
+            continue;
+        }
+        if (auto* pad = dynamic_cast<PadItem*>(gi)) {
+            const QString net = pad->netName().trimmed();
+            if (!net.isEmpty() && net != "No Net") netMap[net].pads += 1;
+            continue;
+        }
+        if (auto* tr = dynamic_cast<TraceItem*>(gi)) {
+            const QString net = tr->netName().trimmed();
+            if (!net.isEmpty() && net != "No Net") netMap[net].traces += 1;
+            continue;
+        }
+    }
+
+    if (m_explorerNetsTree) {
+        m_explorerNetsTree->blockSignals(true);
+        m_explorerNetsTree->clear();
+        for (auto it = netMap.cbegin(); it != netMap.cend(); ++it) {
+            auto* row = new QTreeWidgetItem(m_explorerNetsTree);
+            row->setText(0, it.key());
+            row->setText(1, QString::number(it.value().pads));
+            row->setText(2, QString::number(it.value().traces));
+        }
+        m_explorerNetsTree->blockSignals(false);
+    }
+
+    std::sort(parts.begin(), parts.end(), [](const PartRow& a, const PartRow& b) {
+        return a.ref.localeAwareCompare(b.ref) < 0;
+    });
+    if (m_explorerPartsTree) {
+        m_explorerPartsTree->blockSignals(true);
+        m_explorerPartsTree->clear();
+        for (const auto& p : parts) {
+            auto* row = new QTreeWidgetItem(m_explorerPartsTree);
+            row->setText(0, p.ref);
+            row->setText(1, p.type);
+            row->setText(2, p.side);
+        }
+        m_explorerPartsTree->blockSignals(false);
+    }
+
+    if (m_explorerSummaryLabel) {
+        m_explorerSummaryLabel->setText(QStringLiteral("%1 parts · %2 nets").arg(parts.size()).arg(netMap.size()));
+    }
+    if (m_ratsnestLabel) {
+        if (airwires > 0) {
+            m_ratsnestLabel->setText(QStringLiteral("Unrouted: %1").arg(airwires));
+        } else {
+            m_ratsnestLabel->setText(QStringLiteral("Routed"));
+        }
     }
 }
