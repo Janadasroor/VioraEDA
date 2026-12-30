@@ -31,6 +31,7 @@ public:
         UserComments,
         UserEco,
         Margin,
+        Mechanical,
         UserDefined
     };
 
@@ -64,6 +65,7 @@ public:
     QString typeString() const;
     QString sideString() const;
     bool isCopperLayer() const { return m_type == Copper; }
+    bool isMechanicalLayer() const { return m_type == Mechanical; }
     bool isTopSide() const { return m_side == Top; }
     bool isBottomSide() const { return m_side == Bottom; }
 
@@ -135,6 +137,11 @@ public:
     static const int User7 = 76;
     static const int User8 = 77;
     static const int User9 = 78;
+    static constexpr int Mechanical1 = 80;
+    static constexpr int Mechanical2 = 81;
+    static constexpr int Mechanical3 = 82;
+    static constexpr int Mechanical4 = 83;
+    static bool isMechanicalLayerId(int id) { return id >= Mechanical1 && id <= Mechanical4; }
 
     // Layer colors (default scheme)
     static QColor copperTopColor() { return QColor(220, 40, 40); }      // Professional Red

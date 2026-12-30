@@ -9,6 +9,7 @@
 #include "../items/pad_item.h"
 #include "../items/component_item.h"
 #include "../items/copper_pour_item.h"
+#include "../items/shape_item.h"
 #include "../layers/pcb_layer.h"
 
 #include <QSaveFile>
@@ -39,6 +40,10 @@ QString formatKiCadLayer(int layerId) {
     if (layerId == PCBLayerManager::UserEco1) return "Eco1.User";
     if (layerId == PCBLayerManager::UserEco2) return "Eco2.User";
     if (layerId == PCBLayerManager::Margin) return "Margin";
+    if (layerId == PCBLayerManager::Mechanical1) return "User.1";
+    if (layerId == PCBLayerManager::Mechanical2) return "User.2";
+    if (layerId == PCBLayerManager::Mechanical3) return "User.3";
+    if (layerId == PCBLayerManager::Mechanical4) return "User.4";
 
     // Inner copper layers (VioraEDA assigns In1.Cu..In30.Cu to 101..130)
     if (layerId >= 101 && layerId <= 130) {
@@ -153,8 +158,15 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
     out << "    (44 \"Edge.Cuts\" user)\n";
     out << "    (46 \"B.CrtYd\" user \"B.Courtyard\")\n";
     out << "    (47 \"F.CrtYd\" user \"F.Courtyard\")\n";
+    out << "    (42 \"Eco1.User\" user \"User.Eco1\")\n";
+    out << "    (43 \"Eco2.User\" user \"User.Eco2\")\n";
+    out << "    (45 \"Margin\" user)\n";
     out << "    (48 \"B.Fab\" user)\n";
     out << "    (49 \"F.Fab\" user)\n";
+    out << "    (50 \"User.1\" user \"Mech.1\")\n";
+    out << "    (51 \"User.2\" user \"Mech.2\")\n";
+    out << "    (52 \"User.3\" user \"Mech.3\")\n";
+    out << "    (53 \"User.4\" user \"Mech.4\")\n";
     out << "  )\n\n";
 
     // Setup defaults
@@ -385,6 +397,26 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
                     << ptsBlock << "      )\n    )\n";
             }
             out << "  )\n\n";
+        }
+    }
+
+    // 9. Export Graphic Shapes (Edge.Cuts, Mechanical1..4, Silkscreen, User layers)
+    for (QGraphicsItem* item : scene->items()) {
+        if (auto* shape = dynamic_cast<PCBShapeItem*>(item)) {
+            const QString layerStr = formatKiCadLayer(shape->layer());
+            const double sw = std::max(0.05, shape->strokeWidth());
+            const QPainterPath mapped = shape->sceneTransform().map(shape->shape());
+            const QList<QPolygonF> polys = mapped.toSubpathPolygons();
+            for (const QPolygonF& poly : polys) {
+                if (poly.size() < 2) continue;
+                out << "  (gr_poly (pts";
+                for (const QPointF& pt : poly) {
+                    out << QString(" (xy %1 %2)").arg(pt.x(), 0, 'f', 4).arg(pt.y(), 0, 'f', 4);
+                }
+                out << QString(") (stroke (width %1) (type solid)) (fill none) (layer \"%2\"))\n")
+                           .arg(sw, 0, 'f', 4)
+                           .arg(layerStr);
+            }
         }
     }
 

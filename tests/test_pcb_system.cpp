@@ -3101,6 +3101,115 @@ void TestPCBSystem::testWaveAFToolStateMachinesSnapAndVia() {
     lm.setCopperLayerCount(savedCopper);
 }
 
+
+void TestPCBSystem::testMechanicalLayersE2E() {
+    auto& lm = PCBLayerManager::instance();
+
+    // 1. Standard mechanical & user layers registered with distinct colors and aliases
+    for (int id : {PCBLayerManager::Mechanical1, PCBLayerManager::Mechanical2,
+                   PCBLayerManager::Mechanical3, PCBLayerManager::Mechanical4}) {
+        PCBLayer* l = lm.layer(id);
+        QVERIFY2(l != nullptr, qPrintable(QString("Missing mechanical layer %1").arg(id)));
+        QVERIFY(l->isMechanicalLayer());
+        QVERIFY(!l->isCopperLayer());
+    }
+    QVERIFY(lm.layer("Mechanical 1") == lm.layer(PCBLayerManager::Mechanical1));
+    QVERIFY(lm.layer("gm2") == lm.layer(PCBLayerManager::Mechanical2));
+    QVERIFY(lm.layer("User.3") == lm.layer(PCBLayerManager::Mechanical3));
+    QVERIFY(lm.layer("M4") == lm.layer(PCBLayerManager::Mechanical4));
+    QVERIFY(lm.layer(PCBLayerManager::UserDrawings) != nullptr);
+    QVERIFY(lm.layer(PCBLayerManager::UserComments) != nullptr);
+    QVERIFY(lm.layer(PCBLayerManager::UserEco1) != nullptr);
+    QVERIFY(lm.layer(PCBLayerManager::UserEco2) != nullptr);
+
+    // Theme color sync updates mechanical layers cleanly
+    ThemeManager::instance().setTheme(PCBTheme::Light);
+    lm.syncColorsFromTheme(ThemeManager::theme());
+    const QColor m1Light = lm.layer(PCBLayerManager::Mechanical1)->color();
+    ThemeManager::instance().setTheme(PCBTheme::Dark);
+    lm.syncColorsFromTheme(ThemeManager::theme());
+    const QColor m1Dark = lm.layer(PCBLayerManager::Mechanical1)->color();
+    QVERIFY(m1Light != m1Dark);
+
+    // 2. Build a scene with mechanical shapes & lines across Mech.1..Mech.4
+    QGraphicsScene scene;
+    auto* m1Rect = new PCBShapeItem(PCBShapeItem::ShapeKind::Circle, QSizeF(12.0, 12.0));
+    m1Rect->setPos(20.0, 12.5);
+    m1Rect->setLayer(PCBLayerManager::Mechanical1);
+    m1Rect->setStrokeWidth(0.2);
+    scene.addItem(m1Rect);
+
+    auto* m2Line = new TraceItem(QPointF(2, 2), QPointF(38, 23), 0.15);
+    m2Line->setLayer(PCBLayerManager::Mechanical2);
+    scene.addItem(m2Line);
+
+    auto* m2Cross = new TraceItem(QPointF(2, 23), QPointF(38, 2), 0.15);
+    m2Cross->setLayer(PCBLayerManager::Mechanical2);
+    scene.addItem(m2Cross);
+
+    auto* m3Rect = new PCBShapeItem(PCBShapeItem::ShapeKind::Arc, QSizeF(10.0, 10.0));
+    m3Rect->setPos(10.0, 10.0);
+    m3Rect->setLayer(PCBLayerManager::Mechanical3);
+    m3Rect->setStrokeWidth(0.15);
+    scene.addItem(m3Rect);
+
+    auto* m4Line = new TraceItem(QPointF(20, 4), QPointF(35, 4), 0.15);
+    m4Line->setLayer(PCBLayerManager::Mechanical4);
+    scene.addItem(m4Line);
+
+    // 3. DRC must NOT emit copper short-circuit or clearance errors for overlapping mechanical items
+    PCBDRC drc;
+    drc.runQuickCheck(&scene);
+    for (const DRCViolation& v : drc.violations()) {
+        QVERIFY2(v.type() != DRCViolation::ShortCircuit && v.type() != DRCViolation::ClearanceViolation,
+                 qPrintable(QString("Unexpected copper DRC error on mechanical layer: %1").arg(v.message())));
+    }
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    // 4. KiCad .kicad_pcb export + re-import round-trip preserves Mech.1..Mech.4
+    const QString kicadPath = tmp.filePath("mech_roundtrip.kicad_pcb");
+    const auto expStats = KiCadPCBExporter::exportKiCadPCB(kicadPath, &scene);
+    QVERIFY2(expStats.success, qPrintable(expStats.error));
+
+    QFile kf(kicadPath);
+    QVERIFY(kf.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString kicadText = QString::fromUtf8(kf.readAll());
+    QVERIFY(kicadText.contains("\"User.1\""));
+    QVERIFY(kicadText.contains("\"User.2\""));
+    QVERIFY(kicadText.contains("\"User.3\""));
+    QVERIFY(kicadText.contains("\"User.4\""));
+
+    QGraphicsScene reimported;
+    const auto impStats = KiCadPCBImporter::importKiCadPCB(kicadPath, &reimported);
+    QVERIFY(impStats.success);
+    QSet<int> reimportedMechLayers;
+    for (QGraphicsItem* gi : reimported.items()) {
+        if (auto* pi = dynamic_cast<PCBItem*>(gi)) {
+            if (PCBLayerManager::isMechanicalLayerId(pi->layer())) {
+                reimportedMechLayers.insert(pi->layer());
+            }
+        }
+    }
+    QVERIFY(reimportedMechLayers.contains(PCBLayerManager::Mechanical1));
+    QVERIFY(reimportedMechLayers.contains(PCBLayerManager::Mechanical2));
+    QVERIFY(reimportedMechLayers.contains(PCBLayerManager::Mechanical3));
+    QVERIFY(reimportedMechLayers.contains(PCBLayerManager::Mechanical4));
+
+    // 5. Gerber export generates valid X2 Mechanical L1..L4 files with geometry
+    for (int i = 0; i < 4; ++i) {
+        const int lid = PCBLayerManager::Mechanical1 + i;
+        const QString gbrPath = tmp.filePath(QString("board.gm%1").arg(i + 1));
+        QVERIFY(GerberExporter::exportLayer(&scene, lid, gbrPath, GerberExportSettings()));
+        QFile gf(gbrPath);
+        QVERIFY(gf.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString gbrText = QString::fromUtf8(gf.readAll());
+        QVERIFY(gbrText.contains(QString("%TF.FileFunction,Mechanical,L%1*%").arg(i + 1)));
+        QVERIFY(gbrText.contains("D01*"));
+    }
+}
+
 QTEST_MAIN(TestPCBSystem)
 
 

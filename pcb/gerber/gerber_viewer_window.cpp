@@ -24,8 +24,20 @@ QColor gerberLayerColor(const QString& fileName) {
     if (name.contains("drill") || name.endsWith(".drl")) {
         return QColor(35, 35, 35);
     }
-    if (name.contains("edge") || name.contains("outline") || name.endsWith(".gm1") || name.endsWith(".gko")) {
+    if (name.contains("edge") || name.contains("outline") || name.endsWith(".gko")) {
         return QColor(255, 208, 92);
+    }
+    if (name.endsWith(".gm1") || name.contains("mech.1") || name.contains("mech_1")) {
+        return QColor(34, 211, 238);
+    }
+    if (name.endsWith(".gm2") || name.contains("mech.2") || name.contains("mech_2")) {
+        return QColor(192, 132, 252);
+    }
+    if (name.endsWith(".gm3") || name.contains("mech.3") || name.contains("mech_3")) {
+        return QColor(251, 191, 36);
+    }
+    if (name.endsWith(".gm4") || name.contains("mech.4") || name.contains("mech_4") || name.contains("mech")) {
+        return QColor(244, 114, 182);
     }
     if (name.endsWith(".gtl") || (name.contains("top") && name.contains("copper"))) {
         return QColor(232, 119, 34);
@@ -210,7 +222,7 @@ void GerberViewerWindow::applyTheme() {
 
 void GerberViewerWindow::onOpenFiles() {
     QStringList paths = QFileDialog::getOpenFileNames(this, "Open Gerber Files", "", 
-        "Gerber Files (*.gbr *.gtl *.gbl *.gto *.gbo *.gts *.gbs *.gm1 *.drl);;All Files (*)");
+        "Gerber Files (*.gbr *.gtl *.gbl *.gto *.gbo *.gts *.gbs *.gko *.gm1 *.gm2 *.gm3 *.gm4 *.drl);;All Files (*)");
     
     if (paths.isEmpty()) return;
 

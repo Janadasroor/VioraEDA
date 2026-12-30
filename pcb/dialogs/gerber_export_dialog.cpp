@@ -221,7 +221,8 @@ void GerberExportDialog::populateLayers()
             layer.type() == PCBLayer::Paste ||
             layer.type() == PCBLayer::Courtyard ||
             layer.type() == PCBLayer::Fabrication ||
-            layer.type() == PCBLayer::EdgeCuts) {
+            layer.type() == PCBLayer::EdgeCuts ||
+            layer.type() == PCBLayer::Mechanical) {
             QListWidgetItem* item = new QListWidgetItem(layer.name());
             item->setFlags(item->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsEnabled);
             item->setData(Qt::UserRole, layer.id());

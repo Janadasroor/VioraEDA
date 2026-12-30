@@ -1469,7 +1469,7 @@ void MainWindow::createStatusBar() {
     // Layer Switcher
     m_layerCombo = new QComboBox();
     for (const auto& layer : PCBLayerManager::instance().layers()) {
-        if (layer.isCopperLayer()) {
+        if (layer.isCopperLayer() || layer.type() == PCBLayer::EdgeCuts || layer.isMechanicalLayer()) {
             m_layerCombo->addItem(layer.name(), layer.id());
         }
     }

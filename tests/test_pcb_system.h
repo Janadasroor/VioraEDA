@@ -91,6 +91,7 @@ private slots:
     void testWaveADManufacturingMCADAndAnalysis();
     void testWaveAEEditorDialogsAndLayerPanel();
     void testWaveAFToolStateMachinesSnapAndVia();
+    void testMechanicalLayersE2E();
 };
 
 #endif // TEST_PCB_SYSTEM_H

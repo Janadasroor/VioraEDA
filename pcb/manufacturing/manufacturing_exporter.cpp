@@ -198,7 +198,8 @@ bool ManufacturingExporter::exportODBppPackage(QGraphicsScene* scene, const QStr
             l.type() != PCBLayer::Silkscreen &&
             l.type() != PCBLayer::Soldermask &&
             l.type() != PCBLayer::Paste &&
-            l.type() != PCBLayer::EdgeCuts) {
+            l.type() != PCBLayer::EdgeCuts &&
+            l.type() != PCBLayer::Mechanical) {
             continue;
         }
         const QString safe = QString(l.name()).replace(" ", "_");
@@ -496,7 +497,11 @@ bool ManufacturingExporter::exportManufacturingPackage(QGraphicsScene* scene,
                      << PCBLayerManager::BottomSoldermask
                      << PCBLayerManager::TopPaste
                      << PCBLayerManager::BottomPaste
-                     << PCBLayerManager::EdgeCuts;
+                     << PCBLayerManager::EdgeCuts
+                     << PCBLayerManager::Mechanical1
+                     << PCBLayerManager::Mechanical2
+                     << PCBLayerManager::Mechanical3
+                     << PCBLayerManager::Mechanical4;
 
         for (int layerId : exportLayers) {
             PCBLayer* layer = PCBLayerManager::instance().layer(layerId);
@@ -513,7 +518,11 @@ bool ManufacturingExporter::exportManufacturingPackage(QGraphicsScene* scene,
                 else if (layerId == PCBLayerManager::BottomSoldermask) ext = ".gbs";
                 else if (layerId == PCBLayerManager::TopPaste) ext = ".gtp";
                 else if (layerId == PCBLayerManager::BottomPaste) ext = ".gbp";
-                else if (layerId == PCBLayerManager::EdgeCuts) ext = ".gm1";
+                else if (layerId == PCBLayerManager::EdgeCuts) ext = ".gko";
+                else if (layerId == PCBLayerManager::Mechanical1) ext = ".gm1";
+                else if (layerId == PCBLayerManager::Mechanical2) ext = ".gm2";
+                else if (layerId == PCBLayerManager::Mechanical3) ext = ".gm3";
+                else if (layerId == PCBLayerManager::Mechanical4) ext = ".gm4";
             }
 
             QString fileName = layer->name().replace(" ", "_") + ext;

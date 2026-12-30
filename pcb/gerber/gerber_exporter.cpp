@@ -400,6 +400,13 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
         out << "%TF.FileFunction,Paste,Bot*%\n";
     } else if (layerId == PCBLayerManager::EdgeCuts) {
         out << "%TF.FileFunction,Profile*%\n";
+    } else if (PCBLayerManager::isMechanicalLayerId(layerId)) {
+        out << QString("%TF.FileFunction,Mechanical,L%1*%\n").arg((layerId - PCBLayerManager::Mechanical1) + 1);
+    } else if (layerId == PCBLayerManager::UserDrawings ||
+               layerId == PCBLayerManager::UserComments ||
+               layerId == PCBLayerManager::UserEco1 ||
+               layerId == PCBLayerManager::UserEco2) {
+        out << "%TF.FileFunction,Other,User*%\n";
     }
     
     // 2. Define Apertures
@@ -448,6 +455,11 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
     const bool isTopPaste = (layerId == PCBLayerManager::TopPaste);
     const bool isBottomPaste = (layerId == PCBLayerManager::BottomPaste);
     const bool isEdgeCuts = (layerId == PCBLayerManager::EdgeCuts);
+    const bool isMechanical = PCBLayerManager::isMechanicalLayerId(layerId)
+                           || layerId == PCBLayerManager::UserDrawings
+                           || layerId == PCBLayerManager::UserComments
+                           || layerId == PCBLayerManager::UserEco1
+                           || layerId == PCBLayerManager::UserEco2;
 
     auto tryWritePadFlash = [&](const PadItem* pad, double expansion) {
         if (!pad) {
@@ -460,7 +472,7 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
             return false;
         }
 
-        const bool isCopper = !(isTopMask || isBottomMask || isTopPaste || isBottomPaste || isEdgeCuts);
+        const bool isCopper = !(isTopMask || isBottomMask || isTopPaste || isBottomPaste || isEdgeCuts || isMechanical);
         const double drill = isCopper ? pad->drillSize() : 0.0;
 
         const QString shape = normalizedPadShape(pad->padShape());
@@ -602,7 +614,7 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
             exportImagePreview(out, image, decimals);
         }
         else if (auto* shape = dynamic_cast<PCBShapeItem*>(item)) {
-            if (isEdgeCuts) {
+            if (isEdgeCuts || isMechanical) {
                 const QPainterPath path = shape->sceneTransform().map(shape->shape());
                 const QList<QPolygonF> polys = path.toSubpathPolygons();
                 const int edgeAperture = getAperture(std::max(0.05, shape->strokeWidth()));

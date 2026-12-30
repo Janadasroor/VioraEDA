@@ -141,6 +141,10 @@ int mapKiCadLayer(const QString& layerName) {
     if (l == "Cmts.User" || l == "User.Comments") return PCBLayerManager::UserComments;
     if (l == "Eco1.User" || l == "User.Eco1") return PCBLayerManager::UserEco1;
     if (l == "Eco2.User" || l == "User.Eco2") return PCBLayerManager::UserEco2;
+    if (l == "User.1" || l == "Mech.1" || l == "Mechanical1" || l == "Mechanical 1" || l == "50") return PCBLayerManager::Mechanical1;
+    if (l == "User.2" || l == "Mech.2" || l == "Mechanical2" || l == "Mechanical 2" || l == "51") return PCBLayerManager::Mechanical2;
+    if (l == "User.3" || l == "Mech.3" || l == "Mechanical3" || l == "Mechanical 3" || l == "52") return PCBLayerManager::Mechanical3;
+    if (l == "User.4" || l == "Mech.4" || l == "Mechanical4" || l == "Mechanical 4" || l == "53") return PCBLayerManager::Mechanical4;
     if (l == "Margin") return PCBLayerManager::Margin;
     if (l.startsWith("User.", Qt::CaseInsensitive)) {
         bool ok = false;
