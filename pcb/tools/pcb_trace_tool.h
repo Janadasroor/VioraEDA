@@ -132,6 +132,7 @@ protected:
     QString m_targetNet;                   // The net currently being routed
 
     // SI Radar
+    QGraphicsRectItem* m_siRadarBg;
     QGraphicsSimpleTextItem* m_siRadarText;
     void updateSIRadar(const QPointF& pos);
 

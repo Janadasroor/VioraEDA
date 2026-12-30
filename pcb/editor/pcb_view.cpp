@@ -673,13 +673,15 @@ void PCBView::drawBackground(QPainter *painter, const QRectF &rect) {
         painter->drawLine(QPointF(0.0, -arm), QPointF(0.0, arm));
     }
 
-    // Don't draw grid if it's too fine for the current zoom level (performance)
-    if (m_gridSize * viewScale < 5.0) {
+    // Step down gracefully when zoomed out: hide minor dots first, keep major dots visible
+    const double minorStepPx = m_gridSize * viewScale;
+    const double majorStepPx = 5.0 * minorStepPx;
+    if (majorStepPx < 5.0) {
         return;
     }
 
-    const qreal minorDotR = qMax(0.7, qMin(1.5, m_gridSize * viewScale * 0.04)) / viewScale;
-    const qreal majorDotR = qMax(1.25, qMin(2.4, m_gridSize * viewScale * 0.07)) / viewScale;
+    const qreal minorDotR = qMax(0.7, qMin(1.5, minorStepPx * 0.04)) / viewScale;
+    const qreal majorDotR = qMax(1.25, qMin(2.4, qMax(minorStepPx, 6.0) * 0.07)) / viewScale;
 
     const long long xIdxStart = static_cast<long long>(std::floor(rect.left() / m_gridSize));
     const long long xIdxEnd   = static_cast<long long>(std::ceil(rect.right() / m_gridSize));
@@ -687,25 +689,94 @@ void PCBView::drawBackground(QPainter *painter, const QRectF &rect) {
     const long long yIdxEnd   = static_cast<long long>(std::ceil(rect.bottom() / m_gridSize));
 
     painter->setPen(Qt::NoPen);
-    painter->setBrush(minorGridColor);
-    for (long long xi = xIdxStart; xi <= xIdxEnd; ++xi) {
-        const qreal x = xi * m_gridSize;
-        const bool xMaj = (xi % 5 == 0);
-        for (long long yi = yIdxStart; yi <= yIdxEnd; ++yi) {
-            if (xMaj && (yi % 5 == 0)) continue;
-            painter->drawEllipse(QPointF(x, yi * m_gridSize), minorDotR, minorDotR);
+    if (minorStepPx >= 5.0) {
+        painter->setBrush(minorGridColor);
+        for (long long xi = xIdxStart; xi <= xIdxEnd; ++xi) {
+            const qreal x = xi * m_gridSize;
+            const bool xMaj = (xi % 5 == 0);
+            for (long long yi = yIdxStart; yi <= yIdxEnd; ++yi) {
+                if (xMaj && (yi % 5 == 0)) continue;
+                painter->drawEllipse(QPointF(x, yi * m_gridSize), minorDotR, minorDotR);
+            }
         }
     }
 
     painter->setBrush(majorGridColor);
-    for (long long xi = xIdxStart; xi <= xIdxEnd; ++xi) {
-        if (xi % 5 != 0) continue;
+    const long long xMajStart = xIdxStart - ((xIdxStart % 5 + 5) % 5);
+    const long long yMajStart = yIdxStart - ((yIdxStart % 5 + 5) % 5);
+    for (long long xi = xMajStart; xi <= xIdxEnd; xi += 5) {
         const qreal x = xi * m_gridSize;
-        for (long long yi = yIdxStart; yi <= yIdxEnd; ++yi) {
-            if (yi % 5 != 0) continue;
+        for (long long yi = yMajStart; yi <= yIdxEnd; yi += 5) {
             painter->drawEllipse(QPointF(x, yi * m_gridSize), majorDotR, majorDotR);
         }
     }
+}
+
+void PCBView::drawForeground(QPainter *painter, const QRectF &rect) {
+    Q_UNUSED(rect);
+    const double viewScale = qMax(1e-4, static_cast<double>(transform().m11()));
+    const int vw = viewport()->width();
+    const int vh = viewport()->height();
+    if (vw < 180 || vh < 100) return;
+
+    // Choose a clean physical length whose on-screen width sits in [56, 145] px
+    static const double kStepsMm[] = {0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0};
+    double chosenMm = 10.0;
+    for (double step : kStepsMm) {
+        const double px = step * viewScale;
+        chosenMm = step;
+        if (px >= 56.0 && px <= 145.0) break;
+        if (px > 145.0) break;
+    }
+    const double barPx = qBound(42.0, chosenMm * viewScale, 160.0);
+
+    QString label;
+    if (chosenMm < 1.0) {
+        label = QString("%1 um").arg(qRound(chosenMm * 1000.0));
+    } else if (chosenMm == std::floor(chosenMm)) {
+        label = QString("%1 mm").arg(static_cast<int>(chosenMm));
+    } else {
+        label = QString("%1 mm").arg(chosenMm, 0, 'f', 1);
+    }
+
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QColor pillBg = isLight ? QColor(255, 255, 255, 228) : QColor(15, 23, 42, 205);
+    const QColor pillBorder = theme ? theme->panelBorder() : QColor(63, 63, 70);
+    const QColor ink = theme ? theme->textSecondary() : QColor(161, 161, 170);
+    const QColor barInk = theme ? theme->textColor() : QColor(216, 216, 220);
+
+    painter->save();
+    painter->resetTransform();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    const int padX = 10;
+    const int pillW = static_cast<int>(barPx) + padX * 2;
+    const int pillH = 26;
+    const QRectF pillRect(12, vh - pillH - 12, pillW, pillH);
+
+    painter->setPen(QPen(pillBorder, 1.0));
+    painter->setBrush(pillBg);
+    painter->drawRoundedRect(pillRect, 5.0, 5.0);
+
+    const qreal x0 = pillRect.left() + padX;
+    const qreal x1 = x0 + barPx;
+    const qreal yBar = pillRect.bottom() - 6.0;
+
+    painter->setPen(QPen(barInk, 1.4));
+    painter->drawLine(QPointF(x0, yBar), QPointF(x1, yBar));
+    painter->drawLine(QPointF(x0, yBar - 4.0), QPointF(x0, yBar + 1.0));
+    painter->drawLine(QPointF(x1, yBar - 4.0), QPointF(x1, yBar + 1.0));
+
+    QFont f = painter->font();
+    f.setPointSizeF(8.0);
+    f.setWeight(QFont::DemiBold);
+    painter->setFont(f);
+    painter->setPen(ink);
+    painter->drawText(QRectF(pillRect.left(), pillRect.top() + 1.0, pillRect.width(), 14.0),
+                      Qt::AlignCenter, label);
+
+    painter->restore();
 }
 
 void PCBView::handleAutoScroll() {

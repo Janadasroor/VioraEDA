@@ -471,13 +471,18 @@ void PCBDiffPairTool::updateDiffPreview(QPointF p_pos) {
     bool coll1 = polylineBlockedForNet({n1Start, n1End}, nNet);
     bool coll2 = polylineBlockedForNet({n2Start, n2End}, nNet);
     
-    QColor safeColor(0, 240, 255, 30);
-    QColor errorColor(255, 50, 50, 90);
-    
+    const bool haloLight = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+    QColor safeColor = haloLight ? QColor(37, 99, 235, 36) : QColor(0, 240, 255, 30);
+    QColor errorColor(220, 38, 38, 90);
+    QColor safeEdge  = haloLight ? QColor(37, 99, 235, 115) : QColor(0, 200, 255, 95);
+    QColor errEdge(220, 38, 38, 190);
+    QPen penH1(coll1 ? errEdge : safeEdge, 1.0); penH1.setCosmetic(true);
+    QPen penH2(coll2 ? errEdge : safeEdge, 1.0); penH2.setCosmetic(true);
+
     m_clearanceHaloN1->setBrush(coll1 ? errorColor : safeColor);
-    m_clearanceHaloN1->setPen(QPen(coll1 ? QColor(255, 0, 0, 150) : QColor(0, 200, 255, 60), 0.05));
+    m_clearanceHaloN1->setPen(penH1);
     m_clearanceHaloN2->setBrush(coll2 ? errorColor : safeColor);
-    m_clearanceHaloN2->setPen(QPen(coll2 ? QColor(255, 0, 0, 150) : QColor(0, 200, 255, 60), 0.05));
+    m_clearanceHaloN2->setPen(penH2);
 }
 
 void PCBDiffPairTool::addDiffSegment(QPointF p_pos) {

@@ -87,9 +87,9 @@ void PCBTheme::setupLightTheme() {
     m_accentHover = QColor(29, 78, 216);          // Blue 700
 
     // PCB View colors
-    m_canvasBackground = QColor(255, 255, 255);
-    m_gridPrimary = QColor(226, 232, 240);
-    m_gridSecondary = QColor(241, 245, 249);
+    m_canvasBackground = QColor(250, 251, 252);
+    m_gridPrimary = QColor(186, 198, 214);
+    m_gridSecondary = QColor(218, 226, 236);
 
     // PCB Layer colors
     m_topCopper = QColor(230, 50, 50);           // Vibrant Red
@@ -112,7 +112,7 @@ void PCBTheme::setupLightTheme() {
     m_componentFill = QColor(240, 240, 245, 150);
 
     // Selection colors
-    m_selectionBox = QColor(37, 99, 235, 60);
+    m_selectionBox = QColor(37, 99, 235);
     m_selectionHighlight = QColor(37, 99, 235, 100);
 
     // Schematic colors
@@ -146,8 +146,8 @@ void PCBTheme::setupEngineeringTheme() {
 
     // Canvas & grid
     m_canvasBackground = QColor(6, 11, 22);      // #060b16 Blueprint Black
-    m_gridPrimary = QColor(30, 58, 95);          // Subtle blueprint major grid
-    m_gridSecondary = QColor(17, 32, 54);        // Subtle blueprint minor grid
+    m_gridPrimary = QColor(44, 82, 130);         // Crisp blueprint major grid
+    m_gridSecondary = QColor(24, 46, 76);        // Legible blueprint minor grid
 
     // PCB Layer colors (Standard Professional)
     m_topCopper = QColor(220, 40, 40);           // Red for top (industry standard)
@@ -166,7 +166,7 @@ void PCBTheme::setupEngineeringTheme() {
     m_viaFill = QColor(200, 200, 200);
     m_viaStroke = QColor(150, 150, 150);
     m_trace = QColor(220, 40, 40);
-    m_componentOutline = QColor(0, 255, 0);   // Neon Green Silkscreen
+    m_componentOutline = QColor(52, 211, 153); // Calm Emerald Silkscreen
     m_componentFill = QColor(0, 0, 0, 0);     // Transparent body
 
     // Selection colors

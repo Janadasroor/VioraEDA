@@ -124,7 +124,7 @@ void MainWindow::applyTheme() {
     const QString hoverBg = isLight ? "#e2e8f0" : theme->panelBorder().lighter(115).name();
     const QString widthCol = isLight ? "#047857" : "#34d399";
     const QString viaCol   = isLight ? "#b45309" : "#e5b55c";
-    const QString layerCol = isLight ? "#b91c1c" : "#f87171";
+    const QString layerCol = theme->textColor().name();
     const QString sepCol   = theme->panelBorder().name();
 
     if (statusBar()) {
@@ -158,6 +158,27 @@ void MainWindow::applyTheme() {
     
     // Sync board layer palette with active theme
     PCBLayerManager::instance().syncColorsFromTheme(theme);
+    if (m_layerCombo) {
+        auto makeLayerSwatch = [isLight](const QColor& col) -> QIcon {
+            QPixmap pix(20, 20);
+            pix.fill(Qt::transparent);
+            QPainter p(&pix);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setBrush(col);
+            p.setPen(QPen(isLight ? QColor(15, 23, 42, 70) : QColor(255, 255, 255, 60), 1.4));
+            p.drawRoundedRect(QRectF(2.5, 2.5, 15.0, 15.0), 3.5, 3.5);
+            p.end();
+            pix.setDevicePixelRatio(2.0);
+            return QIcon(pix);
+        };
+        m_layerCombo->setIconSize(QSize(10, 10));
+        for (int i = 0; i < m_layerCombo->count(); ++i) {
+            int lid = m_layerCombo->itemData(i).toInt();
+            if (PCBLayer* lyr = PCBLayerManager::instance().layer(lid)) {
+                m_layerCombo->setItemIcon(i, makeLayerSwatch(lyr->color()));
+            }
+        }
+    }
 
     if (m_view) {
         m_view->setBackgroundBrush(QBrush(theme->canvasBackground()));

@@ -154,6 +154,7 @@ PCBTraceTool::PCBTraceTool(QObject* parent)
     , m_previewLine2(nullptr)
     , m_clearanceHalo(nullptr)
     , m_clearanceHalo2(nullptr)
+    , m_siRadarBg(nullptr)
     , m_siRadarText(nullptr) {
 }
 
@@ -445,11 +446,21 @@ void PCBTraceTool::startTrace(QPointF pos) {
     view()->scene()->addItem(m_clearanceHalo);
     view()->scene()->addItem(m_clearanceHalo2);
 
+    m_siRadarBg = new QGraphicsRectItem();
+    m_siRadarBg->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+    m_siRadarBg->setZValue(2099);
+    m_siRadarBg->hide();
+    view()->scene()->addItem(m_siRadarBg);
+
     m_siRadarText = new QGraphicsSimpleTextItem();
+    m_siRadarText->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
     m_siRadarText->setZValue(2100);
     PCBTheme* radarTheme = ThemeManager::theme();
     m_siRadarText->setBrush(radarTheme ? radarTheme->textColor() : QColor(255, 255, 255));
-    m_siRadarText->setFont(QFont("Inter", 8));
+    QFont radarFont("Inter", 8);
+    radarFont.setWeight(QFont::DemiBold);
+    m_siRadarText->setFont(radarFont);
+    m_siRadarText->hide();
     view()->scene()->addItem(m_siRadarText);
 
     updatePreview(pos);
@@ -883,13 +894,20 @@ void PCBTraceTool::updatePreview(QPointF pos) {
                 }
             }
 
-            QColor safeColor(0, 240, 255, 30);
-            QColor errorColor(255, 50, 50, 90);
+            const bool haloLight = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+            QColor safeColor = haloLight ? QColor(37, 99, 235, 36) : QColor(0, 240, 255, 30);
+            QColor errorColor(220, 38, 38, 90);
+            QColor safeEdge  = haloLight ? QColor(37, 99, 235, 120) : QColor(0, 200, 255, 95);
+            QColor errEdge(220, 38, 38, 195);
 
+            QPen haloPen1(collision1 ? errEdge : safeEdge, 1.0);
+            haloPen1.setCosmetic(true);
+            QPen haloPen2(collision2 ? errEdge : safeEdge, 1.0);
+            haloPen2.setCosmetic(true);
             m_clearanceHalo->setBrush(collision1 ? errorColor : safeColor);
-            m_clearanceHalo->setPen(QPen(collision1 ? QColor(255, 0, 0, 180) : QColor(0, 200, 255, 80), 0.05));
+            m_clearanceHalo->setPen(haloPen1);
             m_clearanceHalo2->setBrush(collision2 ? errorColor : safeColor);
-            m_clearanceHalo2->setPen(QPen(collision2 ? QColor(255, 0, 0, 180) : QColor(0, 200, 255, 80), 0.05));
+            m_clearanceHalo2->setPen(haloPen2);
             
             m_clearanceHalo->show();
             m_clearanceHalo2->show();
@@ -959,21 +977,34 @@ void PCBTraceTool::updateSIRadar(const QPointF& pos) {
                         .arg(results.characteristicImpedance, 0, 'f', 1)
                         .arg(results.propagationDelay, 0, 'f', 1);
         
+        PCBTheme* rt = ThemeManager::theme();
+        const bool isLight = (rt && rt->type() == PCBTheme::Light);
         if (results.crosstalkCoupling > 0.01) {
             QString couplingStr = QString::number(results.crosstalkCoupling * 100.0, 'f', 1);
             text += QString("\nCrosstalk: %1% to %2").arg(couplingStr, results.nearestVictimNet);
-            m_siRadarText->setBrush(results.crosstalkCoupling > 0.05 ? Qt::red : QColor(255, 165, 0));
+            const QColor errCol  = isLight ? QColor("#b91c1c") : QColor("#f87171");
+            const QColor warnCol = isLight ? QColor("#b45309") : QColor("#fbbf24");
+            m_siRadarText->setBrush(results.crosstalkCoupling > 0.05 ? errCol : warnCol);
         } else {
-            PCBTheme* rt = ThemeManager::theme();
-            const bool isLight = (rt && rt->type() == PCBTheme::Light);
-            m_siRadarText->setBrush(isLight ? QColor(14, 116, 144) : QColor(0, 255, 255));
+            m_siRadarText->setBrush(isLight ? QColor("#0e7490") : QColor("#38bdf8"));
         }
 
         m_siRadarText->setText(text);
-        m_siRadarText->setPos(pos + QPointF(10, -35));
+        const qreal viewScale = qMax(1e-4, static_cast<qreal>(view()->transform().m11()));
+        const QPointF anchor = pos + QPointF(14.0 / viewScale, -34.0 / viewScale);
+        m_siRadarText->setPos(anchor);
         m_siRadarText->show();
+        if (m_siRadarBg) {
+            const QRectF br = m_siRadarText->boundingRect().adjusted(-6, -4, 6, 4);
+            m_siRadarBg->setRect(br);
+            m_siRadarBg->setPos(anchor);
+            m_siRadarBg->setBrush(isLight ? QColor(255, 255, 255, 232) : QColor(15, 23, 42, 220));
+            m_siRadarBg->setPen(QPen(rt ? rt->panelBorder() : QColor(63, 63, 70), 1.0));
+            m_siRadarBg->show();
+        }
     } else {
         m_siRadarText->hide();
+        if (m_siRadarBg) m_siRadarBg->hide();
     }
 }
 
@@ -1266,9 +1297,10 @@ void PCBTraceTool::cleanupPreview() {
     disposeItem(m_previewLine2);
     disposeItem(m_clearanceHalo);
     disposeItem(m_clearanceHalo2);
+    disposeItem(m_siRadarBg);
     disposeItem(m_siRadarText);
     m_previewLine = nullptr; m_previewLine2 = nullptr; m_clearanceHalo = nullptr; m_clearanceHalo2 = nullptr;
-    m_siRadarText = nullptr;
+    m_siRadarBg = nullptr; m_siRadarText = nullptr;
     m_targetNet = ""; m_guideTargets.clear();
 }
 

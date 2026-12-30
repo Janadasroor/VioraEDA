@@ -191,18 +191,21 @@ void PCBSelectTool::updateTraceEditHandles() {
     const QPointF endScene = trace->mapToScene(trace->endPoint());
     const double r = 0.6;
 
+    const bool isLightHandle = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+    const QColor handleEdge = isLightHandle ? QColor(217, 119, 6, 235) : QColor(255, 215, 0, 230);
+    const QColor handleFill = isLightHandle ? QColor(217, 119, 6, 70)  : QColor(255, 215, 0, 80);
     if (!m_traceStartHandle) {
         m_traceStartHandle = new QGraphicsEllipseItem();
-        m_traceStartHandle->setPen(QPen(QColor(255, 215, 0, 230), 0));
-        m_traceStartHandle->setBrush(QBrush(QColor(255, 215, 0, 80)));
+        m_traceStartHandle->setPen(QPen(handleEdge, 0));
+        m_traceStartHandle->setBrush(QBrush(handleFill));
         m_traceStartHandle->setZValue(2100);
         m_traceStartHandle->setAcceptedMouseButtons(Qt::NoButton);
         view()->scene()->addItem(m_traceStartHandle);
     }
     if (!m_traceEndHandle) {
         m_traceEndHandle = new QGraphicsEllipseItem();
-        m_traceEndHandle->setPen(QPen(QColor(255, 215, 0, 230), 0));
-        m_traceEndHandle->setBrush(QBrush(QColor(255, 215, 0, 80)));
+        m_traceEndHandle->setPen(QPen(handleEdge, 0));
+        m_traceEndHandle->setBrush(QBrush(handleFill));
         m_traceEndHandle->setZValue(2100);
         m_traceEndHandle->setAcceptedMouseButtons(Qt::NoButton);
         view()->scene()->addItem(m_traceEndHandle);
@@ -391,7 +394,11 @@ void PCBSelectTool::updateClearanceVisuals() {
         QColor errorColor(255, 50, 50, 90);
         
         halo->setBrush(collision ? errorColor : safeColor);
-        halo->setPen(QPen(collision ? QColor(255, 0, 0, 150) : QColor(0, 200, 255, 60), 0.05));
+        const bool haloLight = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+            QPen haloPen(collision ? QColor(220, 38, 38, 190)
+                                   : (haloLight ? QColor(37, 99, 235, 115) : QColor(0, 200, 255, 95)), 1.0);
+            haloPen.setCosmetic(true);
+            halo->setPen(haloPen);
         halo->setZValue(900);
         
         view()->scene()->addItem(halo);
