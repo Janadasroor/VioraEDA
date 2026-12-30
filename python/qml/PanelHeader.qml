@@ -28,7 +28,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             text: headerRoot.title
-            color: "#e2e8f0"
+            color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0"
             font.pixelSize: 14
             font.bold: true
             elide: Text.ElideRight
@@ -48,19 +48,19 @@ Rectangle {
                     width: 12; height: 12
                     radius: 6
                     color: "transparent"
-                    border.color: "#3b82f6"
+                    border.color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6"
                     border.width: 1.5
                     anchors.centerIn: parent
                     Rectangle {
                         width: 4; height: 4; radius: 2
-                        color: "#3b82f6"; anchors.centerIn: parent
+                        color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6"; anchors.centerIn: parent
                     }
                 }
             }
 
             Text {
                 text: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.tokenCount.toLocaleString(Qt.locale(), "f", 0) : "0"
-                color: "#94a3b8"
+                color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.secondaryColor : "#94a3b8"
                 font.pixelSize: 12
                 font.family: "JetBrains Mono" // Premium look
                 verticalAlignment: Text.AlignVCenter
@@ -68,7 +68,7 @@ Rectangle {
 
             Text {
                 text: (typeof geminiBridge !== "undefined" && geminiBridge) ? Math.round(geminiBridge.usagePercentage * 100) + "%" : "0%"
-                color: "#64748b" // Dimmed
+                color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.secondaryColor : "#64748b"
                 font.pixelSize: 12
                 font.family: "JetBrains Mono"
                 verticalAlignment: Text.AlignVCenter
@@ -100,15 +100,14 @@ Rectangle {
 
             HeaderButton {
                 id: moreBtn
-                text: "•••"
+                iconSource: "qrc:/icons/tool_more.svg"
                 toolTip: "More Options"
                 onClicked: moreMenu.open()
             }
-// ... (rest of Menu)
 
-            // Activity Dashboard (📊)
+            // Activity Dashboard
             HeaderButton {
-                text: "📊"
+                iconSource: "qrc:/icons/tool_drc.svg"
                 toolTip: "Tool Activity Audit"
                 onClicked: headerRoot.showDashboardRequested()
                 visible: typeof geminiBridge !== "undefined" && geminiBridge && geminiBridge.toolCalls.length > 0
@@ -122,8 +121,8 @@ Rectangle {
                     width: 160
 
                     background: Rectangle {
-                        color: "#1e293b" // Slate 800
-                        border.color: "#334155" // Slate 700
+                        color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.surfaceBackground : "#1e293b"
+                        border.color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.borderColor : "#334155"
                         radius: 8
                     }
 
@@ -138,14 +137,14 @@ Rectangle {
                         contentItem: Text {
                             text: parent.text
                             font.pixelSize: 13
-                            color: parent.highlighted ? "white" : "#e2e8f0"
+                            color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentForeground : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0")
                             horizontalAlignment: Text.AlignLeft
                             verticalAlignment: Text.AlignVCenter
                             leftPadding: 10
                         }
                         
                         background: Rectangle {
-                            color: parent.highlighted ? "#3b82f6" : "transparent"
+                            color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6") : "transparent"
                             radius: 4
                         }
                     }
@@ -162,36 +161,36 @@ Rectangle {
                         text: "Zoom In"
                         onTriggered: if (typeof geminiBridge !== "undefined" && geminiBridge) geminiBridge.zoomIn()
                         contentItem: Text {
-                            text: parent.text; font.pixelSize: 13; color: parent.highlighted ? "white" : "#e2e8f0"; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 10
+                            text: parent.text; font.pixelSize: 13; color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentForeground : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0"); horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 10
                         }
-                        background: Rectangle { color: parent.highlighted ? "#3b82f6" : "transparent"; radius: 4 }
+                        background: Rectangle { color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6") : "transparent"; radius: 4 }
                     }
 
                     MenuItem {
                         text: "Zoom Out"
                         onTriggered: if (typeof geminiBridge !== "undefined" && geminiBridge) geminiBridge.zoomOut()
                         contentItem: Text {
-                            text: parent.text; font.pixelSize: 13; color: parent.highlighted ? "white" : "#e2e8f0"; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 10
+                            text: parent.text; font.pixelSize: 13; color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentForeground : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0"); horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 10
                         }
-                        background: Rectangle { color: parent.highlighted ? "#3b82f6" : "transparent"; radius: 4 }
+                        background: Rectangle { color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6") : "transparent"; radius: 4 }
                     }
 
                     MenuItem {
                         text: "Reset Zoom"
                         onTriggered: if (typeof geminiBridge !== "undefined" && geminiBridge) geminiBridge.resetZoom()
                         contentItem: Text {
-                            text: parent.text; font.pixelSize: 13; color: parent.highlighted ? "white" : "#e2e8f0"; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 10
+                            text: parent.text; font.pixelSize: 13; color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentForeground : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0"); horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 10
                         }
-                        background: Rectangle { color: parent.highlighted ? "#3b82f6" : "transparent"; radius: 4 }
+                        background: Rectangle { color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6") : "transparent"; radius: 4 }
                     }
 
                     MenuItem {
                         text: "Export Chat (.md)"
                         onTriggered: if (typeof geminiBridge !== "undefined" && geminiBridge) geminiBridge.exportChat()
                         contentItem: Text {
-                            text: parent.text; font.pixelSize: 13; color: parent.highlighted ? "white" : "#e2e8f0"; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 10
+                            text: parent.text; font.pixelSize: 13; color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentForeground : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0"); horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 10
                         }
-                        background: Rectangle { color: parent.highlighted ? "#3b82f6" : "transparent"; radius: 4 }
+                        background: Rectangle { color: parent.highlighted ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6") : "transparent"; radius: 4 }
                     }
                 }
 
@@ -210,14 +209,14 @@ Rectangle {
         anchors.bottom: parent.bottom
         width: parent.width
         height: 1
-        color: "#ffffff"
-        opacity: 0.05
+        color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.borderColor : "#334155"
+        opacity: 1.0
     }
 
     // Internal helper component for header buttons
     component HeaderButton : Button {
         property string toolTip: ""
-        property color fontColor: "#94a3b8"
+        property color fontColor: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.secondaryColor : "#94a3b8"
         property string iconSource: ""
         
         id: btn
@@ -227,7 +226,7 @@ Rectangle {
         background: Rectangle {
             implicitWidth: 32
             implicitHeight: 32
-            color: btn.hovered ? "rgba(255, 255, 255, 0.08)" : "transparent"
+            color: btn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.hoverBackground : "rgba(255, 255, 255, 0.08)") : "transparent"
             radius: 6
         }
 
@@ -242,14 +241,14 @@ Rectangle {
                 layer.enabled: true
                 layer.effect: MultiEffect {
                     colorization: 1.0
-                    colorizationColor: btn.hovered ? "white" : btn.fontColor
+                    colorizationColor: btn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "white") : btn.fontColor
                 }
             }
 
             Text {
                 anchors.centerIn: parent
                 text: btn.text
-                color: btn.hovered ? "white" : btn.fontColor
+                color: btn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "white") : btn.fontColor
                 font: btn.font
                 visible: btn.iconSource === ""
                 horizontalAlignment: Text.AlignHCenter

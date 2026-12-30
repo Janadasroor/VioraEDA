@@ -11,7 +11,7 @@ Rectangle {
     id: root
     implicitWidth: 400
     implicitHeight: 600
-    color: "#0a0f18" // Deep base background
+    color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.backgroundColor : "#141417"
 
     // Top Navigation/Header
     PanelHeader {

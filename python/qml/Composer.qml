@@ -220,10 +220,10 @@ Rectangle {
                     id: inputField
                     width: parent.width
                     placeholderText: "Message Viora AI..."
-                    placeholderTextColor: "#4b5563"
+                    placeholderTextColor: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.secondaryColor : "#64748b"
                     color: "transparent"
                     selectedTextColor: "white"
-                    selectionColor: "#2563eb"
+                    selectionColor: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#2563eb"
                     font.pixelSize: 14 * (typeof geminiBridge !== "undefined" && geminiBridge ? geminiBridge.zoomFactor : 1.0)
                     wrapMode: TextArea.Wrap
                     background: null
@@ -366,7 +366,7 @@ Rectangle {
 
                     background: Rectangle {
                         radius: 16
-                        color: mainActionBtn.isWorking ? "#ef4444" : (mainActionBtn.enabled ? "#2563eb" : "#1e293b")
+                        color: mainActionBtn.isWorking ? "#ef4444" : (mainActionBtn.enabled ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#2563eb") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.panelBackground : "#1e293b"))
                         
                         // Icon Content
                         Text {
@@ -412,14 +412,14 @@ Rectangle {
                 layer.enabled: true
                 layer.effect: MultiEffect {
                     colorization: 1.0
-                    colorizationColor: iconBtn.hovered ? "white" : "#94a3b8"
+                    colorizationColor: iconBtn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.secondaryColor : "#94a3b8")
                 }
             }
 
             Text {
                 anchors.centerIn: parent
                 text: iconBtn.text
-                color: iconBtn.hovered ? "white" : "#94a3b8"
+                color: iconBtn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.secondaryColor : "#94a3b8")
                 font: iconBtn.font
                 visible: iconBtn.iconSource === ""
                 horizontalAlignment: Text.AlignHCenter
@@ -459,7 +459,7 @@ Rectangle {
             
             Text {
                 text: cb.currentText
-                color: cb.hovered ? "white" : "#94a3b8"
+                color: cb.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.secondaryColor : "#94a3b8")
                 font.pixelSize: 11
                 font.bold: true
                 elide: Text.ElideRight
@@ -477,7 +477,7 @@ Rectangle {
                 spacing: 4
                 Text {
                     text: (typeof modelData === "object") ? modelData.name : modelData
-                    color: highlighted || hovered ? "white" : "#e2e8f0"
+                    color: highlighted || hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentForeground : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0")
                     font.pixelSize: 12 * (typeof geminiBridge !== "undefined" && geminiBridge ? geminiBridge.zoomFactor : 1.0)
                     font.bold: true
                 }

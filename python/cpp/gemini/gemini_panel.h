@@ -57,6 +57,7 @@ public:
 
 public Q_SLOTS:
     void clearHistory();
+    void applyTheme();
     void reloadQml();
 
 Q_SIGNALS:

@@ -155,6 +155,13 @@ void MainWindow::applyTheme() {
     if (m_drcPanel) m_drcPanel->applyTheme();
     if (m_rulesEditor) m_rulesEditor->applyTheme();
     if (m_componentsPanel) m_componentsPanel->applyTheme();
+    if (m_geminiPanel) {
+        m_geminiPanel->applyTheme();
+    } else if (m_geminiDock) {
+        if (auto* ph = m_geminiDock->findChild<QLabel*>("GeminiPlaceholderLabel")) {
+            ph->setStyleSheet(QString("color: %1; padding: 24px;").arg(theme->textSecondary().name()));
+        }
+    }
     
     // Sync board layer palette with active theme
     PCBLayerManager::instance().syncColorsFromTheme(theme);
@@ -1049,12 +1056,9 @@ void MainWindow::ensureRightBottomDockTabs() {
 }
 
 void MainWindow::ensureGeminiPanelInitialized() {
-    if (m_geminiPanel) return;
+    if (m_geminiPanel || !m_geminiDock) return;
 
-    auto* scroll = qobject_cast<QScrollArea*>(m_geminiDock->widget());
-    if (!scroll) return;
-
-    if (QWidget* oldWidget = scroll->takeWidget()) {
+    if (QWidget* oldWidget = m_geminiDock->widget()) {
         oldWidget->deleteLater();
     }
 
@@ -1063,7 +1067,8 @@ void MainWindow::ensureGeminiPanelInitialized() {
     m_geminiPanel->setUndoStack(m_undoStack);
     connect(m_geminiPanel, &GeminiPanel::snippetGenerated, this, &MainWindow::onSnippetGenerated);
 
-    scroll->setWidget(m_geminiPanel);
+    m_geminiDock->setWidget(m_geminiPanel);
+    m_geminiPanel->applyTheme();
 }
 
 void MainWindow::createDockWidgets() {
@@ -1126,18 +1131,13 @@ void MainWindow::createDockWidgets() {
     m_geminiDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     m_geminiDock->setAllowedAreas(Qt::AllDockWidgetAreas);
 
-    QScrollArea* geminiScroll = new QScrollArea(this);
-    geminiScroll->setWidgetResizable(true);
-    geminiScroll->setFrameShape(QFrame::NoFrame);
-    geminiScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-
-    QLabel* placeholder = new QLabel("AI Assistant panel will initialize when opened.", geminiScroll);
+    QLabel* placeholder = new QLabel("AI Assistant panel will initialize when opened.", m_geminiDock);
+    placeholder->setObjectName("GeminiPlaceholderLabel");
     placeholder->setAlignment(Qt::AlignCenter);
     placeholder->setWordWrap(true);
     placeholder->setStyleSheet(QString("color: %1; padding: 24px;").arg(ThemeManager::theme() ? ThemeManager::theme()->textSecondary().name() : "#94a3b8"));
 
-    geminiScroll->setWidget(placeholder);
-    m_geminiDock->setWidget(geminiScroll);
+    m_geminiDock->setWidget(placeholder);
 
     connect(m_geminiDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
         if (visible) {

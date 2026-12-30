@@ -93,7 +93,7 @@ Item {
             }
             return "transparent"; // AI response is direct text
         }
-        border.color: isUser ? "#334155" : "transparent"
+        border.color: isUser ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.borderColor : "#334155") : "transparent"
         border.width: isUser ? 1 : 0
 
         ColumnLayout {
@@ -187,7 +187,7 @@ Item {
                     visible: messageParts.length === 0 && messageContent !== ""
                     Layout.fillWidth: true
                     text: messageContent
-                    color: isUser ? "white" : "#e2e8f0"
+                    color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0"
                     font.pixelSize: 14 * (typeof geminiBridge !== "undefined" ? geminiBridge.zoomFactor : 1.0)
                     wrapMode: Text.Wrap
                     textFormat: isUser ? Text.RichText : Text.MarkdownText
@@ -209,8 +209,8 @@ Item {
                             leftPadding: 14; rightPadding: 14
                             
                             background: Rectangle {
-                                color: sugBtn.hovered ? "#3b82f6" : "transparent"
-                                border.color: sugBtn.hovered ? "#3b82f6" : "#334155"
+                                color: sugBtn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6") : "transparent"
+                                border.color: sugBtn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#3b82f6") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.borderColor : "#334155")
                                 border.width: 1
                                 radius: 16
                                 Behavior on color { ColorAnimation { duration: 150 } }
@@ -220,13 +220,13 @@ Item {
                                 spacing: 6
                                 Text {
                                     text: "✧"
-                                    color: sugBtn.hovered ? "white" : "#60a5fa"
+                                    color: sugBtn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentForeground : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentColor : "#60a5fa")
                                     font.pixelSize: 12
                                     font.bold: true
                                 }
                                 Text {
                                     text: modelData.label
-                                    color: sugBtn.hovered ? "white" : "#e2e8f0"
+                                    color: sugBtn.hovered ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.accentForeground : "white") : ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0")
                                     font.pixelSize: 12
                                     font.bold: true
                                 }
@@ -250,7 +250,7 @@ Item {
         Text {
             width: parent ? parent.width : 0
             text: (part && part.content) ? part.content : ""
-            color: isUser ? "white" : "#e2e8f0"
+            color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#e2e8f0"
             font.family: "Inter, Segoe UI, sans-serif"
             font.pixelSize: 14 * (typeof geminiBridge !== "undefined" ? geminiBridge.zoomFactor : 1.0)
             wrapMode: Text.Wrap
@@ -265,8 +265,8 @@ Item {
             width: parent ? parent.width : 400
             implicitHeight: codeCol.implicitHeight
             radius: 8
-            color: "#0f172a"
-            border.color: "#1e293b"
+            color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.codeBackground : "#0f172a"
+            border.color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.borderColor : "#1e293b"
             border.width: 1
 
             ColumnLayout {
@@ -275,7 +275,7 @@ Item {
                 spacing: 0
 
                 Rectangle {
-                    Layout.fillWidth: true; height: 32; color: "#1e293b"; radius: 8
+                    Layout.fillWidth: true; height: 32; color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.panelBackground : "#1e293b"; radius: 8
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 8
                         Text {
@@ -304,7 +304,7 @@ Item {
                     Layout.fillWidth: true; Layout.preferredHeight: Math.min(codeText.implicitHeight + 24, 400); Layout.margins: 12
                     clip: true
                     Text {
-                        id: codeText; text: part.content; color: "#f8fafc"
+                        id: codeText; text: part.content; color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#f8fafc"
                         font.family: "JetBrains Mono, Monospace"
                         font.pixelSize: 13 * (typeof geminiBridge !== "undefined" ? geminiBridge.zoomFactor : 1.0)
                         wrapMode: Text.NoWrap
