@@ -159,6 +159,7 @@ static SymbolDefinition buildImportedSubcktSymbolForEditor(const SymbolEditor::I
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QPainter>
+#include <QSvgRenderer>
 #include <QKeyEvent>
 #include <QDebug>
 #include <QUndoStack>
@@ -1048,35 +1049,81 @@ void SymbolEditor::onImportSpiceSubcircuit() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 QIcon SymbolEditor::getThemeIcon(const QString& path, bool tinted) {
-    QIcon srcIcon(path);
-    QPixmap base = srcIcon.pixmap(QSize(64, 64));
-    if (base.isNull() || !ThemeManager::theme()) {
-        return srcIcon;
+    Q_UNUSED(tinted);
+    PCBTheme* theme = ThemeManager::theme();
+    if (!theme) {
+        return QIcon(path);
     }
 
-    auto makeTinted = [](const QPixmap& src, const QColor& color) {
-        QPixmap out = src;
-        QPainter p(&out);
-        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-        p.fillRect(out.rect(), color);
-        p.end();
-        return out;
-    };
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isEng = (theme->type() == PCBTheme::Engineering);
+    const QString fgHex = theme->textColor().name();
+    const QString neutralDarkOnLight = QStringLiteral("#1e293b");
+    const QString neutralOnDark = isEng ? QStringLiteral("#94a3b8") : QStringLiteral("#cbd5e1");
 
-    QColor normalColor = ThemeManager::theme()->textColor();
-    QColor disabledColor = normalColor;
-    disabledColor.setAlphaF(0.36);
+    QPixmap normalPix(64, 64);
+    normalPix.fill(Qt::transparent);
+
+    bool renderedSvg = false;
+    if (path.endsWith(".svg", Qt::CaseInsensitive)) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            QString svg = QString::fromUtf8(file.readAll());
+            // Resolve currentColor to active theme foreground
+            svg.replace("currentColor", fgHex, Qt::CaseInsensitive);
+
+            if (isLight) {
+                // Remap white/light neutral strokes to dark slate for Light theme
+                svg.replace("#ffffff", neutralDarkOnLight, Qt::CaseInsensitive);
+                svg.replace("#e0e0e0", neutralDarkOnLight, Qt::CaseInsensitive);
+                svg.replace("#cccccc", neutralDarkOnLight, Qt::CaseInsensitive);
+                // Deepen neon dark-theme accents for crisp WCAG contrast on white
+                svg.replace("#18ffff", "#0891b2", Qt::CaseInsensitive);
+                svg.replace("#ffd740", "#d97706", Qt::CaseInsensitive);
+                svg.replace("#448aff", "#2563eb", Qt::CaseInsensitive);
+                svg.replace("#ff5252", "#dc2626", Qt::CaseInsensitive);
+                svg.replace("#536dfe", "#4f46e5", Qt::CaseInsensitive);
+            } else {
+                // Lift dark-slate/black structural strokes so they stay visible on dark chrome
+                svg.replace("#4b5563", neutralOnDark, Qt::CaseInsensitive);
+                svg.replace("#64748b", neutralOnDark, Qt::CaseInsensitive);
+                svg.replace("#000000", neutralOnDark, Qt::CaseInsensitive);
+            }
+
+            QSvgRenderer renderer(svg.toUtf8());
+            if (renderer.isValid()) {
+                QPainter p(&normalPix);
+                p.setRenderHint(QPainter::Antialiasing, true);
+                renderer.render(&p, QRectF(0, 0, 64, 64));
+                p.end();
+                renderedSvg = true;
+            }
+        }
+    }
+
+    if (!renderedSvg) {
+        QIcon fallback(path);
+        normalPix = fallback.pixmap(QSize(64, 64));
+        if (normalPix.isNull()) return fallback;
+    }
+
+    normalPix.setDevicePixelRatio(2.0);
+
+    QPixmap disabledPix(64, 64);
+    disabledPix.fill(Qt::transparent);
+    {
+        QPainter dp(&disabledPix);
+        dp.setOpacity(0.35);
+        dp.drawPixmap(0, 0, normalPix);
+        dp.end();
+    }
+    disabledPix.setDevicePixelRatio(2.0);
 
     QIcon themed;
-    if (tinted) {
-        themed.addPixmap(makeTinted(base, normalColor), QIcon::Normal, QIcon::Off);
-        themed.addPixmap(makeTinted(base, normalColor), QIcon::Active, QIcon::Off);
-        themed.addPixmap(makeTinted(base, normalColor), QIcon::Selected, QIcon::Off);
-        themed.addPixmap(makeTinted(base, disabledColor), QIcon::Disabled, QIcon::Off);
-    } else {
-        themed.addPixmap(base, QIcon::Normal, QIcon::Off);
-        themed.addPixmap(makeTinted(base, disabledColor), QIcon::Disabled, QIcon::Off);
-    }
+    themed.addPixmap(normalPix, QIcon::Normal, QIcon::Off);
+    themed.addPixmap(normalPix, QIcon::Active, QIcon::Off);
+    themed.addPixmap(normalPix, QIcon::Selected, QIcon::Off);
+    themed.addPixmap(disabledPix, QIcon::Disabled, QIcon::Off);
     return themed;
 }
 
