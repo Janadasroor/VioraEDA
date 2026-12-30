@@ -25,6 +25,7 @@ private slots:
     void testMultiUnitAndDeMorganSRC();
     void testKiCadSymbolExportAndRoundTrip();
     void testSymbolPreviewWidgetEngineeringTheme();
+    void testPinArrayGeneratorAndMultiUnitSwitcher();
 };
 
 #endif // TEST_SYMBOL_EDITOR_E2E_H

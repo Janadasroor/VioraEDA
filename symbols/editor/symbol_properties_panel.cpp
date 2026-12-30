@@ -156,11 +156,16 @@ void SymbolPropertiesPanel::setupUI() {
     qaPlace->setCursor(Qt::PointingHandCursor);
     connect(qaPlace, &QPushButton::clicked, m_editor, &SymbolEditor::onPlaceInSchematic);
 
+    auto* qaPinArray = new QPushButton("Pin Array / Bus... (Ctrl+Shift+P)", qaCard);
+    qaPinArray->setCursor(Qt::PointingHandCursor);
+    connect(qaPinArray, &QPushButton::clicked, m_editor, &SymbolEditor::onPinArrayDialog);
+
     qaGrid->addWidget(qaAddPin, 0, 0);
     qaGrid->addWidget(qaCenter, 0, 1);
     qaGrid->addWidget(qaSrc,    1, 0);
     qaGrid->addWidget(qaPlace,  1, 1);
     qaLay->addLayout(qaGrid);
+    qaLay->addWidget(qaPinArray);
     ovLayout->addWidget(qaCard);
 
     // Card 4: Selection / Shortcuts Tip
@@ -522,8 +527,11 @@ void SymbolPropertiesPanel::loadFromDefinition(const SymbolDefinition& def) {
     const QRectF b = def.boundingRect();
     if (m_overviewMeta) {
         const QString cat = def.category().isEmpty() ? "Uncategorized" : def.category();
-        m_overviewMeta->setText(QString("%1  •  %2 Pins  •  %3×%4 u")
-            .arg(cat).arg(totalPins)
+        const QString unitPart = def.unitCount() > 1
+            ? QString("  •  %1 Units").arg(def.unitCount())
+            : QString();
+        m_overviewMeta->setText(QString("%1  •  %2 Pins%3  •  %4×%5 u")
+            .arg(cat).arg(totalPins).arg(unitPart)
             .arg(qRound(b.width())).arg(qRound(b.height())));
     }
     if (m_pinInBadge)    m_pinInBadge->setText(QString("%1 Input").arg(inC));

@@ -6,6 +6,7 @@
 
 #include "symbol_editor.h"
 #include "editor/symbol_properties_panel.h"
+#include "editor/pin_array_dialog.h"
 #include "editor/symbol_pin_table_panel.h"
 #include "editor/symbol_wizard_panel.h"
 #include "editor/symbol_library_browser_panel.h"
@@ -765,13 +766,25 @@ void SymbolEditor::applyTheme() {
         const QString hudBorder = isLight ? "#cbd5e1" : (isEng ? "#1e3a5f" : "#2e3340");
         const QString hudAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
         const QString hudHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#323a4c");
-        m_canvasHudTop->setStyleSheet(QString(
-            "QFrame#canvasHudTop { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
-            "QLabel#hudSymTitle { background: transparent; color: %3; font-size: 11px; font-weight: 700; }"
-            "QLabel#hudSymMeta { background: transparent; color: %4; font-size: 10px; font-weight: 600; }"
+        const QString unitPillBg = isLight ? "#f1f5f9" : (isEng ? "#172554" : "#252a36");
+        QString topHudCss = QStringLiteral(
+            "QFrame#canvasHudTop { background-color: @hudBg; border: 1px solid @hudBorder; border-radius: 8px; }"
+            "QLabel#hudSymTitle { background: transparent; color: @fg; font-size: 11px; font-weight: 700; }"
+            "QLabel#hudSymMeta { background: transparent; color: @textSec; font-size: 10px; font-weight: 600; }"
+            "QComboBox#hudUnitCombo { background-color: @unitBg; color: @fg; border: 1px solid @hudBorder; border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; min-height: 18px; }"
+            "QComboBox#hudUnitCombo:hover { border-color: @hudAccent; }"
+            "QComboBox#hudUnitCombo::drop-down { border: none; width: 14px; }"
+            "QComboBox#hudUnitCombo QAbstractItemView { background-color: @unitBg; color: @fg; selection-background-color: @hudAccent; selection-color: #ffffff; border: 1px solid @hudBorder; }"
+            "QPushButton#hudAddUnitBtn { background-color: @unitBg; color: @hudAccent; border: 1px solid @hudBorder; border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; min-width: 18px; min-height: 18px; }"
+            "QPushButton#hudAddUnitBtn:hover { background-color: @hudHover; border-color: @hudAccent; }"
             "QLabel#hudSrcOk { background-color: rgba(16,185,129,0.16); color: #10b981; border: 1px solid rgba(16,185,129,0.45); border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; }"
             "QLabel#hudSrcWarn { background-color: rgba(245,158,11,0.18); color: #f59e0b; border: 1px solid rgba(245,158,11,0.5); border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; }"
-        ).arg(hudBg, hudBorder, fg, textSec));
+        );
+        topHudCss.replace("@hudBg", hudBg).replace("@hudBorder", hudBorder)
+                 .replace("@fg", fg).replace("@textSec", textSec)
+                 .replace("@unitBg", unitPillBg).replace("@hudAccent", hudAccent)
+                 .replace("@hudHover", hudHover);
+        m_canvasHudTop->setStyleSheet(topHudCss);
 
         m_canvasHudBottom->setStyleSheet(QString(
             "QFrame#canvasHudBottom { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
@@ -1541,6 +1554,10 @@ void SymbolEditor::createMenuBar() {
         if (!m_canvas->scene()) return;
         for (auto* it : m_canvas->scene()->items()) it->setSelected(true);
     });
+    editMenu->addSeparator();
+    addMenuIconAction(editMenu, ":/icons/tool_pin.svg", "Pin &Array / Bus...", QKeySequence("Ctrl+Shift+P"), &SymbolEditor::onPinArrayDialog);
+    QAction* addUnitAct = editMenu->addAction("Add Symbol &Unit");
+    connect(addUnitAct, &QAction::triggered, this, &SymbolEditor::onAddSymbolUnit);
 
     // --- AI Menu ---
     QMenu* aiMenu = mb->addMenu("&AI");
@@ -1876,8 +1893,24 @@ void SymbolEditor::setupCanvasHud() {
     m_hudSrcBadge = new QLabel("✓ Ready", m_canvasHudTop);
     m_hudSrcBadge->setObjectName("hudSrcOk");
 
+    m_unitCombo = new QComboBox(m_canvasHudTop);
+    m_unitCombo->setObjectName("hudUnitCombo");
+    m_unitCombo->setToolTip("Switch active symbol unit (All Units / Unit A / Unit B ...)");
+    m_unitCombo->addItem("All Units", 0);
+    m_unitCombo->addItem("Unit A", 1);
+    m_unitCombo->setCurrentIndex(1);
+    connect(m_unitCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, &SymbolEditor::onUnitChanged);
+
+    m_hudAddUnitBtn = new QPushButton("+", m_canvasHudTop);
+    m_hudAddUnitBtn->setObjectName("hudAddUnitBtn");
+    m_hudAddUnitBtn->setToolTip("Add a new unit (e.g. Unit B, Unit C) to this multi-unit symbol");
+    m_hudAddUnitBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_hudAddUnitBtn, &QPushButton::clicked, this, &SymbolEditor::onAddSymbolUnit);
+
     topLay->addWidget(m_hudSymTitle);
     topLay->addWidget(m_hudSymMeta);
+    topLay->addWidget(m_unitCombo);
+    topLay->addWidget(m_hudAddUnitBtn);
     topLay->addWidget(m_hudSrcBadge);
     m_canvasHudTop->adjustSize();
     m_canvasHudTop->show();
@@ -2019,6 +2052,67 @@ void SymbolEditor::onCenterSymbolAtOrigin() {
     }
     onZoomFit();
     if (statusBar()) statusBar()->showMessage("Centered symbol at origin (0, 0)", 2500);
+}
+
+void SymbolEditor::onPinArrayDialog() {
+    SymbolDefinition oldDef = symbolDefinition();
+    int maxPin = 0;
+    for (const auto& pr : oldDef.primitives()) {
+        if (pr.type == SymbolPrimitive::Pin) {
+            maxPin = qMax(maxPin, pr.data["number"].toInt());
+        }
+    }
+    const qreal grid = (m_canvas && m_canvas->gridSize() > 0.0) ? m_canvas->gridSize() : 15.0;
+    QPointF anchor(-90.0, -45.0);
+    const QRectF b = oldDef.boundingRect();
+    if (b.isValid() && !b.isEmpty()) {
+        const qreal ax = std::floor((b.left() - 2.0 * grid) / grid) * grid;
+        const qreal ay = std::round(b.top() / grid) * grid;
+        anchor = QPointF(ax, ay);
+    }
+
+    PinArrayDialog dlg(maxPin + 1, grid, oldDef.unitCount(), m_currentUnit, anchor, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    const QList<SymbolPrimitive> pins = dlg.generatedPins();
+    if (pins.isEmpty()) return;
+
+    SymbolDefinition newDef = oldDef;
+    for (const auto& pin : pins) {
+        newDef.addPrimitive(pin);
+    }
+    if (m_undoStack) {
+        m_undoStack->push(new UpdateSymbolCommand(
+            this, oldDef, newDef, QString("Generate Pin Array (%1 pins)").arg(pins.size())));
+    } else {
+        applySymbolDefinition(newDef);
+    }
+    onZoomFit();
+    if (statusBar()) {
+        statusBar()->showMessage(QString("Generated %1 pins (%2)").arg(pins.size()).arg(dlg.config().side), 3000);
+    }
+}
+
+void SymbolEditor::onAddSymbolUnit() {
+    SymbolDefinition oldDef = symbolDefinition();
+    SymbolDefinition newDef = oldDef;
+    const int nextUnit = qMin(26, oldDef.unitCount() + 1);
+    if (nextUnit == oldDef.unitCount()) {
+        if (statusBar()) statusBar()->showMessage("Maximum 26 units (A-Z) reached", 2500);
+        return;
+    }
+    newDef.setUnitCount(nextUnit);
+    m_currentUnit = nextUnit;
+    if (m_undoStack) {
+        m_undoStack->push(new UpdateSymbolCommand(
+            this, oldDef, newDef, QString("Add Unit %1").arg(QChar('A' + nextUnit - 1))));
+    } else {
+        applySymbolDefinition(newDef);
+    }
+    if (statusBar()) {
+        statusBar()->showMessage(
+            QString("Added Unit %1 (%2 units total)").arg(QChar('A' + nextUnit - 1)).arg(nextUnit), 2500);
+    }
 }
 
 void SymbolEditor::createStatusBar() {

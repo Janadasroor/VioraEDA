@@ -154,6 +154,8 @@ private Q_SLOTS:
     void onPlaceInSchematic();
     void onRunSRC();
     void onCenterSymbolAtOrigin();
+    void onPinArrayDialog();
+    void onAddSymbolUnit();
     void onCanvasContextMenu(const QPoint& pos);
     void onPropertyChanged(const QString& name, const QVariant& value);
 
@@ -220,6 +222,7 @@ public:
     QLabel* m_hudSymTitle = nullptr;
     QLabel* m_hudSymMeta = nullptr;
     QLabel* m_hudSrcBadge = nullptr;
+    QPushButton* m_hudAddUnitBtn = nullptr;
     QFrame* m_canvasHudBottom = nullptr;
     QPushButton* m_hudGridBtn = nullptr;
     QPushButton* m_tbGridStyleBtn = nullptr;

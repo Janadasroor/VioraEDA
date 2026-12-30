@@ -4,6 +4,9 @@
  */
 
 #include "test_symbol_editor_e2e.h"
+#include "symbols/editor/pin_array_dialog.h"
+#include <QComboBox>
+#include <QPushButton>
 
 #include "symbols/models/symbol_definition.h"
 #include "symbols/models/symbol_primitive.h"
@@ -332,6 +335,72 @@ void TestSymbolEditorE2E::testSymbolPreviewWidgetEngineeringTheme() {
     const QColor corner = img.pixelColor(2, 2);
     QCOMPARE(corner, ThemeManager::theme()->canvasBackground());
     ThemeManager::instance().setTheme(PCBTheme::Dark);
+}
+
+void TestSymbolEditorE2E::testPinArrayGeneratorAndMultiUnitSwitcher() {
+    // 1. Pattern with negative step (MSB-first bus D7..D0 on Right side, Unit B)
+    PinArrayConfig busCfg;
+    busCfg.namePattern = "D{i}";
+    busCfg.count = 4;
+    busCfg.startIndex = 7;
+    busCfg.indexStep = -1;
+    busCfg.startPinNumber = 10;
+    busCfg.pinNumberStep = 2;
+    busCfg.side = "Right";
+    busCfg.electricalType = "Bidirectional";
+    busCfg.pitch = 15.0;
+    busCfg.startX = 80.0;
+    busCfg.startY = -30.0;
+    busCfg.unit = 2;
+
+    const QList<SymbolPrimitive> busPins = PinArrayDialog::generatePins(busCfg);
+    QCOMPARE(busPins.size(), 4);
+    QCOMPARE(busPins[0].data["name"].toString(), QString("D7"));
+    QCOMPARE(busPins[0].data["number"].toInt(), 10);
+    QCOMPARE(busPins[0].data["orientation"].toString(), QString("Left"));
+    QCOMPARE(busPins[0].data["electricalType"].toString(), QString("Bidirectional"));
+    QCOMPARE(busPins[0].unit(), 2);
+    QCOMPARE(busPins[3].data["name"].toString(), QString("D4"));
+    QCOMPARE(busPins[3].data["number"].toInt(), 16);
+    QCOMPARE(busPins[3].data["y"].toDouble(), 15.0);
+
+    // 2. Comma-separated explicit interface list (SPI) on Top side
+    PinArrayConfig spiCfg;
+    spiCfg.namePattern = "SCK, MOSI, MISO, CS_N";
+    spiCfg.count = 4;
+    spiCfg.startPinNumber = 1;
+    spiCfg.side = "Top";
+    spiCfg.electricalType = "Input";
+    spiCfg.pitch = 20.0;
+    spiCfg.startX = -30.0;
+    spiCfg.startY = -60.0;
+    const QList<SymbolPrimitive> spiPins = PinArrayDialog::generatePins(spiCfg);
+    QCOMPARE(spiPins.size(), 4);
+    QCOMPARE(spiPins[0].data["name"].toString(), QString("SCK"));
+    QCOMPARE(spiPins[1].data["name"].toString(), QString("MOSI"));
+    QCOMPARE(spiPins[2].data["name"].toString(), QString("MISO"));
+    QCOMPARE(spiPins[3].data["name"].toString(), QString("CS_N"));
+    QCOMPARE(spiPins[0].data["orientation"].toString(), QString("Down"));
+    QCOMPARE(spiPins[1].data["x"].toDouble(), -10.0);
+
+    // 3. Multi-unit switcher pill + undoable Add Unit in SymbolEditor
+    SymbolEditor editor;
+    SymbolDefinition sym("DualAmp");
+    sym.setUnitCount(1);
+    sym.addPrimitive(SymbolPrimitive::createPin(QPointF(-40, 0), 1, "IN", "Right"));
+    editor.setSymbolDefinition(sym);
+
+    auto* unitCombo = editor.findChild<QComboBox*>("hudUnitCombo");
+    QVERIFY(unitCombo != nullptr);
+    QCOMPARE(unitCombo->count(), 2); // All Units + Unit A
+    QCOMPARE(editor.symbolDefinition().unitCount(), 1);
+
+    auto* addUnitBtn = editor.findChild<QPushButton*>("hudAddUnitBtn");
+    QVERIFY(addUnitBtn != nullptr);
+    addUnitBtn->click();
+    QCOMPARE(editor.symbolDefinition().unitCount(), 2);
+    QCOMPARE(unitCombo->count(), 3); // All Units + Unit A + Unit B
+    QCOMPARE(unitCombo->currentData().toInt(), 2);
 }
 
 QTEST_MAIN(TestSymbolEditorE2E)
