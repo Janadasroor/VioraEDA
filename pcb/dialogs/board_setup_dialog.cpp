@@ -5,6 +5,7 @@
 
 #include "board_setup_dialog.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include "net_class.h"
 #include "../analysis/pcb_ratsnest_manager.h"
 #include <QVBoxLayout>
@@ -139,7 +140,7 @@ QWidget* BoardSetupDialog::createStackupTab() {
 
     layout->addSpacing(12);
     QLabel* impHeader = new QLabel("Impedance Calculator");
-    impHeader->setStyleSheet("font-weight: bold; color: #3b82f6;");
+    impHeader->setStyleSheet(QString("font-weight: bold; color: %1;").arg(PcbDialogStyle::accentColor()));
     layout->addWidget(impHeader);
 
     QGridLayout* impGrid = new QGridLayout();
@@ -442,7 +443,7 @@ QWidget* BoardSetupDialog::createDesignRulesTab() {
     QVBoxLayout* layout = new QVBoxLayout(w);
 
     QLabel* classLabel = new QLabel("Net Classes");
-    classLabel->setStyleSheet("font-weight: bold; color: #3b82f6;");
+    classLabel->setStyleSheet(QString("font-weight: bold; color: %1;").arg(PcbDialogStyle::accentColor()));
     layout->addWidget(classLabel);
 
     m_netClassTable = new QTableWidget();
@@ -464,7 +465,7 @@ QWidget* BoardSetupDialog::createDesignRulesTab() {
     layout->addSpacing(20);
 
     QLabel* assignLabel = new QLabel("Net Assignments");
-    assignLabel->setStyleSheet("font-weight: bold; color: #3b82f6;");
+    assignLabel->setStyleSheet(QString("font-weight: bold; color: %1;").arg(PcbDialogStyle::accentColor()));
     layout->addWidget(assignLabel);
 
     m_netAssignmentTable = new QTableWidget();
@@ -475,7 +476,7 @@ QWidget* BoardSetupDialog::createDesignRulesTab() {
 
     layout->addSpacing(16);
     QLabel* clearanceRulesLabel = new QLabel("Custom Clearance Rules");
-    clearanceRulesLabel->setStyleSheet("font-weight: bold; color: #3b82f6;");
+    clearanceRulesLabel->setStyleSheet(QString("font-weight: bold; color: %1;").arg(PcbDialogStyle::accentColor()));
     layout->addWidget(clearanceRulesLabel);
 
     m_clearanceRulesTable = new QTableWidget();
@@ -696,7 +697,7 @@ void BoardSetupDialog::validateClearanceRulesUI() {
                 }
             }
             if (auto* sb = qobject_cast<QDoubleSpinBox*>(m_clearanceRulesTable->cellWidget(e.row, 2))) {
-                sb->setStyleSheet("QDoubleSpinBox { border: 1px solid #ef4444; }");
+                sb->setStyleSheet(QString("QDoubleSpinBox { border: 1px solid %1; }").arg(PcbDialogStyle::statusErrorColor()));
                 sb->setToolTip(tip);
             }
         }

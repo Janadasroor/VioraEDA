@@ -7,6 +7,7 @@
 #include "../../footprints/footprint_library.h"
 #include "sync_manager.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -290,7 +291,7 @@ void NetlistImportDialog::loadNetlistFile(const QString& filePath) {
 
     if (m_importPkg.components.isEmpty() && m_importPkg.nets.isEmpty()) {
         m_sourceSummaryLabel->setText("Failed to parse netlist file.");
-        m_sourceSummaryLabel->setStyleSheet("padding: 8px; background: palette(alternate-base); color: palette(error); border-radius: 4px;");
+        m_sourceSummaryLabel->setStyleSheet(QString("padding: 8px; background: palette(alternate-base); color: %1; border-radius: 4px;").arg(PcbDialogStyle::statusErrorColor()));
     } else {
         m_sourceSummaryLabel->setText("Loaded: " + PCBNetlistImporter::summary(m_importPkg));
         m_sourceSummaryLabel->setStyleSheet("padding: 8px; background: palette(alternate-base); border-radius: 4px;");
@@ -300,7 +301,7 @@ void NetlistImportDialog::loadNetlistFile(const QString& filePath) {
 void NetlistImportDialog::loadFromSchematic() {
     auto& sync = SyncManager::instance();
     if (!sync.hasPendingECO()) {
-        m_sourceSummaryLabel->setText("ℹ️ No schematic data available. Open a schematic and run\n"
+        m_sourceSummaryLabel->setText("No schematic data available. Open a schematic and run\n"
                                        "'Tools → Sync to PCB' first, or load a netlist file.");
         m_sourceSummaryLabel->setStyleSheet("padding: 8px; background: palette(alternate-base); color: palette(text); border-radius: 4px;");
         return;
@@ -469,21 +470,25 @@ void NetlistImportDialog::updateValidationStatus() {
     QString html;
     int errors = 0, warnings = 0;
 
+    const QString cErr  = PcbDialogStyle::statusErrorColor();
+    const QString cWarn = PcbDialogStyle::statusWarningColor();
+    const QString cOk   = PcbDialogStyle::statusSuccessColor();
+
     for (const QString& issue : issues) {
         if (issue.startsWith("Error:")) {
-            html += QString("<p style='color: #ff6b6b;'>%1</p>").arg(issue.mid(6).trimmed());
+            html += QString("<p style='color: %1;'>%2</p>").arg(cErr, issue.mid(6).trimmed());
             errors++;
         } else if (issue.startsWith("Warning:")) {
-            html += QString("<p style='color: #ffd93d;'>%1</p>").arg(issue.mid(8).trimmed());
+            html += QString("<p style='color: %1;'>%2</p>").arg(cWarn, issue.mid(8).trimmed());
             warnings++;
         } else {
-            html += QString("<p style='color: #ffd93d;'>%1</p>").arg(issue.trimmed());
+            html += QString("<p style='color: %1;'>%2</p>").arg(cWarn, issue.trimmed());
             warnings++;
         }
     }
 
     if (errors == 0 && warnings == 0) {
-        html = "<p style='color: #51cf66;'>No issues found. Ready to import.</p>";
+        html = QString("<p style='color: %1;'>No issues found. Ready to import.</p>").arg(cOk);
     }
 
     html += "<hr>";
@@ -493,11 +498,11 @@ void NetlistImportDialog::updateValidationStatus() {
 
     if (errors == 0) {
         m_statusLabel->setText("Ready to import");
-        m_statusLabel->setStyleSheet("font-weight: bold; padding: 8px; color: #51cf66;");
+        m_statusLabel->setStyleSheet(QString("font-weight: bold; padding: 8px; color: %1;").arg(cOk));
         m_importBtn->setEnabled(true);
     } else {
         m_statusLabel->setText(QString("%1 error(s) must be resolved before importing").arg(errors));
-        m_statusLabel->setStyleSheet("font-weight: bold; padding: 8px; color: #ff6b6b;");
+        m_statusLabel->setStyleSheet(QString("font-weight: bold; padding: 8px; color: %1;").arg(cErr));
         m_importBtn->setEnabled(false);
     }
 }

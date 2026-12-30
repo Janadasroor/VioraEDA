@@ -6,6 +6,8 @@
 #include "footprint_browser_dialog.h"
 #include "../../footprints/footprint_library.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
+#include <QAction>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QPushButton>
@@ -36,12 +38,20 @@ void FootprintBrowserDialog::setupUI() {
     QHBoxLayout* searchLayout = new QHBoxLayout();
     m_searchBox = new QLineEdit(this);
     m_searchBox->setPlaceholderText("Search footprints (e.g. 0805, SOIC, SOT-23)...");
-    m_searchBox->setFixedHeight(40);
+    m_searchBox->setClearButtonEnabled(true);
+    m_searchBox->setFixedHeight(36);
+    {
+        QColor iconCol = theme ? theme->textSecondary() : QColor("#94a3b8");
+        QIcon searchIco = PcbDialogStyle::tintedIcon(":/icons/tool_search.svg", iconCol, 15);
+        if (!searchIco.isNull()) {
+            m_searchBox->addAction(searchIco, QLineEdit::LeadingPosition);
+        }
+    }
 
     QPushButton* searchBtn = new QPushButton("Search", this);
-    searchBtn->setFixedHeight(40);
+    searchBtn->setFixedHeight(36);
     searchBtn->setFixedWidth(100);
-    searchBtn->setStyleSheet(QString("background-color: %1; color: white; border: none; font-weight: bold;").arg(accent));
+    searchBtn->setStyleSheet(PcbDialogStyle::primaryButtonStyle(theme));
 
     connect(m_searchBox, &QLineEdit::returnPressed, this, &FootprintBrowserDialog::onSearch);
     connect(searchBtn, &QPushButton::clicked, this, &FootprintBrowserDialog::onSearch);
@@ -84,7 +94,7 @@ void FootprintBrowserDialog::setupUI() {
     m_previewTitle->setWordWrap(true);
 
     m_previewDesc = new QLabel("View details and footprint preview here.", this);
-    m_previewDesc->setStyleSheet("color: #666; font-size: 13px;");
+    m_previewDesc->setStyleSheet(QString("color: %1; font-size: 13px;").arg(PcbDialogStyle::secondaryTextColor(theme)));
     m_previewDesc->setWordWrap(true);
 
     m_previewStats = new QLabel("", this);
@@ -110,10 +120,7 @@ void FootprintBrowserDialog::setupUI() {
     // Standard OK/Cancel buttons
     m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     m_buttonBox->button(QDialogButtonBox::Ok)->setText("OK");
-    m_buttonBox->button(QDialogButtonBox::Ok)->setStyleSheet(QString(
-        "QPushButton { background-color: %1; color: white; font-weight: bold; border: none; border-radius: 4px; padding: 8px 16px; }"
-        "QPushButton:hover { background-color: %2; }"
-    ).arg(accent, theme ? theme->accentHover().name() : "#0099dd"));
+    m_buttonBox->button(QDialogButtonBox::Ok)->setStyleSheet(PcbDialogStyle::primaryButtonStyle(theme));
     connect(m_buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(m_buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     mainLayout->addWidget(m_buttonBox);

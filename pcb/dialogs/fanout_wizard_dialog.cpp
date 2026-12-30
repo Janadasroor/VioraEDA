@@ -11,6 +11,7 @@
 #include <QPushButton>
 #include <QGroupBox>
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 
 FanoutWizardDialog::FanoutWizardDialog(ComponentItem* component, QWidget* parent)
     : QDialog(parent), m_component(component) {
@@ -97,7 +98,7 @@ void FanoutWizardDialog::setupUI() {
     
     // Premium button style
     buttons->button(QDialogButtonBox::Ok)->setText("Generate Fan-out");
-    buttons->button(QDialogButtonBox::Ok)->setStyleSheet(QString("background-color: %1; color: white; font-weight: bold; padding: 8px 20px;").arg(accent));
+    buttons->button(QDialogButtonBox::Ok)->setStyleSheet(PcbDialogStyle::primaryButtonStyle(theme));
 }
 
 FanoutWizardDialog::FanoutOptions FanoutWizardDialog::options() const {

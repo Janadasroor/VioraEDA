@@ -11,6 +11,7 @@
 #include "../editor/pcb_commands.h"
 #include "../drc/pcb_drc.h"
 #include "../../core/visuals/theme_manager.h"
+#include "pcb_dialog_style.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -302,7 +303,7 @@ void AutoRouterDialog::setupProgressTab() {
     layout->setContentsMargins(8, 8, 8, 8);
 
     m_statusLabel = new QLabel("Ready to start auto-routing.");
-    m_statusLabel->setStyleSheet("font-weight: bold; font-size: 13px; color: #4daafc;");
+    m_statusLabel->setStyleSheet(QString("font-weight: bold; font-size: 13px; color: %1;").arg(PcbDialogStyle::statusInfoColor()));
     layout->addWidget(m_statusLabel);
 
     m_currentNetLabel = new QLabel("Current net: -");
@@ -322,7 +323,7 @@ void AutoRouterDialog::setupProgressTab() {
     QHBoxLayout* btnLayout = new QHBoxLayout();
     btnLayout->addStretch();
     m_stopBtn = new QPushButton("Stop Routing");
-    m_stopBtn->setStyleSheet("background-color: #a83232; color: white;");
+    m_stopBtn->setStyleSheet(PcbDialogStyle::dangerButtonStyle());
     m_stopBtn->setEnabled(false);
     connect(m_stopBtn, &QPushButton::clicked, this, &AutoRouterDialog::onStopRouting);
     btnLayout->addWidget(m_stopBtn);
@@ -620,12 +621,18 @@ void AutoRouterDialog::displayResults(const PCBAutoRouter::RouteStats& stats) {
         }
     }
 
+    const QString cBorder = PcbDialogStyle::borderColor();
+    const QString cInfo   = PcbDialogStyle::statusInfoColor();
+    const QString cOk     = PcbDialogStyle::statusSuccessColor();
+    const QString cWarn   = PcbDialogStyle::statusWarningColor();
+    const QString cErr    = PcbDialogStyle::statusErrorColor();
+
     QString html = "<h2>Auto-Router Results</h2>";
-    html += "<table border='1' cellspacing='0' cellpadding='6' style='border-color: #33333d;'>";
+    html += QString("<table border='1' cellspacing='0' cellpadding='6' style='border-color: %1;'>").arg(cBorder);
     html += QString("<tr><td><b>Total Connections</b></td><td>%1</td></tr>").arg(stats.totalConnections);
-    html += QString("<tr><td><b>Successfully Routed</b></td><td style='color: #4daafc;'><b>%1</b></td></tr>").arg(stats.routedConnections);
+    html += QString("<tr><td><b>Successfully Routed</b></td><td style='color: %1;'><b>%2</b></td></tr>").arg(cInfo).arg(stats.routedConnections);
     html += QString("<tr><td><b>Failed Connections</b></td><td style='color: %1;'><b>%2</b></td></tr>")
-            .arg(stats.failedConnections > 0 ? "#ff5555" : "#55ff55")
+            .arg(stats.failedConnections > 0 ? cErr : cOk)
             .arg(stats.failedConnections);
     html += QString("<tr><td><b>Vias Placed</b></td><td>%1</td></tr>").arg(stats.viaCount);
     html += QString("<tr><td><b>Rip-Ups Performed</b></td><td>%1</td></tr>").arg(stats.ripUpCount);
@@ -645,19 +652,19 @@ void AutoRouterDialog::displayResults(const PCBAutoRouter::RouteStats& stats) {
         }
     }
     html += QString("<tr><td><b>DRC Check</b></td><td style='color: %1;'><b>%2 errors, %3 warnings</b></td></tr>")
-            .arg(drcErrors > 0 ? "#ff5555" : (drcWarnings > 0 ? "#ffaa00" : "#55ff55"))
+            .arg(drcErrors > 0 ? cErr : (drcWarnings > 0 ? cWarn : cOk))
             .arg(drcErrors)
             .arg(drcWarnings);
     html += "</table>";
 
     if (m_wasCancelled) {
-        html += "<p style='color: #ffaa00;'><b>Routing was cancelled before completion. Use Ctrl+Z to undo partial routes.</b></p>";
+        html += QString("<p style='color: %1;'><b>Routing was cancelled before completion. Use Ctrl+Z to undo partial routes.</b></p>").arg(cWarn);
     } else if (stats.failedConnections == 0 && drcErrors == 0) {
-        html += "<p style='color: #55ff55;'><b>All net connections were routed successfully with 0 DRC errors!</b></p>";
+        html += QString("<p style='color: %1;'><b>All net connections were routed successfully with 0 DRC errors!</b></p>").arg(cOk);
     } else if (stats.failedConnections == 0) {
-        html += QString("<p style='color: #ffaa00;'><b>All connections routed, but DRC reported %1 error(s). Run DRC Panel to inspect.</b></p>").arg(drcErrors);
+        html += QString("<p style='color: %1;'><b>All connections routed, but DRC reported %2 error(s). Run DRC Panel to inspect.</b></p>").arg(cWarn).arg(drcErrors);
     } else {
-        html += "<p style='color: #ffaa00;'><b>Some dense connections could not be routed. Try reducing grid resolution or increasing rip-up rounds.</b></p>";
+        html += QString("<p style='color: %1;'><b>Some dense connections could not be routed. Try reducing grid resolution or increasing rip-up rounds.</b></p>").arg(cWarn);
     }
 
     m_resultsEdit->setHtml(html);

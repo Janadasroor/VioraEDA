@@ -5,6 +5,7 @@
 
 #include "design_report_dialog.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -116,7 +117,7 @@ void DesignReportDialog::setupUI() {
     m_generateBtn = new QPushButton("Generate Report");
     m_closeBtn = new QPushButton("Close");
 
-    m_generateBtn->setStyleSheet("background-color: #007acc; color: white; font-weight: bold; padding: 8px;");
+    m_generateBtn->setStyleSheet(PcbDialogStyle::primaryButtonStyle());
 
     btnLayout->addStretch();
     btnLayout->addWidget(m_previewBtn);
@@ -201,7 +202,7 @@ void DesignReportDialog::onPreview() {
         tempFile.close();
         QDesktopServices::openUrl(QUrl::fromLocalFile(tempPath));
         m_statusLabel->setText("Preview opened in browser");
-        m_statusLabel->setStyleSheet("padding: 6px; font-weight: bold; color: #17a2b8;");
+        m_statusLabel->setStyleSheet(QString("padding: 6px; font-weight: bold; color: %1;").arg(PcbDialogStyle::statusInfoColor()));
     }
 }
 
@@ -220,12 +221,12 @@ void DesignReportDialog::onGenerate() {
         QMessageBox::warning(this, "Report Generation Failed",
             err.isEmpty() ? "Unknown error occurred." : err);
         m_statusLabel->setText("Report generation failed");
-        m_statusLabel->setStyleSheet("padding: 6px; font-weight: bold; color: #dc3545;");
+        m_statusLabel->setStyleSheet(QString("padding: 6px; font-weight: bold; color: %1;").arg(PcbDialogStyle::statusErrorColor()));
         return;
     }
 
     m_statusLabel->setText("Report generated: " + path);
-    m_statusLabel->setStyleSheet("padding: 6px; font-weight: bold; color: #28a745;");
+    m_statusLabel->setStyleSheet(QString("padding: 6px; font-weight: bold; color: %1;").arg(PcbDialogStyle::statusSuccessColor()));
 
     QMessageBox::information(this, "Report Generated",
         QString("Design report successfully generated:\n\n%1\n\n"

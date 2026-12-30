@@ -5,6 +5,7 @@
 
 #include "manufacturing_package_dialog.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -70,7 +71,7 @@ void ManufacturingPackageDialog::setupUI() {
     QPushButton* cancelBtn = new QPushButton("Cancel", this);
     QPushButton* generateBtn = new QPushButton("Generate Package", this);
     generateBtn->setDefault(true);
-    generateBtn->setStyleSheet("QPushButton { background-color: #2563eb; color: white; font-weight: bold; padding: 6px 16px; border-radius: 4px; }");
+    generateBtn->setStyleSheet(PcbDialogStyle::primaryButtonStyle());
 
     btnLayout->addStretch();
     btnLayout->addWidget(cancelBtn);

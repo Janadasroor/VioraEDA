@@ -5,7 +5,7 @@
 
 #include "pick_place_export_dialog.h"
 #include "theme_manager.h"
-#include "../core/visuals/theme_manager.h"
+#include "pcb_dialog_style.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -119,8 +119,7 @@ void PickPlaceExportDialog::setupUI() {
     m_cancelBtn = new QPushButton("Cancel");
     m_exportBtn = new QPushButton("Export");
     m_exportBtn->setObjectName("primaryButton");
-    m_exportBtn->setStyleSheet(
-        "background-color: #007acc; color: white; font-weight: bold; padding: 8px;");
+    m_exportBtn->setStyleSheet(PcbDialogStyle::primaryButtonStyle());
     btnLayout->addStretch();
     btnLayout->addWidget(m_cancelBtn);
     btnLayout->addWidget(m_exportBtn);

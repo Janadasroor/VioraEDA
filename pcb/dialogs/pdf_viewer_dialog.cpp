@@ -4,6 +4,8 @@
   * SPDX-License-Identifier: Apache-2.0
   */
 #include "pdf_viewer_dialog.h"
+#include "theme_manager.h"
+#include "pcb_dialog_style.h"
 
 #include <QDesktopServices>
 #include <QFileInfo>
@@ -27,6 +29,7 @@ PdfViewerDialog::PdfViewerDialog(const QString& filePath, QWidget* parent)
 {
     setWindowTitle(QStringLiteral("PDF Viewer"));
     resize(1000, 760);
+    if (PCBTheme* theme = ThemeManager::theme()) { theme->applyToWidget(this); }
 
     setupUI();
     loadPdf(filePath);
@@ -52,7 +55,9 @@ void PdfViewerDialog::setupUI()
 
     QToolBar* toolbar = new QToolBar(this);
     toolbar->setMovable(false);
-    toolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toolbar->setIconSize(QSize(16, 16));
+    const QColor iconCol = ThemeManager::theme() ? ThemeManager::theme()->textColor() : QColor("#d8d8dc");
 
 #ifdef VIOSPICE_HAS_QT_PDF
     m_document = new QPdfDocument();
@@ -86,13 +91,19 @@ void PdfViewerDialog::setupUI()
 
     toolbar->addSeparator();
 
-    QAction* zoomOutBtn = toolbar->addAction(QStringLiteral("−"));
+    QAction* zoomOutBtn = toolbar->addAction(
+        PcbDialogStyle::tintedIcon(QStringLiteral(":/icons/view_zoom_out.svg"), iconCol, 16),
+        QStringLiteral("Zoom Out"));
     connect(zoomOutBtn, &QAction::triggered, this, &PdfViewerDialog::onZoomOut);
 
-    QAction* zoomInBtn = toolbar->addAction(QStringLiteral("+"));
+    QAction* zoomInBtn = toolbar->addAction(
+        PcbDialogStyle::tintedIcon(QStringLiteral(":/icons/view_zoom_in.svg"), iconCol, 16),
+        QStringLiteral("Zoom In"));
     connect(zoomInBtn, &QAction::triggered, this, &PdfViewerDialog::onZoomIn);
 
-    QAction* fitBtn = toolbar->addAction(QStringLiteral("Fit Page"));
+    QAction* fitBtn = toolbar->addAction(
+        PcbDialogStyle::tintedIcon(QStringLiteral(":/icons/view_zoom_components.svg"), iconCol, 16),
+        QStringLiteral("Fit Page"));
     connect(fitBtn, &QAction::triggered, this, &PdfViewerDialog::onZoomFit);
 
     QAction* actualBtn = toolbar->addAction(QStringLiteral("100%"));

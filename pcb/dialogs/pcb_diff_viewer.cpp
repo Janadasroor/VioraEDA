@@ -5,6 +5,7 @@
 
 #include "pcb_diff_viewer.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -137,10 +138,18 @@ void PCBDiffViewer::populateDiffTable() {
     for (int row = 0; row < entries.size(); ++row) {
         const auto& entry = entries[row];
 
+        QColor entryCol;
+        switch (entry.type) {
+            case DiffType::Added:     entryCol = QColor(PcbDialogStyle::statusSuccessColor()); break;
+            case DiffType::Removed:   entryCol = QColor(PcbDialogStyle::statusErrorColor()); break;
+            case DiffType::Unchanged: entryCol = QColor(PcbDialogStyle::secondaryTextColor()); break;
+            default:                  entryCol = QColor(PcbDialogStyle::statusWarningColor()); break;
+        }
+
         // Icon
         auto* iconItem = new QTableWidgetItem(entry.icon());
         iconItem->setTextAlignment(Qt::AlignCenter);
-        iconItem->setForeground(QColor(entry.colorCode()));
+        iconItem->setForeground(entryCol);
         m_diffTable->setItem(row, 0, iconItem);
 
         // Category
@@ -153,7 +162,7 @@ void PCBDiffViewer::populateDiffTable() {
 
         // Description
         auto* descItem = new QTableWidgetItem(entry.description);
-        descItem->setForeground(QColor(entry.colorCode()));
+        descItem->setForeground(entryCol);
         m_diffTable->setItem(row, 3, descItem);
 
         // Layer
@@ -176,8 +185,12 @@ void PCBDiffViewer::populateStatsTab() {
     html += QString("<p><b>Total differences:</b> %1</p>").arg(m_report.stats.totalDifferences());
     html += "<hr>";
 
+    const QString cAdd = PcbDialogStyle::statusSuccessColor();
+    const QString cRem = PcbDialogStyle::statusErrorColor();
+    const QString cMod = PcbDialogStyle::statusWarningColor();
+
     if (m_report.identical) {
-        html += "<h3 style='color: #28a745;'>Boards are identical!</h3>";
+        html += QString("<h3 style='color: %1;'>Boards are identical!</h3>").arg(cAdd);
         m_statsEdit->setHtml(html);
         return;
     }
@@ -185,39 +198,39 @@ void PCBDiffViewer::populateStatsTab() {
     // Components
     html += "<h3>Components</h3>";
     html += "<table style='width: 100%;'>";
-    if (s.componentsAdded) html += QString("<tr><td style='color: #28a745;'>+ Added:</td><td><b>%1</b></td></tr>").arg(s.componentsAdded);
-    if (s.componentsRemoved) html += QString("<tr><td style='color: #dc3545;'>- Removed:</td><td><b>%1</b></td></tr>").arg(s.componentsRemoved);
-    if (s.componentsModified) html += QString("<tr><td style='color: #ffc107;'>Modified:</td><td><b>%1</b></td></tr>").arg(s.componentsModified);
+    if (s.componentsAdded) html += QString("<tr><td style='color: %1;'>+ Added:</td><td><b>%2</b></td></tr>").arg(cAdd).arg(s.componentsAdded);
+    if (s.componentsRemoved) html += QString("<tr><td style='color: %1;'>- Removed:</td><td><b>%2</b></td></tr>").arg(cRem).arg(s.componentsRemoved);
+    if (s.componentsModified) html += QString("<tr><td style='color: %1;'>Modified:</td><td><b>%2</b></td></tr>").arg(cMod).arg(s.componentsModified);
     html += "</table>";
 
     // Traces
-    html += "<h3>〰️ Traces</h3>";
+    html += "<h3>Traces</h3>";
     html += "<table style='width: 100%;'>";
-    if (s.tracesAdded) html += QString("<tr><td style='color: #28a745;'>+ Added:</td><td><b>%1</b></td></tr>").arg(s.tracesAdded);
-    if (s.tracesRemoved) html += QString("<tr><td style='color: #dc3545;'>- Removed:</td><td><b>%1</b></td></tr>").arg(s.tracesRemoved);
-    if (s.tracesModified) html += QString("<tr><td style='color: #ffc107;'>Modified:</td><td><b>%1</b></td></tr>").arg(s.tracesModified);
+    if (s.tracesAdded) html += QString("<tr><td style='color: %1;'>+ Added:</td><td><b>%2</b></td></tr>").arg(cAdd).arg(s.tracesAdded);
+    if (s.tracesRemoved) html += QString("<tr><td style='color: %1;'>- Removed:</td><td><b>%2</b></td></tr>").arg(cRem).arg(s.tracesRemoved);
+    if (s.tracesModified) html += QString("<tr><td style='color: %1;'>Modified:</td><td><b>%2</b></td></tr>").arg(cMod).arg(s.tracesModified);
     html += "</table>";
 
     // Vias
     html += "<h3>Vias</h3>";
     html += "<table style='width: 100%;'>";
-    if (s.viasAdded) html += QString("<tr><td style='color: #28a745;'>+ Added:</td><td><b>%1</b></td></tr>").arg(s.viasAdded);
-    if (s.viasRemoved) html += QString("<tr><td style='color: #dc3545;'>- Removed:</td><td><b>%1</b></td></tr>").arg(s.viasRemoved);
-    if (s.viasModified) html += QString("<tr><td style='color: #ffc107;'>Modified:</td><td><b>%1</b></td></tr>").arg(s.viasModified);
+    if (s.viasAdded) html += QString("<tr><td style='color: %1;'>+ Added:</td><td><b>%2</b></td></tr>").arg(cAdd).arg(s.viasAdded);
+    if (s.viasRemoved) html += QString("<tr><td style='color: %1;'>- Removed:</td><td><b>%2</b></td></tr>").arg(cRem).arg(s.viasRemoved);
+    if (s.viasModified) html += QString("<tr><td style='color: %1;'>Modified:</td><td><b>%2</b></td></tr>").arg(cMod).arg(s.viasModified);
     html += "</table>";
 
     // Copper pours
     html += "<h3>Copper Pours</h3>";
     html += "<table style='width: 100%;'>";
-    if (s.copperPoursAdded) html += QString("<tr><td style='color: #28a745;'>+ Added:</td><td><b>%1</b></td></tr>").arg(s.copperPoursAdded);
-    if (s.copperPoursRemoved) html += QString("<tr><td style='color: #dc3545;'>- Removed:</td><td><b>%1</b></td></tr>").arg(s.copperPoursRemoved);
+    if (s.copperPoursAdded) html += QString("<tr><td style='color: %1;'>+ Added:</td><td><b>%2</b></td></tr>").arg(cAdd).arg(s.copperPoursAdded);
+    if (s.copperPoursRemoved) html += QString("<tr><td style='color: %1;'>- Removed:</td><td><b>%2</b></td></tr>").arg(cRem).arg(s.copperPoursRemoved);
     html += "</table>";
 
     // Nets
     html += "<h3>Nets</h3>";
     html += "<table style='width: 100%;'>";
-    if (s.netsAdded) html += QString("<tr><td style='color: #28a745;'>+ Added:</td><td><b>%1</b></td></tr>").arg(s.netsAdded);
-    if (s.netsRemoved) html += QString("<tr><td style='color: #dc3545;'>- Removed:</td><td><b>%1</b></td></tr>").arg(s.netsRemoved);
+    if (s.netsAdded) html += QString("<tr><td style='color: %1;'>+ Added:</td><td><b>%2</b></td></tr>").arg(cAdd).arg(s.netsAdded);
+    if (s.netsRemoved) html += QString("<tr><td style='color: %1;'>- Removed:</td><td><b>%2</b></td></tr>").arg(cRem).arg(s.netsRemoved);
     html += "</table>";
 
     m_statsEdit->setHtml(html);

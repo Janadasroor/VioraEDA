@@ -5,6 +5,7 @@
 
 #include "length_matching_dialog.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include "../analysis/length_measurement_engine.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -190,8 +191,8 @@ void LengthMatchingDialog::setupUI() {
     m_autoTuneBtn = new QPushButton("Auto-Tune Group");
     m_closeBtn = new QPushButton("Close");
 
-    m_measureBtn->setStyleSheet("background-color: #17a2b8; color: white; font-weight: bold; padding: 8px;");
-    m_autoTuneBtn->setStyleSheet("background-color: #28a745; color: white; font-weight: bold; padding: 8px;");
+    m_measureBtn->setStyleSheet(PcbDialogStyle::secondaryActionButtonStyle());
+    m_autoTuneBtn->setStyleSheet(PcbDialogStyle::primaryButtonStyle());
 
     actionLayout->addWidget(m_measureBtn);
     actionLayout->addWidget(m_autoTuneBtn);
@@ -318,11 +319,11 @@ void LengthMatchingDialog::updateStatus() {
     if (group->allWithinTolerance) {
         m_statusLabel->setText(QString("All %1 nets within ±%2 mm tolerance")
             .arg(group->entries.size()).arg(group->tolerance));
-        m_statusLabel->setStyleSheet("font-weight: bold; padding: 6px; color: #28a745;");
+        m_statusLabel->setStyleSheet(QString("font-weight: bold; padding: 6px; color: %1;").arg(PcbDialogStyle::statusSuccessColor()));
     } else {
         m_statusLabel->setText(QString("%1/%2 nets within tolerance (%3 need tuning)")
             .arg(passCount).arg(group->entries.size()).arg(group->entries.size() - passCount));
-        m_statusLabel->setStyleSheet("font-weight: bold; padding: 6px; color: #ffc107;");
+        m_statusLabel->setStyleSheet(QString("font-weight: bold; padding: 6px; color: %1;").arg(PcbDialogStyle::statusWarningColor()));
     }
 }
 

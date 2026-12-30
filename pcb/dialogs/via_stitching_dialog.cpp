@@ -5,6 +5,7 @@
 
 #include "via_stitching_dialog.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -25,6 +26,8 @@ void ViaStitchingDialog::setupUI() {
     resize(380, 340);
 
     QVBoxLayout* mainLayout = new QVBoxLayout(this);
+    mainLayout->setContentsMargins(16, 16, 16, 16);
+    mainLayout->setSpacing(12);
     QFormLayout* form = new QFormLayout();
 
     m_spacingX = new QDoubleSpinBox();
@@ -86,6 +89,8 @@ void ViaStitchingDialog::setupUI() {
 
     QHBoxLayout* btnLayout = new QHBoxLayout();
     QPushButton* okBtn = new QPushButton("Generate Vias");
+    okBtn->setDefault(true);
+    okBtn->setStyleSheet(PcbDialogStyle::primaryButtonStyle());
     QPushButton* cancelBtn = new QPushButton("Cancel");
     
     connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);

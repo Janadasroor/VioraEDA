@@ -5,6 +5,7 @@
 
 #include "layer_stackup_dialog.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include "../analysis/signal_integrity_engine.h"
 #include <QHeaderView>
 #include <QFormLayout>
@@ -33,8 +34,13 @@ void LayerStackupGraphicWidget::paintEvent(QPaintEvent* event) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = PcbDialogStyle::isLightTheme(theme);
+    const QColor textPrimary = theme ? theme->textColor() : QColor("#e4e4e7");
+    const QColor textSec     = theme ? theme->textSecondary() : QColor("#a1a1aa");
+
     if (m_layers.isEmpty()) {
-        p.setPen(QColor("#71717a"));
+        p.setPen(textSec);
         p.drawText(rect(), Qt::AlignCenter, "No layers defined");
         return;
     }
@@ -67,14 +73,15 @@ void LayerStackupGraphicWidget::paintEvent(QPaintEvent* event) {
 
         // Pattern overlay for dielectric core
         if (layer.type == "Dielectric") {
-            p.setPen(QPen(QColor(255, 255, 255, 30), 1.0, Qt::DotLine));
+            QColor hatchCol = isLight ? QColor(0, 0, 0, 35) : QColor(255, 255, 255, 35);
+            p.setPen(QPen(hatchCol, 1.0, Qt::DotLine));
             for (int lx = layerRect.left() + 10; lx < layerRect.right(); lx += 20) {
                 p.drawLine(lx, layerRect.top(), lx + 10, layerRect.bottom());
             }
         }
 
-        // Layer Name Label on Graphic
-        p.setPen(QPen(layer.isCopper ? Qt::black : Qt::white));
+        // Layer Name Label on Graphic (luminance-aware contrast so white silkscreen stays readable)
+        p.setPen(QPen(layer.color.lightness() > 140 ? Qt::black : Qt::white));
         QFont font = p.font();
         font.setPointSize(9);
         font.setBold(true);
@@ -85,10 +92,10 @@ void LayerStackupGraphicWidget::paintEvent(QPaintEvent* event) {
         int calloutX = marginX + drawWidth + 15;
         int calloutY = currentY + (layerH / 2);
 
-        p.setPen(QPen(QColor("#a1a1aa"), 1.0, Qt::DashLine));
+        p.setPen(QPen(textSec, 1.0, Qt::DashLine));
         p.drawLine(marginX + drawWidth, calloutY, calloutX - 5, calloutY);
 
-        p.setPen(QPen(QColor("#e4e4e7")));
+        p.setPen(QPen(textPrimary));
         font.setBold(false);
         font.setPointSize(8);
         p.setFont(font);
