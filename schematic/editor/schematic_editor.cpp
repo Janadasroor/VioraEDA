@@ -1098,11 +1098,13 @@ bool SchematicEditor::canReuseTab(int index) const {
 void SchematicEditor::onZoomIn() {
     if (!m_view) return;
     m_view->scale(1.2, 1.2);
+    m_view->notifyZoomChanged();
 }
 
 void SchematicEditor::onZoomOut() {
     if (!m_view) return;
     m_view->scale(1.0/1.2, 1.0/1.2);
+    m_view->notifyZoomChanged();
 }
 
 void SchematicEditor::onZoomFit() {
@@ -1132,7 +1134,7 @@ void SchematicEditor::onZoomFit() {
 
     QTimer::singleShot(0, m_view, [this, fitRect]() {
         m_view->fitInView(fitRect, Qt::KeepAspectRatio);
-        m_view->viewport()->update();
+        m_view->notifyZoomChanged();
         if (m_miniMap) m_miniMap->updateViewportRect();
     });
 }

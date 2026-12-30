@@ -17,6 +17,7 @@
 #include "../core/project/library_index.h"
 #include "../ui/property_editor.h"
 #include <QGraphicsTextItem>
+#include <QGraphicsDropShadowEffect>
 #include "theme_manager.h"
 #include "symbol_commands.h"
 #include "pin_table_dialog.h"
@@ -464,8 +465,9 @@ void SymbolEditor::applyTheme() {
         setPalette(pal);
 
         const QString comboStyle = QString(
-            "QComboBox { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; }"
-            "QComboBox::drop-down { border: none; }"
+            "QComboBox { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 4px 22px 4px 8px; }"
+            "QComboBox::drop-down { border: none; width: 20px; background: transparent; }"
+            "QComboBox::down-arrow { image: url(:/icons/arrow_down_dark.svg); width: 10px; height: 10px; }"
             "QComboBox QAbstractItemView { background: %1; color: %2; selection-background-color: %4; selection-color: %5; }"
         ).arg(inputBg, fg, border, selBg, selText);
 
@@ -544,7 +546,10 @@ void SymbolEditor::applyTheme() {
         "QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background-color: %7; border: 1px solid %5; padding: 4px 8px; color: %3; border-radius: 3px; }"
         "QLineEdit:focus, QComboBox:focus { border-color: %13; }"
         "QLineEdit::selection, QComboBox::selection, QSpinBox::selection, QDoubleSpinBox::selection { background: %10; color: %11; }"
+        "QComboBox::drop-down { border: none; width: 20px; background: transparent; }"
+        "QComboBox::down-arrow { image: url(%14); width: 10px; height: 10px; }"
         "QComboBox QAbstractItemView { background: %7; color: %3; selection-background-color: %10; selection-color: %11; }"
+        "QTreeWidget { border: none; background-color: transparent; }"
         "QPushButton { background-color: %8; border: 1px solid %5; padding: 6px 12px; color: %3; border-radius: 4px; }"
         "QPushButton:hover { background-color: %9; border-color: %13; }"
         "QPushButton:pressed { background-color: %12; color: %3; border-color: %5; }"
@@ -552,9 +557,11 @@ void SymbolEditor::applyTheme() {
         "QPushButton:default:pressed { background-color: %12; border-color: %5; }"
         "QScrollArea { border: none; background-color: %1; }"
     );
+    const QString arrowIcon = isLight ? ":/icons/arrow_down_dark.svg" : ":/icons/arrow_down.svg";
     setStyleSheet(mainStyle.arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover)
                            .replace("%10", selBg).replace("%11", selText)
-                           .replace("%12", btnPressed).replace("%13", focusColor));
+                           .replace("%12", btnPressed).replace("%13", focusColor)
+                           .replace("%14", arrowIcon));
     if (menuBar()) {
         menuBar()->setStyleSheet(QString(
             "QMenuBar { background-color: %1; color: %2; border-bottom: 1px solid %3; }"
@@ -776,7 +783,8 @@ void SymbolEditor::applyTheme() {
             "QLabel#hudSymMeta { background: transparent; color: @textSec; font-size: 10px; font-weight: 600; }"
             "QComboBox#hudUnitCombo { background-color: @unitBg; color: @fg; border: 1px solid @hudBorder; border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; min-height: 18px; }"
             "QComboBox#hudUnitCombo:hover { border-color: @hudAccent; }"
-            "QComboBox#hudUnitCombo::drop-down { border: none; width: 14px; }"
+            "QComboBox#hudUnitCombo::drop-down { border: none; width: 16px; background: transparent; }"
+            "QComboBox#hudUnitCombo::down-arrow { image: url(@arrowIcon); width: 9px; height: 9px; }"
             "QComboBox#hudUnitCombo QAbstractItemView { background-color: @unitBg; color: @fg; selection-background-color: @hudAccent; selection-color: #ffffff; border: 1px solid @hudBorder; }"
             "QPushButton#hudAddUnitBtn { background-color: @unitBg; color: @hudAccent; border: 1px solid @hudBorder; border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; min-width: 18px; min-height: 18px; }"
             "QPushButton#hudAddUnitBtn:hover { background-color: @hudHover; border-color: @hudAccent; }"
@@ -786,14 +794,23 @@ void SymbolEditor::applyTheme() {
         topHudCss.replace("@hudBg", hudBg).replace("@hudBorder", hudBorder)
                  .replace("@fg", fg).replace("@textSec", textSec)
                  .replace("@unitBg", unitPillBg).replace("@hudAccent", hudAccent)
-                 .replace("@hudHover", hudHover);
+                 .replace("@hudHover", hudHover).replace("@arrowIcon", arrowIcon);
         m_canvasHudTop->setStyleSheet(topHudCss);
 
         m_canvasHudBottom->setStyleSheet(QString(
             "QFrame#canvasHudBottom { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
             "QPushButton { background: transparent; color: %3; border: none; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+            "QPushButton#hudZoomBtn { font-family: 'JetBrains Mono', 'Monospace'; font-size: 11px; font-weight: 700; min-width: 44px; padding: 3px 6px; }"
             "QPushButton:hover { background-color: %4; color: %5; }"
         ).arg(hudBg, hudBorder, fg, hudHover, hudAccent));
+        const QColor shadowColor = isLight ? QColor(15, 23, 42, 34) : QColor(0, 0, 0, 88);
+        for (QWidget* hud : {static_cast<QWidget*>(m_canvasHudTop), static_cast<QWidget*>(m_canvasHudBottom), static_cast<QWidget*>(m_canvasHudAlign)}) {
+            if (hud) {
+                if (auto* fx = qobject_cast<QGraphicsDropShadowEffect*>(hud->graphicsEffect())) {
+                    fx->setColor(shadowColor);
+                }
+            }
+        }
         if (m_canvasHudAlign) {
             m_canvasHudAlign->setStyleSheet(QString(
                 "QFrame#canvasHudAlign { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
@@ -1972,10 +1989,12 @@ void SymbolEditor::setupCanvasHud() {
     zOutBtn->setCursor(Qt::PointingHandCursor);
     connect(zOutBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomOut);
 
-    auto* zFitBtn = new QPushButton("Fit", m_canvasHudBottom);
-    zFitBtn->setToolTip("Zoom to Fit Symbol");
-    zFitBtn->setCursor(Qt::PointingHandCursor);
-    connect(zFitBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomFit);
+    m_hudZoomBtn = new QPushButton("150%", m_canvasHudBottom);
+    m_hudZoomBtn->setObjectName("hudZoomBtn");
+    m_hudZoomBtn->setToolTip("Zoom Level — Click to Fit Symbol");
+    m_hudZoomBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_hudZoomBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomFit);
+    auto* zFitBtn = m_hudZoomBtn;
 
     auto* zInBtn = new QPushButton("+", m_canvasHudBottom);
     zInBtn->setToolTip("Zoom In");
@@ -2026,6 +2045,25 @@ void SymbolEditor::setupCanvasHud() {
     m_canvasHudAlign->adjustSize();
     m_canvasHudAlign->show();
 
+    auto attachShadow = [](QWidget* w) {
+        auto* fx = new QGraphicsDropShadowEffect(w);
+        fx->setBlurRadius(14);
+        fx->setOffset(0, 3);
+        fx->setColor(QColor(0, 0, 0, 68));
+        w->setGraphicsEffect(fx);
+    };
+    attachShadow(m_canvasHudTop);
+    attachShadow(m_canvasHudBottom);
+    attachShadow(m_canvasHudAlign);
+
+    connect(m_canvas, &SymbolEditorView::zoomChanged, this, &SymbolEditor::updateZoomHud);
+    updateZoomHud(m_canvas->zoomPercent());
+    repositionCanvasHud();
+}
+
+void SymbolEditor::updateZoomHud(double percent) {
+    if (!m_hudZoomBtn) return;
+    m_hudZoomBtn->setText(QString("%1%").arg(qMax(1, qRound(percent))));
     repositionCanvasHud();
 }
 
@@ -2034,18 +2072,18 @@ void SymbolEditor::repositionCanvasHud() {
     const QSize vp = m_canvas->viewport()->size();
     if (m_canvasHudTop) {
         m_canvasHudTop->adjustSize();
-        m_canvasHudTop->move(12, 12);
+        m_canvasHudTop->move(38, 30);
         m_canvasHudTop->raise();
     }
     if (m_canvasHudBottom) {
         m_canvasHudBottom->adjustSize();
-        m_canvasHudBottom->move(qMax(12, vp.width() - m_canvasHudBottom->width() - 12),
-                                qMax(12, vp.height() - m_canvasHudBottom->height() - 12));
+        m_canvasHudBottom->move(qMax(38, vp.width() - m_canvasHudBottom->width() - 12),
+                                qMax(30, vp.height() - m_canvasHudBottom->height() - 12));
         m_canvasHudBottom->raise();
     }
     if (m_canvasHudAlign) {
         m_canvasHudAlign->adjustSize();
-        m_canvasHudAlign->move(12, qMax(12, vp.height() - m_canvasHudAlign->height() - 12));
+        m_canvasHudAlign->move(38, qMax(30, vp.height() - m_canvasHudAlign->height() - 12));
         m_canvasHudAlign->raise();
     }
 }
@@ -3822,12 +3860,16 @@ void SymbolEditor::onZoomFit() {
     if (bounds.isNull()) return;
     bounds.adjust(-20, -20, 20, 20);
     m_canvas->fitInView(bounds, Qt::KeepAspectRatio);
+    m_canvas->notifyZoomChanged();
 }
 void SymbolEditor::onZoomSelection() {
     if (!m_canvas || !m_canvas->scene()) return;
     QRectF bounds;
     for (auto* item : m_canvas->scene()->selectedItems()) bounds = bounds.united(item->sceneBoundingRect());
-    if (!bounds.isNull()) m_canvas->fitInView(bounds.adjusted(-10,-10,10,10), Qt::KeepAspectRatio);
+    if (!bounds.isNull()) {
+        m_canvas->fitInView(bounds.adjusted(-10,-10,10,10), Qt::KeepAspectRatio);
+        m_canvas->notifyZoomChanged();
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

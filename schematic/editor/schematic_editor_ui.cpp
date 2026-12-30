@@ -9,6 +9,7 @@
 // Menu bar, toolbar, dock widgets, status bar creation for SchematicEditor
 
 #include "schematic_editor.h"
+#include <QGraphicsDropShadowEffect>
 #include "schematic_file_io.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -3467,10 +3468,12 @@ void SchematicEditor::setupCanvasHud() {
     zOutBtn->setCursor(Qt::PointingHandCursor);
     connect(zOutBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomOut);
 
-    auto* zFitBtn = new QPushButton("Fit", m_canvasHudBottom);
-    zFitBtn->setToolTip("Zoom to Fit Schematic");
-    zFitBtn->setCursor(Qt::PointingHandCursor);
-    connect(zFitBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomFit);
+    m_hudZoomBtn = new QPushButton("100%", m_canvasHudBottom);
+    m_hudZoomBtn->setObjectName("hudZoomBtn");
+    m_hudZoomBtn->setToolTip("Zoom Level — Click to Fit Schematic");
+    m_hudZoomBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_hudZoomBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomFit);
+    auto* zFitBtn = m_hudZoomBtn;
 
     auto* zInBtn = new QPushButton("+", m_canvasHudBottom);
     zInBtn->setToolTip("Zoom In");
@@ -3538,8 +3541,27 @@ void SchematicEditor::setupCanvasHud() {
     m_canvasHudAlign->adjustSize();
     m_canvasHudAlign->show();
 
+    auto attachShadow = [](QWidget* w) {
+        auto* fx = new QGraphicsDropShadowEffect(w);
+        fx->setBlurRadius(14);
+        fx->setOffset(0, 3);
+        fx->setColor(QColor(0, 0, 0, 68));
+        w->setGraphicsEffect(fx);
+    };
+    attachShadow(m_canvasHudTop);
+    attachShadow(m_canvasHudBottom);
+    attachShadow(m_canvasHudAlign);
+
+    connect(m_view, &SchematicView::transformationChanged, this, &SchematicEditor::updateZoomHud, Qt::UniqueConnection);
     updateCanvasHudInfo();
     updateAlignHudState();
+    updateZoomHud();
+    repositionCanvasHud();
+}
+
+void SchematicEditor::updateZoomHud() {
+    if (!m_hudZoomBtn || !m_view) return;
+    m_hudZoomBtn->setText(QString("%1%").arg(qMax(1, qRound(m_view->zoomPercent()))));
     repositionCanvasHud();
 }
 
@@ -3548,18 +3570,18 @@ void SchematicEditor::repositionCanvasHud() {
     const QSize vp = m_view->viewport()->size();
     if (m_canvasHudTop) {
         m_canvasHudTop->adjustSize();
-        m_canvasHudTop->move(12, 12);
+        m_canvasHudTop->move(38, 30);
         m_canvasHudTop->raise();
     }
     if (m_canvasHudBottom) {
         m_canvasHudBottom->adjustSize();
-        m_canvasHudBottom->move(qMax(12, vp.width() - m_canvasHudBottom->width() - 12),
-                                qMax(12, vp.height() - m_canvasHudBottom->height() - 12));
+        m_canvasHudBottom->move(qMax(38, vp.width() - m_canvasHudBottom->width() - 12),
+                                qMax(30, vp.height() - m_canvasHudBottom->height() - 12));
         m_canvasHudBottom->raise();
     }
     if (m_canvasHudAlign) {
         m_canvasHudAlign->adjustSize();
-        m_canvasHudAlign->move(12, qMax(12, vp.height() - m_canvasHudAlign->height() - 12));
+        m_canvasHudAlign->move(38, qMax(30, vp.height() - m_canvasHudAlign->height() - 12));
         m_canvasHudAlign->raise();
     }
 }
@@ -3602,8 +3624,10 @@ void SchematicEditor::attachCanvasHudToActiveView() {
     reparentHud(m_canvasHudTop);
     reparentHud(m_canvasHudBottom);
     reparentHud(m_canvasHudAlign);
+    connect(m_view, &SchematicView::transformationChanged, this, &SchematicEditor::updateZoomHud, Qt::UniqueConnection);
     updateCanvasHudInfo();
     updateAlignHudState();
+    updateZoomHud();
     repositionCanvasHud();
 }
 

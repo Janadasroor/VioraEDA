@@ -17,6 +17,7 @@
 #include <QStatusBar>
 #include <QDate>
 #include <QFileInfo>
+#include <QGraphicsDropShadowEffect>
 
 void SchematicEditor::applyTheme() {
     PCBTheme* theme = ThemeManager::theme();
@@ -167,13 +168,16 @@ void SchematicEditor::applyTheme() {
         lbl->setPalette(pal);
     }
 
+    const QString arrowIcon = isLight ? ":/icons/arrow_down_dark.svg" : ":/icons/arrow_down.svg";
     QString pillCbCss = QStringLiteral(
         "QComboBox#tbPillCombo { background-color: @inputBg; color: @fg; border: 1px solid @border; border-radius: 5px; padding: 2px 22px 2px 8px; min-height: 22px; font-size: 11px; font-weight: 600; }"
         "QComboBox#tbPillCombo:hover, QComboBox#tbPillCombo:focus { border-color: @accent; }"
-        "QComboBox#tbPillCombo::drop-down { width: 18px; border-left: 1px solid @border; }"
+        "QComboBox#tbPillCombo::drop-down { border: none; width: 20px; background: transparent; }"
+        "QComboBox#tbPillCombo::down-arrow { image: url(@arrowIcon); width: 10px; height: 10px; }"
         "QComboBox#tbPillCombo QAbstractItemView { background-color: @inputBg; color: @fg; selection-background-color: @accent; selection-color: #ffffff; border: 1px solid @border; }"
     );
-    pillCbCss.replace("@inputBg", inputBg).replace("@fg", fg).replace("@border", border).replace("@accent", accent);
+    pillCbCss.replace("@inputBg", inputBg).replace("@fg", fg).replace("@border", border)
+             .replace("@accent", accent).replace("@arrowIcon", arrowIcon);
     for (auto* cb : findChildren<QComboBox*>("tbPillCombo")) cb->setStyleSheet(pillCbCss);
 
     if (QToolButton* moreBtn = findChild<QToolButton*>("MoreToolsButton")) {
@@ -184,7 +188,7 @@ void SchematicEditor::applyTheme() {
         ).arg(pillBg, border, moreHover, accent));
     }
     for (auto dock : findChildren<QDockWidget*>()) {
-        dock->setStyleSheet(theme->dockStylesheet());
+        dock->setStyleSheet(theme->dockStylesheet() + QStringLiteral(" QTreeWidget, QListWidget { border: none; }"));
         
         // Find scroll areas inside docks and update them
         for (auto scroll : dock->findChildren<QScrollArea*>()) {
@@ -237,6 +241,7 @@ void SchematicEditor::applyTheme() {
         QString botCss = QStringLiteral(
             "QFrame#canvasHudBottom { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
             "QPushButton { background: transparent; color: @fg; border: none; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+            "QPushButton#hudZoomBtn { font-family: 'JetBrains Mono', 'Monospace'; font-size: 11px; font-weight: 700; min-width: 44px; padding: 3px 6px; }"
             "QPushButton:hover { background-color: @hudHover; color: @accent; }"
             "QPushButton#hudRunBtn { background-color: @accent; color: #ffffff; border-radius: 5px; padding: 3px 9px; font-weight: 700; }"
             "QPushButton#hudRunBtn:hover { opacity: 0.9; }"
@@ -267,8 +272,17 @@ void SchematicEditor::applyTheme() {
             if (m_hudDistributeHBtn) m_hudDistributeHBtn->setIcon(getThemeIcon(":/icons/tool_distribute_h.svg"));
             if (m_hudDistributeVBtn) m_hudDistributeVBtn->setIcon(getThemeIcon(":/icons/tool_distribute_v.svg"));
         }
+        const QColor shadowColor = isLight ? QColor(15, 23, 42, 34) : QColor(0, 0, 0, 88);
+        for (QWidget* hud : {static_cast<QWidget*>(m_canvasHudTop), static_cast<QWidget*>(m_canvasHudBottom), static_cast<QWidget*>(m_canvasHudAlign)}) {
+            if (hud) {
+                if (auto* fx = qobject_cast<QGraphicsDropShadowEffect*>(hud->graphicsEffect())) {
+                    fx->setColor(shadowColor);
+                }
+            }
+        }
         updateCanvasHudInfo();
         updateAlignHudState();
+        updateZoomHud();
     }
 
     updateGrid();

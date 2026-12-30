@@ -174,6 +174,7 @@ private:
     void setupCanvasHud();
     void repositionCanvasHud();
     void updateCanvasHudInfo();
+    void updateZoomHud(double percent);
     enum class SaveTarget { None, CurrentFlow, Library };
     void setEditingUnlocked(bool unlocked, const QString& message = QString());
     QString promptForTargetLibrary();
@@ -224,6 +225,7 @@ public:
     QLabel* m_hudSrcBadge = nullptr;
     QPushButton* m_hudAddUnitBtn = nullptr;
     QFrame* m_canvasHudBottom = nullptr;
+    QPushButton* m_hudZoomBtn = nullptr;
     QFrame* m_canvasHudAlign = nullptr;
     QPushButton* m_hudGridBtn = nullptr;
     QPushButton* m_tbGridStyleBtn = nullptr;

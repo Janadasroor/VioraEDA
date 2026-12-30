@@ -193,6 +193,30 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
     originFill.setAlpha(isDark ? 120 : 80);
     painter->setBrush(originFill);
     painter->drawEllipse(QPointF(0, 0), fineGrid * 0.75, fineGrid * 0.75);
+
+    // Subtle screen-invariant X / Y axis labels near origin
+    const double pxScale = std::abs(transform().m11());
+    if (pxScale > 1e-4) {
+        QColor axisColor = originColor;
+        axisColor.setAlpha(185);
+        QFont axisFont("Inter", 8, QFont::DemiBold);
+        const qreal inv = 1.0 / pxScale;
+        painter->save();
+        painter->setPen(axisColor);
+        painter->setFont(axisFont);
+        painter->translate(crossSize, 0);
+        painter->scale(inv, inv);
+        painter->drawText(QPointF(4, 3), QStringLiteral("X"));
+        painter->restore();
+
+        painter->save();
+        painter->setPen(axisColor);
+        painter->setFont(axisFont);
+        painter->translate(0, -crossSize);
+        painter->scale(inv, inv);
+        painter->drawText(QPointF(4, -3), QStringLiteral("Y"));
+        painter->restore();
+    }
 }
 
 QPointF SymbolEditorView::snapToGrid(QPointF pos) const {
@@ -406,6 +430,7 @@ bool SymbolEditorView::applyZoomFactor(qreal factor) {
     const qreal target = current * factor;
     if (target < m_minZoom || target > m_maxZoom) return false;
     scale(factor, factor);
+    notifyZoomChanged();
     return true;
 }
 
@@ -429,7 +454,7 @@ void SymbolEditorView::contextMenuEvent(QContextMenuEvent* event) {
 void SymbolEditorView::drawForeground(QPainter* painter, const QRectF& rect) {
     QGraphicsView::drawForeground(painter, rect);
     const bool drawCrosshair = m_snapCursorCrosshair && m_hasMousePos;
-    if (!m_showVGuide && !m_showHGuide && !drawCrosshair) return;
+    if (m_showVGuide || m_showHGuide || drawCrosshair) {
     QColor guideColor = QColor(239, 68, 68); // Red for high visibility
     guideColor.setAlpha(220);
 
@@ -486,6 +511,112 @@ void SymbolEditorView::drawForeground(QPainter* painter, const QRectF& rect) {
         painter->setBrush(QColor(c.red(), c.green(), c.blue(), 90));
         const qreal r = qMax<qreal>(2.5, m_gridSize * 0.12);
         painter->drawEllipse(QPointF(x, y), r, r);
+    }
+    } // end guides/crosshair
+
+    // CAD Edge Rulers (20px top X ruler + 28px left Y ruler)
+    const int vw = viewport()->width();
+    const int vh = viewport()->height();
+    constexpr int kRulerTop = 20;
+    constexpr int kRulerLeft = 28;
+    if (vw > kRulerLeft + 40 && vh > kRulerTop + 40) {
+        PCBTheme* theme = ThemeManager::theme();
+        const bool isLight = theme && theme->type() == PCBTheme::Light;
+        const bool isEng = theme && theme->type() == PCBTheme::Engineering;
+        const QColor rulerBg     = isLight ? QColor("#f1f5f9") : (isEng ? QColor("#0b1220") : QColor("#16181d"));
+        const QColor cornerBg    = isLight ? QColor("#e2e8f0") : (isEng ? QColor("#0f1a2e") : QColor("#1c1f26"));
+        const QColor rulerBorder = isLight ? QColor("#cbd5e1") : (isEng ? QColor("#1e3a5f") : QColor("#2e3340"));
+        const QColor tickColor   = isLight ? QColor("#94a3b8") : (isEng ? QColor("#334155") : QColor("#4b5563"));
+        const QColor majorTick   = isLight ? QColor("#475569") : QColor("#94a3b8");
+        const QColor labelColor  = isLight ? QColor("#475569") : QColor("#94a3b8");
+        const QColor accentColor = isEng ? QColor("#06b6d4") : (isLight ? QColor("#2563eb") : QColor("#3b82f6"));
+
+        const QPointF topLeftScene = mapToScene(QPoint(kRulerLeft, kRulerTop));
+        const QPointF botRightScene = mapToScene(QPoint(vw, vh));
+        const double pxPerUnit = std::abs(transform().m11());
+        const QPointF cursorVp = mapFromScene(m_lastSnappedMousePos);
+
+        static constexpr double kSteps[] = {5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0};
+        double majorStep = 1000.0;
+        for (double s : kSteps) {
+            if (s * pxPerUnit >= 48.0) { majorStep = s; break; }
+        }
+        double minorStep = majorStep / 5.0;
+        if (minorStep * pxPerUnit < 6.0) minorStep = majorStep / 2.0;
+
+        painter->save();
+        painter->resetTransform();
+        painter->setRenderHint(QPainter::Antialiasing, false);
+        painter->setRenderHint(QPainter::TextAntialiasing, true);
+
+        QFont rulerFont("Monospace", 7);
+        rulerFont.setStyleHint(QFont::TypeWriter);
+        painter->setFont(rulerFont);
+
+        painter->fillRect(QRect(kRulerLeft, 0, vw - kRulerLeft, kRulerTop), rulerBg);
+        painter->fillRect(QRect(0, kRulerTop, kRulerLeft, vh - kRulerTop), rulerBg);
+
+        const double xStart = std::floor(topLeftScene.x() / minorStep) * minorStep;
+        const double xEnd = botRightScene.x() + minorStep;
+        painter->save();
+        painter->setClipRect(QRect(kRulerLeft, 0, vw - kRulerLeft, kRulerTop));
+        for (double x = xStart; x <= xEnd; x += minorStep) {
+            const double vx = mapFromScene(QPointF(x, 0.0)).x();
+            if (vx < kRulerLeft - 2 || vx > vw + 2) continue;
+            const double rem = std::abs(std::fmod(x, majorStep));
+            const bool isMajor = (rem < minorStep * 0.25) || (std::abs(rem - majorStep) < minorStep * 0.25);
+            const int ix = qRound(vx);
+            painter->setPen(isMajor ? majorTick : tickColor);
+            painter->drawLine(ix, isMajor ? 10 : 14, ix, kRulerTop - 1);
+            if (isMajor) {
+                const double cleanX = (std::abs(x) < 1e-6) ? 0.0 : x;
+                painter->setPen(labelColor);
+                painter->drawText(ix + 3, 11, QString::number(qRound(cleanX)));
+            }
+        }
+        if (m_hasMousePos && cursorVp.x() >= kRulerLeft && cursorVp.x() <= vw) {
+            const int cx = qRound(cursorVp.x());
+            painter->setPen(QPen(accentColor, 2));
+            painter->drawLine(cx, 0, cx, kRulerTop - 1);
+        }
+        painter->restore();
+
+        const double yStart = std::floor(topLeftScene.y() / minorStep) * minorStep;
+        const double yEnd = botRightScene.y() + minorStep;
+        painter->save();
+        painter->setClipRect(QRect(0, kRulerTop, kRulerLeft, vh - kRulerTop));
+        for (double y = yStart; y <= yEnd; y += minorStep) {
+            const double vy = mapFromScene(QPointF(0.0, y)).y();
+            if (vy < kRulerTop - 2 || vy > vh + 2) continue;
+            const double rem = std::abs(std::fmod(y, majorStep));
+            const bool isMajor = (rem < minorStep * 0.25) || (std::abs(rem - majorStep) < minorStep * 0.25);
+            const int iy = qRound(vy);
+            painter->setPen(isMajor ? majorTick : tickColor);
+            painter->drawLine(isMajor ? 18 : 22, iy, kRulerLeft - 1, iy);
+            if (isMajor) {
+                const double cleanY = (std::abs(y) < 1e-6) ? 0.0 : y;
+                painter->save();
+                painter->translate(12, iy - 3);
+                painter->rotate(-90);
+                painter->setPen(labelColor);
+                painter->drawText(0, 0, QString::number(qRound(cleanY)));
+                painter->restore();
+            }
+        }
+        if (m_hasMousePos && cursorVp.y() >= kRulerTop && cursorVp.y() <= vh) {
+            const int cy = qRound(cursorVp.y());
+            painter->setPen(QPen(accentColor, 2));
+            painter->drawLine(0, cy, kRulerLeft - 1, cy);
+        }
+        painter->restore();
+
+        painter->fillRect(QRect(0, 0, kRulerLeft, kRulerTop), cornerBg);
+        painter->setPen(labelColor);
+        painter->drawText(QRect(0, 0, kRulerLeft, kRulerTop), Qt::AlignCenter, QStringLiteral("mil"));
+        painter->setPen(rulerBorder);
+        painter->drawLine(0, kRulerTop - 1, vw, kRulerTop - 1);
+        painter->drawLine(kRulerLeft - 1, 0, kRulerLeft - 1, vh);
+        painter->restore();
     }
 }
 
