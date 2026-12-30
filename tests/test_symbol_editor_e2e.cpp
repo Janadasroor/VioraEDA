@@ -7,6 +7,7 @@
 #include "symbols/editor/pin_array_dialog.h"
 #include <QComboBox>
 #include <QPushButton>
+#include <QAction>
 
 #include "symbols/models/symbol_definition.h"
 #include "symbols/models/symbol_primitive.h"
@@ -401,6 +402,51 @@ void TestSymbolEditorE2E::testPinArrayGeneratorAndMultiUnitSwitcher() {
     QCOMPARE(editor.symbolDefinition().unitCount(), 2);
     QCOMPARE(unitCombo->count(), 3); // All Units + Unit A + Unit B
     QCOMPARE(unitCombo->currentData().toInt(), 2);
+}
+
+void TestSymbolEditorE2E::testPinAwareAlignAndDistribute() {
+    SymbolEditor editor;
+    SymbolDefinition sym("AlignTest");
+    sym.addPrimitive(SymbolPrimitive::createPin(QPointF(-80, -30), 1, "A", "Right"));
+    sym.addPrimitive(SymbolPrimitive::createPin(QPointF(-65, -20), 2, "LONG_SIGNAL_NAME", "Right"));
+    sym.addPrimitive(SymbolPrimitive::createPin(QPointF(-70,  30), 3, "B", "Right"));
+    editor.setSymbolDefinition(sym);
+
+    auto* actLeft = editor.findChild<QAction*>("actAlignLeft");
+    auto* actDistV = editor.findChild<QAction*>("actDistributeV");
+    QVERIFY(actLeft != nullptr);
+    QVERIFY(actDistV != nullptr);
+    QVERIFY(!actLeft->isEnabled());
+    QVERIFY(!actDistV->isEnabled());
+
+    // Select all 3 pins on canvas
+    auto* view = editor.findChild<SymbolEditorView*>();
+    QVERIFY(view != nullptr && view->scene() != nullptr);
+    int selectedPins = 0;
+    for (QGraphicsItem* it : view->scene()->items()) {
+        if (!it->parentItem() && it->flags().testFlag(QGraphicsItem::ItemIsSelectable) && !it->data(0).isValid()) {
+            it->setSelected(true);
+            ++selectedPins;
+        }
+    }
+    QCOMPARE(selectedPins, 3);
+    QVERIFY(actLeft->isEnabled());
+    QVERIFY(actDistV->isEnabled());
+
+    // Trigger Align Left -> all 3 pin anchors should snap to x = -80 regardless of label length
+    actLeft->trigger();
+    SymbolDefinition afterAlign = editor.symbolDefinition();
+    QCOMPARE(afterAlign.primitives().size(), 3);
+    for (const auto& pr : afterAlign.primitives()) {
+        QCOMPARE(pr.data["x"].toDouble(), -80.0);
+    }
+
+    // Trigger Distribute Vertically -> middle pin y should move from -20 to 0 (midpoint of -30 and +30)
+    actDistV->trigger();
+    SymbolDefinition afterDist = editor.symbolDefinition();
+    QCOMPARE(afterDist.primitives()[0].data["y"].toDouble(), -30.0);
+    QCOMPARE(afterDist.primitives()[1].data["y"].toDouble(),   0.0);
+    QCOMPARE(afterDist.primitives()[2].data["y"].toDouble(),  30.0);
 }
 
 QTEST_MAIN(TestSymbolEditorE2E)

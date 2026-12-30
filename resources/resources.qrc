@@ -104,6 +104,12 @@
         <file>icons/tool_oscilloscope.svg</file>
         <file>icons/flip_h.svg</file>
         <file>icons/flip_v.svg</file>
+        <file>icons/tool_align_left.svg</file>
+        <file>icons/tool_align_right.svg</file>
+        <file>icons/tool_align_top.svg</file>
+        <file>icons/tool_align_bottom.svg</file>
+        <file>icons/tool_distribute_h.svg</file>
+        <file>icons/tool_distribute_v.svg</file>
         <file>icons/nav_pcb.svg</file>
         <file>icons/check.svg</file>
         <file>icons/toolbar_new.png</file>

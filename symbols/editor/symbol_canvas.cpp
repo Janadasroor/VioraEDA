@@ -1,3 +1,4 @@
+#include <QSignalBlocker>
 /*
  * Copyright 2026 Janada Sroor
  * SPDX-License-Identifier: Apache-2.0
@@ -342,6 +343,7 @@ void SymbolCanvas::clearScene() {
     m_editingBezierIndex = -1;
     m_selectedBezierPoint = -1;
     if (m_scene) {
+        QSignalBlocker blocker(m_scene);
         m_scene->clear();
     }
 }

@@ -26,6 +26,7 @@ private slots:
     void testKiCadSymbolExportAndRoundTrip();
     void testSymbolPreviewWidgetEngineeringTheme();
     void testPinArrayGeneratorAndMultiUnitSwitcher();
+    void testPinAwareAlignAndDistribute();
 };
 
 #endif // TEST_SYMBOL_EDITOR_E2E_H

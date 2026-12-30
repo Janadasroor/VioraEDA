@@ -224,10 +224,13 @@ public:
     QLabel* m_hudSrcBadge = nullptr;
     QPushButton* m_hudAddUnitBtn = nullptr;
     QFrame* m_canvasHudBottom = nullptr;
+    QFrame* m_canvasHudAlign = nullptr;
     QPushButton* m_hudGridBtn = nullptr;
     QPushButton* m_tbGridStyleBtn = nullptr;
     QPushButton* m_tbSnapBtn = nullptr;
     QAction* m_selectAction = nullptr;
+    QList<QAction*> m_alignActions;
+    QList<QAction*> m_distributeActions;
     
     // Multi-unit & Styles
     QComboBox* m_unitCombo = nullptr;

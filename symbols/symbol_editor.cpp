@@ -411,6 +411,7 @@ SymbolEditor::SymbolEditor(const SymbolDefinition& symbol, QWidget* parent)
 }
 
 SymbolEditor::~SymbolEditor() {
+    if (m_canvas && m_canvas->scene()) m_canvas->scene()->disconnect(this);
     if (m_canvas) m_canvas->removeOverlayItems();
     // Clear undo stack while m_canvas->scene() is still alive, so command destructors
     // can safely check scene() on their visuals without use-after-free.
@@ -692,6 +693,8 @@ void SymbolEditor::applyTheme() {
     if (m_toolbar) retintActionList(m_toolbar->actions());
     if (m_leftToolbar) retintActionList(m_leftToolbar->actions());
     if (menuBar()) retintActionList(menuBar()->actions());
+    retintActionList(m_alignActions);
+    retintActionList(m_distributeActions);
     
     if (m_statusBar) {
         const QString pillBg = isLight ? "#e2e8f0" : (isEng ? "#0f1a2e" : "#232730");
@@ -791,6 +794,14 @@ void SymbolEditor::applyTheme() {
             "QPushButton { background: transparent; color: %3; border: none; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
             "QPushButton:hover { background-color: %4; color: %5; }"
         ).arg(hudBg, hudBorder, fg, hudHover, hudAccent));
+        if (m_canvasHudAlign) {
+            m_canvasHudAlign->setStyleSheet(QString(
+                "QFrame#canvasHudAlign { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
+                "QToolButton { background: transparent; border: none; border-radius: 5px; padding: 3px; min-width: 24px; min-height: 24px; }"
+                "QToolButton:hover:enabled { background-color: %3; }"
+                "QToolButton:disabled { opacity: 0.45; }"
+            ).arg(hudBg, hudBorder, hudHover));
+        }
         repositionCanvasHud();
     }
 }
@@ -1239,7 +1250,6 @@ void SymbolEditor::setupUI() {
     // ── Main Canvas ─────────────────────────────────────────────────────────
     m_canvas = new SymbolCanvas(this, this);
     setCentralWidget(m_canvas);
-    setupCanvasHud();
     connectViewSignals();
 
     // ── Menus & Toolbars ───────────────────────────────────────────────────
@@ -1247,6 +1257,7 @@ void SymbolEditor::setupUI() {
     createToolBar();
     addToolBar(Qt::TopToolBarArea, m_toolbar);
     addToolBar(Qt::LeftToolBarArea, m_leftToolbar);
+    setupCanvasHud();
 
     // ── Docks ───────────────────────────────────────────────────────────────
     setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowTabbedDocks | QMainWindow::VerticalTabs);
@@ -1510,6 +1521,9 @@ void SymbolEditor::connectViewSignals() {
     connect(m_canvas, &SymbolCanvas::flipVRequested,     this, &SymbolEditor::onFlipV);
     connect(m_canvas, &SymbolCanvas::coordinatesChanged, this, &SymbolEditor::updateCoordinates);
     connect(m_canvas, &SymbolCanvas::itemErased,         this, &SymbolEditor::onItemErased);
+    if (m_canvas->scene()) {
+        connect(m_canvas->scene(), &QGraphicsScene::selectionChanged, this, &SymbolEditor::onSelectionChanged);
+    }
 }
 
 void SymbolEditor::createMenuBar() {
@@ -1558,6 +1572,18 @@ void SymbolEditor::createMenuBar() {
     addMenuIconAction(editMenu, ":/icons/tool_pin.svg", "Pin &Array / Bus...", QKeySequence("Ctrl+Shift+P"), &SymbolEditor::onPinArrayDialog);
     QAction* addUnitAct = editMenu->addAction("Add Symbol &Unit");
     connect(addUnitAct, &QAction::triggered, this, &SymbolEditor::onAddSymbolUnit);
+    editMenu->addSeparator();
+    QMenu* alignMenu = editMenu->addMenu("Align && Distribute");
+    addMenuIconAction(alignMenu, ":/icons/tool_align_left.svg",   "Align Left",              QKeySequence(), &SymbolEditor::onAlignLeft);
+    addMenuIconAction(alignMenu, ":/icons/tool_align_right.svg",  "Align Right",             QKeySequence(), &SymbolEditor::onAlignRight);
+    addMenuIconAction(alignMenu, ":/icons/tool_align_top.svg",    "Align Top",               QKeySequence(), &SymbolEditor::onAlignTop);
+    addMenuIconAction(alignMenu, ":/icons/tool_align_bottom.svg", "Align Bottom",            QKeySequence(), &SymbolEditor::onAlignBottom);
+    alignMenu->addSeparator();
+    alignMenu->addAction("Align Center Horizontally", this, &SymbolEditor::onAlignCenterX);
+    alignMenu->addAction("Align Center Vertically",   this, &SymbolEditor::onAlignCenterY);
+    alignMenu->addSeparator();
+    addMenuIconAction(alignMenu, ":/icons/tool_distribute_h.svg", "Distribute Horizontally", QKeySequence(), &SymbolEditor::onDistributeH);
+    addMenuIconAction(alignMenu, ":/icons/tool_distribute_v.svg", "Distribute Vertically",   QKeySequence(), &SymbolEditor::onDistributeV);
 
     // --- AI Menu ---
     QMenu* aiMenu = mb->addMenu("&AI");
@@ -1775,6 +1801,25 @@ void SymbolEditor::createToolBar() {
     // Anchor tool
     addTool("Anchor",  ":/icons/tool_anchor.svg",  Anchor,  "H");
 
+    auto addAlignAction = [&](const QString& name, const QString& objName, const QString& icon,
+                              auto slot, bool isDistribute) -> QAction* {
+        auto* act = new QAction(getThemeIcon(icon), name, this);
+        act->setObjectName(objName);
+        act->setProperty("iconPath", icon);
+        act->setToolTip(isDistribute ? (name + " (select 3+ items)") : (name + " (select 2+ items)"));
+        act->setEnabled(false);
+        connect(act, &QAction::triggered, this, slot);
+        if (isDistribute) m_distributeActions.append(act);
+        else              m_alignActions.append(act);
+        return act;
+    };
+    addAlignAction("Align Left",              "actAlignLeft",   ":/icons/tool_align_left.svg",   &SymbolEditor::onAlignLeft,   false);
+    addAlignAction("Align Right",             "actAlignRight",  ":/icons/tool_align_right.svg",  &SymbolEditor::onAlignRight,  false);
+    addAlignAction("Align Top",               "actAlignTop",    ":/icons/tool_align_top.svg",    &SymbolEditor::onAlignTop,    false);
+    addAlignAction("Align Bottom",            "actAlignBottom", ":/icons/tool_align_bottom.svg", &SymbolEditor::onAlignBottom, false);
+    addAlignAction("Distribute Horizontally", "actDistributeH", ":/icons/tool_distribute_h.svg", &SymbolEditor::onDistributeH, true);
+    addAlignAction("Distribute Vertically",   "actDistributeV", ":/icons/tool_distribute_v.svg", &SymbolEditor::onDistributeV, true);
+
     // ── Top toolbar ──────────────────────────────────────────────────────────
 
     auto addTopAction = [&](const QString& name, const QString& iconPath, bool tinted = true) -> QAction* {
@@ -1962,6 +2007,25 @@ void SymbolEditor::setupCanvasHud() {
     m_canvasHudBottom->adjustSize();
     m_canvasHudBottom->show();
 
+    // Bottom-left floating Align & Distribute toolbar strip
+    m_canvasHudAlign = new QFrame(m_canvas->viewport());
+    m_canvasHudAlign->setObjectName("canvasHudAlign");
+    auto* alignLay = new QHBoxLayout(m_canvasHudAlign);
+    alignLay->setContentsMargins(5, 3, 5, 3);
+    alignLay->setSpacing(2);
+    auto addHudBtn = [&](QAction* act) {
+        auto* tb = new QToolButton(m_canvasHudAlign);
+        tb->setDefaultAction(act);
+        tb->setIconSize(QSize(17, 17));
+        tb->setAutoRaise(true);
+        tb->setCursor(Qt::PointingHandCursor);
+        alignLay->addWidget(tb);
+    };
+    for (QAction* act : m_alignActions) addHudBtn(act);
+    for (QAction* act : m_distributeActions) addHudBtn(act);
+    m_canvasHudAlign->adjustSize();
+    m_canvasHudAlign->show();
+
     repositionCanvasHud();
 }
 
@@ -1978,6 +2042,11 @@ void SymbolEditor::repositionCanvasHud() {
         m_canvasHudBottom->move(qMax(12, vp.width() - m_canvasHudBottom->width() - 12),
                                 qMax(12, vp.height() - m_canvasHudBottom->height() - 12));
         m_canvasHudBottom->raise();
+    }
+    if (m_canvasHudAlign) {
+        m_canvasHudAlign->adjustSize();
+        m_canvasHudAlign->move(12, qMax(12, vp.height() - m_canvasHudAlign->height() - 12));
+        m_canvasHudAlign->raise();
     }
 }
 
@@ -2943,157 +3012,204 @@ void SymbolEditor::onFlipV() {
 //  SymbolEditor – Align / Distribute
 // ─────────────────────────────────────────────────────────────────────────────
 
+namespace {
+QRectF itemAlignRect(QGraphicsItem* item, const SymbolDefinition& def, int idx) {
+    if (idx >= 0 && idx < def.primitives().size()) {
+        const auto& prim = def.primitives().at(idx);
+        if (prim.type == Flux::Model::SymbolPrimitive::Pin) {
+            const qreal px = prim.data.value("x").toDouble();
+            const qreal py = prim.data.value("y").toDouble();
+            return QRectF(px, py, 0.0, 0.0);
+        }
+    }
+    return item ? item->sceneBoundingRect() : QRectF();
+}
+} // namespace
+
 void SymbolEditor::onAlignLeft() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
 
-    qreal minX = 1e9;
-    for (auto* item : selected) minX = qMin(minX, item->sceneBoundingRect().left());
-
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
-
+    qreal minX = 1e9;
+    for (auto* item : selected) {
+        minX = qMin(minX, itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item)).left());
+    }
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dx = minX - item->sceneBoundingRect().left();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, dx, 0.0);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dx = minX - itemAlignRect(item, oldDef, idx).left();
+            translatePrimitive(newDef.primitives()[idx], dx, 0.0);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Align Left"));
+    if (statusBar()) statusBar()->showMessage(QString("Aligned %1 items Left").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onAlignRight() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    qreal maxX = -1e9;
-    for (auto* item : selected) maxX = qMax(maxX, item->sceneBoundingRect().right());
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal maxX = -1e9;
+    for (auto* item : selected) {
+        maxX = qMax(maxX, itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item)).right());
+    }
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dx = maxX - item->sceneBoundingRect().right();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, dx, 0.0);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dx = maxX - itemAlignRect(item, oldDef, idx).right();
+            translatePrimitive(newDef.primitives()[idx], dx, 0.0);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Align Right"));
+    if (statusBar()) statusBar()->showMessage(QString("Aligned %1 items Right").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onAlignTop() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    qreal minY = 1e9;
-    for (auto* item : selected) minY = qMin(minY, item->sceneBoundingRect().top());
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal minY = 1e9;
+    for (auto* item : selected) {
+        minY = qMin(minY, itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item)).top());
+    }
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dy = minY - item->sceneBoundingRect().top();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, 0.0, dy);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dy = minY - itemAlignRect(item, oldDef, idx).top();
+            translatePrimitive(newDef.primitives()[idx], 0.0, dy);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Align Top"));
+    if (statusBar()) statusBar()->showMessage(QString("Aligned %1 items Top").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onAlignBottom() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    qreal maxY = -1e9;
-    for (auto* item : selected) maxY = qMax(maxY, item->sceneBoundingRect().bottom());
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal maxY = -1e9;
+    for (auto* item : selected) {
+        maxY = qMax(maxY, itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item)).bottom());
+    }
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dy = maxY - item->sceneBoundingRect().bottom();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, 0.0, dy);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dy = maxY - itemAlignRect(item, oldDef, idx).bottom();
+            translatePrimitive(newDef.primitives()[idx], 0.0, dy);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Align Bottom"));
+    if (statusBar()) statusBar()->showMessage(QString("Aligned %1 items Bottom").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onAlignCenterX() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    QRectF bbox;
-    for (auto* item : selected) bbox = bbox.united(item->sceneBoundingRect());
-    qreal centerX = bbox.center().x();
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal minX = 1e9, maxX = -1e9;
+    for (auto* item : selected) {
+        const QRectF r = itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item));
+        minX = qMin(minX, r.left());
+        maxX = qMax(maxX, r.right());
+    }
+    const qreal centerX = 0.5 * (minX + maxX);
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dx = centerX - item->sceneBoundingRect().center().x();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, dx, 0.0);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dx = centerX - itemAlignRect(item, oldDef, idx).center().x();
+            translatePrimitive(newDef.primitives()[idx], dx, 0.0);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Center X"));
 }
 
 void SymbolEditor::onAlignCenterY() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    QRectF bbox;
-    for (auto* item : selected) bbox = bbox.united(item->sceneBoundingRect());
-    qreal centerY = bbox.center().y();
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal minY = 1e9, maxY = -1e9;
+    for (auto* item : selected) {
+        const QRectF r = itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item));
+        minY = qMin(minY, r.top());
+        maxY = qMax(maxY, r.bottom());
+    }
+    const qreal centerY = 0.5 * (minY + maxY);
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dy = centerY - item->sceneBoundingRect().center().y();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, 0.0, dy);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dy = centerY - itemAlignRect(item, oldDef, idx).center().y();
+            translatePrimitive(newDef.primitives()[idx], 0.0, dy);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Center Y"));
 }
 
 void SymbolEditor::onDistributeH() {
+    if (!m_canvas || !m_canvas->scene()) return;
     QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 3) return;
-    std::sort(selected.begin(), selected.end(), [](auto* a, auto* b){ return a->sceneBoundingRect().center().x() < b->sceneBoundingRect().center().x(); });
-    qreal firstX = selected.first()->sceneBoundingRect().center().x();
-    qreal lastX = selected.last()->sceneBoundingRect().center().x();
-    qreal step = (lastX - firstX) / (selected.size() - 1);
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    std::sort(selected.begin(), selected.end(), [&](auto* a, auto* b) {
+        return itemAlignRect(a, oldDef, m_canvas->primitiveIndex(a)).center().x()
+             < itemAlignRect(b, oldDef, m_canvas->primitiveIndex(b)).center().x();
+    });
+    const qreal firstX = itemAlignRect(selected.first(), oldDef, m_canvas->primitiveIndex(selected.first())).center().x();
+    const qreal lastX  = itemAlignRect(selected.last(),  oldDef, m_canvas->primitiveIndex(selected.last())).center().x();
+    const qreal step   = (lastX - firstX) / (selected.size() - 1);
     for (int i = 1; i < selected.size() - 1; ++i) {
-        int idx = m_canvas->primitiveIndex(selected[i]);
-        if (idx != -1) {
-            qreal dx = (firstX + i * step) - selected[i]->sceneBoundingRect().center().x();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, dx, 0.0);
+        const int idx = m_canvas->primitiveIndex(selected[i]);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dx = (firstX + i * step) - itemAlignRect(selected[i], oldDef, idx).center().x();
+            translatePrimitive(newDef.primitives()[idx], dx, 0.0);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Distribute H"));
+    if (statusBar()) statusBar()->showMessage(QString("Distributed %1 items horizontally").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onDistributeV() {
+    if (!m_canvas || !m_canvas->scene()) return;
     QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 3) return;
-    std::sort(selected.begin(), selected.end(), [](auto* a, auto* b){ return a->sceneBoundingRect().center().y() < b->sceneBoundingRect().center().y(); });
-    qreal firstY = selected.first()->sceneBoundingRect().center().y();
-    qreal lastY = selected.last()->sceneBoundingRect().center().y();
-    qreal step = (lastY - firstY) / (selected.size() - 1);
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    std::sort(selected.begin(), selected.end(), [&](auto* a, auto* b) {
+        return itemAlignRect(a, oldDef, m_canvas->primitiveIndex(a)).center().y()
+             < itemAlignRect(b, oldDef, m_canvas->primitiveIndex(b)).center().y();
+    });
+    const qreal firstY = itemAlignRect(selected.first(), oldDef, m_canvas->primitiveIndex(selected.first())).center().y();
+    const qreal lastY  = itemAlignRect(selected.last(),  oldDef, m_canvas->primitiveIndex(selected.last())).center().y();
+    const qreal step   = (lastY - firstY) / (selected.size() - 1);
     for (int i = 1; i < selected.size() - 1; ++i) {
-        int idx = m_canvas->primitiveIndex(selected[i]);
-        if (idx != -1) {
-            qreal dy = (firstY + i * step) - selected[i]->sceneBoundingRect().center().y();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, 0.0, dy);
+        const int idx = m_canvas->primitiveIndex(selected[i]);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dy = (firstY + i * step) - itemAlignRect(selected[i], oldDef, idx).center().y();
+            translatePrimitive(newDef.primitives()[idx], 0.0, dy);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Distribute V"));
+    if (statusBar()) statusBar()->showMessage(QString("Distributed %1 items vertically").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onMatchSpacing() {
@@ -3755,6 +3871,10 @@ void SymbolEditor::onSelectionChanged() {
         }
     }
     
+    const int selCount = (m_canvas && m_canvas->scene()) ? m_canvas->scene()->selectedItems().size() : 0;
+    for (QAction* a : m_alignActions)      if (a) a->setEnabled(selCount >= 2);
+    for (QAction* a : m_distributeActions) if (a) a->setEnabled(selCount >= 3);
+
     updatePropertiesPanel();
     if (m_canvas) m_canvas->updateResizeHandles();
 }
