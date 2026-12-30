@@ -117,7 +117,7 @@ void PickPlaceExportDialog::setupUI() {
     // === Buttons ===
     QHBoxLayout* btnLayout = new QHBoxLayout();
     m_cancelBtn = new QPushButton("Cancel");
-    m_exportBtn = new QPushButton("📤 Export");
+    m_exportBtn = new QPushButton("Export");
     m_exportBtn->setObjectName("primaryButton");
     m_exportBtn->setStyleSheet(
         "background-color: #007acc; color: white; font-weight: bold; padding: 8px;");

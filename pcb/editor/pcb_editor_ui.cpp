@@ -450,7 +450,8 @@ void MainWindow::createMenuBar() {
     connect(reportAction, &QAction::triggered, this, &MainWindow::onGenerateDesignReport);
 
     toolsMenu->addSeparator();
-    QAction* syncAction = toolsMenu->addAction("🔄 Check for Schematic Updates");
+    QAction* syncAction = toolsMenu->addAction(getThemeIcon(":/icons/tool_sync.svg"), "Check for Schematic Updates");
+    syncAction->setProperty("themeIconPath", ":/icons/tool_sync.svg");
     syncAction->setShortcut(QKeySequence("Ctrl+Shift+U"));
     connect(syncAction, &QAction::triggered, this, &MainWindow::handleIncomingECO);
 

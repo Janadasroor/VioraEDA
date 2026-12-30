@@ -4,6 +4,7 @@
  */
 
 #include "pcb_drc_panel.h"
+#include <QPainter>
 #include "theme_manager.h"
 #include <QHBoxLayout>
 
@@ -135,7 +136,7 @@ void PCBDRCPanel::applyTheme() {
 
 void PCBDRCPanel::runCheck() {
     if (!m_scene) {
-        m_statusLabel->setText("⚠️ No scene to check");
+        m_statusLabel->setText("Warning: No scene to check");
         return;
     }
 
@@ -171,7 +172,7 @@ void PCBDRCPanel::onCheckCompleted(int errorCount, int warningCount) {
     // Update summary
     QString summaryText;
     if (errorCount == 0 && warningCount == 0) {
-        summaryText = "✅ <b>No DRC violations found!</b><br>"
+        summaryText = "<b>No DRC violations found.</b><br>"
                       "<span style='color: #22c55e;'>Your design passes all checks.</span>";
         m_summaryLabel->setStyleSheet(R"(
             QLabel {
@@ -224,15 +225,25 @@ void PCBDRCPanel::onCheckCompleted(int errorCount, int warningCount) {
 void PCBDRCPanel::addViolationToList(const DRCViolation& violation) {
     QListWidgetItem* item = new QListWidgetItem();
 
-    QString icon;
+    QColor dotColor(59, 130, 246);
     switch (violation.severity()) {
-        case DRCViolation::Error: icon = "🔴"; break;
-        case DRCViolation::Warning: icon = "🟡"; break;
-        case DRCViolation::Info: icon = "🔵"; break;
+        case DRCViolation::Error:   dotColor = QColor(239, 68, 68); break;
+        case DRCViolation::Warning: dotColor = QColor(245, 158, 11); break;
+        case DRCViolation::Info:    dotColor = QColor(59, 130, 246); break;
     }
+    QPixmap dot(24, 24);
+    dot.setDevicePixelRatio(2.0);
+    dot.fill(Qt::transparent);
+    {
+        QPainter p(&dot);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(dotColor);
+        p.drawEllipse(QRectF(2, 2, 8, 8));
+    }
+    item->setIcon(QIcon(dot));
 
-    QString text = QString("%1 [%2] %3")
-        .arg(icon)
+    QString text = QString("[%1] %2")
         .arg(violation.typeString())
         .arg(violation.message());
 

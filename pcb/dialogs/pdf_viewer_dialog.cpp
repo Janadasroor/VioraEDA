@@ -57,7 +57,7 @@ void PdfViewerDialog::setupUI()
 #ifdef VIOSPICE_HAS_QT_PDF
     m_document = new QPdfDocument();
 
-    QAction* prevBtn = toolbar->addAction(QStringLiteral("◀ Prev"));
+    QAction* prevBtn = toolbar->addAction(QStringLiteral("< Prev"));
     connect(prevBtn, &QAction::triggered, this, [this]() {
         if (!m_document) {
             return;
@@ -69,7 +69,7 @@ void PdfViewerDialog::setupUI()
         }
     });
 
-    QAction* nextBtn = toolbar->addAction(QStringLiteral("Next ▶"));
+    QAction* nextBtn = toolbar->addAction(QStringLiteral("Next >"));
     connect(nextBtn, &QAction::triggered, this, [this]() {
         if (!m_document) {
             return;

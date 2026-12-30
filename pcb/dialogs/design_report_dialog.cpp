@@ -112,8 +112,8 @@ void DesignReportDialog::setupUI() {
 
     // === Buttons ===
     QHBoxLayout* btnLayout = new QHBoxLayout();
-    m_previewBtn = new QPushButton("👁 Preview HTML");
-    m_generateBtn = new QPushButton("📄 Generate Report");
+    m_previewBtn = new QPushButton("Preview HTML");
+    m_generateBtn = new QPushButton("Generate Report");
     m_closeBtn = new QPushButton("Close");
 
     m_generateBtn->setStyleSheet("background-color: #007acc; color: white; font-weight: bold; padding: 8px;");
@@ -219,12 +219,12 @@ void DesignReportDialog::onGenerate() {
     if (!ok) {
         QMessageBox::warning(this, "Report Generation Failed",
             err.isEmpty() ? "Unknown error occurred." : err);
-        m_statusLabel->setText("❌ Report generation failed");
+        m_statusLabel->setText("Report generation failed");
         m_statusLabel->setStyleSheet("padding: 6px; font-weight: bold; color: #dc3545;");
         return;
     }
 
-    m_statusLabel->setText("✅ Report generated: " + path);
+    m_statusLabel->setText("Report generated: " + path);
     m_statusLabel->setStyleSheet("padding: 6px; font-weight: bold; color: #28a745;");
 
     QMessageBox::information(this, "Report Generated",
@@ -234,7 +234,7 @@ void DesignReportDialog::onGenerate() {
                 "DRC: %4 errors, %5 warnings")
             .arg(path)
             .arg(opts.format == DesignReportGenerator::PDF ? "PDF" : "HTML")
-            .arg(opts.includeDRC ? "DRC ✓" : "")
+            .arg(opts.includeDRC ? "DRC" : "")
             .arg(DesignReportGenerator::collectData(m_scene).drcErrors)
             .arg(DesignReportGenerator::collectData(m_scene).drcWarnings));
 }

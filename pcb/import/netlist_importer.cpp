@@ -345,7 +345,7 @@ QString PCBNetlistImporter::summary(const NetlistImportPackage& pkg) {
         if (comp.footprint.isEmpty()) missingFootprints++;
     }
     if (missingFootprints > 0) {
-        lines.append(QString("⚠ Missing footprints: %1").arg(missingFootprints));
+        lines.append(QString("Missing footprints: %1").arg(missingFootprints));
     }
 
     // Count total pins

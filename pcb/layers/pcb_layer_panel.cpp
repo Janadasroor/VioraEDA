@@ -151,20 +151,21 @@ void PCBLayerPanel::refreshLayers() {
 
     // Update active layer label
     if (activeLayer) {
-        m_activeLayerLabel->setText(QString("⚡ Active: %1").arg(activeLayer->name()));
+        m_activeLayerLabel->setText(QString("Active Layer: %1").arg(activeLayer->name()));
         
-        // Update label color based on layer
+        // Crisp left accent bar in the active layer color (no emoji)
         m_activeLayerLabel->setStyleSheet(QString(R"(
             QLabel#ActiveLayerLabel {
-                background-color: rgba(%1, %2, %3, 40);
-                border: 1px solid rgba(%1, %2, %3, 80);
+                background-color: rgba(%1, %2, %3, 36);
+                border: 1px solid rgba(%1, %2, %3, 72);
+                border-left: 4px solid rgb(%1, %2, %3);
                 border-radius: 0px;
                 padding: 8px 12px;
                 font-weight: 600;
                 font-size: 12px;
                 color: %4;
             }
-        )").arg(activeLayer->color().red()).arg(activeLayer->color().green()).arg(activeLayer->color().blue()).arg(ThemeManager::theme() ? ThemeManager::theme()->textColor().name() : "#f4f4f5"));
+        )").arg(activeLayer->color().red()).arg(activeLayer->color().green()).arg(activeLayer->color().blue()).arg(ThemeManager::theme() ? ThemeManager::theme()->textColor().name() : "#d8d8dc"));
     }
 }
 

@@ -176,7 +176,7 @@ void LayerStackupDialog::setupUI() {
     m_graphicWidget = new LayerStackupGraphicWidget(this);
     tab1Layout->addWidget(m_graphicWidget, 2);
 
-    tabs->addTab(tab1, "📚 Stackup Layers & Geometry");
+    tabs->addTab(tab1, "Stackup Layers & Geometry");
 
     // Tab 2: High-Speed Controlled Impedance Calculator
     QWidget* tab2 = new QWidget(tabs);
@@ -223,7 +223,7 @@ void LayerStackupDialog::setupUI() {
     tab2Layout->addWidget(impBox);
     tab2Layout->addStretch();
 
-    tabs->addTab(tab2, "⚡ High-Speed Impedance Solver");
+    tabs->addTab(tab2, "High-Speed Impedance Solver");
 
     mainLayout->addWidget(tabs);
 

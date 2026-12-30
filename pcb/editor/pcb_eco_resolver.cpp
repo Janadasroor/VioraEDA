@@ -22,7 +22,7 @@ void PCBECOResolver::applyECO(const ECOPackage& package, QGraphicsScene* scene, 
     qDebug() << "[PCB applyECO] Starting, package:" << package.components.size() << "components," << package.nets.size() << "nets";
 
     if (statusBar) {
-        statusBar->showMessage("🔄 Applying ECO from Schematic...", 3000);
+        statusBar->showMessage("Applying ECO from Schematic...", 3000);
     }
     auto& lib = FootprintLibraryManager::instance();
     auto resolveFootprintName = [&lib](const QString& rawName) -> QString {
@@ -192,7 +192,7 @@ void PCBECOResolver::applyECO(const ECOPackage& package, QGraphicsScene* scene, 
     }
 
     if (statusBar) {
-        statusBar->showMessage(QString("✅ ECO Applied: %1 new parts, %2 active nets").arg(newCount).arg(netCount), 5000);
+        statusBar->showMessage(QString("ECO Applied: %1 new parts, %2 active nets").arg(newCount).arg(netCount), 5000);
     }
     qDebug() << "[PCB applyECO] Done. newCount:" << newCount << "netCount:" << netCount << "total items in scene:" << scene->items().size();
     if (!unresolvedFootprints.isEmpty() && statusBar) {

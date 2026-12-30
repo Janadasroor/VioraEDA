@@ -282,7 +282,7 @@ void AutoRouterDialog::setupOptionsTab() {
     // Start Routing Button
     QHBoxLayout* btnLayout = new QHBoxLayout();
     btnLayout->addStretch();
-    m_startBtn = new QPushButton("🚀 Start Auto-Routing");
+    m_startBtn = new QPushButton("Start Auto-Routing");
     m_startBtn->setMinimumWidth(180);
     m_startBtn->setFixedHeight(34);
     connect(m_startBtn, &QPushButton::clicked, this, &AutoRouterDialog::onStartRouting);
@@ -575,7 +575,7 @@ void AutoRouterDialog::onConnectionRouted(const QString& netName, int current, i
 }
 
 void AutoRouterDialog::onConnectionFailed(const QString& netName, int current, int total) {
-    m_logEdit->append(QString("[%1] ❌ Failed to route net: %2 (%3/%4)")
+    m_logEdit->append(QString("[%1] Failed to route net: %2 (%3/%4)")
                       .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
                       .arg(netName).arg(current).arg(total));
     QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
@@ -651,13 +651,13 @@ void AutoRouterDialog::displayResults(const PCBAutoRouter::RouteStats& stats) {
     html += "</table>";
 
     if (m_wasCancelled) {
-        html += "<p style='color: #ffaa00;'><b>⚠️ Routing was cancelled before completion. Use Ctrl+Z to undo partial routes.</b></p>";
+        html += "<p style='color: #ffaa00;'><b>Routing was cancelled before completion. Use Ctrl+Z to undo partial routes.</b></p>";
     } else if (stats.failedConnections == 0 && drcErrors == 0) {
-        html += "<p style='color: #55ff55;'><b>🎉 All net connections were routed successfully with 0 DRC errors!</b></p>";
+        html += "<p style='color: #55ff55;'><b>All net connections were routed successfully with 0 DRC errors!</b></p>";
     } else if (stats.failedConnections == 0) {
-        html += QString("<p style='color: #ffaa00;'><b>⚠️ All connections routed, but DRC reported %1 error(s). Run DRC Panel to inspect.</b></p>").arg(drcErrors);
+        html += QString("<p style='color: #ffaa00;'><b>All connections routed, but DRC reported %1 error(s). Run DRC Panel to inspect.</b></p>").arg(drcErrors);
     } else {
-        html += "<p style='color: #ffaa00;'><b>⚠️ Some dense connections could not be routed. Try reducing grid resolution or increasing rip-up rounds.</b></p>";
+        html += "<p style='color: #ffaa00;'><b>Some dense connections could not be routed. Try reducing grid resolution or increasing rip-up rounds.</b></p>";
     }
 
     m_resultsEdit->setHtml(html);
