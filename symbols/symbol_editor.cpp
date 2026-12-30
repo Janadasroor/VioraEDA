@@ -526,12 +526,19 @@ void SymbolEditor::applyTheme() {
         "QMenuBar::item:selected { background-color: %9; }"
         "QMenu { background-color: %2; color: %3; border: 1px solid %5; }"
         "QMenu::item:selected { background-color: %10; color: %11; }"
-        "QMainWindow::separator { background-color: %5; width: 2px; height: 2px; }"
+        "QMainWindow::separator { background-color: %5; width: 1px; height: 1px; }"
         "QMainWindow::separator:hover { background-color: %6; }"
-        "QDockWidget { color: %3; font-weight: 700; font-size: 11px; }"
-        "QDockWidget::title { background-color: %2; padding: 8px 10px; border-bottom: 1px solid %5; text-align: left; }"
-        "QTabBar::tab { background-color: %2; color: %4; border: 1px solid %5; padding: 6px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; margin: 1px; }""QTabBar::tab:left, QTabBar::tab:right { min-width: 26px; min-height: 82px; padding: 8px 3px; }"
-        "QTabBar::tab:selected { background-color: %1; color: %3; border-color: %6; font-weight: 700; }"
+        "QDockWidget { color: %3; font-weight: 700; font-size: 10px; }"
+        "QDockWidget::title { background-color: %2; padding: 5px 8px; border-bottom: 1px solid %5; text-align: left; }"
+        "QWidget#studioDockTitle { background-color: %2; border-bottom: 1px solid %5; }"
+        "QLabel#studioDockTitleLabel { background: transparent; color: %4; font-size: 10px; font-weight: 700; letter-spacing: 0.9px; }"
+        "QToolButton#studioDockCloseBtn { background: transparent; color: %4; border: none; border-radius: 3px; font-size: 12px; font-weight: 600; padding: 0px; min-width: 18px; max-width: 18px; min-height: 18px; max-height: 18px; }"
+        "QToolButton#studioDockCloseBtn:hover { background-color: %9; color: %3; }"
+        "QTabBar::tab { background-color: %2; color: %4; border: none; border-bottom: 1px solid %5; padding: 5px 9px; font-size: 10px; font-weight: 600; border-radius: 0px; margin: 0px; }"
+        "QTabBar::tab:left, QTabBar::tab:right { min-width: 22px; min-height: 66px; padding: 6px 2px; border: none; border-bottom: 1px solid %5; }"
+        "QTabBar::tab:selected { background-color: %1; color: %3; font-weight: 700; }"
+        "QTabBar::tab:left:selected { border-left: 2px solid %6; }"
+        "QTabBar::tab:right:selected { border-right: 2px solid %6; }"
         "QTabBar::tab:hover:!selected { background-color: %9; color: %3; }"
         "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
         "QScrollBar::handle:vertical { background: %5; min-height: 28px; border-radius: 4px; }"
@@ -621,22 +628,23 @@ void SymbolEditor::applyTheme() {
         ).arg(focusColor);
     }
     toolbarStyle += QString(
-        "QToolBar#TopToolbar { spacing: 4px; padding: 4px 8px; }"
-        "QToolBar#TopToolbar QToolButton { color: %1; min-width: 28px; min-height: 28px; padding: 5px; border-radius: 6px; }"
-        "QToolBar#LeftToolBar { spacing: 4px; padding: 6px 4px; }"
-        "QToolBar#LeftToolBar QToolButton { color: %1; min-width: 32px; min-height: 32px; padding: 6px; border-radius: 7px; }"
+        "QToolBar#TopToolbar { spacing: 2px; padding: 3px 8px; }"
+        "QToolBar#TopToolbar QToolButton { color: %1; min-width: 24px; min-height: 24px; padding: 4px; border-radius: 4px; }"
+        "QToolBar#LeftToolBar { spacing: 3px; padding: 5px 3px; }"
+        "QToolBar#LeftToolBar QToolButton { color: %1; min-width: 28px; min-height: 28px; padding: 5px; border-radius: 5px; }"
         "QToolButton:checked { color: %1; }"
     ).arg(theme->type() == PCBTheme::Light ? textSec : fg);
     {
-        const QString tbPillBg = isLight ? "#f1f5f9" : (isEng ? "#0f1a2e" : "#232730");
-        const QString tbPillHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#323a4c");
+        const QString tbPillBg = isLight ? "#f1f5f9" : (isEng ? "#0f1a2e" : "#1e2128");
+        const QString tbPillHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#282c36");
         const QString tbPillAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+        const QString tbCheckedBg = isLight ? "rgba(37,99,235,0.12)" : (isEng ? "rgba(6,182,212,0.16)" : "rgba(59,130,246,0.16)");
         toolbarStyle += QString(
-            "QPushButton#tbPillBtn { background-color: %1; color: %2; border: 1px solid %3; border-radius: 5px; padding: 3px 9px; font-size: 11px; font-weight: 600; min-height: 22px; }"
+            "QPushButton#tbPillBtn { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
             "QPushButton#tbPillBtn:hover { background-color: %4; border-color: %5; }"
-            "QPushButton#tbPillBtn:checked { background-color: %5; color: #ffffff; border-color: %5; }"
-            "QComboBox#tbPillCombo { background-color: %1; color: %2; border: 1px solid %3; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600; min-height: 22px; min-width: 44px; }"
-        ).arg(tbPillBg, fg, border, tbPillHover, tbPillAccent);
+            "QPushButton#tbPillBtn:checked { background-color: %6; color: %5; border-color: %5; }"
+            "QComboBox#tbPillCombo { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 2px 7px; font-size: 11px; font-weight: 600; min-height: 20px; min-width: 42px; }"
+        ).arg(tbPillBg, fg, border, tbPillHover, tbPillAccent, tbCheckedBg);
     }
     if (m_toolbar) m_toolbar->setStyleSheet(toolbarStyle);
     if (m_leftToolbar) m_leftToolbar->setStyleSheet(toolbarStyle);
@@ -704,18 +712,17 @@ void SymbolEditor::applyTheme() {
     retintActionList(m_distributeActions);
     
     if (m_statusBar) {
-        const QString pillBg = isLight ? "#e2e8f0" : (isEng ? "#0f1a2e" : "#232730");
-        const QString statusBg = isLight ? "#f1f5f9" : (isEng ? "#080f1d" : "#14161b");
-        const QString statusAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+        const QString statusBg = isLight ? "#f8fafc" : (isEng ? "#080f1d" : "#12141a");
+        const QString statusAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#60a5fa");
         m_statusBar->setStyleSheet(QString(
-            "QStatusBar { background-color: %1; color: %2; border-top: 1px solid %3; font-size: 11px; min-height: 28px; max-height: 28px; padding: 0 8px; }"
+            "QStatusBar { background-color: %1; color: %2; border-top: 1px solid %3; font-size: 10px; min-height: 24px; max-height: 24px; padding: 0 8px; }"
             "QStatusBar::item { border: none; }"
-            "QStatusBar QLabel { background: transparent; color: %2; font-size: 11px; padding: 0 4px; }"
-            "QStatusBar QLabel#statusPill { background-color: %4; color: %2; border: 1px solid %3; border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 600; }"
-            "QStatusBar QLabel#statusAccentPill { background-color: %4; color: %5; border: 1px solid %3; border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 700; }"
-            "QStatusBar QComboBox { background: %6; color: %2; border: 1px solid %3; border-radius: 4px; font-size: 10px; font-weight: 600; padding: 1px 6px; min-height: 18px; }"
-            "QStatusBar QComboBox:focus { border-color: %5; }"
-        ).arg(statusBg, fg, border, pillBg, statusAccent, inputBg));
+            "QStatusBar QLabel { background: transparent; color: %2; font-size: 10px; padding: 0 4px; }"
+            "QStatusBar QLabel#statusPill { background: transparent; color: %2; border: none; border-left: 1px solid %3; padding: 0 8px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 500; }"
+            "QStatusBar QLabel#statusAccentPill { background: transparent; color: %4; border: none; border-left: 1px solid %3; padding: 0 8px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 700; }"
+            "QStatusBar QComboBox { background: %5; color: %2; border: 1px solid %3; border-radius: 3px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 600; padding: 0px 5px; min-height: 16px; max-height: 18px; }"
+            "QStatusBar QComboBox:focus { border-color: %4; }"
+        ).arg(statusBg, fg, border, statusAccent, inputBg));
     }
     
     {
@@ -1368,8 +1375,40 @@ void SymbolEditor::setupUI() {
     tabifyDockWidget(pinDock, codeDock);
     tabifyDockWidget(codeDock, srcDock);
     pinDock->raise();
-    resizeDocks({libDock, m_propsDock}, {295, 315}, Qt::Horizontal);
-    resizeDocks({pinDock}, {205}, Qt::Vertical);
+
+    auto installStudioDockHeader = [](QDockWidget* dock, const QString& title) {
+        if (!dock) return;
+        auto* hdr = new QWidget(dock);
+        hdr->setObjectName("studioDockTitle");
+        hdr->setFixedHeight(26);
+        auto* lay = new QHBoxLayout(hdr);
+        lay->setContentsMargins(10, 0, 6, 0);
+        lay->setSpacing(4);
+        auto* lbl = new QLabel(title.toUpper(), hdr);
+        lbl->setObjectName("studioDockTitleLabel");
+        auto* closeBtn = new QToolButton(hdr);
+        closeBtn->setObjectName("studioDockCloseBtn");
+        closeBtn->setText(QString::fromUtf8("×"));
+        closeBtn->setToolTip("Close panel");
+        closeBtn->setCursor(Qt::PointingHandCursor);
+        QObject::connect(closeBtn, &QToolButton::clicked, dock, &QDockWidget::close);
+        lay->addWidget(lbl);
+        lay->addStretch();
+        lay->addWidget(closeBtn);
+        dock->setTitleBarWidget(hdr);
+    };
+    installStudioDockHeader(m_propsDock, "Properties");
+    installStudioDockHeader(libDock, "Library");
+    installStudioDockHeader(wizDock, "IC Wizard");
+    installStudioDockHeader(pinDock, "Pins");
+    installStudioDockHeader(codeDock, "JSON");
+    installStudioDockHeader(srcDock, "SRC");
+
+    resizeDocks({libDock, wizDock, m_propsDock}, {264, 264, 268}, Qt::Horizontal);
+    resizeDocks({pinDock}, {180}, Qt::Vertical);
+    QTimer::singleShot(0, this, [this, libDock, wizDock]() {
+        resizeDocks({libDock, wizDock, m_propsDock}, {264, 264, 268}, Qt::Horizontal);
+    });
 
     m_statusBar = new QStatusBar(this);
     setStatusBar(m_statusBar);
@@ -1469,22 +1508,8 @@ void SymbolEditor::setupUI() {
     connect(tbGridCombo, &QComboBox::currentTextChanged, this, &SymbolEditor::onGridSizeChanged);
     m_toolbar->addWidget(tbGridCombo);
 
-    // Grid Style toggle (Dots / Lines)
-    m_tbGridStyleBtn = new QPushButton("Dots", this);
-    m_tbGridStyleBtn->setObjectName("tbPillBtn");
-    m_tbGridStyleBtn->setCursor(Qt::PointingHandCursor);
-    m_tbGridStyleBtn->setToolTip("Toggle Grid Style (Dots / Lines)");
-    connect(m_tbGridStyleBtn, &QPushButton::clicked, this, [this]() {
-        if (!m_canvas) return;
-        const bool toLines = (m_canvas->gridStyle() == SymbolEditorView::Dots);
-        m_canvas->setGridStyle(toLines ? SymbolEditorView::Lines : SymbolEditorView::Dots);
-        const QString lbl = toLines ? "Lines" : "Dots";
-        if (m_tbGridStyleBtn) m_tbGridStyleBtn->setText(lbl);
-        if (m_hudGridBtn)     m_hudGridBtn->setText(lbl);
-    });
-    m_toolbar->addWidget(m_tbGridStyleBtn);
-
-    // Snap-to-Grid toggle
+    // Snap-to-Grid toggle (Dots/Lines and Center 0,0 live exclusively in the bottom canvas HUD)
+    m_tbGridStyleBtn = nullptr;
     m_tbSnapBtn = new QPushButton("Snap", this);
     m_tbSnapBtn->setObjectName("tbPillBtn");
     m_tbSnapBtn->setCheckable(true);
@@ -1496,14 +1521,6 @@ void SymbolEditor::setupUI() {
         if (statusBar()) statusBar()->showMessage(on ? "Grid snap: ON" : "Grid snap: OFF", 1500);
     });
     m_toolbar->addWidget(m_tbSnapBtn);
-
-    // Center Symbol at Origin (0,0)
-    auto* centerOriginBtn = new QPushButton("Center 0,0", this);
-    centerOriginBtn->setObjectName("tbPillBtn");
-    centerOriginBtn->setCursor(Qt::PointingHandCursor);
-    centerOriginBtn->setToolTip("Center entire symbol on canvas origin (0, 0)");
-    connect(centerOriginBtn, &QPushButton::clicked, this, &SymbolEditor::onCenterSymbolAtOrigin);
-    m_toolbar->addWidget(centerOriginBtn);
 }
 
 #include <QApplication>
@@ -1747,7 +1764,7 @@ void SymbolEditor::createToolBar() {
 
     m_leftToolbar = new QToolBar("Drawing Tools", this);
     m_leftToolbar->setOrientation(Qt::Vertical);
-    m_leftToolbar->setIconSize(QSize(20, 20));
+    m_leftToolbar->setIconSize(QSize(17, 17));
     m_leftToolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_leftToolbar->setMovable(false);
     m_leftToolbar->setObjectName("LeftToolBar");
@@ -2043,7 +2060,7 @@ void SymbolEditor::setupCanvasHud() {
     for (QAction* act : m_alignActions) addHudBtn(act);
     for (QAction* act : m_distributeActions) addHudBtn(act);
     m_canvasHudAlign->adjustSize();
-    m_canvasHudAlign->show();
+    m_canvasHudAlign->hide();
 
     auto attachShadow = [](QWidget* w) {
         auto* fx = new QGraphicsDropShadowEffect(w);
@@ -3916,6 +3933,10 @@ void SymbolEditor::onSelectionChanged() {
     const int selCount = (m_canvas && m_canvas->scene()) ? m_canvas->scene()->selectedItems().size() : 0;
     for (QAction* a : m_alignActions)      if (a) a->setEnabled(selCount >= 2);
     for (QAction* a : m_distributeActions) if (a) a->setEnabled(selCount >= 3);
+    if (m_canvasHudAlign) {
+        m_canvasHudAlign->setVisible(selCount >= 2);
+        if (selCount >= 2) repositionCanvasHud();
+    }
 
     updatePropertiesPanel();
     if (m_canvas) m_canvas->updateResizeHandles();

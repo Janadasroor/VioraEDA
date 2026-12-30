@@ -97,69 +97,55 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
     // Detect dark vs light theme by canvas luminance
     bool isDark = bgColor.lightnessF() < 0.5;
 
-    QColor subColor = theme ? theme->gridSecondary() : QColor(120, 120, 130);
-    QColor mainColor = theme ? theme->gridPrimary() : QColor(180, 180, 190);
-    if (isDark) {
-        // Stronger contrast for dark canvas
-        subColor = QColor(100, 108, 122);
-        mainColor = QColor(150, 162, 182);
-    } else {
-        // Darker grid tones for light canvas
-        subColor = QColor(170, 178, 192);
-        mainColor = QColor(118, 128, 146);
-    }
-    subColor.setAlpha(isDark ? 235 : 225);
-    mainColor.setAlpha(isDark ? 255 : 245);
-
-    QColor dotColor = mainColor;
-    dotColor.setAlpha(isDark ? 255 : 255);
-
-    QPen minorPen(subColor, 0.0);
-    QPen majorPen(mainColor, 0.0);
-    minorPen.setCosmetic(true);
-    majorPen.setCosmetic(true);
+    QColor subColor = isDark ? QColor(115, 126, 146) : QColor(148, 163, 184);
+    QColor mainColor = isDark ? QColor(156, 168, 190) : QColor(100, 116, 139);
 
     const qreal majorStartX = std::floor(rect.left() / majorGrid) * majorGrid;
     const qreal majorStartY = std::floor(rect.top()  / majorGrid) * majorGrid;
 
     // ---- Minor & major grid lines (only when GridStyle::Lines) ----
     if (m_gridStyle == GridStyle::Lines) {
-    if (drawFine) {
-        painter->setPen(minorPen);
-        for (qreal y = startY; y < rect.bottom(); y += fineGrid) {
-            if (!qFuzzyIsNull(std::fmod(std::abs(y), majorGrid)))
-                painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
+        QColor lineSub = subColor;
+        lineSub.setAlpha(isDark ? 34 : 52);
+        QColor lineMain = mainColor;
+        lineMain.setAlpha(isDark ? 68 : 92);
+
+        QPen minorPen(lineSub, 0.0);
+        minorPen.setCosmetic(true);
+        QPen majorPen(lineMain, 0.0);
+        majorPen.setCosmetic(true);
+
+        if (drawFine) {
+            painter->setPen(minorPen);
+            for (qreal y = startY; y < rect.bottom(); y += fineGrid) {
+                if (!qFuzzyIsNull(std::fmod(std::abs(y), majorGrid)))
+                    painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
+            }
+            for (qreal x = startX; x < rect.right(); x += fineGrid) {
+                if (!qFuzzyIsNull(std::fmod(std::abs(x), majorGrid)))
+                    painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
+            }
         }
-        for (qreal x = startX; x < rect.right(); x += fineGrid) {
-            if (!qFuzzyIsNull(std::fmod(std::abs(x), majorGrid)))
-                painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
-        }
+
+        painter->setPen(majorPen);
+        for (qreal y = majorStartY; y < rect.bottom(); y += majorGrid)
+            painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
+        for (qreal x = majorStartX; x < rect.right(); x += majorGrid)
+            painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
     }
 
-    // ---- Major grid lines (thicker, fully opaque) ----
-    QPen majorThickPen(mainColor, 0.0);
-    majorThickPen.setCosmetic(true);
-    painter->setPen(majorThickPen);
-    for (qreal y = majorStartY; y < rect.bottom(); y += majorGrid)
-        painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
-    for (qreal x = majorStartX; x < rect.right(); x += majorGrid)
-        painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
-
-    }
-
-    // ---- Dots at every grid intersection (only when GridStyle::Dots) ----
+    // ---- Precision micro-dots at grid intersections (cosmetic pixel sizes) ----
     if (m_gridStyle == GridStyle::Dots) {
-        QPen dotPen(dotColor, 0);
-        dotPen.setCosmetic(true);
-        painter->setPen(dotPen);
         painter->setBrush(Qt::NoBrush);
-
         const qreal viewScale = std::abs(transform().m11());
         const qreal gridPixelSpacing = fineGrid * viewScale;
 
         if (gridPixelSpacing >= 10.0) {
-            // Draw dots at minor intersections
-            painter->setPen(QPen(subColor, 2.5, Qt::SolidLine, Qt::RoundCap));
+            QColor dotSub = subColor;
+            dotSub.setAlpha(isDark ? 66 : 96);
+            QPen minorDotPen(dotSub, 1.25, Qt::SolidLine, Qt::RoundCap);
+            minorDotPen.setCosmetic(true);
+            painter->setPen(minorDotPen);
             for (qreal x = startX; x < rect.right(); x += fineGrid) {
                 if (qFuzzyIsNull(std::fmod(std::abs(x), majorGrid))) continue;
                 for (qreal y = startY; y < rect.bottom(); y += fineGrid) {
@@ -167,8 +153,12 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
                     painter->drawPoint(QPointF(x, y));
                 }
             }
-            // Larger dots at major intersections
-            painter->setPen(QPen(mainColor, 4.0, Qt::SolidLine, Qt::RoundCap));
+
+            QColor dotMain = mainColor;
+            dotMain.setAlpha(isDark ? 128 : 168);
+            QPen majorDotPen(dotMain, 2.0, Qt::SolidLine, Qt::RoundCap);
+            majorDotPen.setCosmetic(true);
+            painter->setPen(majorDotPen);
             for (qreal x = majorStartX; x < rect.right(); x += majorGrid) {
                 for (qreal y = majorStartY; y < rect.bottom(); y += majorGrid) {
                     painter->drawPoint(QPointF(x, y));
@@ -177,44 +167,40 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
         }
     }
 
-    // ---- Origin crosshair (bright, visible) ----
-    QColor originColor = theme ? theme->accentColor() : QColor(0, 200, 255);
-    originColor.setAlpha(isDark ? 220 : 200);
-    QPen originPen(originColor, 0);
+    // ---- Restrained precision CAD origin reticle ----
+    QColor originColor = theme ? theme->accentColor() : QColor(59, 130, 246);
+    originColor.setAlpha(isDark ? 120 : 135);
+    QPen originPen(originColor, 1.0);
     originPen.setCosmetic(true);
     painter->setPen(originPen);
+    painter->setBrush(Qt::NoBrush);
 
-    qreal crossSize = majorGrid * 0.75;
-    painter->drawLine(QLineF(-crossSize, 0, crossSize, 0));
-    painter->drawLine(QLineF(0, -crossSize, 0, crossSize));
-
-    // Circle at origin
-    QColor originFill = originColor;
-    originFill.setAlpha(isDark ? 120 : 80);
-    painter->setBrush(originFill);
-    painter->drawEllipse(QPointF(0, 0), fineGrid * 0.75, fineGrid * 0.75);
-
-    // Subtle screen-invariant X / Y axis labels near origin
     const double pxScale = std::abs(transform().m11());
+    const qreal armLen = (pxScale > 1e-4) ? (18.0 / pxScale) : 14.0;
+    const qreal ringR  = (pxScale > 1e-4) ? (3.5 / pxScale) : 3.0;
+    painter->drawLine(QLineF(-armLen, 0, armLen, 0));
+    painter->drawLine(QLineF(0, -armLen, 0, armLen));
+    painter->drawEllipse(QPointF(0, 0), ringR, ringR);
+
     if (pxScale > 1e-4) {
         QColor axisColor = originColor;
-        axisColor.setAlpha(185);
-        QFont axisFont("Inter", 8, QFont::DemiBold);
+        axisColor.setAlpha(isDark ? 145 : 160);
+        QFont axisFont("Inter", 7, QFont::DemiBold);
         const qreal inv = 1.0 / pxScale;
         painter->save();
         painter->setPen(axisColor);
         painter->setFont(axisFont);
-        painter->translate(crossSize, 0);
+        painter->translate(armLen, 0);
         painter->scale(inv, inv);
-        painter->drawText(QPointF(4, 3), QStringLiteral("X"));
+        painter->drawText(QPointF(3, 3), QStringLiteral("X"));
         painter->restore();
 
         painter->save();
         painter->setPen(axisColor);
         painter->setFont(axisFont);
-        painter->translate(0, -crossSize);
+        painter->translate(0, -armLen);
         painter->scale(inv, inv);
-        painter->drawText(QPointF(4, -3), QStringLiteral("Y"));
+        painter->drawText(QPointF(3, -3), QStringLiteral("Y"));
         painter->restore();
     }
 }

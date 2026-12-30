@@ -645,17 +645,17 @@ void SymbolWizardPanel::setupUI() {
 
     auto* content = new QWidget(scrollArea);
     auto* mainLayout = new QVBoxLayout(content);
-    mainLayout->setContentsMargins(8, 8, 8, 10);
-    mainLayout->setSpacing(10);
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+    mainLayout->setSpacing(0);
 
     auto makeCard = [&](const QString& headerTitle, QWidget* parentW) -> std::pair<QFrame*, QVBoxLayout*> {
         auto* card = new QFrame(parentW);
-        card->setObjectName("studioCard");
+        card->setObjectName("cadSection");
         auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(10, 10, 10, 10);
-        cardLayout->setSpacing(8);
+        cardLayout->setContentsMargins(10, 8, 10, 9);
+        cardLayout->setSpacing(5);
         auto* hdr = new QLabel(headerTitle.toUpper(), card);
-        hdr->setObjectName("studioCardHeader");
+        hdr->setObjectName("cadSectionHeader");
         cardLayout->addWidget(hdr);
         return {card, cardLayout};
     };
@@ -687,16 +687,16 @@ void SymbolWizardPanel::setupUI() {
     browseLayout->addLayout(chipRow);
 
     auto* browseForm = new QFormLayout();
-    browseForm->setSpacing(6);
+    browseForm->setSpacing(4);
     browseForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
     m_wizardTemplateSearchEdit = new QLineEdit(browseCard);
-    m_wizardTemplateSearchEdit->setPlaceholderText("Filter templates (IC, NAND, FF...)");
+    m_wizardTemplateSearchEdit->setPlaceholderText("Filter templates...");
     m_wizardTemplateSearchEdit->setClearButtonEnabled(true);
 
     m_wizardTemplateCombo = new QComboBox(browseCard);
-    m_wizardTemplateCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    m_wizardTemplateCombo->setMinimumContentsLength(14);
+    m_wizardTemplateCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_wizardTemplateCombo->setMinimumContentsLength(10);
 
     browseForm->addRow("Search:", m_wizardTemplateSearchEdit);
     browseForm->addRow("Template:", m_wizardTemplateCombo);
@@ -714,7 +714,8 @@ void SymbolWizardPanel::setupUI() {
 
     m_wizardPreviewScene = new QGraphicsScene(this);
     m_wizardPreviewView = new QGraphicsView(m_wizardPreviewScene, browseCard);
-    m_wizardPreviewView->setMinimumHeight(176);
+    m_wizardPreviewView->setMinimumHeight(132);
+    m_wizardPreviewView->setMaximumHeight(144);
     m_wizardPreviewView->setRenderHint(QPainter::Antialiasing, true);
     m_wizardPreviewView->setFrameShape(QFrame::NoFrame);
     m_wizardPreviewView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -734,7 +735,7 @@ void SymbolWizardPanel::setupUI() {
     // 2. Manual Generator Settings Card
     auto [genCard, genLayout] = makeCard("Generator Settings", content);
     auto* genForm = new QFormLayout();
-    genForm->setSpacing(6);
+    genForm->setSpacing(4);
 
     m_wizardStyleCombo = new QComboBox(genCard);
     m_wizardStyleCombo->addItems({"Dual (DIP/SOIC)", "Quad (QFP/QFN)"});
@@ -763,7 +764,7 @@ void SymbolWizardPanel::setupUI() {
     auto* wizBtn = new QPushButton("Generate Symbol", genCard);
     wizBtn->setObjectName("primaryBtn");
     wizBtn->setCursor(Qt::PointingHandCursor);
-    wizBtn->setMinimumHeight(34);
+    wizBtn->setMinimumHeight(26);
     connect(wizBtn, &QPushButton::clicked, this, &SymbolWizardPanel::onWizardGenerate);
     genLayout->addWidget(wizBtn);
 
@@ -772,7 +773,7 @@ void SymbolWizardPanel::setupUI() {
     // 3. Import & Library Actions Card (compact 2x2 grid)
     auto [actCard, actLayout] = makeCard("Import & Templates", content);
     auto* actGrid = new QGridLayout();
-    actGrid->setSpacing(6);
+    actGrid->setSpacing(4);
 
     auto* importSubcktBtn2 = new QPushButton("SPICE .subckt", actCard);
     importSubcktBtn2->setCursor(Qt::PointingHandCursor);
@@ -852,68 +853,71 @@ void SymbolWizardPanel::applyTheme() {
 
     setStyleSheet(QString(
         "SymbolWizardPanel { background-color: %1; }"
-        "QFrame#studioCard {"
-        "  background-color: %2;"
-        "  border: 1px solid %3;"
-        "  border-radius: 8px;"
-        "}"
-        "QLabel#studioCardHeader {"
+        "QFrame#cadSection {"
         "  background: transparent;"
-        "  color: %4;"
-        "  font-size: 10px;"
+        "  border: none;"
+        "  border-bottom: 1px solid %2;"
+        "  border-radius: 0px;"
+        "}"
+        "QLabel#cadSectionHeader {"
+        "  background: transparent;"
+        "  color: %5;"
+        "  font-size: 9px;"
         "  font-weight: 700;"
-        "  letter-spacing: 0.7px;"
+        "  letter-spacing: 0.9px;"
         "}"
         "QLabel#wizardInfoTitle {"
         "  background: transparent;"
-        "  color: %5;"
+        "  color: %4;"
         "  font-size: 11px;"
         "  font-weight: 700;"
         "}"
         "QLabel#wizardInfoDesc {"
         "  background: transparent;"
-        "  color: %6;"
+        "  color: %5;"
         "  font-size: 10px;"
         "}"
         "QPushButton#wizardChipBtn {"
-        "  background-color: %7;"
-        "  color: %5;"
-        "  border: 1px solid %3;"
-        "  border-radius: 10px;"
-        "  padding: 3px 6px;"
-        "  font-size: 10px;"
+        "  background-color: %6;"
+        "  color: %4;"
+        "  border: 1px solid %2;"
+        "  border-radius: 3px;"
+        "  padding: 2px 4px;"
+        "  font-size: 9px;"
         "  font-weight: 600;"
         "}"
         "QPushButton#wizardChipBtn:hover {"
-        "  background-color: %8;"
-        "  border-color: %4;"
+        "  background-color: %7;"
+        "  border-color: %3;"
         "}"
         "QPushButton#primaryBtn {"
-        "  background-color: %4;"
+        "  background-color: %3;"
         "  color: #ffffff;"
         "  border: none;"
-        "  border-radius: 6px;"
-        "  padding: 7px 14px;"
-        "  font-size: 12px;"
+        "  border-radius: 4px;"
+        "  padding: 4px 10px;"
+        "  font-size: 11px;"
         "  font-weight: 700;"
         "}"
         "QPushButton#primaryBtn:hover {"
-        "  background-color: %9;"
+        "  background-color: %8;"
         "}"
         "QPushButton#secondaryAccentBtn {"
-        "  background-color: %10;"
+        "  background-color: %6;"
         "  color: %4;"
-        "  border: 1px solid %4;"
-        "  border-radius: 6px;"
-        "  padding: 6px 12px;"
-        "  font-size: 11px;"
+        "  border: 1px solid %2;"
+        "  border-radius: 3px;"
+        "  padding: 3px 8px;"
+        "  font-size: 10px;"
         "  font-weight: 600;"
         "}"
         "QPushButton#secondaryAccentBtn:hover {"
-        "  background-color: %4;"
-        "  color: #ffffff;"
+        "  background-color: %7;"
+        "  border-color: %3;"
         "}"
-    ).arg(bg, cardBg, border, accent, fg, muted, chipBg, chipHover, accentHover).replace("%10", secBtnBg));
+        "QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { padding: 2px 6px; font-size: 11px; border-radius: 3px; }"
+        "QPushButton { padding: 3px 6px; font-size: 10px; border-radius: 3px; }"
+    ).arg(bg, border, accent, fg, muted, chipBg, chipHover, accentHover));
 
     if (m_wizardPreviewView) {
         m_wizardPreviewView->setBackgroundBrush(QBrush(QColor(previewBg)));
@@ -1025,7 +1029,10 @@ void SymbolWizardPanel::updateWizardTemplatePreview() {
     } else if (tpl->kind == "symbol" && !tpl->symbolJson.isEmpty()) {
         previewDef = SymbolDefinition::fromJson(tpl->symbolJson);
     } else {
-        previewDef = buildIcTemplateSymbol(*tpl,
+        WizardTemplateDef previewTpl = *tpl;
+        if (previewTpl.pitch < 20.0) previewTpl.pitch = 20.0;
+        if (previewTpl.width < 68.0) previewTpl.width = 68.0;
+        previewDef = buildIcTemplateSymbol(previewTpl,
                                            tpl->defaultSymbolName.isEmpty() ? tpl->name : tpl->defaultSymbolName,
                                            tpl->defaultPrefix.isEmpty() ? "U" : tpl->defaultPrefix,
                                            tpl->defaultCategory.isEmpty() ? "IC" : tpl->defaultCategory);
