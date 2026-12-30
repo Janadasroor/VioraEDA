@@ -31,6 +31,7 @@ public:
     void endUpdate();
     void applyTheme();
     void setCustomEmptyWidget(QWidget* widget);
+    void setEmptyStateText(const QString& hint, const QString& shortcuts = QString());
 
 Q_SIGNALS:
     // Emitted when a property changes. 

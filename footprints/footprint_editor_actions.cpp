@@ -464,11 +464,18 @@ void FootprintEditor::onSelectionChanged() {
     updateCanvasHudInfo();
 }
 
-void FootprintEditor::onZoomIn() { m_view->scale(1.2, 1.2); }
-void FootprintEditor::onZoomOut() { m_view->scale(1/1.2, 1/1.2); }
-void FootprintEditor::onZoomFit() { 
+void FootprintEditor::onZoomIn() {
+    m_view->scale(1.2, 1.2);
+    m_view->notifyZoomChanged();
+}
+void FootprintEditor::onZoomOut() {
+    m_view->scale(1/1.2, 1/1.2);
+    m_view->notifyZoomChanged();
+}
+void FootprintEditor::onZoomFit() {
     if (m_scene->items().isEmpty()) m_view->fitInView(QRectF(-5, -5, 10, 10), Qt::KeepAspectRatio);
-    else m_view->fitInView(m_scene->itemsBoundingRect(), Qt::KeepAspectRatio); 
+    else m_view->fitInView(m_scene->itemsBoundingRect(), Qt::KeepAspectRatio);
+    m_view->notifyZoomChanged();
 }
 
 void FootprintEditor::onOpenWizard() {
@@ -1129,6 +1136,7 @@ void FootprintEditor::onRunDRC() {
             }
         }
     }
+    setConsoleExpanded(true);
     if (m_bottomTabWidget && m_ruleList) {
         m_bottomTabWidget->setCurrentWidget(m_ruleList);
     }

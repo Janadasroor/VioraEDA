@@ -482,6 +482,7 @@ void FootprintEditor::closeEvent(QCloseEvent* event) {
     state["leftToolbarVisible"] = m_leftToolbar && !m_leftToolbar->isHidden();
     state["leftNavigatorVisible"] = m_leftNavigatorPanel && !m_leftNavigatorPanel->isHidden();
     state["bottomPanelVisible"] = m_bottomPanel && !m_bottomPanel->isHidden();
+    state["consoleExpanded"] = m_bottomTabWidget && !m_bottomTabWidget->isHidden();
     state["rightPanelVisible"] = m_rightPanel && !m_rightPanel->isHidden();
     state["leftTabIndex"] = m_leftTabWidget ? m_leftTabWidget->currentIndex() : 0;
     state["rightTabIndex"] = m_rightTabWidget ? m_rightTabWidget->currentIndex() : 0;

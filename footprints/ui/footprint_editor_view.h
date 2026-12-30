@@ -27,6 +27,8 @@ public:
     bool snapToGridEnabled() const { return m_snapToGrid; }
     void setCrosshairEnabled(bool enabled) { m_crosshairEnabled = enabled; viewport()->update(); }
     bool isCrosshairEnabled() const { return m_crosshairEnabled; }
+    double zoomPercent() const { return transform().m11() * 10.0; }
+    void notifyZoomChanged() { emit zoomChanged(zoomPercent()); viewport()->update(); }
     
 signals:
     void toolCancelled();
@@ -39,6 +41,7 @@ signals:
     void rectResizeFinished(QPointF scenePos);
     void contextMenuRequested(QPoint pos);
     void originDragFinished(QPointF scenePos);
+    void zoomChanged(double percent);
     
 protected:
     void mousePressEvent(QMouseEvent* event) override;

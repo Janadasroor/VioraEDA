@@ -33,6 +33,9 @@
         <file>icons/tool_hand.svg</file>
         <file>icons/file_fluxscript.svg</file>
         <file>icons/arrow_down.svg</file>
+        <file>icons/arrow_down_dark.svg</file>
+        <file>icons/tool_array.svg</file>
+        <file>icons/tool_mirror_pair.svg</file>
         <file>icons/tool_select.svg</file>
         <file>icons/tool_wire.svg</file>
         <file>icons/tool_zoom_area.svg</file>

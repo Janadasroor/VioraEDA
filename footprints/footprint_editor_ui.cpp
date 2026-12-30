@@ -34,6 +34,7 @@
 #include <cmath>
 #include <algorithm>
 #include <QGraphicsTextItem>
+#include <QGraphicsDropShadowEffect>
 #include <QScrollBar>
 #include <QWheelEvent>
 #include <QFileDialog>
@@ -268,10 +269,11 @@ void FootprintEditor::setupUI() {
     createToolBar();
     mainLayout->addWidget(m_toolbar);
     
-    // Create separator
+    // Create separator (hidden when toolbar uses flush bottom border)
     m_topSeparator = new QFrame();
     m_topSeparator->setFrameShape(QFrame::HLine);
     m_topSeparator->setFixedHeight(1);
+    m_topSeparator->hide();
     mainLayout->addWidget(m_topSeparator);
     
     // Main Content (View + Lateral Toolbars + Side Panel)
@@ -284,7 +286,7 @@ void FootprintEditor::setupUI() {
     
     // -- Left Navigator --
     m_leftTabWidget = new QTabWidget();
-    m_leftTabWidget->setFixedWidth(300);
+    m_leftTabWidget->setFixedWidth(256);
     m_leftTabWidget->setDocumentMode(true);
     m_leftTabWidget->setTabPosition(QTabWidget::North);
     m_leftTabWidget->setStyleSheet(
@@ -354,7 +356,7 @@ void FootprintEditor::setupUI() {
     
     // -- Right Side Configuration Panel --
     QScrollArea* sideScroll = new QScrollArea();
-    sideScroll->setFixedWidth(360);
+    sideScroll->setFixedWidth(316);
     sideScroll->setWidgetResizable(true);
     sideScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_rightPanel = sideScroll;
@@ -364,22 +366,13 @@ void FootprintEditor::setupUI() {
     QWidget* sideWidget = m_sideWidget;
     
     QVBoxLayout* sideLayout = new QVBoxLayout(sideWidget);
-    sideLayout->setContentsMargins(15, 15, 15, 15);
-    sideLayout->setSpacing(15);
+    sideLayout->setContentsMargins(10, 10, 10, 10);
+    sideLayout->setSpacing(10);
     
     m_rightTabWidget = new QTabWidget();
     m_rightTabWidget->setDocumentMode(true);
-    m_rightTabWidget->setTabPosition(QTabWidget::East);
+    m_rightTabWidget->setTabPosition(QTabWidget::North);
     m_rightTabWidget->tabBar()->setExpanding(false);
-    m_rightTabWidget->tabBar()->setUsesScrollButtons(true);
-    m_rightTabWidget->tabBar()->setElideMode(Qt::ElideRight);
-    m_rightTabWidget->tabBar()->setFixedWidth(28);
-    m_rightTabWidget->setStyleSheet(
-        "QTabWidget::pane { border: 1px solid #1e1e1e; border-right: none; background-color: #2b2b2b; }"
-        "QTabBar::tab { background-color: #2d2d2d; color: #9ca3af; border: 1px solid #3f3f46; border-left: none; "
-        "border-top-right-radius: 4px; border-bottom-right-radius: 4px; padding: 2px 2px; min-width: 24px; min-height: 64px; font-weight: 600; }"
-        "QTabBar::tab:selected { background-color: #2b2b2b; color: #e5e7eb; border-right: 3px solid #10b981; }"
-        "QTabBar::tab:hover:!selected { background-color: #3f3f46; }");
 
     // 1. Identity Group
     QGroupBox* infoGroup = new QGroupBox("Footprint Metadata");
@@ -437,7 +430,7 @@ void FootprintEditor::setupUI() {
     
     // Bottom Action Bar
     QHBoxLayout* actionLayout = new QHBoxLayout();
-    actionLayout->setSpacing(10);
+    actionLayout->setSpacing(6);
     
     m_closeBtn = new QPushButton("Close");
     m_cloneBtn = new QPushButton("Clone...");
@@ -461,28 +454,42 @@ void FootprintEditor::setupUI() {
 
     mainLayout->addLayout(contentLayout);
     
-    // Bottom Console
+    // Bottom Console (collapsed by default to maximize CAD canvas area)
     QWidget* bottomConsole = new QWidget(this);
     QVBoxLayout* bottomLayout = new QVBoxLayout(bottomConsole);
     bottomLayout->setContentsMargins(0, 0, 0, 0);
     bottomLayout->setSpacing(0);
 
-    m_statusLabel = new QLabel("Ready | Grid: 1.27mm");
-    m_statusLabel->setStyleSheet("background-color: #1e1e1e; border-top: 1px solid #3c3c3c; padding: 4px 15px; color: #cccccc; font-size: 11px;");
-    bottomLayout->addWidget(m_statusLabel);
+    m_statusBarFrame = new QFrame(bottomConsole);
+    m_statusBarFrame->setObjectName("fpStatusBar");
+    m_statusBarFrame->setFixedHeight(28);
+    auto* statusRow = new QHBoxLayout(m_statusBarFrame);
+    statusRow->setContentsMargins(12, 0, 10, 0);
+    statusRow->setSpacing(8);
+
+    m_statusLabel = new QLabel("Ready  |  Grid: 1.27 mm  |  Snap: ON", m_statusBarFrame);
+    m_statusLabel->setObjectName("fpStatusLabel");
+    statusRow->addWidget(m_statusLabel, 1);
+
+    m_consoleToggleBtn = new QPushButton("Console (JSON / DRC) ▴", m_statusBarFrame);
+    m_consoleToggleBtn->setObjectName("fpConsoleToggleBtn");
+    m_consoleToggleBtn->setCheckable(true);
+    m_consoleToggleBtn->setChecked(false);
+    m_consoleToggleBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_consoleToggleBtn, &QPushButton::toggled, this, &FootprintEditor::setConsoleExpanded);
+    statusRow->addWidget(m_consoleToggleBtn);
+    bottomLayout->addWidget(m_statusBarFrame);
 
     m_bottomTabWidget = new QTabWidget(bottomConsole);
     m_bottomTabWidget->setDocumentMode(true);
-    m_bottomTabWidget->setStyleSheet(
-        "QTabWidget::pane { border: 1px solid #1e1e1e; border-top: none; background-color: #1f1f1f; }"
-        "QTabBar::tab { background-color: #2d2d30; color: #9ca3af; padding: 6px 12px; border: 1px solid #1e1e1e; }"
-        "QTabBar::tab:selected { background-color: #1f1f1f; color: #e5e7eb; border-bottom: 2px solid #10b981; }");
+    m_bottomTabWidget->setMaximumHeight(190);
     m_codePreview = new QTextEdit(bottomConsole);
     m_codePreview->setReadOnly(true);
     m_codePreview->setFont(QFont("Monospace", 9));
     m_ruleList = new QListWidget(bottomConsole);
     m_bottomTabWidget->addTab(m_codePreview, "JSON Source");
     m_bottomTabWidget->addTab(m_ruleList, "Rule Checker");
+    m_bottomTabWidget->setVisible(false);
     bottomLayout->addWidget(m_bottomTabWidget);
 
     m_bottomPanel = bottomConsole;
@@ -491,7 +498,8 @@ void FootprintEditor::setupUI() {
     // Connect View Signals
     connect(m_view, &FootprintEditorView::pointClicked, [this](QPointF pos){
          if (m_currentTool == ZoomArea) {
-             m_view->scale(1/1.2, 1/1.2); 
+             m_view->scale(1/1.2, 1/1.2);
+             m_view->notifyZoomChanged();
              return;
          }
          
@@ -552,6 +560,7 @@ void FootprintEditor::setupUI() {
         if (m_currentTool == ZoomArea) {
              QRectF rect(start, end);
              m_view->fitInView(rect.normalized(), Qt::KeepAspectRatio);
+             m_view->notifyZoomChanged();
              m_view->setCurrentTool(Select);
              m_currentTool = Select;
              return;
@@ -656,6 +665,7 @@ void FootprintEditor::setupUI() {
     connect(m_view, &FootprintEditorView::rectResizeUpdated, this, &FootprintEditor::onRectResizeUpdated);
     connect(m_view, &FootprintEditorView::rectResizeFinished, this, &FootprintEditor::onRectResizeFinished);
     connect(m_view, &FootprintEditorView::originDragFinished, this, &FootprintEditor::onSetAnchor);
+    connect(m_view, &FootprintEditorView::zoomChanged, this, &FootprintEditor::updateZoomHud);
     setupCanvasHud();
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &FootprintEditor::applyTheme);
     applyTheme();
@@ -671,7 +681,7 @@ void FootprintEditor::setupUI() {
         const QJsonObject state = QJsonDocument::fromJson(stateBytes).object();
         if (m_leftToolbar) m_leftToolbar->setVisible(state.value("leftToolbarVisible").toBool(true));
         if (m_leftNavigatorPanel) m_leftNavigatorPanel->setVisible(state.value("leftNavigatorVisible").toBool(true));
-        if (m_bottomPanel) m_bottomPanel->setVisible(state.value("bottomPanelVisible").toBool(true));
+        setConsoleExpanded(state.value("consoleExpanded").toBool(false));
         if (m_rightPanel) m_rightPanel->setVisible(state.value("rightPanelVisible").toBool(true));
         if (m_leftTabWidget) {
             const int idx = state.value("leftTabIndex").toInt(0);
@@ -721,7 +731,7 @@ void FootprintEditor::createToolBar() {
     // Top ToolBar (Settings, Utilities)
     m_toolbar = new QToolBar("Tools", this);
     m_toolbar->setObjectName("TopToolbar");
-    m_toolbar->setIconSize(QSize(20, 20));
+    m_toolbar->setIconSize(QSize(18, 18));
     m_toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_toolbar->setMovable(false);
     m_toolbar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -950,6 +960,7 @@ void FootprintEditor::createToolBar() {
     gridCombo->addItem("1.27 mm (50mil)", 1.27);
     gridCombo->addItem("2.54 mm (100mil)", 2.54);
     gridCombo->setCurrentText("1.27 mm (50mil)");
+    gridCombo->setMaximumWidth(134);
     m_toolbar->addWidget(gridCombo);
     
     connect(gridCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), [this, gridCombo](int index){
@@ -984,6 +995,7 @@ void FootprintEditor::createToolBar() {
     m_layerCombo->addItem("Inner Copper 3", FootprintPrimitive::Inner_Copper_3);
     m_layerCombo->addItem("Inner Copper 4", FootprintPrimitive::Inner_Copper_4);
     m_layerCombo->setCurrentIndex(0);
+    m_layerCombo->setMaximumWidth(136);
     m_toolbar->addWidget(m_layerCombo);
 
     connect(m_layerCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), [this](int index){
@@ -1025,13 +1037,15 @@ void FootprintEditor::createToolBar() {
     m_themedActions.append({flipV, ":/icons/flip_v.svg"});
     connect(flipV, &QAction::triggered, this, &FootprintEditor::onFlipVertical);
 
-    QAction* pairAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_array.png", false), "Mirror Pair");
+    QAction* pairAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_mirror_pair.svg"), "Mirror Pair");
+    m_themedActions.append({pairAct, ":/icons/tool_mirror_pair.svg"});
     pairAct->setToolTip("Create mirrored copies (with optional top/bottom layer swap)");
     connect(pairAct, &QAction::triggered, this, &FootprintEditor::onCreateMirroredPair);
 
     m_toolbar->addSeparator();
     
-    QAction* arrayAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_array.png", false), "Array Tool");
+    QAction* arrayAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_array.svg"), "Array Tool");
+    m_themedActions.append({arrayAct, ":/icons/tool_array.svg"});
     arrayAct->setToolTip("Create Linear or Circular Array of items");
     connect(arrayAct, &QAction::triggered, this, &FootprintEditor::onArrayTool);
 
@@ -1065,7 +1079,8 @@ void FootprintEditor::createToolBar() {
         menu.exec(QCursor::pos());
     });
 
-    QAction* drcAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_drc.png", false), "Check Footprint");
+    QAction* drcAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_drc.svg"), "Check Footprint");
+    m_themedActions.append({drcAct, ":/icons/tool_drc.svg"});
     drcAct->setToolTip("Run Footprint Rule Check (DRC)");
     connect(drcAct, &QAction::triggered, this, &FootprintEditor::onRunDRC);
 
@@ -1074,31 +1089,10 @@ void FootprintEditor::createToolBar() {
     importKiCadAct->setToolTip("Import KiCad footprint (.kicad_mod)");
     connect(importKiCadAct, &QAction::triggered, this, &FootprintEditor::onImportKicadFootprint);
 
-    QAction* view3DAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_3d.png", false), "3D View");
+    QAction* view3DAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_3d.svg"), "3D View");
+    m_themedActions.append({view3DAct, ":/icons/tool_3d.svg"});
     view3DAct->setToolTip("Open 3D preview for current footprint");
     connect(view3DAct, &QAction::triggered, this, &FootprintEditor::onOpen3DPreview);
-
-    auto makePanelIcon = [](const QString& type) -> QIcon {
-        QPixmap px(32, 32);
-        px.fill(Qt::transparent);
-        QPainter painter(&px);
-        painter.setRenderHint(QPainter::Antialiasing);
-        QColor color = Qt::white;
-        if (ThemeManager::theme()) {
-            color = ThemeManager::theme()->textColor();
-        }
-        painter.setPen(QPen(color, 2));
-        painter.drawRect(6, 8, 20, 16);
-        painter.setBrush(color);
-        if (type == "left") {
-            painter.drawRect(6, 8, 6, 16);
-        } else if (type == "bottom") {
-            painter.drawRect(6, 18, 20, 6);
-        } else if (type == "right") {
-            painter.drawRect(20, 8, 6, 16);
-        }
-        return QIcon(px);
-    };
 
     m_toolbar->addSeparator();
 
@@ -1113,15 +1107,13 @@ void FootprintEditor::createToolBar() {
         if (m_leftNavigatorPanel) m_leftNavigatorPanel->setVisible(visible);
     });
 
-    QAction* bottomToggle = new QAction(makeStudioPanelIcon("bottom"), "Toggle Bottom Panel", this);
-    m_panelToggleActions.append({bottomToggle, "bottom"});
-    bottomToggle->setToolTip("Toggle Bottom Panel");
-    bottomToggle->setCheckable(true);
-    bottomToggle->setChecked(true);
-    m_toolbar->addAction(bottomToggle);
-    connect(bottomToggle, &QAction::toggled, this, [this](bool visible) {
-        if (m_bottomPanel) m_bottomPanel->setVisible(visible);
-    });
+    m_bottomToggleAction = new QAction(makeStudioPanelIcon("bottom"), "Toggle Console (JSON / DRC)", this);
+    m_panelToggleActions.append({m_bottomToggleAction, "bottom"});
+    m_bottomToggleAction->setToolTip("Toggle Console (JSON / DRC)");
+    m_bottomToggleAction->setCheckable(true);
+    m_bottomToggleAction->setChecked(false);
+    m_toolbar->addAction(m_bottomToggleAction);
+    connect(m_bottomToggleAction, &QAction::toggled, this, &FootprintEditor::setConsoleExpanded);
 
     QAction* rightToggle = new QAction(makeStudioPanelIcon("right"), "Toggle Right Sidebar", this);
     m_panelToggleActions.append({rightToggle, "right"});
@@ -1159,6 +1151,9 @@ void FootprintEditor::createToolBar() {
 
 void FootprintEditor::createPropertiesPanel() {
     m_propertyEditor = new PropertyEditor();
+    m_propertyEditor->setEmptyStateText(
+        "Click a pad, outline, or label on the canvas\nto inspect and edit its properties.",
+        "P Pad   •   L Line   •   R Rect   •   C Circle   •   T Text");
     
     connect(m_propertyEditor, &PropertyEditor::propertyChanged, this, [this](const QString& name, const QVariant& value){
         QList<QGraphicsItem*> selected = m_scene->selectedItems();
@@ -1570,7 +1565,7 @@ void FootprintEditor::setupCanvasHud() {
     };
 
     makeBotBtn("-", "Zoom Out", &FootprintEditor::onZoomOut);
-    makeBotBtn("Fit", "Zoom to Fit Footprint", &FootprintEditor::onZoomFit);
+    m_hudZoomBtn = makeBotBtn("100%", "Zoom Level — Click to Fit Footprint", &FootprintEditor::onZoomFit, "hudZoomBtn");
     makeBotBtn("+", "Zoom In", &FootprintEditor::onZoomIn);
     makeBotBtn("DRC", "Run Footprint Rule Check (DRC)", &FootprintEditor::onRunDRC);
     makeBotBtn("3D", "Open 3D Footprint Preview", &FootprintEditor::onOpen3DPreview, "hudPrimaryBtn");
@@ -1620,8 +1615,40 @@ void FootprintEditor::setupCanvasHud() {
     m_canvasHudAlign->adjustSize();
     m_canvasHudAlign->show();
 
+    auto attachShadow = [](QWidget* w) {
+        auto* fx = new QGraphicsDropShadowEffect(w);
+        fx->setBlurRadius(14);
+        fx->setOffset(0, 3);
+        fx->setColor(QColor(0, 0, 0, 68));
+        w->setGraphicsEffect(fx);
+    };
+    attachShadow(m_canvasHudTop);
+    attachShadow(m_canvasHudBottom);
+    attachShadow(m_canvasHudAlign);
+
     updateCanvasHudInfo();
     updateAlignHudState();
+    updateZoomHud(m_view->zoomPercent());
+    repositionCanvasHud();
+}
+
+void FootprintEditor::setConsoleExpanded(bool expanded) {
+    if (m_bottomTabWidget) m_bottomTabWidget->setVisible(expanded);
+    if (m_consoleToggleBtn) {
+        const QSignalBlocker b(m_consoleToggleBtn);
+        m_consoleToggleBtn->setChecked(expanded);
+        m_consoleToggleBtn->setText(expanded ? "Console (JSON / DRC) ▾" : "Console (JSON / DRC) ▴");
+    }
+    if (m_bottomToggleAction) {
+        const QSignalBlocker b(m_bottomToggleAction);
+        m_bottomToggleAction->setChecked(expanded);
+    }
+}
+
+void FootprintEditor::updateZoomHud(double percent) {
+    if (!m_hudZoomBtn) return;
+    const int rounded = qMax(1, qRound(percent));
+    m_hudZoomBtn->setText(QString("%1%").arg(rounded));
     repositionCanvasHud();
 }
 
@@ -1630,18 +1657,18 @@ void FootprintEditor::repositionCanvasHud() {
     const QSize vp = m_view->viewport()->size();
     if (m_canvasHudTop) {
         m_canvasHudTop->adjustSize();
-        m_canvasHudTop->move(12, 12);
+        m_canvasHudTop->move(38, 30);
         m_canvasHudTop->raise();
     }
     if (m_canvasHudBottom) {
         m_canvasHudBottom->adjustSize();
-        m_canvasHudBottom->move(qMax(12, vp.width() - m_canvasHudBottom->width() - 12),
-                                qMax(12, vp.height() - m_canvasHudBottom->height() - 12));
+        m_canvasHudBottom->move(qMax(38, vp.width() - m_canvasHudBottom->width() - 12),
+                                qMax(30, vp.height() - m_canvasHudBottom->height() - 12));
         m_canvasHudBottom->raise();
     }
     if (m_canvasHudAlign) {
         m_canvasHudAlign->adjustSize();
-        m_canvasHudAlign->move(12, qMax(12, vp.height() - m_canvasHudAlign->height() - 12));
+        m_canvasHudAlign->move(38, qMax(30, vp.height() - m_canvasHudAlign->height() - 12));
         m_canvasHudAlign->raise();
     }
 }
@@ -1717,9 +1744,11 @@ void FootprintEditor::applyTheme() {
         "QDialog { background-color: @winBg; color: @fg; font-family: 'Inter', 'Segoe UI', sans-serif; }"
         "QGroupBox { border: 1px solid @border; border-radius: 6px; margin-top: 14px; padding-top: 14px; color: @fg; font-size: 12px; font-weight: 600; background-color: @panelBg; }"
         "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 6px; color: @accent; }"
-        "QLineEdit, QComboBox, QTreeWidget, QListWidget, QTextEdit, QSpinBox, QDoubleSpinBox { background-color: @inputBg; border: 1px solid @border; border-radius: 5px; padding: 4px 8px; color: @fg; selection-background-color: @accent; selection-color: #ffffff; font-size: 12px; }"
+        "QLineEdit, QComboBox, QListWidget, QTextEdit, QSpinBox, QDoubleSpinBox { background-color: @inputBg; border: 1px solid @border; border-radius: 5px; padding: 4px 8px; color: @fg; selection-background-color: @accent; selection-color: #ffffff; font-size: 12px; }"
+        "QTreeWidget { background-color: transparent; border: none; padding: 2px; color: @fg; font-size: 12px; }"
         "QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border: 1px solid @accent; }"
-        "QComboBox::drop-down { width: 18px; border-left: 1px solid @border; }"
+        "QComboBox::drop-down { border: none; width: 20px; background: transparent; }"
+        "QComboBox::down-arrow { image: url(@arrowIcon); width: 10px; height: 10px; }"
         "QComboBox QAbstractItemView { background-color: @inputBg; color: @fg; border: 1px solid @border; selection-background-color: @accent; selection-color: #ffffff; }"
         "QTreeWidget::item { padding: 3px 4px; border-radius: 4px; }"
         "QTreeWidget::item:hover { background-color: @hoverBg; }"
@@ -1746,17 +1775,18 @@ void FootprintEditor::applyTheme() {
         "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
         "QScrollArea { border: none; background-color: @panelBg; }"
     );
+    const QString arrowIcon = isLight ? ":/icons/arrow_down_dark.svg" : ":/icons/arrow_down.svg";
     rootCss.replace("@winBg", winBg).replace("@panelBg", panelBg).replace("@cardBg", cardBg)
            .replace("@inputBg", inputBg).replace("@hoverBg", hoverBg).replace("@border", border)
            .replace("@fg", fg).replace("@muted", muted).replace("@accent", accent)
-           .replace("@selBg", selBg).replace("@selFg", selFg);
+           .replace("@selBg", selBg).replace("@selFg", selFg).replace("@arrowIcon", arrowIcon);
     setStyleSheet(rootCss);
 
     if (m_toolbar) {
         QString topTbCss = QStringLiteral(
-            "QToolBar#TopToolbar { background-color: @panelBg; border: 1px solid @border; border-radius: 8px; margin: 4px 6px; padding: 3px 6px; spacing: 3px; }"
-            "QToolBar#TopToolbar::separator { background-color: @border; width: 1px; margin: 4px 5px; }"
-            "QToolBar#TopToolbar QToolButton { border-radius: 6px; padding: 4px; margin: 1px; background: transparent; border: 1px solid transparent; }"
+            "QToolBar#TopToolbar { background-color: @panelBg; border: none; border-bottom: 1px solid @border; border-radius: 0px; margin: 0px; padding: 3px 6px; spacing: 1px; }"
+            "QToolBar#TopToolbar::separator { background-color: @border; width: 1px; margin: 5px 3px; }"
+            "QToolBar#TopToolbar QToolButton { border-radius: 6px; padding: 3px; margin: 0px; background: transparent; border: 1px solid transparent; }"
             "QToolBar#TopToolbar QToolButton:hover { background-color: @hoverBg; border-color: @border; }"
             "QToolBar#TopToolbar QToolButton:checked { background-color: @selBg; border-color: @accent; }"
         );
@@ -1778,7 +1808,19 @@ void FootprintEditor::applyTheme() {
     if (m_layerChipsBar) m_layerChipsBar->setStyleSheet(QString("background-color: %1; border-bottom: 1px solid %2;").arg(panelBg, border));
     if (m_chipHintLabel) m_chipHintLabel->setStyleSheet(QString("color: %1; font-size: 11px; background: transparent;").arg(muted));
     if (m_sideWidget) m_sideWidget->setStyleSheet(QString("#SidePanel { background-color: %1; border-left: 1px solid %2; }").arg(panelBg, border));
-    if (m_statusLabel) m_statusLabel->setStyleSheet(QString("background-color: %1; border-top: 1px solid %2; padding: 4px 14px; color: %3; font-size: 11px; font-weight: 600;").arg(winBg, border, muted));
+    if (m_statusBarFrame) {
+        QString sbCss = QStringLiteral(
+            "QFrame#fpStatusBar { background-color: @winBg; border-top: 1px solid @border; }"
+            "QLabel#fpStatusLabel { background: transparent; color: @muted; font-size: 11px; font-weight: 600; font-family: 'JetBrains Mono', 'Monospace'; }"
+            "QPushButton#fpConsoleToggleBtn { background-color: @cardBg; color: @fg; border: 1px solid @border; border-radius: 4px; padding: 2px 10px; font-size: 10px; font-weight: 700; min-height: 18px; }"
+            "QPushButton#fpConsoleToggleBtn:hover { border-color: @accent; color: @accent; }"
+            "QPushButton#fpConsoleToggleBtn:checked { background-color: @selBg; color: @selFg; border-color: @accent; }"
+        );
+        sbCss.replace("@winBg", winBg).replace("@border", border).replace("@muted", muted)
+             .replace("@cardBg", cardBg).replace("@fg", fg).replace("@accent", accent)
+             .replace("@selBg", selBg).replace("@selFg", selFg);
+        m_statusBarFrame->setStyleSheet(sbCss);
+    }
 
     if (m_leftTabWidget) {
         QString ltCss = QStringLiteral(
@@ -1794,13 +1836,12 @@ void FootprintEditor::applyTheme() {
 
     if (m_rightTabWidget) {
         QString rtCss = QStringLiteral(
-            "QTabWidget::pane { border: 1px solid @border; border-right: none; border-radius: 6px; background-color: @winBg; }"
-            "QTabBar::tab { background-color: @cardBg; color: @muted; border: 1px solid @border; border-left: none; "
-            "border-top-right-radius: 5px; border-bottom-right-radius: 5px; padding: 4px 2px; min-width: 24px; min-height: 68px; font-weight: 700; font-size: 11px; }"
-            "QTabBar::tab:selected { background-color: @winBg; color: @accent; border-right: 3px solid @accent; }"
+            "QTabWidget::pane { border: none; background-color: transparent; }"
+            "QTabBar::tab { background-color: @cardBg; color: @muted; padding: 6px 12px; font-weight: 700; font-size: 11px; border: none; border-bottom: 2px solid transparent; }"
+            "QTabBar::tab:selected { background-color: @panelBg; color: @accent; border-bottom: 2px solid @accent; }"
             "QTabBar::tab:hover:!selected { background-color: @hoverBg; color: @fg; }"
         );
-        rtCss.replace("@border", border).replace("@winBg", winBg).replace("@cardBg", cardBg)
+        rtCss.replace("@panelBg", panelBg).replace("@cardBg", cardBg)
              .replace("@muted", muted).replace("@accent", accent).replace("@hoverBg", hoverBg).replace("@fg", fg);
         m_rightTabWidget->setStyleSheet(rtCss);
     }
@@ -1858,6 +1899,7 @@ void FootprintEditor::applyTheme() {
         QString botCss = QStringLiteral(
             "QFrame#canvasHudBottom { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
             "QPushButton { background: transparent; color: @fg; border: none; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+            "QPushButton#hudZoomBtn { font-family: 'JetBrains Mono', 'Monospace'; font-size: 11px; font-weight: 700; min-width: 44px; padding: 3px 6px; }"
             "QPushButton:hover { background-color: @hudHover; color: @accent; }"
             "QPushButton#hudPrimaryBtn { background-color: @accent; color: #ffffff; border-radius: 5px; padding: 3px 9px; font-weight: 700; }"
         );
@@ -1885,6 +1927,14 @@ void FootprintEditor::applyTheme() {
             if (m_hudAlignBottomBtn) m_hudAlignBottomBtn->setIcon(getThemeIcon(":/icons/tool_align_bottom.svg"));
             if (m_hudDistributeHBtn) m_hudDistributeHBtn->setIcon(getThemeIcon(":/icons/tool_distribute_h.svg"));
             if (m_hudDistributeVBtn) m_hudDistributeVBtn->setIcon(getThemeIcon(":/icons/tool_distribute_v.svg"));
+        }
+        const QColor shadowColor = isLight ? QColor(15, 23, 42, 34) : QColor(0, 0, 0, 88);
+        for (QWidget* hud : {static_cast<QWidget*>(m_canvasHudTop), static_cast<QWidget*>(m_canvasHudBottom), static_cast<QWidget*>(m_canvasHudAlign)}) {
+            if (hud) {
+                if (auto* fx = qobject_cast<QGraphicsDropShadowEffect*>(hud->graphicsEffect())) {
+                    fx->setColor(shadowColor);
+                }
+            }
         }
         updateCanvasHudInfo();
         updateAlignHudState();

@@ -165,6 +165,11 @@ PropertyEditor::PropertyEditor(QWidget *parent)
 
 PropertyEditor::~PropertyEditor() {}
 
+void PropertyEditor::setEmptyStateText(const QString& hint, const QString& shortcuts) {
+    if (m_emptyHint && !hint.isEmpty()) m_emptyHint->setText(hint);
+    if (m_emptyShortcuts && !shortcuts.isEmpty()) m_emptyShortcuts->setText(shortcuts);
+}
+
 void PropertyEditor::setCustomEmptyWidget(QWidget* widget) {
     if (!m_stack || !widget) return;
     if (m_emptyState && m_emptyState != widget) {

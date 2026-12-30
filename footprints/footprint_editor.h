@@ -179,6 +179,8 @@ private:
     void repositionCanvasHud();
     void updateCanvasHudInfo();
     void updateAlignHudState();
+    void updateZoomHud(double percent);
+    void setConsoleExpanded(bool expanded);
     
     // Current editing state
     // Current editing state
@@ -263,6 +265,9 @@ private:
     FootprintWizardPanel* m_wizardPanel;
 
     QLabel* m_statusLabel; // Status information
+    QFrame* m_statusBarFrame = nullptr;
+    QPushButton* m_consoleToggleBtn = nullptr;
+    QAction* m_bottomToggleAction = nullptr;
     QFrame* m_topSeparator = nullptr;
     QWidget* m_sideWidget = nullptr;
     QLabel* m_chipHintLabel = nullptr;
@@ -280,6 +285,7 @@ private:
     QLabel* m_hudFpMeta = nullptr;
     QLabel* m_hudLayerBadge = nullptr;
     QFrame* m_canvasHudBottom = nullptr;
+    QPushButton* m_hudZoomBtn = nullptr;
     QFrame* m_canvasHudAlign = nullptr;
     QLabel* m_hudSelBadge = nullptr;
     QToolButton* m_hudAlignLeftBtn = nullptr;
