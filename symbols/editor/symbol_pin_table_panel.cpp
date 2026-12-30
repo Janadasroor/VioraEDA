@@ -67,27 +67,30 @@ void SymbolPinTablePanel::setupUI() {
 }
 
 void SymbolPinTablePanel::createPinTable() {
-    m_pinTable = new QTableWidget(0, 7, this);
-    m_pinTable->setHorizontalHeaderLabels({"Number", "Name", "Type", "Orientation", "Length", "Swap", "Alts"});
-    m_pinTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_pinTable = new QTableWidget(0, 10, this);
+    m_pinTable->setHorizontalHeaderLabels({"#", "Name", "Type", "Ori", "Len", "Vis", "Swap", "Jumper", "Stacked", "Alts"});
+    m_pinTable->setAlternatingRowColors(true);
+    m_pinTable->verticalHeader()->setVisible(false);
+    auto* hdr = m_pinTable->horizontalHeader();
+    hdr->setSectionResizeMode(QHeaderView::ResizeToContents);
+    hdr->setSectionResizeMode(1, QHeaderView::Stretch);
+    hdr->setSectionResizeMode(2, QHeaderView::Interactive);
+    hdr->setSectionResizeMode(9, QHeaderView::Stretch);
     m_pinTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_pinTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_pinTable->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_pinTable, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu menu(this);
         menu.setStyleSheet(ThemeManager::theme() ? ThemeManager::theme()->widgetStylesheet() : "");
-        
+
         QAction* ren = menu.addAction("Renumber 1..N");
-        QAction* sort = menu.addAction("Auto-sort by Position");
         QAction* sortNum = menu.addAction("Auto-sort by Number");
         menu.addSeparator();
         QAction* stack = menu.addAction("Stack Selected Pins");
-        menu.addSeparator();
         QAction* dist = menu.addAction("Distribute Evenly");
-        
+
         QAction* selected = menu.exec(m_pinTable->mapToGlobal(pos));
         if (selected == ren) onPinRenumberSequential();
-        else if (selected == sort) onPinDistributeSelected(); 
         else if (selected == sortNum) onPinSortByNumber();
         else if (selected == stack) onPinStackSelected();
         else if (selected == dist) onPinDistributeSelected();
@@ -109,7 +112,9 @@ void SymbolPinTablePanel::updatePinTable() {
             int row = m_pinTable->rowCount();
             m_pinTable->insertRow(row);
 
-            auto* numItem = new QTableWidgetItem(QString::number(prim.data["number"].toInt()));
+            const QJsonValue numVal = prim.data.value("number");
+            const QString numStr = numVal.isString() ? numVal.toString() : QString::number(numVal.toInt());
+            auto* numItem = new QTableWidgetItem(numStr);
             auto* nameItem = new QTableWidgetItem(prim.data["name"].toString());
             auto* typeItem = new QTableWidgetItem(prim.data.value("electricalType").toString("Passive"));
             auto* oriItem = new QTableWidgetItem(prim.data.value("orientation").toString("Right"));
@@ -162,7 +167,14 @@ void SymbolPinTablePanel::onPinTableItemChanged(int row, int col) {
     SymbolPrimitive& pin = newDef.primitives()[primIdx];
 
     switch (col) {
-    case 0: pin.data["number"] = item->text().toInt(); break;
+    case 0: {
+        const QString txt = item->text().trimmed();
+        bool isInt = false;
+        const int intVal = txt.toInt(&isInt);
+        if (isInt && QString::number(intVal) == txt) pin.data["number"] = intVal;
+        else pin.data["number"] = txt;
+        break;
+    }
     case 1: pin.data["name"] = item->text(); break;
     case 2: pin.data["electricalType"] = item->text().trimmed(); break;
     case 3: pin.data["orientation"] = item->text().trimmed(); break;
@@ -397,7 +409,8 @@ void SymbolPinTablePanel::onPinStackSelected() {
         if (idx < 0 || idx >= oldDef.primitives().size()) continue;
         
         const auto& slave = oldDef.primitives().at(idx);
-        slaveNumbers.append(QString::number(slave.data["number"].toInt()));
+        const QJsonValue sv = slave.data.value("number");
+        slaveNumbers.append(sv.isString() ? sv.toString() : QString::number(sv.toInt()));
         
         // Also capture any existing stacked numbers from slave
         QString existing = slave.data.value("stackedNumbers").toString();
@@ -410,7 +423,8 @@ void SymbolPinTablePanel::onPinStackSelected() {
     }
 
     // 3. Update Master
-    int masterNumber = oldDef.primitives().at(masterIdx).data["number"].toInt();
+    const QJsonValue mv = oldDef.primitives().at(masterIdx).data.value("number");
+    const QString masterNumber = mv.isString() ? mv.toString() : QString::number(mv.toInt());
     const int newMasterIdx = masterIdx - removedBeforeMaster;
 
     if (newMasterIdx >= 0 && newMasterIdx < newDef.primitives().size() &&
@@ -433,15 +447,20 @@ void SymbolPinTablePanel::applyTheme() {
     PCBTheme* theme = ThemeManager::theme();
     if (!theme) return;
 
-    QString panelBg = theme->panelBackground().name();
-    QString inputBg = (theme->type() == PCBTheme::Light) ? "#ffffff" : "#121212";
-    QString border = theme->panelBorder().name();
-    QString fg = theme->textColor().name();
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isEng = (theme->type() == PCBTheme::Engineering);
+    const QString panelBg = theme->panelBackground().name();
+    const QString inputBg = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#121212");
+    const QString altBg = isLight ? "#f8fafc" : (isEng ? "#0f172a" : "#18181b");
+    const QString selBg = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#3f3f46");
+    const QString selFg = isLight ? "#0f172a" : "#ffffff";
+    const QString border = theme->panelBorder().name();
+    const QString fg = theme->textColor().name();
 
     if (m_pinTable) {
         m_pinTable->setStyleSheet(QString(
-            "QTableWidget { background-color: %1; color: %2; gridline-color: %3; border: 1px solid %3; }"
-            "QHeaderView::section { background-color: %4; color: %2; padding: 4px; border: 1px solid %3; font-weight: bold; }"
-        ).arg(inputBg, fg, border, panelBg));
+            "QTableWidget { background-color: %1; alternate-background-color: %2; color: %3; gridline-color: %4; border: 1px solid %4; selection-background-color: %5; selection-color: %6; }"
+            "QHeaderView::section { background-color: %7; color: %3; padding: 4px; border: 1px solid %4; font-weight: bold; }"
+        ).arg(inputBg, altBg, fg, border, selBg, selFg, panelBg));
     }
 }

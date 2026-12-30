@@ -23,6 +23,8 @@
 #include <QVBoxLayout>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QScrollArea>
+#include <QFrame>
 
 using Flux::Model::SymbolPrimitive;
 
@@ -46,7 +48,7 @@ struct WizardTemplateDef {
 const QList<WizardTemplateDef>& builtinWizardTemplateDefs() {
     auto addDigitalBlockText = [](SymbolDefinition& def, const QString& textValue, const QPointF& pos,
                                   int size, const QString& hAlign = "center", const QString& vAlign = "center") {
-        SymbolPrimitive text = SymbolPrimitive::createText(textValue, pos, size, QColor(Qt::black));
+        SymbolPrimitive text = SymbolPrimitive::createText(textValue, pos, size, QColor());
         text.data["hAlign"] = hAlign;
         text.data["vAlign"] = vAlign;
         def.addPrimitive(text);
@@ -547,8 +549,18 @@ SymbolWizardPanel::SymbolWizardPanel(SymbolCanvas* canvas, QWidget* parent)
 }
 
 void SymbolWizardPanel::setupUI() {
-    auto* mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(4, 4, 4, 4);
+    auto* outerLayout = new QVBoxLayout(this);
+    outerLayout->setContentsMargins(0, 0, 0, 0);
+
+    auto* scrollArea = new QScrollArea(this);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    auto* content = new QWidget(scrollArea);
+    auto* mainLayout = new QVBoxLayout(content);
+    mainLayout->setContentsMargins(6, 6, 6, 6);
+    mainLayout->setSpacing(6);
 
     // 1. Template Browser Group
     auto* browseGroup = new QGroupBox("Template Browser", this);
@@ -625,7 +637,10 @@ void SymbolWizardPanel::setupUI() {
     connect(importSubcktBtn2, &QPushButton::clicked, this, &SymbolWizardPanel::importSpiceSubcircuitRequested);
     mainLayout->addWidget(importSubcktBtn2);
 
-    mainLayout->addWidget(new QLabel("--- or ---", this));
+    auto* divider = new QFrame(content);
+    divider->setFrameShape(QFrame::HLine);
+    divider->setFrameShadow(QFrame::Sunken);
+    mainLayout->addWidget(divider);
 
     auto* wizBtn = new QPushButton("Generate Symbol", this);
     connect(wizBtn, &QPushButton::clicked, this, &SymbolWizardPanel::onWizardGenerate);
@@ -648,8 +663,31 @@ void SymbolWizardPanel::setupUI() {
     // Connections
     connect(m_wizardTemplateSearchEdit, &QLineEdit::textChanged,
             this, &SymbolWizardPanel::onWizardTemplateSearchChanged);
+    scrollArea->setWidget(content);
+    outerLayout->addWidget(scrollArea);
+
     connect(m_wizardTemplateCombo, qOverload<int>(&QComboBox::currentIndexChanged),
             this, [this](int) { onWizardApplyTemplate(); });
+
+    applyTheme();
+}
+
+void SymbolWizardPanel::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    if (!theme) return;
+
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isEng = (theme->type() == PCBTheme::Engineering);
+    const QString previewBg = isLight ? "#f8fafc" : (isEng ? "#060b16" : "#121212");
+    const QString border = theme->panelBorder().name();
+
+    if (m_wizardPreviewView) {
+        m_wizardPreviewView->setBackgroundBrush(QBrush(QColor(previewBg)));
+        m_wizardPreviewView->setStyleSheet(
+            QString("QGraphicsView { background-color: %1; border: 1px solid %2; border-radius: 4px; }")
+                .arg(previewBg, border));
+    }
+    updateWizardTemplatePreview();
 }
 
 void SymbolWizardPanel::setProjectKey(const QString& key) {
@@ -761,6 +799,8 @@ void SymbolWizardPanel::updateWizardTemplatePreview() {
 
     for (const SymbolPrimitive& prim : previewDef.primitives()) {
         if (QGraphicsItem* item = m_canvas->buildVisual(prim, -1)) {
+            item->setFlag(QGraphicsItem::ItemIsSelectable, false);
+            item->setFlag(QGraphicsItem::ItemIsMovable, false);
             m_wizardPreviewScene->addItem(item);
         }
     }

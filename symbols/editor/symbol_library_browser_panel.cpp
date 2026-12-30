@@ -192,7 +192,7 @@ void SymbolLibraryBrowserPanel::onLibraryItemClicked(QTreeWidgetItem* item, int 
     if (!def) return;
 
     m_libPreviewScene->clear();
-    const QList<SymbolPrimitive>& prims = def->primitives();
+    const QList<SymbolPrimitive> prims = def->effectivePrimitives();
     for (int i = 0; i < prims.size(); ++i) {
         if (m_editor->m_canvas) {
             QGraphicsItem* visual = m_editor->m_canvas->buildVisual(prims[i], -1);
@@ -238,7 +238,7 @@ void SymbolLibraryBrowserPanel::onLibraryContextMenu(const QPoint& pos) {
     QAction* dupAct  = menu.addAction(getThemeIcon(":/icons/tool_duplicate.svg"), "Duplicate / Copy");
     QAction* deriveAct = menu.addAction(getThemeIcon(":/icons/tool_bezier.svg"), "Create Derived Symbol");
     menu.addSeparator();
-    QAction* placeAct = menu.addAction(getThemeIcon(":/icons/nav_pcb.svg"), "Place in Schematic");
+    QAction* placeAct = menu.addAction(getThemeIcon(":/icons/nav_schematic.svg"), "Place in Schematic");
     menu.addSeparator();
     QAction* delAct = menu.addAction(getThemeIcon(":/icons/tool_delete.svg"), "Delete from Library");
 
@@ -253,9 +253,20 @@ void SymbolLibraryBrowserPanel::onLibraryContextMenu(const QPoint& pos) {
     SymbolDefinition* def = lib->findSymbol(symbolName);
     if (!def) return;
 
+    auto confirmDiscard = [this]() -> bool {
+        if (m_editor && m_editor->m_canvas && !m_editor->m_canvas->m_drawnItems.isEmpty() &&
+            m_editor->m_undoStack && !m_editor->m_undoStack->isClean()) {
+            return QMessageBox::question(this, "Load Symbol",
+                "Current symbol has unsaved changes. Discard and load selected symbol?") == QMessageBox::Yes;
+        }
+        return true;
+    };
+
     if (selected == editAct) {
+        if (!confirmDiscard()) return;
         m_editor->setSymbolDefinition(*def);
     } else if (selected == deriveAct) {
+        if (!confirmDiscard()) return;
         SymbolDefinition derived;
         derived.setName(def->name() + "_Derived");
         derived.setParentName(def->name());
@@ -267,6 +278,7 @@ void SymbolLibraryBrowserPanel::onLibraryContextMenu(const QPoint& pos) {
             m_editor->statusBar()->showMessage("Created derived symbol inheriting from " + def->name(), 3000);
         }
     } else if (selected == dupAct) {
+        if (!confirmDiscard()) return;
         SymbolDefinition copy = def->clone();
         copy.setName(copy.name() + "_Copy");
         m_editor->setSymbolDefinition(copy);
@@ -313,27 +325,51 @@ void SymbolLibraryBrowserPanel::applyTheme() {
     PCBTheme* theme = ThemeManager::theme();
     if (!theme) return;
 
-    QString border = theme->panelBorder().name();
-    QString fg = theme->textColor().name();
-    QString inputBg = (theme->type() == PCBTheme::Light) ? "#ffffff" : "#121212";
-    QString focusColor = "#52525b";
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isEng = (theme->type() == PCBTheme::Engineering);
+    const QString border = theme->panelBorder().name();
+    const QString fg = theme->textColor().name();
+    const QString inputBg = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#121212");
+    const QString previewBg = isLight ? "#f8fafc" : (isEng ? "#060b16" : "#121212");
+    const QString selBg = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#52525b");
+    const QString selFg = isLight ? "#0f172a" : "#ffffff";
 
     if (m_libraryTree) {
         m_libraryTree->setStyleSheet(QString(
             "QTreeWidget { background-color: %1; border: 1px solid %2; border-radius: 4px; color: %3; }"
             "QTreeWidget::item { padding: 4px; }"
-            "QTreeWidget::item:selected { background-color: %4; color: white; }"
-        ).arg(inputBg, border, fg, focusColor));
+            "QTreeWidget::item:selected { background-color: %4; color: %5; }"
+        ).arg(inputBg, border, fg, selBg, selFg));
+
+        const QIcon folderClosedIcon = getThemeIcon(":/icons/folder_closed.svg");
+        const QIcon folderOpenIcon = getThemeIcon(":/icons/folder_open.svg");
+        const QIcon compIcon = getThemeIcon(":/icons/component_file.svg");
+        const QColor userLibColor = isLight ? QColor("#b45309") : QColor("#fbbf24");
+        const QColor builtInColor = isLight ? QColor("#64748b") : QColor("#94a3b8");
+
+        for (int i = 0; i < m_libraryTree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem* libItem = m_libraryTree->topLevelItem(i);
+            libItem->setIcon(0, folderClosedIcon);
+            const bool isBuiltIn = libItem->text(0).endsWith("[Built-in]");
+            libItem->setForeground(0, QBrush(isBuiltIn ? builtInColor : userLibColor));
+            for (int j = 0; j < libItem->childCount(); ++j) {
+                QTreeWidgetItem* catItem = libItem->child(j);
+                catItem->setIcon(0, folderOpenIcon);
+                for (int k = 0; k < catItem->childCount(); ++k) {
+                    catItem->child(k)->setIcon(0, compIcon);
+                }
+            }
+        }
     }
-    
+
     if (m_libSearchEdit) {
         m_libSearchEdit->setStyleSheet(QString("QLineEdit { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 4px; }")
             .arg(inputBg, fg, border));
     }
 
     if (m_libPreviewView) {
-        m_libPreviewView->setBackgroundBrush(theme->type() == PCBTheme::Light ? QBrush(QColor("#f8fafc")) : QBrush(QColor("#121212")));
+        m_libPreviewView->setBackgroundBrush(QBrush(QColor(previewBg)));
         m_libPreviewView->setStyleSheet(QString("background-color: %1; border: 1px solid %2; border-radius: 4px; margin-top: 5px;")
-            .arg((theme->type() == PCBTheme::Light) ? "#f8fafc" : "#121212", border));
+            .arg(previewBg, border));
     }
 }

@@ -31,6 +31,7 @@ public:
     ~SymbolWizardPanel() override = default;
 
     void setProjectKey(const QString& key);
+    void applyTheme();
 
 public Q_SLOTS:
     void saveTemplate(const SymbolDefinition& def);

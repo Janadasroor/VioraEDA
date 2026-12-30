@@ -7,6 +7,8 @@
 #include "../symbol_editor.h"
 #include "theme_manager.h"
 #include <QFileDialog>
+#include <QScrollArea>
+#include <QFrame>
 
 namespace {
 QString runThemedOpenFileDialog(QWidget* parent, const QString& title, const QString& filter) {
@@ -165,7 +167,12 @@ void SymbolPropertiesPanel::setupUI() {
     infoLayout->addWidget(actionGroup);
 
     infoLayout->addStretch();
-    m_propsTabWidget->addTab(infoContainer, "Metadata");
+    auto* infoScroll = new QScrollArea();
+    infoScroll->setWidgetResizable(true);
+    infoScroll->setFrameShape(QFrame::NoFrame);
+    infoScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    infoScroll->setWidget(infoContainer);
+    m_propsTabWidget->addTab(infoScroll, "Metadata");
 
     connect(placeBtn, &QPushButton::clicked, m_editor, &SymbolEditor::onPlaceInSchematic);
     connect(importSubcktBtn, &QPushButton::clicked, m_editor, &SymbolEditor::onImportSpiceSubcircuit);
@@ -295,6 +302,9 @@ void SymbolPropertiesPanel::applyTheme() {
     setStyleSheet(propStyle.arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover)
                            .replace("%10", selBg).replace("%11", selText)
                            .replace("%12", btnPressed).replace("%13", focusColor));
+    if (m_livePreview) {
+        m_livePreview->update();
+    }
 }
 
 void SymbolPropertiesPanel::loadFromDefinition(const SymbolDefinition& def) {
@@ -313,6 +323,7 @@ void SymbolPropertiesPanel::loadFromDefinition(const SymbolDefinition& def) {
     m_modelNameEdit->setText(def.modelName());
     if (m_spiceSubcircuitEdit)
         m_spiceSubcircuitEdit->setPlainText(def.spiceSubcircuitCode());
+    updateModelPathState();
 }
 
 void SymbolPropertiesPanel::saveToDefinition(SymbolDefinition& def) const {

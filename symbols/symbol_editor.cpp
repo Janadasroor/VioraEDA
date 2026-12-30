@@ -693,9 +693,13 @@ void SymbolEditor::applyTheme() {
         ));
     }
     
+    if (m_wizardPanel) {
+        m_wizardPanel->applyTheme();
+    }
+
     if (m_srcList) {
         m_srcList->setStyleSheet(QString("QListWidget { background-color: %1; color: %2; font-size: 11px; border: none; }").arg(
-            codeBg, isLight ? "#dc2626" : "#f87171"
+            codeBg, fg
         ));
     }
 
@@ -1179,8 +1183,11 @@ void SymbolEditor::setupUI() {
     srcDock->setObjectName("SRCDock");
     m_srcList = new QListWidget();
     connect(m_srcList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        int idx = item->data(Qt::UserRole).toInt();
-        if (idx >= 0 && idx < m_canvas->m_drawnItems.size()) {
+        if (!item || !m_canvas || !m_canvas->scene()) return;
+        const QVariant rawIdx = item->data(Qt::UserRole);
+        if (!rawIdx.isValid()) return;
+        const int idx = rawIdx.toInt();
+        if (idx >= 0 && idx < m_canvas->m_drawnItems.size() && m_canvas->m_drawnItems[idx]) {
             m_canvas->scene()->clearSelection();
             m_canvas->m_drawnItems[idx]->setSelected(true);
             m_canvas->centerOn(m_canvas->m_drawnItems[idx]);
@@ -1194,9 +1201,6 @@ void SymbolEditor::setupUI() {
     pinDock->raise();
 
     m_statusBar = new QStatusBar(this);
-
-    tabifyDockWidget(libDock, wizDock);
-    tabifyDockWidget(pinDock, codeDock);
     setStatusBar(m_statusBar);
     createStatusBar();
 
@@ -1238,11 +1242,14 @@ void SymbolEditor::setupUI() {
             if (libDock) libDock->setVisible(visible);
             if (wizDock) wizDock->setVisible(visible);
         });
-        // Sync check state if dock is closed externally
-        auto syncLeft = [leftToggle, libDock]() {
-            if (libDock) leftToggle->setChecked(libDock->isVisible());
+        // Sync check state if any dock in the left group changes visibility
+        auto syncLeft = [leftToggle, libDock, wizDock]() {
+            const bool anyOpen = (libDock && !libDock->isHidden()) || (wizDock && !wizDock->isHidden());
+            QSignalBlocker block(leftToggle);
+            leftToggle->setChecked(anyOpen);
         };
         if (libDock) connect(libDock, &QDockWidget::visibilityChanged, this, syncLeft);
+        if (wizDock) connect(wizDock, &QDockWidget::visibilityChanged, this, syncLeft);
     }
 
     // Bottom panel toggle (hides Pin + JSON Source + Rule Checker docks)
@@ -1258,10 +1265,16 @@ void SymbolEditor::setupUI() {
             if (codeDock) codeDock->setVisible(visible);
             if (srcDock) srcDock->setVisible(visible);
         });
-        auto syncBottom = [bottomToggle, pinDock]() {
-            if (pinDock) bottomToggle->setChecked(pinDock->isVisible());
+        auto syncBottom = [bottomToggle, pinDock, codeDock, srcDock]() {
+            const bool anyOpen = (pinDock && !pinDock->isHidden())
+                              || (codeDock && !codeDock->isHidden())
+                              || (srcDock && !srcDock->isHidden());
+            QSignalBlocker block(bottomToggle);
+            bottomToggle->setChecked(anyOpen);
         };
         if (pinDock) connect(pinDock, &QDockWidget::visibilityChanged, this, syncBottom);
+        if (codeDock) connect(codeDock, &QDockWidget::visibilityChanged, this, syncBottom);
+        if (srcDock) connect(srcDock, &QDockWidget::visibilityChanged, this, syncBottom);
     }
 
     // Right sidebar toggle
