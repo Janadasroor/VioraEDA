@@ -522,9 +522,22 @@ void SymbolEditor::applyTheme() {
         "QMenuBar::item:selected { background-color: %9; }"
         "QMenu { background-color: %2; color: %3; border: 1px solid %5; }"
         "QMenu::item:selected { background-color: %10; color: %11; }"
-        "QDockWidget { color: %3; font-weight: bold; }"
-        "QDockWidget::title { background-color: %2; padding: 6px; border-bottom: 1px solid %5; }"
-        "QGroupBox { border: 1px solid %5; margin-top: 15px; padding-top: 15px; color: %13; font-size: 12px; font-weight: bold; border-radius: 4px; }"
+        "QMainWindow::separator { background-color: %5; width: 2px; height: 2px; }"
+        "QMainWindow::separator:hover { background-color: %6; }"
+        "QDockWidget { color: %3; font-weight: 700; font-size: 11px; }"
+        "QDockWidget::title { background-color: %2; padding: 8px 10px; border-bottom: 1px solid %5; text-align: left; }"
+        "QTabBar::tab { background-color: %2; color: %4; border: 1px solid %5; padding: 6px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; margin: 1px; }""QTabBar::tab:left, QTabBar::tab:right { min-width: 26px; min-height: 82px; padding: 8px 3px; }"
+        "QTabBar::tab:selected { background-color: %1; color: %3; border-color: %6; font-weight: 700; }"
+        "QTabBar::tab:hover:!selected { background-color: %9; color: %3; }"
+        "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
+        "QScrollBar::handle:vertical { background: %5; min-height: 28px; border-radius: 4px; }"
+        "QScrollBar::handle:vertical:hover { background: %6; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        "QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px; }"
+        "QScrollBar::handle:horizontal { background: %5; min-width: 28px; border-radius: 4px; }"
+        "QScrollBar::handle:horizontal:hover { background: %6; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
+        "QGroupBox { border: 1px solid %5; margin-top: 14px; padding-top: 14px; color: %13; font-size: 11px; font-weight: 700; border-radius: 8px; }"
         "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
         "QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background-color: %7; border: 1px solid %5; padding: 4px 8px; color: %3; border-radius: 3px; }"
         "QLineEdit:focus, QComboBox:focus { border-color: %13; }"
@@ -669,12 +682,18 @@ void SymbolEditor::applyTheme() {
     if (menuBar()) retintActionList(menuBar()->actions());
     
     if (m_statusBar) {
-        QString statusSS = theme->statusBarStylesheet();
-        statusSS += QString(
-            "QStatusBar QLabel { background: transparent; color: %1; font-size: 11px; }"
-            "QStatusBar QComboBox { background: %2; color: %1; border: 1px solid %3; font-size: 10px; height: 18px; }"
-        ).arg(fg, inputBg, border);
-        m_statusBar->setStyleSheet(statusSS);
+        const QString pillBg = isLight ? "#e2e8f0" : (isEng ? "#0f1a2e" : "#232730");
+        const QString statusBg = isLight ? "#f1f5f9" : (isEng ? "#080f1d" : "#14161b");
+        const QString statusAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+        m_statusBar->setStyleSheet(QString(
+            "QStatusBar { background-color: %1; color: %2; border-top: 1px solid %3; font-size: 11px; min-height: 28px; max-height: 28px; padding: 0 8px; }"
+            "QStatusBar::item { border: none; }"
+            "QStatusBar QLabel { background: transparent; color: %2; font-size: 11px; padding: 0 4px; }"
+            "QStatusBar QLabel#statusPill { background-color: %4; color: %2; border: 1px solid %3; border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 600; }"
+            "QStatusBar QLabel#statusAccentPill { background-color: %4; color: %5; border: 1px solid %3; border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 700; }"
+            "QStatusBar QComboBox { background: %6; color: %2; border: 1px solid %3; border-radius: 4px; font-size: 10px; font-weight: 600; padding: 1px 6px; min-height: 18px; }"
+            "QStatusBar QComboBox:focus { border-color: %5; }"
+        ).arg(statusBg, fg, border, pillBg, statusAccent, inputBg));
     }
     
     {
@@ -713,9 +732,11 @@ void SymbolEditor::applyTheme() {
     }
 
     if (m_srcList) {
-        m_srcList->setStyleSheet(QString("QListWidget { background-color: %1; color: %2; font-size: 11px; border: none; }").arg(
-            codeBg, fg
-        ));
+        m_srcList->setStyleSheet(QString(
+            "QListWidget { background-color: %1; color: %2; font-size: 11px; border: none; padding: 6px; }"
+            "QListWidget::item { padding: 6px 8px; border-radius: 5px; margin-bottom: 2px; }"
+            "QListWidget::item:selected { background-color: %3; color: %4; }"
+        ).arg(codeBg, fg, selBg, selText));
     }
 
     if (m_canvas) {
@@ -742,6 +763,15 @@ void SymbolEditor::setSymbolDefinition(const SymbolDefinition& def) {
 
 void SymbolEditor::applySymbolDefinition(const SymbolDefinition& def) {
     if (m_livePreview) m_livePreview->setSymbol(def);
+    if (m_statsLabel) {
+        int pinCount = 0;
+        for (const auto& pr : def.primitives()) {
+            if (pr.type == SymbolPrimitive::Pin) ++pinCount;
+        }
+        m_statsLabel->setText(QString("%1 Pin%2  •  %3 Item%4")
+            .arg(pinCount).arg(pinCount == 1 ? "" : "s")
+            .arg(def.primitives().size()).arg(def.primitives().size() == 1 ? "" : "s"));
+    }
     // 1. Capture current selection indices
     QList<int> selectedIndices;
     for (QGraphicsItem* item : m_canvas->scene()->selectedItems()) {
@@ -1203,7 +1233,7 @@ void SymbolEditor::setupUI() {
 
     // ZONE 2: THE NAVIGATOR (Left Side - Assets & Wizards)
     // ----------------------------------------------------
-    auto* libDock = new QDockWidget("Library Browser", this);
+    auto* libDock = new QDockWidget("Library", this);
     libDock->setObjectName("LibraryDock");
     m_libraryBrowser = new SymbolLibraryBrowserPanel(this, libDock);
     libDock->setWidget(m_libraryBrowser);
@@ -1230,13 +1260,13 @@ void SymbolEditor::setupUI() {
 
     // ZONE 3: THE CONSOLE (Bottom - Data & Validation)
     // ------------------------------------------------
-    auto* pinDock = new QDockWidget("Pin Management", this);
+    auto* pinDock = new QDockWidget("Pins", this);
     pinDock->setObjectName("PinDock");
     m_pinTablePanel = new SymbolPinTablePanel(this, pinDock);
     pinDock->setWidget(m_pinTablePanel);
     addDockWidget(Qt::BottomDockWidgetArea, pinDock);
 
-    auto* codeDock = new QDockWidget("JSON Source", this);
+    auto* codeDock = new QDockWidget("JSON", this);
     codeDock->setObjectName("CodeDock");
     m_codePreview = new QTextEdit();
     m_codePreview->setReadOnly(true);
@@ -1244,7 +1274,7 @@ void SymbolEditor::setupUI() {
     codeDock->setWidget(m_codePreview);
     addDockWidget(Qt::BottomDockWidgetArea, codeDock);
 
-    auto* srcDock = new QDockWidget("Rule Checker", this);
+    auto* srcDock = new QDockWidget("SRC", this);
     srcDock->setObjectName("SRCDock");
     m_srcList = new QListWidget();
     connect(m_srcList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
@@ -1264,6 +1294,8 @@ void SymbolEditor::setupUI() {
     tabifyDockWidget(pinDock, codeDock);
     tabifyDockWidget(codeDock, srcDock);
     pinDock->raise();
+    resizeDocks({libDock, m_propsDock}, {295, 315}, Qt::Horizontal);
+    resizeDocks({pinDock}, {205}, Qt::Vertical);
 
     m_statusBar = new QStatusBar(this);
     setStatusBar(m_statusBar);
@@ -1747,41 +1779,33 @@ void SymbolEditor::createToolBar() {
 }
 
 void SymbolEditor::createStatusBar() {
-    m_statusBar->setStyleSheet(
-        "QStatusBar {"
-        "  background-color: #3f3f46;"
-        "  color: white;"
-        "  font-size: 11px;"
-        "  padding: 0px 8px;"
-        "  border: none;"
-        "  min-height: 22px;"
-        "  max-height: 22px;"
-        "}"
-        "QStatusBar QLabel {"
-        "  color: white;"
-        "  font-size: 11px;"
-        "}"
-    );
+    m_statusBar->setSizeGripEnabled(false);
 
-    m_coordLabel = new QLabel("X: 0.00  Y: 0.00 mm");
-    m_coordLabel->setMinimumWidth(200);
-    m_statusBar->addWidget(m_coordLabel);
+    m_statsLabel = new QLabel("0 Pins  •  0 Primitives", this);
+    m_statsLabel->setObjectName("statusAccentPill");
+    m_statusBar->addPermanentWidget(m_statsLabel);
 
-    m_statusBar->addPermanentWidget(new QLabel(" Unit: "));
-    auto* unitCombo = new QComboBox();
+    m_coordLabel = new QLabel("X: 0.00  Y: 0.00 mm", this);
+    m_coordLabel->setObjectName("statusPill");
+    m_coordLabel->setMinimumWidth(168);
+    m_coordLabel->setAlignment(Qt::AlignCenter);
+    m_statusBar->addPermanentWidget(m_coordLabel);
+
+    auto* unitLbl = new QLabel("Unit:", this);
+    m_statusBar->addPermanentWidget(unitLbl);
+    auto* unitCombo = new QComboBox(this);
     unitCombo->addItems({"mm", "mil", "in"});
-    // unitCombo is themed dynamically by applyTheme() via m_statusBar stylesheet.
     connect(unitCombo, &QComboBox::currentTextChanged, this, [this](const QString& unit) {
         m_canvas->setProperty("currentUnit", unit);
         updateCoordinates(m_canvas->mapToScene(m_canvas->mapFromGlobal(QCursor::pos())));
     });
     m_statusBar->addPermanentWidget(unitCombo);
 
-    m_statusBar->addPermanentWidget(new QLabel("  ⊞ "));
-    m_gridLabel = new QLabel("Grid: 15.0");
+    m_gridLabel = new QLabel("Grid: 15.0", this);
+    m_gridLabel->setObjectName("statusPill");
     m_statusBar->addPermanentWidget(m_gridLabel);
-    
-    m_statusBar->showMessage("Ready", 3000);
+
+    m_statusBar->showMessage("Ready");
 }
 
 void SymbolEditor::updateCoordinates(QPointF pos) {

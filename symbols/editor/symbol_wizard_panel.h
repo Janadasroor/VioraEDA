@@ -45,6 +45,9 @@ Q_SIGNALS:
     void importKicadSymbolRequested();
     void importLtspiceSymbolRequested();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private Q_SLOTS:
     void onWizardGenerate();
     void onWizardSaveTemplate();
@@ -55,6 +58,7 @@ private:
     void setupUI();
     void refreshWizardTemplateList(const QString& query = QString());
     void updateWizardTemplatePreview();
+    void selectTemplateById(const QString& templateId);
 
     SymbolCanvas* m_canvas = nullptr;
     QString m_projectKey;

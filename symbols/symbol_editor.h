@@ -209,6 +209,7 @@ public:
     QStatusBar* m_statusBar = nullptr;
     QLabel* m_coordLabel = nullptr;
     QLabel* m_gridLabel = nullptr;
+    QLabel* m_statsLabel = nullptr;
     QAction* m_selectAction = nullptr;
     
     // Multi-unit & Styles

@@ -23,43 +23,60 @@ SymbolPinTablePanel::SymbolPinTablePanel(SymbolEditor* editor, QWidget* parent)
 
 void SymbolPinTablePanel::setupUI() {
     auto* pinLayout = new QVBoxLayout(this);
-    pinLayout->setContentsMargins(4, 4, 4, 4);
+    pinLayout->setContentsMargins(8, 6, 8, 8);
     pinLayout->setSpacing(6);
 
     createPinTable();
 
     auto* pinOps = new QHBoxLayout();
+    pinOps->setSpacing(6);
+
+    m_pinFilterEdit = new QLineEdit(this);
+    m_pinFilterEdit->setPlaceholderText("Filter pins (#, name, type)...");
+    m_pinFilterEdit->setClearButtonEnabled(true);
+    m_pinFilterEdit->setMaximumWidth(200);
+    m_pinFilterEdit->setMinimumHeight(26);
+    connect(m_pinFilterEdit, &QLineEdit::textChanged, this, &SymbolPinTablePanel::onPinFilterChanged);
+
+    m_pinCountBadge = new QLabel("0 pins", this);
+    m_pinCountBadge->setObjectName("pinCountBadge");
+
     auto* renumberBtn = new QPushButton("Renumber 1..N", this);
+    renumberBtn->setCursor(Qt::PointingHandCursor);
     connect(renumberBtn, &QPushButton::clicked, this, &SymbolPinTablePanel::onPinRenumberSequential);
 
     m_pinBulkOrientation = new QComboBox(this);
     m_pinBulkOrientation->addItems({"Right", "Left", "Up", "Down"});
-    auto* applyOrientationBtn = new QPushButton("Apply Orientation", this);
+    auto* applyOrientationBtn = new QPushButton("Set Ori", this);
+    applyOrientationBtn->setCursor(Qt::PointingHandCursor);
     connect(applyOrientationBtn, &QPushButton::clicked, this, &SymbolPinTablePanel::onPinApplyOrientation);
 
     m_pinBulkType = new QComboBox(this);
     m_pinBulkType->addItems({"Input", "Output", "Bidirectional", "Tri-state", "Passive", "Free", "Unspecified", "Power Input", "Power Output", "Open Collector", "Open Emitter"});
-    auto* applyTypeBtn = new QPushButton("Apply Type", this);
+    auto* applyTypeBtn = new QPushButton("Set Type", this);
+    applyTypeBtn->setCursor(Qt::PointingHandCursor);
     connect(applyTypeBtn, &QPushButton::clicked, this, &SymbolPinTablePanel::onPinApplyType);
-    
-    auto* distributeBtn = new QPushButton("Distribute Selected", this);
+
+    auto* distributeBtn = new QPushButton("Distribute", this);
+    distributeBtn->setCursor(Qt::PointingHandCursor);
     connect(distributeBtn, &QPushButton::clicked, this, &SymbolPinTablePanel::onPinDistributeSelected);
-    
-    auto* sortByNumBtn = new QPushButton("Auto-sort by Number", this);
+
+    auto* sortByNumBtn = new QPushButton("Sort #", this);
+    sortByNumBtn->setCursor(Qt::PointingHandCursor);
     connect(sortByNumBtn, &QPushButton::clicked, this, &SymbolPinTablePanel::onPinSortByNumber);
 
+    pinOps->addWidget(m_pinFilterEdit);
+    pinOps->addWidget(m_pinCountBadge);
+    pinOps->addSpacing(6);
     pinOps->addWidget(renumberBtn);
-    pinOps->addSpacing(8);
-    pinOps->addWidget(new QLabel("Orientation:", this));
+    pinOps->addWidget(sortByNumBtn);
+    pinOps->addWidget(distributeBtn);
+    pinOps->addSpacing(6);
     pinOps->addWidget(m_pinBulkOrientation);
     pinOps->addWidget(applyOrientationBtn);
-    pinOps->addSpacing(8);
-    pinOps->addWidget(new QLabel("Type:", this));
+    pinOps->addSpacing(4);
     pinOps->addWidget(m_pinBulkType);
     pinOps->addWidget(applyTypeBtn);
-    pinOps->addSpacing(8);
-    pinOps->addWidget(distributeBtn);
-    pinOps->addWidget(sortByNumBtn);
     pinOps->addStretch();
 
     pinLayout->addLayout(pinOps);
@@ -71,6 +88,8 @@ void SymbolPinTablePanel::createPinTable() {
     m_pinTable->setHorizontalHeaderLabels({"#", "Name", "Type", "Ori", "Len", "Vis", "Swap", "Jumper", "Stacked", "Alts"});
     m_pinTable->setAlternatingRowColors(true);
     m_pinTable->verticalHeader()->setVisible(false);
+    m_pinTable->verticalHeader()->setDefaultSectionSize(26);
+    m_pinTable->horizontalHeader()->setMinimumHeight(26);
     auto* hdr = m_pinTable->horizontalHeader();
     hdr->setSectionResizeMode(QHeaderView::ResizeToContents);
     hdr->setSectionResizeMode(1, QHeaderView::Stretch);
@@ -139,6 +158,7 @@ void SymbolPinTablePanel::updatePinTable() {
 
             m_pinTable->setItem(row, 0, numItem);
             m_pinTable->setItem(row, 1, nameItem);
+            applyTypeColor(typeItem, typeItem->text());
             m_pinTable->setItem(row, 2, typeItem);
             m_pinTable->setItem(row, 3, oriItem);
             m_pinTable->setItem(row, 4, lenItem);
@@ -150,6 +170,54 @@ void SymbolPinTablePanel::updatePinTable() {
         }
     }
     m_pinTable->blockSignals(false);
+    if (m_pinCountBadge) {
+        const int n = m_pinTable->rowCount();
+        m_pinCountBadge->setText(QString("%1 pin%2").arg(n).arg(n == 1 ? "" : "s"));
+    }
+    if (m_pinFilterEdit && !m_pinFilterEdit->text().isEmpty()) {
+        onPinFilterChanged(m_pinFilterEdit->text());
+    }
+}
+
+void SymbolPinTablePanel::applyTypeColor(QTableWidgetItem* item, const QString& typeText) const {
+    if (!item) return;
+    const bool isLight = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+    const QString t = typeText.trimmed().toLower();
+    QColor c;
+    if (t == "input") c = isLight ? QColor("#1d4ed8") : QColor("#60a5fa");
+    else if (t == "output") c = isLight ? QColor("#047857") : QColor("#34d399");
+    else if (t.contains("power")) c = isLight ? QColor("#b91c1c") : QColor("#f87171");
+    else if (t == "bidirectional" || t == "tri-state") c = isLight ? QColor("#0e7490") : QColor("#22d3ee");
+    else if (t.contains("open")) c = isLight ? QColor("#b45309") : QColor("#fbbf24");
+    else c = isLight ? QColor("#475569") : QColor("#94a3b8");
+    item->setForeground(QBrush(c));
+    QFont f = item->font();
+    f.setWeight(QFont::DemiBold);
+    item->setFont(f);
+}
+
+void SymbolPinTablePanel::onPinFilterChanged(const QString& text) {
+    if (!m_pinTable) return;
+    const QString q = text.trimmed().toLower();
+    int visibleCount = 0;
+    for (int r = 0; r < m_pinTable->rowCount(); ++r) {
+        bool match = q.isEmpty();
+        if (!match) {
+            for (int c : {0, 1, 2, 3}) {
+                if (auto* it = m_pinTable->item(r, c)) {
+                    if (it->text().toLower().contains(q)) { match = true; break; }
+                }
+            }
+        }
+        m_pinTable->setRowHidden(r, !match);
+        if (match) ++visibleCount;
+    }
+    if (m_pinCountBadge) {
+        const int total = m_pinTable->rowCount();
+        m_pinCountBadge->setText(q.isEmpty()
+            ? QString("%1 pin%2").arg(total).arg(total == 1 ? "" : "s")
+            : QString("%1 / %2 pins").arg(visibleCount).arg(total));
+    }
 }
 
 void SymbolPinTablePanel::onPinTableItemChanged(int row, int col) {
@@ -449,18 +517,33 @@ void SymbolPinTablePanel::applyTheme() {
 
     const bool isLight = (theme->type() == PCBTheme::Light);
     const bool isEng = (theme->type() == PCBTheme::Engineering);
-    const QString panelBg = theme->panelBackground().name();
-    const QString inputBg = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#121212");
-    const QString altBg = isLight ? "#f8fafc" : (isEng ? "#0f172a" : "#18181b");
-    const QString selBg = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#3f3f46");
+    const QString panelBg = isLight ? "#f1f5f9" : (isEng ? "#111c30" : "#232730");
+    const QString inputBg = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#111318");
+    const QString altBg = isLight ? "#f8fafc" : (isEng ? "#0f172a" : "#1a1d24");
+    const QString selBg = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#2563eb");
     const QString selFg = isLight ? "#0f172a" : "#ffffff";
-    const QString border = theme->panelBorder().name();
+    const QString border = isLight ? "#cbd5e1" : (isEng ? "#1e3a5f" : "#2e3340");
     const QString fg = theme->textColor().name();
+    const QString accent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+    const QString badgeBg = isLight ? "#e2e8f0" : (isEng ? "#172554" : "#252a36");
+
+    setStyleSheet(QString(
+        "QLabel#pinCountBadge { background-color: %1; color: %2; border: 1px solid %3; border-radius: 9px; padding: 2px 8px; font-size: 10px; font-weight: 700; }"
+    ).arg(badgeBg, accent, border));
 
     if (m_pinTable) {
         m_pinTable->setStyleSheet(QString(
-            "QTableWidget { background-color: %1; alternate-background-color: %2; color: %3; gridline-color: %4; border: 1px solid %4; selection-background-color: %5; selection-color: %6; }"
-            "QHeaderView::section { background-color: %7; color: %3; padding: 4px; border: 1px solid %4; font-weight: bold; }"
+            "QTableWidget { background-color: %1; alternate-background-color: %2; color: %3; gridline-color: %4; border: 1px solid %4; border-radius: 6px; selection-background-color: %5; selection-color: %6; font-size: 11px; }"
+            "QHeaderView::section { background-color: %7; color: %3; padding: 5px 6px; border: none; border-bottom: 1px solid %4; border-right: 1px solid %4; font-size: 10px; font-weight: 700; }"
         ).arg(inputBg, altBg, fg, border, selBg, selFg, panelBg));
+
+        // Re-tint electrical type column for current theme
+        m_pinTable->blockSignals(true);
+        for (int r = 0; r < m_pinTable->rowCount(); ++r) {
+            if (auto* it = m_pinTable->item(r, 2)) {
+                applyTypeColor(it, it->text());
+            }
+        }
+        m_pinTable->blockSignals(false);
     }
 }

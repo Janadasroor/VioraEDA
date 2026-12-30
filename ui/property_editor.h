@@ -8,6 +8,8 @@
 
 #include <QWidget>
 #include <QTableWidget>
+#include <QStackedWidget>
+#include <QLabel>
 #include <QVariant>
 #include <QMap>
 
@@ -40,6 +42,7 @@ private Q_SLOTS:
 
 private:
     void setupUi();
+    void updateEmptyState();
     
     // Helpers to create specific editors in the table
     void addStringProperty(int row, const QString& value);
@@ -49,7 +52,13 @@ private:
     void addEnumProperty(int row, const QStringList& options, const QString& current);
     void addFileProperty(int row, const QString& value, const QString& filter);
 
-    QTableWidget* m_table;
+    QStackedWidget* m_stack = nullptr;
+    QWidget* m_emptyState = nullptr;
+    QLabel* m_emptyBadge = nullptr;
+    QLabel* m_emptyTitle = nullptr;
+    QLabel* m_emptyHint = nullptr;
+    QLabel* m_emptyShortcuts = nullptr;
+    QTableWidget* m_table = nullptr;
     bool m_blockSignals = false;
 };
 

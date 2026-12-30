@@ -25,6 +25,9 @@
 #include <QGroupBox>
 #include <QScrollArea>
 #include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QEvent>
 
 using Flux::Model::SymbolPrimitive;
 
@@ -559,105 +562,158 @@ void SymbolWizardPanel::setupUI() {
 
     auto* content = new QWidget(scrollArea);
     auto* mainLayout = new QVBoxLayout(content);
-    mainLayout->setContentsMargins(6, 6, 6, 6);
-    mainLayout->setSpacing(6);
+    mainLayout->setContentsMargins(8, 8, 8, 10);
+    mainLayout->setSpacing(10);
 
-    // 1. Template Browser Group
-    auto* browseGroup = new QGroupBox("Template Browser", this);
-    auto* browseLayout = new QVBoxLayout(browseGroup);
+    auto makeCard = [&](const QString& headerTitle, QWidget* parentW) -> std::pair<QFrame*, QVBoxLayout*> {
+        auto* card = new QFrame(parentW);
+        card->setObjectName("studioCard");
+        auto* cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(10, 10, 10, 10);
+        cardLayout->setSpacing(8);
+        auto* hdr = new QLabel(headerTitle.toUpper(), card);
+        hdr->setObjectName("studioCardHeader");
+        cardLayout->addWidget(hdr);
+        return {card, cardLayout};
+    };
+
+    // 1. Template Browser Card
+    auto [browseCard, browseLayout] = makeCard("Template Browser", content);
+
+    // Quick-preset chips
+    auto* chipRow = new QHBoxLayout();
+    chipRow->setContentsMargins(0, 0, 0, 0);
+    chipRow->setSpacing(4);
+    const QList<QPair<QString, QString>> quickPresets = {
+        {"DIP-8", "ic_8pins"},
+        {"SOIC-16", "ic_16pins"},
+        {"QFP-32", "ic_qfn_32"},
+        {"NAND", "nand_2"},
+        {"D-FF", "d_flipflop"}
+    };
+    for (const auto& preset : quickPresets) {
+        auto* chip = new QPushButton(preset.first, browseCard);
+        chip->setObjectName("wizardChipBtn");
+        chip->setCursor(Qt::PointingHandCursor);
+        chip->setToolTip(QString("Jump to %1 template").arg(preset.first));
+        connect(chip, &QPushButton::clicked, this, [this, id = preset.second]() {
+            selectTemplateById(id);
+        });
+        chipRow->addWidget(chip);
+    }
+    browseLayout->addLayout(chipRow);
+
     auto* browseForm = new QFormLayout();
+    browseForm->setSpacing(6);
+    browseForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-    m_wizardTemplateSearchEdit = new QLineEdit(this);
-    m_wizardTemplateSearchEdit->setPlaceholderText("Search templates (AND, NAND, XOR, IC, custom...)");
+    m_wizardTemplateSearchEdit = new QLineEdit(browseCard);
+    m_wizardTemplateSearchEdit->setPlaceholderText("Filter templates (IC, NAND, FF...)");
     m_wizardTemplateSearchEdit->setClearButtonEnabled(true);
 
-    m_wizardTemplateCombo = new QComboBox(this);
+    m_wizardTemplateCombo = new QComboBox(browseCard);
     m_wizardTemplateCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    m_wizardTemplateCombo->setMinimumContentsLength(16);
+    m_wizardTemplateCombo->setMinimumContentsLength(14);
 
     browseForm->addRow("Search:", m_wizardTemplateSearchEdit);
     browseForm->addRow("Template:", m_wizardTemplateCombo);
     browseLayout->addLayout(browseForm);
 
-    m_wizardTemplateInfoLabel = new QLabel("No template selected", this);
-    m_wizardTemplateInfoLabel->setStyleSheet("font-weight: 600;");
+    m_wizardTemplateInfoLabel = new QLabel("No template selected", browseCard);
+    m_wizardTemplateInfoLabel->setObjectName("wizardInfoTitle");
     browseLayout->addWidget(m_wizardTemplateInfoLabel);
 
-    m_wizardTemplateDescLabel = new QLabel(this);
+    m_wizardTemplateDescLabel = new QLabel(browseCard);
+    m_wizardTemplateDescLabel->setObjectName("wizardInfoDesc");
     m_wizardTemplateDescLabel->setWordWrap(true);
     m_wizardTemplateDescLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     browseLayout->addWidget(m_wizardTemplateDescLabel);
 
     m_wizardPreviewScene = new QGraphicsScene(this);
-    m_wizardPreviewView = new QGraphicsView(m_wizardPreviewScene, this);
-    m_wizardPreviewView->setMinimumHeight(180);
+    m_wizardPreviewView = new QGraphicsView(m_wizardPreviewScene, browseCard);
+    m_wizardPreviewView->setMinimumHeight(176);
     m_wizardPreviewView->setRenderHint(QPainter::Antialiasing, true);
-    m_wizardPreviewView->setFrameShape(QFrame::StyledPanel);
+    m_wizardPreviewView->setFrameShape(QFrame::NoFrame);
     m_wizardPreviewView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_wizardPreviewView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_wizardPreviewView->setDragMode(QGraphicsView::NoDrag);
+    m_wizardPreviewView->installEventFilter(this);
     browseLayout->addWidget(m_wizardPreviewView);
 
-    mainLayout->addWidget(browseGroup);
+    auto* applyTplBtn = new QPushButton("Apply Template to Settings", browseCard);
+    applyTplBtn->setObjectName("secondaryAccentBtn");
+    applyTplBtn->setCursor(Qt::PointingHandCursor);
+    connect(applyTplBtn, &QPushButton::clicked, this, &SymbolWizardPanel::onWizardApplyTemplate);
+    browseLayout->addWidget(applyTplBtn);
 
-    // 2. Manual Generator Settings Group
-    auto* genGroup = new QGroupBox("Manual Generator Settings", this);
-    auto* genForm = new QFormLayout(genGroup);
+    mainLayout->addWidget(browseCard);
 
-    m_wizardStyleCombo = new QComboBox(this);
+    // 2. Manual Generator Settings Card
+    auto [genCard, genLayout] = makeCard("Generator Settings", content);
+    auto* genForm = new QFormLayout();
+    genForm->setSpacing(6);
+
+    m_wizardStyleCombo = new QComboBox(genCard);
     m_wizardStyleCombo->addItems({"Dual (DIP/SOIC)", "Quad (QFP/QFN)"});
-    genForm->addRow("Style:", m_wizardStyleCombo);
+    genForm->addRow("Package:", m_wizardStyleCombo);
 
-    m_pinCountSpin = new QSpinBox(this);
+    m_pinCountSpin = new QSpinBox(genCard);
     m_pinCountSpin->setRange(2, 512);
     m_pinCountSpin->setValue(8);
     genForm->addRow("Pins:", m_pinCountSpin);
 
-    m_pinSpacingSpin = new QDoubleSpinBox(this);
+    m_pinSpacingSpin = new QDoubleSpinBox(genCard);
     m_pinSpacingSpin->setRange(1, 50);
     m_pinSpacingSpin->setSingleStep(2.54);
     m_pinSpacingSpin->setValue(10.0);
-    m_pinSpacingSpin->setSuffix(" units");
-    genForm->addRow("Spacing:", m_pinSpacingSpin);
+    m_pinSpacingSpin->setSuffix(" u");
+    genForm->addRow("Pitch:", m_pinSpacingSpin);
 
-    m_bodyWidthSpin = new QDoubleSpinBox(this);
+    m_bodyWidthSpin = new QDoubleSpinBox(genCard);
     m_bodyWidthSpin->setRange(5, 500);
     m_bodyWidthSpin->setValue(50.0);
-    m_bodyWidthSpin->setSuffix(" units");
+    m_bodyWidthSpin->setSuffix(" u");
     genForm->addRow("Width:", m_bodyWidthSpin);
 
-    mainLayout->addWidget(genGroup);
+    genLayout->addLayout(genForm);
 
-    // Buttons
-    auto* applyTplBtn = new QPushButton("Apply Template", this);
-    connect(applyTplBtn, &QPushButton::clicked, this, &SymbolWizardPanel::onWizardApplyTemplate);
-    mainLayout->addWidget(applyTplBtn);
-
-    auto* importSubcktBtn2 = new QPushButton("Import SPICE Subcircuit", this);
-    connect(importSubcktBtn2, &QPushButton::clicked, this, &SymbolWizardPanel::importSpiceSubcircuitRequested);
-    mainLayout->addWidget(importSubcktBtn2);
-
-    auto* divider = new QFrame(content);
-    divider->setFrameShape(QFrame::HLine);
-    divider->setFrameShadow(QFrame::Sunken);
-    mainLayout->addWidget(divider);
-
-    auto* wizBtn = new QPushButton("Generate Symbol", this);
+    auto* wizBtn = new QPushButton("Generate Symbol", genCard);
+    wizBtn->setObjectName("primaryBtn");
+    wizBtn->setCursor(Qt::PointingHandCursor);
+    wizBtn->setMinimumHeight(34);
     connect(wizBtn, &QPushButton::clicked, this, &SymbolWizardPanel::onWizardGenerate);
-    mainLayout->addWidget(wizBtn);
+    genLayout->addWidget(wizBtn);
 
-    auto* saveTplBtn = new QPushButton("Save Current as Template", this);
-    connect(saveTplBtn, &QPushButton::clicked, this, &SymbolWizardPanel::onWizardSaveTemplate);
-    mainLayout->addWidget(saveTplBtn);
+    mainLayout->addWidget(genCard);
 
-    auto* importBtn = new QPushButton("Import KiCad Symbol", this);
+    // 3. Import & Library Actions Card (compact 2x2 grid)
+    auto [actCard, actLayout] = makeCard("Import & Templates", content);
+    auto* actGrid = new QGridLayout();
+    actGrid->setSpacing(6);
+
+    auto* importSubcktBtn2 = new QPushButton("SPICE .subckt", actCard);
+    importSubcktBtn2->setCursor(Qt::PointingHandCursor);
+    connect(importSubcktBtn2, &QPushButton::clicked, this, &SymbolWizardPanel::importSpiceSubcircuitRequested);
+
+    auto* importBtn = new QPushButton("KiCad .sym", actCard);
+    importBtn->setCursor(Qt::PointingHandCursor);
     connect(importBtn, &QPushButton::clicked, this, &SymbolWizardPanel::importKicadSymbolRequested);
-    mainLayout->addWidget(importBtn);
 
-    auto* importLtBtn = new QPushButton("Import LTspice Symbol", this);
+    auto* importLtBtn = new QPushButton("LTspice .asy", actCard);
+    importLtBtn->setCursor(Qt::PointingHandCursor);
     connect(importLtBtn, &QPushButton::clicked, this, &SymbolWizardPanel::importLtspiceSymbolRequested);
-    mainLayout->addWidget(importLtBtn);
 
+    auto* saveTplBtn = new QPushButton("Save Template", actCard);
+    saveTplBtn->setCursor(Qt::PointingHandCursor);
+    connect(saveTplBtn, &QPushButton::clicked, this, &SymbolWizardPanel::onWizardSaveTemplate);
+
+    actGrid->addWidget(importSubcktBtn2, 0, 0);
+    actGrid->addWidget(importBtn,        0, 1);
+    actGrid->addWidget(importLtBtn,      1, 0);
+    actGrid->addWidget(saveTplBtn,       1, 1);
+    actLayout->addLayout(actGrid);
+
+    mainLayout->addWidget(actCard);
     mainLayout->addStretch();
 
     // Connections
@@ -672,19 +728,114 @@ void SymbolWizardPanel::setupUI() {
     applyTheme();
 }
 
+bool SymbolWizardPanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_wizardPreviewView &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        if (m_wizardPreviewScene && !m_wizardPreviewScene->sceneRect().isEmpty()) {
+            m_wizardPreviewView->fitInView(m_wizardPreviewScene->sceneRect(), Qt::KeepAspectRatio);
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void SymbolWizardPanel::selectTemplateById(const QString& templateId) {
+    if (!m_wizardTemplateCombo) return;
+    if (m_wizardTemplateSearchEdit && !m_wizardTemplateSearchEdit->text().isEmpty()) {
+        m_wizardTemplateSearchEdit->clear();
+    }
+    const int idx = m_wizardTemplateCombo->findData(templateId, Qt::UserRole);
+    if (idx >= 0) {
+        m_wizardTemplateCombo->setCurrentIndex(idx);
+    }
+}
+
 void SymbolWizardPanel::applyTheme() {
     PCBTheme* theme = ThemeManager::theme();
     if (!theme) return;
 
     const bool isLight = (theme->type() == PCBTheme::Light);
     const bool isEng = (theme->type() == PCBTheme::Engineering);
-    const QString previewBg = isLight ? "#f8fafc" : (isEng ? "#060b16" : "#121212");
-    const QString border = theme->panelBorder().name();
+    const QString bg = theme->panelBackground().name();
+    const QString cardBg = isLight ? "#f8fafc" : (isEng ? "#0f1a2e" : "#1c1f26");
+    const QString previewBg = isLight ? "#ffffff" : (isEng ? "#060b16" : "#111318");
+    const QString border = isLight ? "#cbd5e1" : (isEng ? "#1e3a5f" : "#2e3340");
+    const QString fg = theme->textColor().name();
+    const QString muted = theme->textSecondary().name();
+    const QString accent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+    const QString accentHover = isEng ? "#0891b2" : (isLight ? "#1d4ed8" : "#2563eb");
+    const QString chipBg = isLight ? "#e2e8f0" : (isEng ? "#172554" : "#252a36");
+    const QString chipHover = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#323a4c");
+    const QString secBtnBg = isLight ? "#eff6ff" : (isEng ? "#0c2d48" : "#1e293b");
+
+    setStyleSheet(QString(
+        "SymbolWizardPanel { background-color: %1; }"
+        "QFrame#studioCard {"
+        "  background-color: %2;"
+        "  border: 1px solid %3;"
+        "  border-radius: 8px;"
+        "}"
+        "QLabel#studioCardHeader {"
+        "  background: transparent;"
+        "  color: %4;"
+        "  font-size: 10px;"
+        "  font-weight: 700;"
+        "  letter-spacing: 0.7px;"
+        "}"
+        "QLabel#wizardInfoTitle {"
+        "  background: transparent;"
+        "  color: %5;"
+        "  font-size: 11px;"
+        "  font-weight: 700;"
+        "}"
+        "QLabel#wizardInfoDesc {"
+        "  background: transparent;"
+        "  color: %6;"
+        "  font-size: 10px;"
+        "}"
+        "QPushButton#wizardChipBtn {"
+        "  background-color: %7;"
+        "  color: %5;"
+        "  border: 1px solid %3;"
+        "  border-radius: 10px;"
+        "  padding: 3px 6px;"
+        "  font-size: 10px;"
+        "  font-weight: 600;"
+        "}"
+        "QPushButton#wizardChipBtn:hover {"
+        "  background-color: %8;"
+        "  border-color: %4;"
+        "}"
+        "QPushButton#primaryBtn {"
+        "  background-color: %4;"
+        "  color: #ffffff;"
+        "  border: none;"
+        "  border-radius: 6px;"
+        "  padding: 7px 14px;"
+        "  font-size: 12px;"
+        "  font-weight: 700;"
+        "}"
+        "QPushButton#primaryBtn:hover {"
+        "  background-color: %9;"
+        "}"
+        "QPushButton#secondaryAccentBtn {"
+        "  background-color: %10;"
+        "  color: %4;"
+        "  border: 1px solid %4;"
+        "  border-radius: 6px;"
+        "  padding: 6px 12px;"
+        "  font-size: 11px;"
+        "  font-weight: 600;"
+        "}"
+        "QPushButton#secondaryAccentBtn:hover {"
+        "  background-color: %4;"
+        "  color: #ffffff;"
+        "}"
+    ).arg(bg, cardBg, border, accent, fg, muted, chipBg, chipHover, accentHover).replace("%10", secBtnBg));
 
     if (m_wizardPreviewView) {
         m_wizardPreviewView->setBackgroundBrush(QBrush(QColor(previewBg)));
         m_wizardPreviewView->setStyleSheet(
-            QString("QGraphicsView { background-color: %1; border: 1px solid %2; border-radius: 4px; }")
+            QString("QGraphicsView { background-color: %1; border: 1px solid %2; border-radius: 6px; }")
                 .arg(previewBg, border));
     }
     updateWizardTemplatePreview();

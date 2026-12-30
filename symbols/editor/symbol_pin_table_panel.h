@@ -11,6 +11,7 @@
 #include <QComboBox>
 #include <QPushButton>
 #include <QLabel>
+#include <QLineEdit>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -41,6 +42,7 @@ public:
 
 private slots:
     void onPinTableItemChanged(int row, int col);
+    void onPinFilterChanged(const QString& text);
     void onPinRenumberSequential();
     void onPinApplyOrientation();
     void onPinApplyType();
@@ -51,11 +53,14 @@ private slots:
 private:
     void createPinTable();
     void setupUI();
+    void applyTypeColor(QTableWidgetItem* item, const QString& typeText) const;
     QList<int> selectedPinRows() const;
     void applyPinEditsToRows(const QList<int>& rows, const std::function<void(SymbolPrimitive&)>& edit, const QString& label);
 
     SymbolEditor* m_editor;
 
+    QLineEdit* m_pinFilterEdit = nullptr;
+    QLabel* m_pinCountBadge = nullptr;
     QTableWidget* m_pinTable = nullptr;
     QComboBox* m_pinBulkOrientation = nullptr;
     QComboBox* m_pinBulkType = nullptr;
