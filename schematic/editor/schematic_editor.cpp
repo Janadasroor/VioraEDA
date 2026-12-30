@@ -912,6 +912,7 @@ void SchematicEditor::onTabChanged(int index) {
             m_miniMap->move(x, y);
         }
 
+        attachCanvasHudToActiveView();
         onSelectionChanged();
         updateBreadcrumbs();
         refreshHierarchyPanel();

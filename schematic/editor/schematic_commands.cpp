@@ -891,6 +891,7 @@ void AlignItemCommand::undo() {
             m_items[i]->setPos(m_oldPositions[i]);
         }
     }
+    if (m_scene) SchematicConnectivity::updateVisualConnections(m_scene);
 }
 
 void AlignItemCommand::redo() {
@@ -899,6 +900,7 @@ void AlignItemCommand::redo() {
             m_items[i]->setPos(m_newPositions[i]);
         }
     }
+    if (m_scene) SchematicConnectivity::updateVisualConnections(m_scene);
 }
 
 // ============================================================================

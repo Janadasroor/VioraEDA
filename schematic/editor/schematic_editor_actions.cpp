@@ -932,6 +932,7 @@ void SchematicEditor::onSelectionChanged() {
             }
         }
     }
+    updateAlignHudState();
     syncWsState();
 }
 

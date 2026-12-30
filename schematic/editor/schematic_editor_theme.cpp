@@ -244,7 +244,31 @@ void SchematicEditor::applyTheme() {
         botCss.replace("@hudBg", hudBg).replace("@border", border).replace("@fg", fg)
               .replace("@hudHover", hudHover).replace("@accent", accent);
         m_canvasHudBottom->setStyleSheet(botCss);
+
+        if (m_canvasHudAlign) {
+            const QString selActiveBg = isEng ? "rgba(6,182,212,0.18)" : (isLight ? "rgba(37,99,235,0.12)" : "rgba(59,130,246,0.20)");
+            QString alignCss = QStringLiteral(
+                "QFrame#canvasHudAlign { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
+                "QLabel#hudSelBadge { background: transparent; color: @muted; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px; }"
+                "QLabel#hudSelBadge[active=\"true\"] { background-color: @selActiveBg; color: @accent; }"
+                "QFrame#hudAlignDivider { background-color: @border; border: none; margin: 0 3px; }"
+                "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 2px; }"
+                "QToolButton:hover:enabled { background-color: @hudHover; border-color: @accent; }"
+                "QToolButton:pressed:enabled { background-color: @selActiveBg; }"
+                "QToolButton:disabled { background: transparent; border-color: transparent; }"
+            );
+            alignCss.replace("@hudBg", hudBg).replace("@border", border).replace("@muted", muted)
+                    .replace("@selActiveBg", selActiveBg).replace("@accent", accent).replace("@hudHover", hudHover);
+            m_canvasHudAlign->setStyleSheet(alignCss);
+            if (m_hudAlignLeftBtn)   m_hudAlignLeftBtn->setIcon(getThemeIcon(":/icons/tool_align_left.svg"));
+            if (m_hudAlignRightBtn)  m_hudAlignRightBtn->setIcon(getThemeIcon(":/icons/tool_align_right.svg"));
+            if (m_hudAlignTopBtn)    m_hudAlignTopBtn->setIcon(getThemeIcon(":/icons/tool_align_top.svg"));
+            if (m_hudAlignBottomBtn) m_hudAlignBottomBtn->setIcon(getThemeIcon(":/icons/tool_align_bottom.svg"));
+            if (m_hudDistributeHBtn) m_hudDistributeHBtn->setIcon(getThemeIcon(":/icons/tool_distribute_h.svg"));
+            if (m_hudDistributeVBtn) m_hudDistributeVBtn->setIcon(getThemeIcon(":/icons/tool_distribute_v.svg"));
+        }
         updateCanvasHudInfo();
+        updateAlignHudState();
     }
 
     updateGrid();

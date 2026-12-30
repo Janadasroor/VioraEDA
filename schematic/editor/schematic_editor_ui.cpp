@@ -3496,7 +3496,50 @@ void SchematicEditor::setupCanvasHud() {
     m_canvasHudBottom->adjustSize();
     m_canvasHudBottom->show();
 
+    // Bottom-left floating Align & Distribute HUD strip
+    m_canvasHudAlign = new QFrame(m_view->viewport());
+    m_canvasHudAlign->setObjectName("canvasHudAlign");
+    auto* alignLay = new QHBoxLayout(m_canvasHudAlign);
+    alignLay->setContentsMargins(7, 4, 7, 4);
+    alignLay->setSpacing(2);
+
+    m_hudSelBadge = new QLabel("Align", m_canvasHudAlign);
+    m_hudSelBadge->setObjectName("hudSelBadge");
+    m_hudSelBadge->setProperty("active", false);
+    alignLay->addWidget(m_hudSelBadge);
+
+    auto makeAlignBtn = [&](const QString& iconPath, const QString& tip, auto slot) -> QToolButton* {
+        auto* btn = new QToolButton(m_canvasHudAlign);
+        btn->setIcon(getThemeIcon(iconPath));
+        btn->setIconSize(QSize(18, 18));
+        btn->setFixedSize(26, 26);
+        btn->setToolTip(tip);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setAutoRaise(true);
+        btn->setEnabled(false);
+        connect(btn, &QToolButton::clicked, this, slot);
+        alignLay->addWidget(btn);
+        return btn;
+    };
+
+    m_hudAlignLeftBtn   = makeAlignBtn(":/icons/tool_align_left.svg",   "Align Left (2+ items)",   &SchematicEditor::onAlignLeft);
+    m_hudAlignRightBtn  = makeAlignBtn(":/icons/tool_align_right.svg",  "Align Right (2+ items)",  &SchematicEditor::onAlignRight);
+    m_hudAlignTopBtn    = makeAlignBtn(":/icons/tool_align_top.svg",    "Align Top (2+ items)",    &SchematicEditor::onAlignTop);
+    m_hudAlignBottomBtn = makeAlignBtn(":/icons/tool_align_bottom.svg", "Align Bottom (2+ items)", &SchematicEditor::onAlignBottom);
+
+    auto* alignDiv = new QFrame(m_canvasHudAlign);
+    alignDiv->setObjectName("hudAlignDivider");
+    alignDiv->setFixedSize(1, 16);
+    alignLay->addWidget(alignDiv);
+
+    m_hudDistributeHBtn = makeAlignBtn(":/icons/tool_distribute_h.svg", "Distribute Horizontally (3+ items)", &SchematicEditor::onDistributeH);
+    m_hudDistributeVBtn = makeAlignBtn(":/icons/tool_distribute_v.svg", "Distribute Vertically (3+ items)",   &SchematicEditor::onDistributeV);
+
+    m_canvasHudAlign->adjustSize();
+    m_canvasHudAlign->show();
+
     updateCanvasHudInfo();
+    updateAlignHudState();
     repositionCanvasHud();
 }
 
@@ -3514,6 +3557,54 @@ void SchematicEditor::repositionCanvasHud() {
                                 qMax(12, vp.height() - m_canvasHudBottom->height() - 12));
         m_canvasHudBottom->raise();
     }
+    if (m_canvasHudAlign) {
+        m_canvasHudAlign->adjustSize();
+        m_canvasHudAlign->move(12, qMax(12, vp.height() - m_canvasHudAlign->height() - 12));
+        m_canvasHudAlign->raise();
+    }
+}
+
+void SchematicEditor::updateAlignHudState() {
+    if (!m_canvasHudAlign) return;
+    const int count = m_scene ? selectedSchematicItems().size() : 0;
+    const bool canAlign = count >= 2;
+    const bool canDist  = count >= 3;
+
+    if (m_hudSelBadge) {
+        m_hudSelBadge->setText(count > 0 ? QString("%1 sel").arg(count) : QStringLiteral("Align"));
+        if (m_hudSelBadge->property("active").toBool() != canAlign) {
+            m_hudSelBadge->setProperty("active", canAlign);
+            m_hudSelBadge->style()->unpolish(m_hudSelBadge);
+            m_hudSelBadge->style()->polish(m_hudSelBadge);
+        }
+    }
+    if (m_hudAlignLeftBtn)   m_hudAlignLeftBtn->setEnabled(canAlign);
+    if (m_hudAlignRightBtn)  m_hudAlignRightBtn->setEnabled(canAlign);
+    if (m_hudAlignTopBtn)    m_hudAlignTopBtn->setEnabled(canAlign);
+    if (m_hudAlignBottomBtn) m_hudAlignBottomBtn->setEnabled(canAlign);
+    if (m_hudDistributeHBtn) m_hudDistributeHBtn->setEnabled(canDist);
+    if (m_hudDistributeVBtn) m_hudDistributeVBtn->setEnabled(canDist);
+    repositionCanvasHud();
+}
+
+void SchematicEditor::attachCanvasHudToActiveView() {
+    if (!m_view || !m_view->viewport()) return;
+    QWidget* vp = m_view->viewport();
+    vp->installEventFilter(this);
+    auto reparentHud = [vp](QFrame* hud) {
+        if (!hud) return;
+        if (hud->parentWidget() != vp) {
+            hud->setParent(vp);
+        }
+        hud->show();
+        hud->raise();
+    };
+    reparentHud(m_canvasHudTop);
+    reparentHud(m_canvasHudBottom);
+    reparentHud(m_canvasHudAlign);
+    updateCanvasHudInfo();
+    updateAlignHudState();
+    repositionCanvasHud();
 }
 
 void SchematicEditor::updateCanvasHudInfo() {
