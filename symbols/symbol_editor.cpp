@@ -565,7 +565,7 @@ void SymbolEditor::applyTheme() {
             "   border: 1px solid transparent;"
             "   border-radius: 6px;"
             "   padding: 6px;"
-            "   color: %7;"
+            "   color: %6;"
             "}"
             "QToolButton:hover {"
             "   background-color: %3;"
@@ -577,18 +577,18 @@ void SymbolEditor::applyTheme() {
             "}"
             "QToolBar QComboBox {"
             "   background-color: %5;"
-            "   color: %7;"
+            "   color: %6;"
             "   border: 1px solid %2;"
             "   border-radius: 4px;"
             "   padding: 3px 8px;"
             "}"
             "QToolBar QComboBox QAbstractItemView {"
             "   background: %5;"
-            "   color: %7;"
+            "   color: %6;"
             "   selection-background-color: %4;"
-            "   selection-color: %7;"
+            "   selection-color: %6;"
             "}"
-        ).arg(bg, border, toolBtnHover, toolBtnChecked, inputBg, fg, textSec);
+        ).arg(bg, border, toolBtnHover, toolBtnChecked, inputBg, textSec);
     } else {
         toolbarStyle += QString(
             "QToolBar#TopToolbar QToolButton:checked, QToolBar#TopToolbar QToolButton:pressed, "
@@ -613,7 +613,14 @@ void SymbolEditor::applyTheme() {
     retintActions(m_toolbar);
     retintActions(m_leftToolbar);
     
-    if (m_statusBar) m_statusBar->setStyleSheet(theme->statusBarStylesheet());
+    if (m_statusBar) {
+        QString statusSS = theme->statusBarStylesheet();
+        statusSS += QString(
+            "QStatusBar QLabel { background: transparent; color: %1; font-size: 11px; }"
+            "QStatusBar QComboBox { background: %2; color: %1; border: 1px solid %3; font-size: 10px; height: 18px; }"
+        ).arg(fg, inputBg, border);
+        m_statusBar->setStyleSheet(statusSS);
+    }
     
     {
         // Dock stylesheet must include QPushButton rules because setting
@@ -1613,9 +1620,7 @@ void SymbolEditor::createStatusBar() {
     m_statusBar->addPermanentWidget(new QLabel(" Unit: "));
     auto* unitCombo = new QComboBox();
     unitCombo->addItems({"mm", "mil", "in"});
-    if (auto* theme = ThemeManager::theme(); theme && theme->type() != PCBTheme::Light) {
-        unitCombo->setStyleSheet("QComboBox { background: #1e1e1e; color: white; border: 1px solid #3c3c3c; font-size: 10px; height: 18px; }");
-    }
+    // unitCombo is themed dynamically by applyTheme() via m_statusBar stylesheet.
     connect(unitCombo, &QComboBox::currentTextChanged, this, [this](const QString& unit) {
         m_canvas->setProperty("currentUnit", unit);
         updateCoordinates(m_canvas->mapToScene(m_canvas->mapFromGlobal(QCursor::pos())));

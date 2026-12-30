@@ -19,8 +19,6 @@ public:
     explicit PropertyEditor(QWidget *parent = nullptr);
     ~PropertyEditor();
 
-    
-
     // Clear the editor
     void clear();
 
@@ -29,6 +27,7 @@ public:
     void addSectionHeader(const QString& title);
     void beginUpdate();
     void endUpdate();
+    void applyTheme();
 
 Q_SIGNALS:
     // Emitted when a property changes. 
