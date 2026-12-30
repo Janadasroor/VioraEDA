@@ -51,8 +51,18 @@ private:
     QLabel* m_summaryLabel;
     QProgressBar* m_progressBar;
     QListWidget* m_violationList;
+    void applySeverityFilter();
+    void updateSummaryStyle();
+
     QPushButton* m_runButton;
     QPushButton* m_clearButton;
+    QPushButton* m_filterAllBtn = nullptr;
+    QPushButton* m_filterErrBtn = nullptr;
+    QPushButton* m_filterWarnBtn = nullptr;
+    int m_activeSeverityFilter = -1; // -1=All, 0=Error, 1=Warning
+    int m_lastErrorCount = 0;
+    int m_lastWarningCount = 0;
+    bool m_hasCompletedCheck = false;
 };
 
 #endif // PCBDRCPANEL_H

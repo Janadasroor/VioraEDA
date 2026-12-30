@@ -1064,6 +1064,7 @@ void MainWindow::createDockWidgets() {
     layerLayout->setSpacing(0);
 
     m_selectionFilter = new SelectionFilterWidget(this);
+    m_selectionFilter->setPCBMode(true);
     connect(m_selectionFilter, &SelectionFilterWidget::filterChanged, this, &MainWindow::onFilterChanged);
 
     layerLayout->addWidget(m_layerPanel, 1);
