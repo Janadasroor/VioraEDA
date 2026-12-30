@@ -25,6 +25,9 @@
 #include <QMenu>
 #include <QAction>
 #include <QIcon>
+#include <QSvgRenderer>
+#include <QFile>
+#include <QEvent>
 #include <QActionGroup>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -68,24 +71,92 @@ namespace {
 constexpr const char* kFootprintEditorStateKey = "FootprintEditor";
 
 QIcon getThemeIcon(const QString& path, bool tinted = true, const QColor& overrideColor = QColor()) {
-    QIcon icon(path);
-    if (!tinted || !ThemeManager::theme()) {
-        return icon;
-    }
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QColor fg = overrideColor.isValid() ? overrideColor
+                                              : (theme ? theme->textColor() : QColor("#e2e8f0"));
 
-    const QPixmap pixmap = icon.pixmap(QSize(32, 32));
-    if (pixmap.isNull()) {
-        return icon;
+    if (path.endsWith(".svg", Qt::CaseInsensitive)) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) {
+            QString svg = QString::fromUtf8(f.readAll());
+            f.close();
+            if (tinted) {
+                svg.replace("currentColor", fg.name(), Qt::CaseInsensitive);
+                if (isLight) {
+                    svg.replace("#ffffff", "#1e293b", Qt::CaseInsensitive);
+                    svg.replace("#f8fafc", "#1e293b", Qt::CaseInsensitive);
+                    svg.replace("#e2e8f0", "#334155", Qt::CaseInsensitive);
+                    svg.replace("#cbd5e1", "#475569", Qt::CaseInsensitive);
+                    svg.replace("#94a3b8", "#475569", Qt::CaseInsensitive);
+                    svg.replace("#38bdf8", "#0284c7", Qt::CaseInsensitive);
+                    svg.replace("#22d3ee", "#0891b2", Qt::CaseInsensitive);
+                    svg.replace("#fbbf24", "#d97706", Qt::CaseInsensitive);
+                    svg.replace("#34d399", "#059669", Qt::CaseInsensitive);
+                    svg.replace("#f472b6", "#db2777", Qt::CaseInsensitive);
+                    svg.replace("#a78bfa", "#7c3aed", Qt::CaseInsensitive);
+                } else {
+                    svg.replace("#000000", fg.name(), Qt::CaseInsensitive);
+                    svg.replace("#111827", fg.name(), Qt::CaseInsensitive);
+                    svg.replace("#1e293b", fg.name(), Qt::CaseInsensitive);
+                }
+            }
+            QSvgRenderer renderer(svg.toUtf8());
+            if (renderer.isValid()) {
+                QPixmap normalPx(64, 64);
+                normalPx.fill(Qt::transparent);
+                normalPx.setDevicePixelRatio(2.0);
+                {
+                    QPainter p(&normalPx);
+                    p.setRenderHint(QPainter::Antialiasing);
+                    p.setRenderHint(QPainter::SmoothPixmapTransform);
+                    renderer.render(&p, QRectF(0, 0, 32, 32));
+                }
+                QPixmap disabledPx(64, 64);
+                disabledPx.fill(Qt::transparent);
+                disabledPx.setDevicePixelRatio(2.0);
+                {
+                    QPainter p(&disabledPx);
+                    p.setOpacity(0.38);
+                    p.drawPixmap(0, 0, normalPx);
+                }
+                QIcon result;
+                result.addPixmap(normalPx, QIcon::Normal, QIcon::Off);
+                result.addPixmap(normalPx, QIcon::Active, QIcon::Off);
+                result.addPixmap(normalPx, QIcon::Selected, QIcon::Off);
+                result.addPixmap(disabledPx, QIcon::Disabled, QIcon::Off);
+                return result;
+            }
+        }
     }
+    return QIcon(path);
+}
 
-    QPixmap result = pixmap;
-    QPainter painter(&result);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    
-    QColor tintColor = overrideColor.isValid() ? overrideColor : ThemeManager::theme()->textColor();
-    painter.fillRect(result.rect(), tintColor);
-    painter.end();
-    return QIcon(result);
+QIcon makeStudioPanelIcon(const QString& type) {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const bool isEng = theme && theme->type() == PCBTheme::Engineering;
+    const QColor stroke = isLight ? QColor("#334155") : QColor("#cbd5e1");
+    const QColor fill = isEng ? QColor("#06b6d4") : (isLight ? QColor("#2563eb") : QColor("#3b82f6"));
+
+    QPixmap px(48, 48);
+    px.fill(Qt::transparent);
+    px.setDevicePixelRatio(2.0);
+    QPainter painter(&px);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(stroke, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRoundedRect(QRectF(3.5, 4.5, 17, 15), 2.5, 2.5);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fill);
+    if (type == "left") {
+        painter.drawRoundedRect(QRectF(4.8, 5.8, 5.2, 12.4), 1.5, 1.5);
+    } else if (type == "bottom") {
+        painter.drawRoundedRect(QRectF(4.8, 13.5, 14.4, 4.7), 1.5, 1.5);
+    } else if (type == "right") {
+        painter.drawRoundedRect(QRectF(14.0, 5.8, 5.2, 12.4), 1.5, 1.5);
+    }
+    return QIcon(px);
 }
 
 QString footprintLayerName(FootprintPrimitive::Layer layer) {
@@ -198,10 +269,10 @@ void FootprintEditor::setupUI() {
     mainLayout->addWidget(m_toolbar);
     
     // Create separator
-    QFrame* hLine = new QFrame();
-    hLine->setFrameShape(QFrame::HLine);
-    hLine->setStyleSheet("background-color: #1e1e1e; height: 1px; border: none;");
-    mainLayout->addWidget(hLine);
+    m_topSeparator = new QFrame();
+    m_topSeparator->setFrameShape(QFrame::HLine);
+    m_topSeparator->setFixedHeight(1);
+    mainLayout->addWidget(m_topSeparator);
     
     // Main Content (View + Lateral Toolbars + Side Panel)
     QHBoxLayout* contentLayout = new QHBoxLayout();
@@ -273,10 +344,9 @@ void FootprintEditor::setupUI() {
 
     chipsLayout->addStretch();
 
-    QLabel* chipHint = new QLabel("Click a chip to set the active layer.", m_layerChipsBar);
-    chipHint->setStyleSheet("color: #9ca3af; font-size: 11px;");
-    chipHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    chipsLayout->addWidget(chipHint);
+    m_chipHintLabel = new QLabel("Click a chip to set the active layer.", m_layerChipsBar);
+    m_chipHintLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    chipsLayout->addWidget(m_chipHintLabel);
 
     centerLayout->addWidget(m_layerChipsBar);
     centerLayout->addWidget(m_view, 1);
@@ -286,11 +356,12 @@ void FootprintEditor::setupUI() {
     QScrollArea* sideScroll = new QScrollArea();
     sideScroll->setFixedWidth(360);
     sideScroll->setWidgetResizable(true);
+    sideScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_rightPanel = sideScroll;
     
-    QWidget* sideWidget = new QWidget();
-    sideWidget->setObjectName("SidePanel");
-    sideWidget->setStyleSheet("#SidePanel { background-color: #3c3c3c; border-left: 1px solid #1e1e1e; }");
+    m_sideWidget = new QWidget();
+    m_sideWidget->setObjectName("SidePanel");
+    QWidget* sideWidget = m_sideWidget;
     
     QVBoxLayout* sideLayout = new QVBoxLayout(sideWidget);
     sideLayout->setContentsMargins(15, 15, 15, 15);
@@ -368,13 +439,13 @@ void FootprintEditor::setupUI() {
     QHBoxLayout* actionLayout = new QHBoxLayout();
     actionLayout->setSpacing(10);
     
-    QPushButton* closeBtn = new QPushButton("Close");
-    QPushButton* saveAsBtn = new QPushButton("Clone...");
-    QPushButton* saveBtn = new QPushButton("Save All");
-    
-    saveBtn->setStyleSheet("background-color: #007acc; color: white; border-color: #006bbd;");
-    saveAsBtn->setStyleSheet("background-color: #333;");
-    closeBtn->setStyleSheet("background-color: #1a1a1a;");
+    m_closeBtn = new QPushButton("Close");
+    m_cloneBtn = new QPushButton("Clone...");
+    m_saveBtn = new QPushButton("Save All");
+    m_saveBtn->setObjectName("fpPrimaryBtn");
+    QPushButton* closeBtn = m_closeBtn;
+    QPushButton* saveAsBtn = m_cloneBtn;
+    QPushButton* saveBtn = m_saveBtn;
 
     connect(saveBtn, &QPushButton::clicked, this, &FootprintEditor::onSave);
     connect(saveAsBtn, &QPushButton::clicked, this, &FootprintEditor::onSaveToLibrary);
@@ -585,6 +656,9 @@ void FootprintEditor::setupUI() {
     connect(m_view, &FootprintEditorView::rectResizeUpdated, this, &FootprintEditor::onRectResizeUpdated);
     connect(m_view, &FootprintEditorView::rectResizeFinished, this, &FootprintEditor::onRectResizeFinished);
     connect(m_view, &FootprintEditorView::originDragFinished, this, &FootprintEditor::onSetAnchor);
+    setupCanvasHud();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &FootprintEditor::applyTheme);
+    applyTheme();
     updatePreview();
     refreshLayerChipStates();
 
@@ -687,7 +761,9 @@ void FootprintEditor::createToolBar() {
     
     // Helper to add tool to appropriate toolbar
     auto addTool = [&](QToolBar* bar, const QString& name, Tool tool, const QString& iconFile, const QString& shortcut = "", const QColor& overrideColor = QColor(), bool tinted = true) {
-        QAction* action = new QAction(getThemeIcon(":/icons/" + iconFile, tinted, overrideColor), name, this);
+        const QString fullIconPath = ":/icons/" + iconFile;
+        QAction* action = new QAction(getThemeIcon(fullIconPath, tinted, overrideColor), name, this);
+        m_themedActions.append({action, fullIconPath});
         action->setData(static_cast<int>(tool));
         action->setCheckable(true);
         if (!shortcut.isEmpty()) {
@@ -709,12 +785,14 @@ void FootprintEditor::createToolBar() {
     m_toolbar->addSeparator();
     
     m_undoAction = m_toolbar->addAction(getThemeIcon(":/icons/undo.svg"), "Undo");
+    m_themedActions.append({m_undoAction, ":/icons/undo.svg"});
     m_undoAction->setShortcut(QKeySequence::Undo);
     m_undoAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(m_undoAction, &QAction::triggered, this, &FootprintEditor::onUndo);
     this->addAction(m_undoAction);
     
     m_redoAction = m_toolbar->addAction(getThemeIcon(":/icons/redo.svg"), "Redo");
+    m_themedActions.append({m_redoAction, ":/icons/redo.svg"});
     m_redoAction->setShortcut(QKeySequence::Redo);
     m_redoAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(m_redoAction, &QAction::triggered, this, &FootprintEditor::onRedo);
@@ -729,6 +807,7 @@ void FootprintEditor::createToolBar() {
     m_toolbar->addSeparator();
 
     QAction* deleteAction = m_toolbar->addAction(getThemeIcon(":/icons/tool_delete.svg"), "Delete");
+    m_themedActions.append({deleteAction, ":/icons/tool_delete.svg"});
     deleteAction->setShortcuts({QKeySequence::Delete, QKeySequence(Qt::Key_Backspace)});
     deleteAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(deleteAction, &QAction::triggered, this, &FootprintEditor::onDelete);
@@ -737,8 +816,9 @@ void FootprintEditor::createToolBar() {
     m_toolbar->addSeparator();
 
     // Alignment Tools
-    QToolButton* alignBtn = new QToolButton(this);
-    alignBtn->setIcon(getThemeIcon(":/icons/tool_duplicate.svg"));
+    m_alignMenuBtn = new QToolButton(this);
+    QToolButton* alignBtn = m_alignMenuBtn;
+    alignBtn->setIcon(getThemeIcon(":/icons/tool_align_left.svg"));
     alignBtn->setToolTip("Alignment & Distribution Tools");
     alignBtn->setPopupMode(QToolButton::InstantPopup);
     alignBtn->setAutoRaise(true);
@@ -747,7 +827,6 @@ void FootprintEditor::createToolBar() {
     auto addAlignAct = [&](const QString& text, const QString& tooltip, void (FootprintEditor::*member)()) {
         QAction* act = alignMenu->addAction(text, this, member);
         act->setToolTip(tooltip);
-        connect(act, &QAction::triggered, this, member);
     };
 
     addAlignAct("←  Align Left",   "Align Left",   &FootprintEditor::onAlignLeft);
@@ -806,6 +885,13 @@ void FootprintEditor::createToolBar() {
     m_padNumberStepSpin->setPrefix("#+");
     m_padNumberStepSpin->setToolTip("Pad number increment for repeated placement");
 
+    // These controls store pad defaults for openPadSettingsDialog() rather than living on the main toolbar.
+    m_padShapeCombo->hide();
+    m_padWidthSpin->hide();
+    m_padHeightSpin->hide();
+    m_padDrillSpin->hide();
+    m_padNumberStepSpin->hide();
+
     m_padSettingsButton = new QToolButton(this);
     m_padSettingsButton->setIcon(getThemeIcon(":/icons/tool_pad_settings.svg", false));
     m_padSettingsButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -832,12 +918,15 @@ void FootprintEditor::createToolBar() {
     addTool(m_toolbar, "Zoom Area", ZoomArea, "tool_zoom_area.svg", "Z");
     
     QAction* zoomIn = m_toolbar->addAction(getThemeIcon(":/icons/view_zoom_in.svg"), "Zoom In");
+    m_themedActions.append({zoomIn, ":/icons/view_zoom_in.svg"});
     connect(zoomIn, &QAction::triggered, this, &FootprintEditor::onZoomIn);
     
     QAction* zoomOut = m_toolbar->addAction(getThemeIcon(":/icons/view_zoom_out.svg"), "Zoom Out");
+    m_themedActions.append({zoomOut, ":/icons/view_zoom_out.svg"});
     connect(zoomOut, &QAction::triggered, this, &FootprintEditor::onZoomOut);
     
     QAction* zoomFit = m_toolbar->addAction(getThemeIcon(":/icons/view_fit.svg"), "Zoom Fit");
+    m_themedActions.append({zoomFit, ":/icons/view_fit.svg"});
     connect(zoomFit, &QAction::triggered, this, &FootprintEditor::onZoomFit);
     
     QAction* wizardAction = m_toolbar->addAction(getThemeIcon(":/icons/tool_footprint_wizard.svg", false), "Footprint Wizard");
@@ -849,10 +938,11 @@ void FootprintEditor::createToolBar() {
 
     // Grid Selector 
     QLabel* gridLabel = new QLabel(" Grid:");
-    gridLabel->setStyleSheet("color: #ccc; margin-left: 5px;");
+    gridLabel->setObjectName("tbMetaLabel");
     m_toolbar->addWidget(gridLabel);
     
-    QComboBox* gridCombo = new QComboBox();
+    m_gridCombo = new QComboBox();
+    QComboBox* gridCombo = m_gridCombo;
     gridCombo->addItem("0.1 mm", 0.1);
     gridCombo->addItem("0.25 mm", 0.25);
     gridCombo->addItem("0.5 mm", 0.5);
@@ -864,13 +954,14 @@ void FootprintEditor::createToolBar() {
     
     connect(gridCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), [this, gridCombo](int index){
         onGridSizeChanged(gridCombo->itemData(index).toString());
+        updateCanvasHudInfo();
     });
 
     m_toolbar->addSeparator();
 
     // Layer Selector
     QLabel* layerLabel = new QLabel(" Layer:");
-    layerLabel->setStyleSheet("color: #ccc; margin-left: 5px;");
+    layerLabel->setObjectName("tbMetaLabel");
     m_toolbar->addWidget(layerLabel);
 
     m_layerCombo = new QComboBox();
@@ -898,11 +989,13 @@ void FootprintEditor::createToolBar() {
     connect(m_layerCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), [this](int index){
         m_activeLayer = static_cast<FootprintPrimitive::Layer>(m_layerCombo->itemData(index).toInt());
         refreshLayerChipStates();
+        updateCanvasHudInfo();
     });
 
     m_toolbar->addSeparator();
 
     QAction* snapAction = m_toolbar->addAction(getThemeIcon(":/icons/snap_grid.svg"), "Snap");
+    m_themedActions.append({snapAction, ":/icons/snap_grid.svg"});
     snapAction->setCheckable(true);
     snapAction->setChecked(true);
     snapAction->setToolTip("Toggle Grid Snapping (S)");
@@ -919,14 +1012,17 @@ void FootprintEditor::createToolBar() {
     
     // Alignment / Orientation
     QAction* rotate = m_toolbar->addAction(getThemeIcon(":/icons/tool_rotate.svg"), "Rotate");
+    m_themedActions.append({rotate, ":/icons/tool_rotate.svg"});
     rotate->setShortcut(QKeySequence("Ctrl+R"));
     this->addAction(rotate);
     connect(rotate, &QAction::triggered, this, &FootprintEditor::onRotate);
 
     QAction* flipH = m_toolbar->addAction(getThemeIcon(":/icons/flip_h.svg"), "Flip H");
+    m_themedActions.append({flipH, ":/icons/flip_h.svg"});
     connect(flipH, &QAction::triggered, this, &FootprintEditor::onFlipHorizontal);
     
     QAction* flipV = m_toolbar->addAction(getThemeIcon(":/icons/flip_v.svg"), "Flip V");
+    m_themedActions.append({flipV, ":/icons/flip_v.svg"});
     connect(flipV, &QAction::triggered, this, &FootprintEditor::onFlipVertical);
 
     QAction* pairAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_array.png", false), "Mirror Pair");
@@ -940,22 +1036,26 @@ void FootprintEditor::createToolBar() {
     connect(arrayAct, &QAction::triggered, this, &FootprintEditor::onArrayTool);
 
     QAction* polarAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_pad.svg"), "Polar Grid");
+    m_themedActions.append({polarAct, ":/icons/tool_pad.svg"});
     polarAct->setToolTip("Generate pads arranged on a circular/radial grid");
     connect(polarAct, &QAction::triggered, this, &FootprintEditor::onPolarGridTool);
 
     QAction* fabOutlineAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_rect.svg"), "Fab From Selection");
+    m_themedActions.append({fabOutlineAct, ":/icons/tool_rect.svg"});
     fabOutlineAct->setToolTip("Generate a fabrication outline rectangle from the current selection");
     connect(fabOutlineAct, &QAction::triggered, this, [this]() {
         generateOutlineFromSelection(FootprintPrimitive::Top_Fabrication, 0.25, "Generate Fab Outline");
     });
 
     QAction* courtOutlineAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_rect.svg"), "Courtyard From Selection");
+    m_themedActions.append({courtOutlineAct, ":/icons/tool_rect.svg"});
     courtOutlineAct->setToolTip("Generate a courtyard rectangle from the current selection");
     connect(courtOutlineAct, &QAction::triggered, this, [this]() {
         generateOutlineFromSelection(FootprintPrimitive::Top_Courtyard, 0.5, "Generate Courtyard");
     });
 
     QAction* renumberAct = m_toolbar->addAction(getThemeIcon(":/icons/tool_text.svg"), "Renumber Pads");
+    m_themedActions.append({renumberAct, ":/icons/tool_text.svg"});
     renumberAct->setToolTip("Renumber selected pads by layout pattern");
     connect(renumberAct, &QAction::triggered, this, [this]() {
         QMenu menu(this);
@@ -970,6 +1070,7 @@ void FootprintEditor::createToolBar() {
     connect(drcAct, &QAction::triggered, this, &FootprintEditor::onRunDRC);
 
     QAction* importKiCadAct = m_toolbar->addAction(getThemeIcon(":/icons/folder_open.svg"), "Import KiCad");
+    m_themedActions.append({importKiCadAct, ":/icons/folder_open.svg"});
     importKiCadAct->setToolTip("Import KiCad footprint (.kicad_mod)");
     connect(importKiCadAct, &QAction::triggered, this, &FootprintEditor::onImportKicadFootprint);
 
@@ -1001,7 +1102,8 @@ void FootprintEditor::createToolBar() {
 
     m_toolbar->addSeparator();
 
-    QAction* leftToggle = new QAction(makePanelIcon("left"), "Toggle Left Sidebar", this);
+    QAction* leftToggle = new QAction(makeStudioPanelIcon("left"), "Toggle Left Sidebar", this);
+    m_panelToggleActions.append({leftToggle, "left"});
     leftToggle->setToolTip("Toggle Left Sidebar");
     leftToggle->setCheckable(true);
     leftToggle->setChecked(true);
@@ -1011,7 +1113,8 @@ void FootprintEditor::createToolBar() {
         if (m_leftNavigatorPanel) m_leftNavigatorPanel->setVisible(visible);
     });
 
-    QAction* bottomToggle = new QAction(makePanelIcon("bottom"), "Toggle Bottom Panel", this);
+    QAction* bottomToggle = new QAction(makeStudioPanelIcon("bottom"), "Toggle Bottom Panel", this);
+    m_panelToggleActions.append({bottomToggle, "bottom"});
     bottomToggle->setToolTip("Toggle Bottom Panel");
     bottomToggle->setCheckable(true);
     bottomToggle->setChecked(true);
@@ -1020,7 +1123,8 @@ void FootprintEditor::createToolBar() {
         if (m_bottomPanel) m_bottomPanel->setVisible(visible);
     });
 
-    QAction* rightToggle = new QAction(makePanelIcon("right"), "Toggle Right Sidebar", this);
+    QAction* rightToggle = new QAction(makeStudioPanelIcon("right"), "Toggle Right Sidebar", this);
+    m_panelToggleActions.append({rightToggle, "right"});
     rightToggle->setToolTip("Toggle Right Sidebar");
     rightToggle->setCheckable(true);
     rightToggle->setChecked(true);
@@ -1030,7 +1134,7 @@ void FootprintEditor::createToolBar() {
     });
 
     // Left Toolbar Items (Drawing Tools)
-    addTool(m_leftToolbar, "Pad", Pad, "tool_pad.svg", "P", QColor(), false);
+    addTool(m_leftToolbar, "Pad", Pad, "tool_pad.svg", "P");
     m_leftToolbar->addSeparator();
     addTool(m_leftToolbar, "Line", Line, "tool_line.svg", "L");
     addTool(m_leftToolbar, "Rect", Rect, "tool_rect.svg", "R");
@@ -1043,6 +1147,7 @@ void FootprintEditor::createToolBar() {
     addTool(m_leftToolbar, "Set Anchor", Anchor, "tool_anchor.svg", "H");
     
     QAction* addExactAct = m_leftToolbar->addAction(getThemeIcon(":/icons/tool_line.svg"), "Exact Dimensions...");
+    m_themedActions.append({addExactAct, ":/icons/tool_line.svg"});
     addExactAct->setToolTip("Add Primitive (Exact Dimensions)...");
     connect(addExactAct, &QAction::triggered, this, &FootprintEditor::onAddPrimitiveExact);
     
@@ -1345,22 +1450,32 @@ void FootprintEditor::restoreAllLayerVisibility() {
 }
 
 void FootprintEditor::refreshLayerChipStates() {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const bool isEng = theme && theme->type() == PCBTheme::Engineering;
+    const QString inactiveBg = isLight ? "#f1f5f9" : (isEng ? "#0f1a2e" : "#1f2430");
+    const QString inactiveFg = isLight ? "#334155" : "#cbd5e1";
+
     for (auto it = m_layerChipButtons.begin(); it != m_layerChipButtons.end(); ++it) {
         if (!it.value()) continue;
         const FootprintPrimitive::Layer layer = static_cast<FootprintPrimitive::Layer>(it.key());
-        const QColor color = footprintLayerColor(layer);
+        const QColor rawColor = footprintLayerColor(layer);
+        const QColor borderColor = (isLight && rawColor.lightness() > 200) ? QColor("#64748b") : rawColor;
+        const QColor activeBg = (isLight && rawColor.lightness() > 200) ? QColor("#0f172a") : rawColor;
+        const QString activeFg = (activeBg.lightness() > 145) ? "#0f172a" : "#ffffff";
         const bool active = (m_activeLayer == layer);
         it.value()->setChecked(active);
         it.value()->setStyleSheet(QString(
-            "QToolButton { border: 1px solid %1; border-radius: 10px; padding: 4px 10px; background-color: %2; color: %3; font-weight: %4; }"
+            "QToolButton { border: 1px solid %1; border-radius: 10px; padding: 3px 10px; background-color: %2; color: %3; font-size: 11px; font-weight: %4; }"
             "QToolButton:hover { border-color: %5; }")
-            .arg(color.darker(150).name())
-            .arg(active ? color.lighter(110).name() : QString("#1f2937"))
-            .arg(active ? QString("#0f172a") : QString("#cbd5e1"))
-            .arg(active ? "700" : "500")
-            .arg(color.name()));
+            .arg(active ? borderColor.name() : borderColor.darker(isLight ? 110 : 140).name())
+            .arg(active ? activeBg.name() : inactiveBg)
+            .arg(active ? activeFg : inactiveFg)
+            .arg(active ? "700" : "600")
+            .arg(borderColor.name()));
         it.value()->setToolTip(QString("%1\nClick: make active layer").arg(footprintLayerName(layer)));
     }
+    updateCanvasHudInfo();
 }
 
 void FootprintEditor::setFootprintDefinition(const FootprintDefinition& def) {
@@ -1402,4 +1517,378 @@ void FootprintEditor::setFootprintDefinition(const FootprintDefinition& def) {
     
     updateSceneFromDefinition();
     updatePreview();
+}
+
+
+bool FootprintEditor::eventFilter(QObject* watched, QEvent* event) {
+    if (m_view && watched == m_view->viewport() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        repositionCanvasHud();
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
+void FootprintEditor::setupCanvasHud() {
+    if (!m_view || !m_view->viewport()) return;
+    m_view->viewport()->installEventFilter(this);
+
+    // Top-left floating telemetry HUD
+    m_canvasHudTop = new QFrame(m_view->viewport());
+    m_canvasHudTop->setObjectName("canvasHudTop");
+    auto* topLay = new QHBoxLayout(m_canvasHudTop);
+    topLay->setContentsMargins(10, 5, 10, 5);
+    topLay->setSpacing(8);
+
+    m_hudFpTitle = new QLabel("Footprint", m_canvasHudTop);
+    m_hudFpTitle->setObjectName("hudFpTitle");
+    m_hudFpMeta = new QLabel("•  0 pads  •  Grid 1.27 mm", m_canvasHudTop);
+    m_hudFpMeta->setObjectName("hudFpMeta");
+    m_hudLayerBadge = new QLabel("Top Silk", m_canvasHudTop);
+    m_hudLayerBadge->setObjectName("hudLayerBadge");
+
+    topLay->addWidget(m_hudFpTitle);
+    topLay->addWidget(m_hudFpMeta);
+    topLay->addWidget(m_hudLayerBadge);
+    m_canvasHudTop->adjustSize();
+    m_canvasHudTop->show();
+
+    // Bottom-right floating viewport controls
+    m_canvasHudBottom = new QFrame(m_view->viewport());
+    m_canvasHudBottom->setObjectName("canvasHudBottom");
+    auto* botLay = new QHBoxLayout(m_canvasHudBottom);
+    botLay->setContentsMargins(6, 4, 6, 4);
+    botLay->setSpacing(2);
+
+    auto makeBotBtn = [&](const QString& text, const QString& tip, auto slot, const QString& objName = QString()) {
+        auto* btn = new QPushButton(text, m_canvasHudBottom);
+        if (!objName.isEmpty()) btn->setObjectName(objName);
+        btn->setToolTip(tip);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, slot);
+        botLay->addWidget(btn);
+        return btn;
+    };
+
+    makeBotBtn("-", "Zoom Out", &FootprintEditor::onZoomOut);
+    makeBotBtn("Fit", "Zoom to Fit Footprint", &FootprintEditor::onZoomFit);
+    makeBotBtn("+", "Zoom In", &FootprintEditor::onZoomIn);
+    makeBotBtn("DRC", "Run Footprint Rule Check (DRC)", &FootprintEditor::onRunDRC);
+    makeBotBtn("3D", "Open 3D Footprint Preview", &FootprintEditor::onOpen3DPreview, "hudPrimaryBtn");
+
+    m_canvasHudBottom->adjustSize();
+    m_canvasHudBottom->show();
+
+    // Bottom-left floating Align & Distribute HUD strip
+    m_canvasHudAlign = new QFrame(m_view->viewport());
+    m_canvasHudAlign->setObjectName("canvasHudAlign");
+    auto* alignLay = new QHBoxLayout(m_canvasHudAlign);
+    alignLay->setContentsMargins(7, 4, 7, 4);
+    alignLay->setSpacing(2);
+
+    m_hudSelBadge = new QLabel("Align", m_canvasHudAlign);
+    m_hudSelBadge->setObjectName("hudSelBadge");
+    m_hudSelBadge->setProperty("active", false);
+    alignLay->addWidget(m_hudSelBadge);
+
+    auto makeAlignBtn = [&](const QString& iconPath, const QString& tip, auto slot) -> QToolButton* {
+        auto* btn = new QToolButton(m_canvasHudAlign);
+        btn->setIcon(getThemeIcon(iconPath));
+        btn->setIconSize(QSize(18, 18));
+        btn->setFixedSize(26, 26);
+        btn->setToolTip(tip);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setAutoRaise(true);
+        btn->setEnabled(false);
+        connect(btn, &QToolButton::clicked, this, slot);
+        alignLay->addWidget(btn);
+        return btn;
+    };
+
+    m_hudAlignLeftBtn   = makeAlignBtn(":/icons/tool_align_left.svg",   "Align Left (2+ items)",   &FootprintEditor::onAlignLeft);
+    m_hudAlignRightBtn  = makeAlignBtn(":/icons/tool_align_right.svg",  "Align Right (2+ items)",  &FootprintEditor::onAlignRight);
+    m_hudAlignTopBtn    = makeAlignBtn(":/icons/tool_align_top.svg",    "Align Top (2+ items)",    &FootprintEditor::onAlignTop);
+    m_hudAlignBottomBtn = makeAlignBtn(":/icons/tool_align_bottom.svg", "Align Bottom (2+ items)", &FootprintEditor::onAlignBottom);
+
+    auto* alignDiv = new QFrame(m_canvasHudAlign);
+    alignDiv->setObjectName("hudAlignDivider");
+    alignDiv->setFixedSize(1, 16);
+    alignLay->addWidget(alignDiv);
+
+    m_hudDistributeHBtn = makeAlignBtn(":/icons/tool_distribute_h.svg", "Distribute Horizontally (3+ items)", &FootprintEditor::onDistributeH);
+    m_hudDistributeVBtn = makeAlignBtn(":/icons/tool_distribute_v.svg", "Distribute Vertically (3+ items)",   &FootprintEditor::onDistributeV);
+
+    m_canvasHudAlign->adjustSize();
+    m_canvasHudAlign->show();
+
+    updateCanvasHudInfo();
+    updateAlignHudState();
+    repositionCanvasHud();
+}
+
+void FootprintEditor::repositionCanvasHud() {
+    if (!m_view || !m_view->viewport()) return;
+    const QSize vp = m_view->viewport()->size();
+    if (m_canvasHudTop) {
+        m_canvasHudTop->adjustSize();
+        m_canvasHudTop->move(12, 12);
+        m_canvasHudTop->raise();
+    }
+    if (m_canvasHudBottom) {
+        m_canvasHudBottom->adjustSize();
+        m_canvasHudBottom->move(qMax(12, vp.width() - m_canvasHudBottom->width() - 12),
+                                qMax(12, vp.height() - m_canvasHudBottom->height() - 12));
+        m_canvasHudBottom->raise();
+    }
+    if (m_canvasHudAlign) {
+        m_canvasHudAlign->adjustSize();
+        m_canvasHudAlign->move(12, qMax(12, vp.height() - m_canvasHudAlign->height() - 12));
+        m_canvasHudAlign->raise();
+    }
+}
+
+void FootprintEditor::updateCanvasHudInfo() {
+    if (!m_canvasHudTop) return;
+    const QString fpName = (m_nameEdit && !m_nameEdit->text().trimmed().isEmpty())
+                               ? m_nameEdit->text().trimmed()
+                               : (!m_footprint.name().isEmpty() ? m_footprint.name() : QStringLiteral("Untitled Footprint"));
+    int padCount = 0;
+    for (const auto& prim : m_footprint.primitives()) {
+        if (prim.type == FootprintPrimitive::Pad) ++padCount;
+    }
+    const QString gridStr = m_gridCombo ? m_gridCombo->currentText().section(' ', 0, 1) : QStringLiteral("1.27 mm");
+    if (m_hudFpTitle) m_hudFpTitle->setText(fpName);
+    if (m_hudFpMeta) m_hudFpMeta->setText(QString("•  %1 pad%2  •  Grid %3").arg(padCount).arg(padCount == 1 ? "" : "s", gridStr));
+    if (m_hudLayerBadge) m_hudLayerBadge->setText(footprintLayerName(m_activeLayer));
+    repositionCanvasHud();
+}
+
+void FootprintEditor::updateAlignHudState() {
+    if (!m_canvasHudAlign) return;
+    const int count = m_scene ? m_scene->selectedItems().size() : 0;
+    const bool canAlign = count >= 2;
+    const bool canDist  = count >= 3;
+
+    if (m_hudSelBadge) {
+        m_hudSelBadge->setText(count > 0 ? QString("%1 sel").arg(count) : QStringLiteral("Align"));
+        if (m_hudSelBadge->property("active").toBool() != canAlign) {
+            m_hudSelBadge->setProperty("active", canAlign);
+            m_hudSelBadge->style()->unpolish(m_hudSelBadge);
+            m_hudSelBadge->style()->polish(m_hudSelBadge);
+        }
+    }
+    if (m_hudAlignLeftBtn)   m_hudAlignLeftBtn->setEnabled(canAlign);
+    if (m_hudAlignRightBtn)  m_hudAlignRightBtn->setEnabled(canAlign);
+    if (m_hudAlignTopBtn)    m_hudAlignTopBtn->setEnabled(canAlign);
+    if (m_hudAlignBottomBtn) m_hudAlignBottomBtn->setEnabled(canAlign);
+    if (m_hudDistributeHBtn) m_hudDistributeHBtn->setEnabled(canDist);
+    if (m_hudDistributeVBtn) m_hudDistributeVBtn->setEnabled(canDist);
+    repositionCanvasHud();
+}
+
+void FootprintEditor::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const bool isEng = theme && theme->type() == PCBTheme::Engineering;
+
+    const QString winBg     = isLight ? "#f8fafc" : (isEng ? "#080f1d" : "#14161b");
+    const QString panelBg   = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#16181d");
+    const QString cardBg    = isLight ? "#f1f5f9" : (isEng ? "#0f1a2e" : "#1c1f26");
+    const QString inputBg   = isLight ? "#ffffff" : (isEng ? "#070d19" : "#111318");
+    const QString hoverBg   = isLight ? "#e2e8f0" : (isEng ? "#172554" : "#252a36");
+    const QString border    = isLight ? "#cbd5e1" : (isEng ? "#1e3a5f" : "#2e3340");
+    const QString fg        = isLight ? "#0f172a" : "#e2e8f0";
+    const QString muted     = isLight ? "#475569" : "#94a3b8";
+    const QString accent    = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+    const QString selBg     = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#2563eb");
+    const QString selFg     = isLight ? "#0f172a" : "#ffffff";
+
+    QPalette pal = palette();
+    pal.setColor(QPalette::Window, QColor(winBg));
+    pal.setColor(QPalette::WindowText, QColor(fg));
+    pal.setColor(QPalette::ButtonText, QColor(fg));
+    pal.setColor(QPalette::Base, QColor(inputBg));
+    pal.setColor(QPalette::Text, QColor(fg));
+    pal.setColor(QPalette::PlaceholderText, QColor(muted));
+    pal.setColor(QPalette::Highlight, QColor(accent));
+    pal.setColor(QPalette::HighlightedText, QColor("#ffffff"));
+    setPalette(pal);
+
+    QString rootCss = QStringLiteral(
+        "QDialog { background-color: @winBg; color: @fg; font-family: 'Inter', 'Segoe UI', sans-serif; }"
+        "QGroupBox { border: 1px solid @border; border-radius: 6px; margin-top: 14px; padding-top: 14px; color: @fg; font-size: 12px; font-weight: 600; background-color: @panelBg; }"
+        "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 6px; color: @accent; }"
+        "QLineEdit, QComboBox, QTreeWidget, QListWidget, QTextEdit, QSpinBox, QDoubleSpinBox { background-color: @inputBg; border: 1px solid @border; border-radius: 5px; padding: 4px 8px; color: @fg; selection-background-color: @accent; selection-color: #ffffff; font-size: 12px; }"
+        "QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border: 1px solid @accent; }"
+        "QComboBox::drop-down { width: 18px; border-left: 1px solid @border; }"
+        "QComboBox QAbstractItemView { background-color: @inputBg; color: @fg; border: 1px solid @border; selection-background-color: @accent; selection-color: #ffffff; }"
+        "QTreeWidget::item { padding: 3px 4px; border-radius: 4px; }"
+        "QTreeWidget::item:hover { background-color: @hoverBg; }"
+        "QTreeWidget::item:selected { background-color: @selBg; color: @selFg; }"
+        "QPushButton { background-color: @cardBg; border: 1px solid @border; border-radius: 6px; padding: 6px 12px; color: @fg; font-weight: 600; font-size: 12px; }"
+        "QPushButton:hover { background-color: @hoverBg; border-color: @accent; }"
+        "QPushButton:pressed { background-color: @accent; color: #ffffff; }"
+        "QPushButton#fpPrimaryBtn { background-color: @accent; color: #ffffff; border-color: @accent; }"
+        "QPushButton#fpPrimaryBtn:hover { opacity: 0.92; }"
+        "QToolBar { background-color: @panelBg; border-bottom: 1px solid @border; padding: 5px 8px; spacing: 4px; }"
+        "QToolBar#LeftToolBar { background-color: @panelBg; border-bottom: none; border-right: 1px solid @border; padding: 5px 4px; spacing: 3px; }"
+        "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 4px; color: @fg; }"
+        "QToolButton:hover { border-color: @border; background-color: @hoverBg; }"
+        "QToolButton:checked { background-color: @selBg; border-color: @accent; color: @selFg; }"
+        "QLabel { color: @fg; font-size: 12px; background: transparent; }"
+        "QCheckBox { color: @fg; spacing: 6px; }"
+        "QScrollBar:vertical { background: @panelBg; width: 8px; margin: 0; }"
+        "QScrollBar::handle:vertical { background: @border; border-radius: 4px; min-height: 24px; }"
+        "QScrollBar::handle:vertical:hover { background: @accent; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        "QScrollBar:horizontal { background: @panelBg; height: 8px; margin: 0; }"
+        "QScrollBar::handle:horizontal { background: @border; border-radius: 4px; min-width: 24px; }"
+        "QScrollBar::handle:horizontal:hover { background: @accent; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
+        "QScrollArea { border: none; background-color: @panelBg; }"
+    );
+    rootCss.replace("@winBg", winBg).replace("@panelBg", panelBg).replace("@cardBg", cardBg)
+           .replace("@inputBg", inputBg).replace("@hoverBg", hoverBg).replace("@border", border)
+           .replace("@fg", fg).replace("@muted", muted).replace("@accent", accent)
+           .replace("@selBg", selBg).replace("@selFg", selFg);
+    setStyleSheet(rootCss);
+
+    if (m_toolbar) {
+        QString topTbCss = QStringLiteral(
+            "QToolBar#TopToolbar { background-color: @panelBg; border: 1px solid @border; border-radius: 8px; margin: 4px 6px; padding: 3px 6px; spacing: 3px; }"
+            "QToolBar#TopToolbar::separator { background-color: @border; width: 1px; margin: 4px 5px; }"
+            "QToolBar#TopToolbar QToolButton { border-radius: 6px; padding: 4px; margin: 1px; background: transparent; border: 1px solid transparent; }"
+            "QToolBar#TopToolbar QToolButton:hover { background-color: @hoverBg; border-color: @border; }"
+            "QToolBar#TopToolbar QToolButton:checked { background-color: @selBg; border-color: @accent; }"
+        );
+        topTbCss.replace("@panelBg", panelBg).replace("@border", border)
+                .replace("@hoverBg", hoverBg).replace("@selBg", selBg).replace("@accent", accent);
+        m_toolbar->setStyleSheet(topTbCss);
+    }
+
+    const QString metaCss = QString("QLabel#tbMetaLabel { background: transparent; color: %1; font-size: 11px; font-weight: 600; padding: 0 4px 0 6px; }").arg(muted);
+    for (auto* lbl : findChildren<QLabel*>("tbMetaLabel")) {
+        lbl->setStyleSheet(metaCss);
+        QPalette lp = lbl->palette();
+        lp.setColor(QPalette::WindowText, QColor(muted));
+        lp.setColor(QPalette::ButtonText, QColor(muted));
+        lbl->setPalette(lp);
+    }
+
+    if (m_topSeparator) m_topSeparator->setStyleSheet(QString("background-color: %1; border: none;").arg(border));
+    if (m_layerChipsBar) m_layerChipsBar->setStyleSheet(QString("background-color: %1; border-bottom: 1px solid %2;").arg(panelBg, border));
+    if (m_chipHintLabel) m_chipHintLabel->setStyleSheet(QString("color: %1; font-size: 11px; background: transparent;").arg(muted));
+    if (m_sideWidget) m_sideWidget->setStyleSheet(QString("#SidePanel { background-color: %1; border-left: 1px solid %2; }").arg(panelBg, border));
+    if (m_statusLabel) m_statusLabel->setStyleSheet(QString("background-color: %1; border-top: 1px solid %2; padding: 4px 14px; color: %3; font-size: 11px; font-weight: 600;").arg(winBg, border, muted));
+
+    if (m_leftTabWidget) {
+        QString ltCss = QStringLiteral(
+            "QTabWidget::pane { border-right: 1px solid @border; background-color: @panelBg; }"
+            "QTabBar::tab { background-color: @cardBg; color: @muted; padding: 7px 14px; font-weight: 700; font-size: 11px; border: none; border-bottom: 2px solid transparent; }"
+            "QTabBar::tab:selected { background-color: @panelBg; color: @accent; border-bottom: 2px solid @accent; }"
+            "QTabBar::tab:hover:!selected { background-color: @hoverBg; color: @fg; }"
+        );
+        ltCss.replace("@border", border).replace("@panelBg", panelBg).replace("@cardBg", cardBg)
+             .replace("@muted", muted).replace("@accent", accent).replace("@hoverBg", hoverBg).replace("@fg", fg);
+        m_leftTabWidget->setStyleSheet(ltCss);
+    }
+
+    if (m_rightTabWidget) {
+        QString rtCss = QStringLiteral(
+            "QTabWidget::pane { border: 1px solid @border; border-right: none; border-radius: 6px; background-color: @winBg; }"
+            "QTabBar::tab { background-color: @cardBg; color: @muted; border: 1px solid @border; border-left: none; "
+            "border-top-right-radius: 5px; border-bottom-right-radius: 5px; padding: 4px 2px; min-width: 24px; min-height: 68px; font-weight: 700; font-size: 11px; }"
+            "QTabBar::tab:selected { background-color: @winBg; color: @accent; border-right: 3px solid @accent; }"
+            "QTabBar::tab:hover:!selected { background-color: @hoverBg; color: @fg; }"
+        );
+        rtCss.replace("@border", border).replace("@winBg", winBg).replace("@cardBg", cardBg)
+             .replace("@muted", muted).replace("@accent", accent).replace("@hoverBg", hoverBg).replace("@fg", fg);
+        m_rightTabWidget->setStyleSheet(rtCss);
+    }
+
+    if (m_bottomTabWidget) {
+        QString btCss = QStringLiteral(
+            "QTabWidget::pane { border-top: 1px solid @border; background-color: @inputBg; }"
+            "QTabBar::tab { background-color: @cardBg; color: @muted; padding: 6px 14px; font-weight: 700; font-size: 11px; border: none; border-bottom: 2px solid transparent; }"
+            "QTabBar::tab:selected { background-color: @inputBg; color: @accent; border-bottom: 2px solid @accent; }"
+            "QTabBar::tab:hover:!selected { background-color: @hoverBg; color: @fg; }"
+        );
+        btCss.replace("@border", border).replace("@inputBg", inputBg).replace("@cardBg", cardBg)
+             .replace("@muted", muted).replace("@accent", accent).replace("@hoverBg", hoverBg).replace("@fg", fg);
+        m_bottomTabWidget->setStyleSheet(btCss);
+    }
+
+    // Refresh all 2x DPR duotone icons
+    for (const auto& pair : m_themedActions) {
+        if (pair.first) pair.first->setIcon(getThemeIcon(pair.second));
+    }
+    for (const auto& pair : m_panelToggleActions) {
+        if (pair.first) pair.first->setIcon(makeStudioPanelIcon(pair.second));
+    }
+    if (m_alignMenuBtn) m_alignMenuBtn->setIcon(getThemeIcon(":/icons/tool_align_left.svg"));
+
+    // Refresh Library Browser placeholder palette
+    if (m_libraryBrowserPanel) {
+        for (auto* le : m_libraryBrowserPanel->findChildren<QLineEdit*>()) {
+            QPalette lp = le->palette();
+            lp.setColor(QPalette::PlaceholderText, QColor(muted));
+            lp.setColor(QPalette::Text, QColor(fg));
+            le->setPalette(lp);
+        }
+    }
+
+    if (m_propertyEditor) m_propertyEditor->applyTheme();
+    refreshLayerChipStates();
+
+    // Theme floating canvas HUDs
+    if (m_canvasHudTop && m_canvasHudBottom) {
+        const QString hudBg = isLight ? "rgba(255, 255, 255, 232)" : (isEng ? "rgba(11, 18, 32, 224)" : "rgba(22, 24, 29, 224)");
+        const QString hudHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#323a4c");
+        const QString badgeBg = isEng ? "rgba(6,182,212,0.18)" : (isLight ? "rgba(37,99,235,0.12)" : "rgba(59,130,246,0.20)");
+
+        QString topCss = QStringLiteral(
+            "QFrame#canvasHudTop { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
+            "QLabel#hudFpTitle { background: transparent; color: @fg; font-size: 11px; font-weight: 700; }"
+            "QLabel#hudFpMeta { background: transparent; color: @muted; font-size: 10px; font-weight: 600; }"
+            "QLabel#hudLayerBadge { background-color: @badgeBg; color: @accent; border: 1px solid @accent; border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; }"
+        );
+        topCss.replace("@hudBg", hudBg).replace("@border", border).replace("@fg", fg)
+              .replace("@muted", muted).replace("@badgeBg", badgeBg).replace("@accent", accent);
+        m_canvasHudTop->setStyleSheet(topCss);
+
+        QString botCss = QStringLiteral(
+            "QFrame#canvasHudBottom { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
+            "QPushButton { background: transparent; color: @fg; border: none; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+            "QPushButton:hover { background-color: @hudHover; color: @accent; }"
+            "QPushButton#hudPrimaryBtn { background-color: @accent; color: #ffffff; border-radius: 5px; padding: 3px 9px; font-weight: 700; }"
+        );
+        botCss.replace("@hudBg", hudBg).replace("@border", border).replace("@fg", fg)
+              .replace("@hudHover", hudHover).replace("@accent", accent);
+        m_canvasHudBottom->setStyleSheet(botCss);
+
+        if (m_canvasHudAlign) {
+            QString alignCss = QStringLiteral(
+                "QFrame#canvasHudAlign { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
+                "QLabel#hudSelBadge { background: transparent; color: @muted; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px; }"
+                "QLabel#hudSelBadge[active=\"true\"] { background-color: @badgeBg; color: @accent; }"
+                "QFrame#hudAlignDivider { background-color: @border; border: none; margin: 0 3px; }"
+                "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 2px; }"
+                "QToolButton:hover:enabled { background-color: @hudHover; border-color: @accent; }"
+                "QToolButton:pressed:enabled { background-color: @badgeBg; }"
+                "QToolButton:disabled { background: transparent; border-color: transparent; }"
+            );
+            alignCss.replace("@hudBg", hudBg).replace("@border", border).replace("@muted", muted)
+                    .replace("@badgeBg", badgeBg).replace("@accent", accent).replace("@hudHover", hudHover);
+            m_canvasHudAlign->setStyleSheet(alignCss);
+            if (m_hudAlignLeftBtn)   m_hudAlignLeftBtn->setIcon(getThemeIcon(":/icons/tool_align_left.svg"));
+            if (m_hudAlignRightBtn)  m_hudAlignRightBtn->setIcon(getThemeIcon(":/icons/tool_align_right.svg"));
+            if (m_hudAlignTopBtn)    m_hudAlignTopBtn->setIcon(getThemeIcon(":/icons/tool_align_top.svg"));
+            if (m_hudAlignBottomBtn) m_hudAlignBottomBtn->setIcon(getThemeIcon(":/icons/tool_align_bottom.svg"));
+            if (m_hudDistributeHBtn) m_hudDistributeHBtn->setIcon(getThemeIcon(":/icons/tool_distribute_h.svg"));
+            if (m_hudDistributeVBtn) m_hudDistributeVBtn->setIcon(getThemeIcon(":/icons/tool_distribute_v.svg"));
+        }
+        updateCanvasHudInfo();
+        updateAlignHudState();
+    }
+
+    if (m_view) m_view->viewport()->update();
 }

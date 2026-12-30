@@ -174,6 +174,11 @@ private:
     void refreshLayerChipStates();
     void generateOutlineFromSelection(FootprintPrimitive::Layer layer, qreal margin, const QString& commandText);
     void renumberPads(const QString& pattern);
+    void applyTheme();
+    void setupCanvasHud();
+    void repositionCanvasHud();
+    void updateCanvasHudInfo();
+    void updateAlignHudState();
     
     // Current editing state
     // Current editing state
@@ -258,6 +263,31 @@ private:
     FootprintWizardPanel* m_wizardPanel;
 
     QLabel* m_statusLabel; // Status information
+    QFrame* m_topSeparator = nullptr;
+    QWidget* m_sideWidget = nullptr;
+    QLabel* m_chipHintLabel = nullptr;
+    QComboBox* m_gridCombo = nullptr;
+    QToolButton* m_alignMenuBtn = nullptr;
+    QPushButton* m_saveBtn = nullptr;
+    QPushButton* m_cloneBtn = nullptr;
+    QPushButton* m_closeBtn = nullptr;
+    QList<QPair<QAction*, QString>> m_themedActions;
+    QList<QPair<QAction*, QString>> m_panelToggleActions;
+
+    // Floating canvas HUDs
+    QFrame* m_canvasHudTop = nullptr;
+    QLabel* m_hudFpTitle = nullptr;
+    QLabel* m_hudFpMeta = nullptr;
+    QLabel* m_hudLayerBadge = nullptr;
+    QFrame* m_canvasHudBottom = nullptr;
+    QFrame* m_canvasHudAlign = nullptr;
+    QLabel* m_hudSelBadge = nullptr;
+    QToolButton* m_hudAlignLeftBtn = nullptr;
+    QToolButton* m_hudAlignRightBtn = nullptr;
+    QToolButton* m_hudAlignTopBtn = nullptr;
+    QToolButton* m_hudAlignBottomBtn = nullptr;
+    QToolButton* m_hudDistributeHBtn = nullptr;
+    QToolButton* m_hudDistributeVBtn = nullptr;
 
     QPointer<QWidget> m_footprint3DWindow;
     QGraphicsScene* m_footprint3DScene = nullptr;
@@ -278,6 +308,7 @@ protected:
     void dropEvent(QDropEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 };
 
 #endif // FOOTPRINT_EDITOR_H

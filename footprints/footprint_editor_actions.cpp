@@ -460,6 +460,8 @@ void FootprintEditor::onSelectionChanged() {
     syncPadToolbarFromSelection();
     updateResizeHandles();
     updatePropertiesPanel();
+    updateAlignHudState();
+    updateCanvasHudInfo();
 }
 
 void FootprintEditor::onZoomIn() { m_view->scale(1.2, 1.2); }
