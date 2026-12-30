@@ -228,6 +228,89 @@ const QList<WizardTemplateDef>& builtinWizardTemplateDefs() {
                     makeDigitalPin(QPointF(60, 15.0), 7, "QN", "Left", "output"),
                 },
                 90.0, false, true).toJson()},
+        {"opamp_5", "Op-Amp (5-Pin Single)", "Single operational amplifier with supply rails", "symbol", "Amplifiers", "U", "OPAMP", 5, 10.0, 0.0, "",
+            [&]() {
+                SymbolDefinition def("OPAMP");
+                def.setDescription("Single operational amplifier with +/- supply pins");
+                def.setCategory("Amplifiers");
+                def.setReferencePrefix("U");
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-30, -35), QPointF(-30, 35)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-30, -35), QPointF(35, 0)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-30, 35), QPointF(35, 0)));
+                addDigitalBlockText(def, "+", QPointF(-22, -14), 10);
+                addDigitalBlockText(def, "-", QPointF(-22, 16), 10);
+                auto pInP = SymbolPrimitive::createPin(QPointF(-50, -15), 3, "IN+", "Right", 20.0);
+                pInP.data["electricalType"] = "Input";
+                auto pInN = SymbolPrimitive::createPin(QPointF(-50, 15), 2, "IN-", "Right", 20.0);
+                pInN.data["electricalType"] = "Input";
+                auto pOut = SymbolPrimitive::createPin(QPointF(55, 0), 6, "OUT", "Left", 20.0);
+                pOut.data["electricalType"] = "Output";
+                auto pVp  = SymbolPrimitive::createPin(QPointF(0, -45), 7, "V+", "Down", 25.0);
+                pVp.data["electricalType"] = "Power Input";
+                auto pVn  = SymbolPrimitive::createPin(QPointF(0, 45), 4, "V-", "Up", 25.0);
+                pVn.data["electricalType"] = "Power Input";
+                def.addPrimitive(pInP); def.addPrimitive(pInN); def.addPrimitive(pOut);
+                def.addPrimitive(pVp);  def.addPrimitive(pVn);
+                return def.toJson();
+            }()},
+        {"nmos_3", "N-MOSFET (3-Pin Power)", "Enhancement-mode N-channel power MOSFET", "symbol", "Semiconductors", "Q", "NMOS", 3, 10.0, 0.0, "",
+            [&]() {
+                SymbolDefinition def("NMOS");
+                def.setDescription("Enhancement-mode N-channel power MOSFET");
+                def.setCategory("Semiconductors");
+                def.setReferencePrefix("Q");
+                def.addPrimitive(SymbolPrimitive::createCircle(QPointF(5, 0), 26.0, false));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-10, -16), QPointF(-10, 16)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-3, -18), QPointF(-3, -7)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-3, -4),  QPointF(-3, 4)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-3, 7),   QPointF(-3, 18)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-3, -12), QPointF(15, -12)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-3, 0),   QPointF(15, 0)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(-3, 12),  QPointF(15, 12)));
+                def.addPrimitive(SymbolPrimitive::createLine(QPointF(15, 0),   QPointF(15, 12)));
+                auto pG = SymbolPrimitive::createPin(QPointF(-30, 0),   1, "G", "Right", 20.0);
+                pG.data["electricalType"] = "Input";
+                auto pD = SymbolPrimitive::createPin(QPointF(15, -35),  2, "D", "Down",  23.0);
+                pD.data["electricalType"] = "Passive";
+                auto pS = SymbolPrimitive::createPin(QPointF(15, 35),   3, "S", "Up",    23.0);
+                pS.data["electricalType"] = "Passive";
+                def.addPrimitive(pG); def.addPrimitive(pD); def.addPrimitive(pS);
+                return def.toJson();
+            }()},
+        {"half_bridge_8", "Half-Bridge Driver (8-Pin)", "High/low-side gate driver IC (IR2110/UCC27211 style)", "symbol", "Power", "U", "GATE_DRV", 8, 10.0, 0.0, "",
+            buildDigitalBlockDef(
+                "GATE_DRV",
+                "High/low-side half-bridge MOSFET/IGBT gate driver",
+                "HB_DRV",
+                "HB DRV",
+                {
+                    makeDigitalPin(QPointF(-60, -30.0), 1, "VCC", "Right", "power"),
+                    makeDigitalPin(QPointF(-60, -10.0), 2, "HIN", "Right", "input"),
+                    makeDigitalPin(QPointF(-60,  10.0), 3, "LIN", "Right", "input"),
+                    makeDigitalPin(QPointF(-60,  30.0), 4, "COM", "Right", "power"),
+                    makeDigitalPin(QPointF( 60, -30.0), 8, "VB",  "Left",  "power"),
+                    makeDigitalPin(QPointF( 60, -10.0), 7, "HO",  "Left",  "output"),
+                    makeDigitalPin(QPointF( 60,  10.0), 6, "VS",  "Left",  "passive"),
+                    makeDigitalPin(QPointF( 60,  30.0), 5, "LO",  "Left",  "output"),
+                },
+                90.0, false, false).toJson()},
+        {"buck_ctrl_8", "Buck Controller (8-Pin)", "Synchronous step-down DC-DC converter IC", "symbol", "Power", "U", "BUCK_IC", 8, 10.0, 0.0, "",
+            buildDigitalBlockDef(
+                "BUCK_IC",
+                "Synchronous buck DC-DC switching regulator",
+                "BUCK",
+                "BUCK",
+                {
+                    makeDigitalPin(QPointF(-60, -30.0), 1, "VIN",  "Right", "power"),
+                    makeDigitalPin(QPointF(-60, -10.0), 2, "EN",   "Right", "input"),
+                    makeDigitalPin(QPointF(-60,  10.0), 3, "FB",   "Right", "input"),
+                    makeDigitalPin(QPointF(-60,  30.0), 4, "GND",  "Right", "power"),
+                    makeDigitalPin(QPointF( 60, -30.0), 8, "BOOT", "Left",  "passive"),
+                    makeDigitalPin(QPointF( 60, -10.0), 7, "SW",   "Left",  "output"),
+                    makeDigitalPin(QPointF( 60,  10.0), 6, "VCC",  "Left",  "power"),
+                    makeDigitalPin(QPointF( 60,  30.0), 5, "COMP", "Left",  "passive"),
+                },
+                90.0, false, false).toJson()},
     };
     return defs;
 }
@@ -586,9 +669,9 @@ void SymbolWizardPanel::setupUI() {
     chipRow->setSpacing(4);
     const QList<QPair<QString, QString>> quickPresets = {
         {"DIP-8", "ic_8pins"},
-        {"SOIC-16", "ic_16pins"},
         {"QFP-32", "ic_qfn_32"},
-        {"NAND", "nand_2"},
+        {"Op-Amp", "opamp_5"},
+        {"MOSFET", "nmos_3"},
         {"D-FF", "d_flipflop"}
     };
     for (const auto& preset : quickPresets) {

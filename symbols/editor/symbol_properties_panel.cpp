@@ -51,6 +51,140 @@ void SymbolPropertiesPanel::setupUI() {
     connect(m_propertyEditor, &PropertyEditor::propertyChanged, m_editor, &SymbolEditor::onPropertyChanged);
     m_propsTabWidget->addTab(m_propertyEditor, "Inspect");
 
+    // Rich Symbol Overview card shown in Inspect when nothing is selected
+    auto* overviewScroll = new QScrollArea();
+    overviewScroll->setWidgetResizable(true);
+    overviewScroll->setFrameShape(QFrame::NoFrame);
+    overviewScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    auto* overviewRoot = new QWidget(overviewScroll);
+    auto* ovLayout = new QVBoxLayout(overviewRoot);
+    ovLayout->setContentsMargins(8, 8, 8, 10);
+    ovLayout->setSpacing(10);
+
+    // Card 1: Symbol Summary
+    auto* sumCard = new QFrame(overviewRoot);
+    sumCard->setObjectName("studioCard");
+    auto* sumLay = new QVBoxLayout(sumCard);
+    sumLay->setContentsMargins(10, 10, 10, 10);
+    sumLay->setSpacing(6);
+
+    auto* sumHdrRow = new QHBoxLayout();
+    sumHdrRow->setContentsMargins(0, 0, 0, 0);
+    auto* sumHdr = new QLabel("SYMBOL OVERVIEW", sumCard);
+    sumHdr->setObjectName("studioCardHeader");
+    m_overviewRef = new QLabel("U?", sumCard);
+    m_overviewRef->setObjectName("ovRefBadge");
+    sumHdrRow->addWidget(sumHdr);
+    sumHdrRow->addStretch();
+    sumHdrRow->addWidget(m_overviewRef);
+    sumLay->addLayout(sumHdrRow);
+
+    m_overviewName = new QLabel("Untitled Symbol", sumCard);
+    m_overviewName->setObjectName("ovTitle");
+    m_overviewName->setWordWrap(true);
+    sumLay->addWidget(m_overviewName);
+
+    m_overviewMeta = new QLabel("0 Pins  •  0 Primitives", sumCard);
+    m_overviewMeta->setObjectName("ovSubtle");
+    sumLay->addWidget(m_overviewMeta);
+
+    m_overviewFootprint = new QLabel("Footprint: Unassigned", sumCard);
+    m_overviewFootprint->setObjectName("ovMetaRow");
+    m_overviewFootprint->setWordWrap(true);
+    sumLay->addWidget(m_overviewFootprint);
+
+    m_overviewSpice = new QLabel("SPICE Model: None", sumCard);
+    m_overviewSpice->setObjectName("ovMetaRow");
+    m_overviewSpice->setWordWrap(true);
+    sumLay->addWidget(m_overviewSpice);
+    ovLayout->addWidget(sumCard);
+
+    // Card 2: Pin Electrical Breakdown
+    auto* pinCard = new QFrame(overviewRoot);
+    pinCard->setObjectName("studioCard");
+    auto* pinLay = new QVBoxLayout(pinCard);
+    pinLay->setContentsMargins(10, 10, 10, 10);
+    pinLay->setSpacing(8);
+
+    auto* pinHdr = new QLabel("PIN BREAKDOWN", pinCard);
+    pinHdr->setObjectName("studioCardHeader");
+    pinLay->addWidget(pinHdr);
+
+    auto* pinGrid = new QGridLayout();
+    pinGrid->setSpacing(6);
+    m_pinInBadge    = new QLabel("0 Input", pinCard);    m_pinInBadge->setObjectName("pinBadgeIn");       m_pinInBadge->setAlignment(Qt::AlignCenter);
+    m_pinOutBadge   = new QLabel("0 Output", pinCard);   m_pinOutBadge->setObjectName("pinBadgeOut");     m_pinOutBadge->setAlignment(Qt::AlignCenter);
+    m_pinPwrBadge   = new QLabel("0 Power", pinCard);    m_pinPwrBadge->setObjectName("pinBadgePwr");     m_pinPwrBadge->setAlignment(Qt::AlignCenter);
+    m_pinOtherBadge = new QLabel("0 Other", pinCard);    m_pinOtherBadge->setObjectName("pinBadgeOther"); m_pinOtherBadge->setAlignment(Qt::AlignCenter);
+    pinGrid->addWidget(m_pinInBadge,    0, 0);
+    pinGrid->addWidget(m_pinOutBadge,   0, 1);
+    pinGrid->addWidget(m_pinPwrBadge,   1, 0);
+    pinGrid->addWidget(m_pinOtherBadge, 1, 1);
+    pinLay->addLayout(pinGrid);
+    ovLayout->addWidget(pinCard);
+
+    // Card 3: Quick Actions
+    auto* qaCard = new QFrame(overviewRoot);
+    qaCard->setObjectName("studioCard");
+    auto* qaLay = new QVBoxLayout(qaCard);
+    qaLay->setContentsMargins(10, 10, 10, 10);
+    qaLay->setSpacing(8);
+
+    auto* qaHdr = new QLabel("QUICK ACTIONS", qaCard);
+    qaHdr->setObjectName("studioCardHeader");
+    qaLay->addWidget(qaHdr);
+
+    auto* qaGrid = new QGridLayout();
+    qaGrid->setSpacing(6);
+    auto* qaAddPin = new QPushButton("+ Add Pin (P)", qaCard);
+    qaAddPin->setObjectName("primaryBtn");
+    qaAddPin->setCursor(Qt::PointingHandCursor);
+    connect(qaAddPin, &QPushButton::clicked, m_editor, [this]() {
+        if (m_editor) { if (auto* act = m_editor->m_toolActions.value("Pin")) act->trigger(); }
+    });
+
+    auto* qaCenter = new QPushButton("Center (0,0)", qaCard);
+    qaCenter->setCursor(Qt::PointingHandCursor);
+    connect(qaCenter, &QPushButton::clicked, m_editor, &SymbolEditor::onCenterSymbolAtOrigin);
+
+    auto* qaSrc = new QPushButton("Run SRC (F7)", qaCard);
+    qaSrc->setCursor(Qt::PointingHandCursor);
+    connect(qaSrc, &QPushButton::clicked, m_editor, &SymbolEditor::onRunSRC);
+
+    auto* qaPlace = new QPushButton("Place in Sch", qaCard);
+    qaPlace->setCursor(Qt::PointingHandCursor);
+    connect(qaPlace, &QPushButton::clicked, m_editor, &SymbolEditor::onPlaceInSchematic);
+
+    qaGrid->addWidget(qaAddPin, 0, 0);
+    qaGrid->addWidget(qaCenter, 0, 1);
+    qaGrid->addWidget(qaSrc,    1, 0);
+    qaGrid->addWidget(qaPlace,  1, 1);
+    qaLay->addLayout(qaGrid);
+    ovLayout->addWidget(qaCard);
+
+    // Card 4: Selection / Shortcuts Tip
+    auto* tipCard = new QFrame(overviewRoot);
+    tipCard->setObjectName("studioCard");
+    auto* tipLay = new QVBoxLayout(tipCard);
+    tipLay->setContentsMargins(10, 8, 10, 8);
+    tipLay->setSpacing(4);
+    auto* tipTitle = new QLabel("Click any pin or shape to edit properties", tipCard);
+    tipTitle->setObjectName("ovSubtle");
+    tipTitle->setAlignment(Qt::AlignCenter);
+    tipTitle->setWordWrap(true);
+    auto* tipKeys = new QLabel("P Pin  •  L Line  •  R Rect  •  C Circle  •  T Text", tipCard);
+    tipKeys->setObjectName("ovShortcuts");
+    tipKeys->setAlignment(Qt::AlignCenter);
+    tipKeys->setWordWrap(true);
+    tipLay->addWidget(tipTitle);
+    tipLay->addWidget(tipKeys);
+    ovLayout->addWidget(tipCard);
+
+    ovLayout->addStretch();
+    overviewScroll->setWidget(overviewRoot);
+    m_propertyEditor->setCustomEmptyWidget(overviewScroll);
+
     // Tab 2: Metadata (editable info container with studio cards)
     auto* infoContainer = new QWidget();
     auto* infoLayout = new QVBoxLayout(infoContainer);
@@ -291,22 +425,49 @@ void SymbolPropertiesPanel::applyTheme() {
     const QString selText = isLightTheme ? "#0f172a" : "#ffffff";
     const QString btnPressed = isLightTheme ? "#cbd5e1" : (isEngTheme ? "#0f172a" : "#1d2028");
 
-    const QString propStyle = QString(
-        "QWidget { selection-background-color: %10; selection-color: %11; }"
-        "QFrame#studioCard { background-color: %2; border: 1px solid %5; border-radius: 8px; }"
-        "QLabel#studioCardHeader { background: transparent; color: %6; font-size: 10px; font-weight: 700; letter-spacing: 0.7px; }"
-        "QLineEdit, QComboBox, QPlainTextEdit { background-color: %7; border: 1px solid %5; padding: 5px 8px; color: %3; border-radius: 5px; }"
-        "QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: %6; }"
-        "QLineEdit::selection, QComboBox::selection, QPlainTextEdit::selection { background: %10; color: %11; }"
-        "QComboBox QAbstractItemView { background: %7; color: %3; selection-background-color: %10; selection-color: %11; }"
-        "QPushButton { background-color: %8; border: 1px solid %5; padding: 6px 10px; color: %3; border-radius: 5px; font-weight: 600; }"
-        "QPushButton:hover { background-color: %9; border-color: %6; }"
-        "QPushButton:pressed { background-color: %12; }"
-        "QPushButton#primaryBtn { background-color: %6; color: #ffffff; border: none; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 700; }"
-        "QPushButton#primaryBtn:hover { background-color: %13; }"
-    ).arg(bg, cardBg, fg, tabIdleFg, border, accent, inputBg, btnBg, btnHover)
-     .replace("%10", selBg).replace("%11", selText)
-     .replace("%12", btnPressed).replace("%13", accentHover);
+    const QString pinInFg  = isLightTheme ? "#1d4ed8" : "#60a5fa";
+    const QString pinOutFg = isLightTheme ? "#047857" : "#34d399";
+    const QString pinPwrFg = isLightTheme ? "#dc2626" : "#f87171";
+
+    QString propStyle = QStringLiteral(
+        "QWidget { selection-background-color: @selBg; selection-color: @selText; }"
+        "QScrollArea { background: transparent; border: none; }"
+        "QFrame#studioCard { background-color: @cardBg; border: 1px solid @border; border-radius: 8px; }"
+        "QLabel#studioCardHeader { background: transparent; color: @accent; font-size: 10px; font-weight: 700; letter-spacing: 0.7px; }"
+        "QLineEdit, QComboBox, QPlainTextEdit { background-color: @inputBg; border: 1px solid @border; padding: 5px 8px; color: @fg; border-radius: 5px; }"
+        "QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: @accent; }"
+        "QLineEdit::selection, QComboBox::selection, QPlainTextEdit::selection { background: @selBg; color: @selText; }"
+        "QComboBox QAbstractItemView { background: @inputBg; color: @fg; selection-background-color: @selBg; selection-color: @selText; }"
+        "QPushButton { background-color: @btnBg; border: 1px solid @border; padding: 6px 10px; color: @fg; border-radius: 5px; font-weight: 600; }"
+        "QPushButton:hover { background-color: @btnHover; border-color: @accent; }"
+        "QPushButton:pressed { background-color: @btnPressed; }"
+        "QPushButton#primaryBtn { background-color: @accent; color: #ffffff; border: none; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 700; }"
+        "QPushButton#primaryBtn:hover { background-color: @accentHover; }"
+        "QLabel#ovTitle { background: transparent; color: @fg; font-size: 14px; font-weight: 700; }"
+        "QLabel#ovSubtle { background: transparent; color: @mutedFg; font-size: 11px; }"
+        "QLabel#ovMetaRow { background: transparent; color: @fg; font-size: 11px; }"
+        "QLabel#ovRefBadge { background-color: @btnBg; color: @accent; border: 1px solid @accent; border-radius: 8px; padding: 1px 8px; font-size: 10px; font-weight: 700; }"
+        "QLabel#ovShortcuts { background: transparent; color: @mutedFg; font-size: 10px; font-weight: 600; }"
+        "QLabel#pinBadgeIn { background-color: rgba(59,130,246,0.14); color: @pinInFg; border: 1px solid rgba(59,130,246,0.45); border-radius: 6px; padding: 4px 6px; font-size: 11px; font-weight: 700; }"
+        "QLabel#pinBadgeOut { background-color: rgba(16,185,129,0.14); color: @pinOutFg; border: 1px solid rgba(16,185,129,0.45); border-radius: 6px; padding: 4px 6px; font-size: 11px; font-weight: 700; }"
+        "QLabel#pinBadgePwr { background-color: rgba(239,68,68,0.14); color: @pinPwrFg; border: 1px solid rgba(239,68,68,0.45); border-radius: 6px; padding: 4px 6px; font-size: 11px; font-weight: 700; }"
+        "QLabel#pinBadgeOther { background-color: rgba(148,163,184,0.14); color: @mutedFg; border: 1px solid @border; border-radius: 6px; padding: 4px 6px; font-size: 11px; font-weight: 600; }"
+    );
+    propStyle.replace("@cardBg", cardBg)
+             .replace("@border", border)
+             .replace("@accentHover", accentHover)
+             .replace("@accent", accent)
+             .replace("@inputBg", inputBg)
+             .replace("@btnHover", btnHover)
+             .replace("@btnPressed", btnPressed)
+             .replace("@btnBg", btnBg)
+             .replace("@selBg", selBg)
+             .replace("@selText", selText)
+             .replace("@mutedFg", tabIdleFg)
+             .replace("@pinInFg", pinInFg)
+             .replace("@pinOutFg", pinOutFg)
+             .replace("@pinPwrFg", pinPwrFg)
+             .replace("@fg", fg);
     setStyleSheet(propStyle);
 
     if (m_livePreview) {
@@ -331,6 +492,44 @@ void SymbolPropertiesPanel::loadFromDefinition(const SymbolDefinition& def) {
     if (m_spiceSubcircuitEdit)
         m_spiceSubcircuitEdit->setPlainText(def.spiceSubcircuitCode());
     updateModelPathState();
+
+    // Update live Symbol Overview in Inspect tab
+    if (m_overviewName) m_overviewName->setText(def.name().isEmpty() ? "Untitled Symbol" : def.name());
+    if (m_overviewRef)  m_overviewRef->setText((def.referencePrefix().isEmpty() ? "U" : def.referencePrefix()) + "?");
+    if (m_overviewFootprint) {
+        const QString fp = def.defaultFootprint().trimmed();
+        m_overviewFootprint->setText(fp.isEmpty() ? "Footprint: Unassigned" : ("Footprint: " + fp));
+    }
+    if (m_overviewSpice) {
+        const QString ms = def.modelSource().trimmed();
+        const QString mn = def.modelName().trimmed();
+        if (ms.isEmpty() || ms == "none") m_overviewSpice->setText("SPICE Model: None");
+        else m_overviewSpice->setText(QString("SPICE: %1 (%2)").arg(mn.isEmpty() ? "Assigned" : mn, ms));
+    }
+
+    int inC = 0, outC = 0, pwrC = 0, otherC = 0, totalPins = 0;
+    for (const auto& pr : def.primitives()) {
+        if (pr.type != Flux::Model::SymbolPrimitive::Pin) continue;
+        ++totalPins;
+        const QString el = pr.data.value("electricalType").toString().trimmed().toLower();
+        const QString dir = pr.data.value("signalDirection").toString().trimmed().toLower();
+        const QString k = (!el.isEmpty() && el != "passive" && el != "unspecified") ? el : (!dir.isEmpty() ? dir : el);
+        if (k.contains("power")) ++pwrC;
+        else if (k == "output")  ++outC;
+        else if (k == "input")   ++inC;
+        else                     ++otherC;
+    }
+    const QRectF b = def.boundingRect();
+    if (m_overviewMeta) {
+        const QString cat = def.category().isEmpty() ? "Uncategorized" : def.category();
+        m_overviewMeta->setText(QString("%1  •  %2 Pins  •  %3×%4 u")
+            .arg(cat).arg(totalPins)
+            .arg(qRound(b.width())).arg(qRound(b.height())));
+    }
+    if (m_pinInBadge)    m_pinInBadge->setText(QString("%1 Input").arg(inC));
+    if (m_pinOutBadge)   m_pinOutBadge->setText(QString("%1 Output").arg(outC));
+    if (m_pinPwrBadge)   m_pinPwrBadge->setText(QString("%1 Power").arg(pwrC));
+    if (m_pinOtherBadge) m_pinOtherBadge->setText(QString("%1 Other").arg(otherC));
 }
 
 void SymbolPropertiesPanel::saveToDefinition(SymbolDefinition& def) const {

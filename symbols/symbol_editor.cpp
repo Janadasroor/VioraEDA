@@ -618,6 +618,17 @@ void SymbolEditor::applyTheme() {
         "QToolBar#LeftToolBar QToolButton { color: %1; min-width: 32px; min-height: 32px; padding: 6px; border-radius: 7px; }"
         "QToolButton:checked { color: %1; }"
     ).arg(theme->type() == PCBTheme::Light ? textSec : fg);
+    {
+        const QString tbPillBg = isLight ? "#f1f5f9" : (isEng ? "#0f1a2e" : "#232730");
+        const QString tbPillHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#323a4c");
+        const QString tbPillAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+        toolbarStyle += QString(
+            "QPushButton#tbPillBtn { background-color: %1; color: %2; border: 1px solid %3; border-radius: 5px; padding: 3px 9px; font-size: 11px; font-weight: 600; min-height: 22px; }"
+            "QPushButton#tbPillBtn:hover { background-color: %4; border-color: %5; }"
+            "QPushButton#tbPillBtn:checked { background-color: %5; color: #ffffff; border-color: %5; }"
+            "QComboBox#tbPillCombo { background-color: %1; color: %2; border: 1px solid %3; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600; min-height: 22px; min-width: 44px; }"
+        ).arg(tbPillBg, fg, border, tbPillHover, tbPillAccent);
+    }
     if (m_toolbar) m_toolbar->setStyleSheet(toolbarStyle);
     if (m_leftToolbar) m_leftToolbar->setStyleSheet(toolbarStyle);
     auto makePanelIcon = [](const QString& type) -> QIcon {
@@ -749,6 +760,26 @@ void SymbolEditor::applyTheme() {
     if (m_propertiesPanel) {
         m_propertiesPanel->applyTheme();
     }
+    if (m_canvasHudTop && m_canvasHudBottom) {
+        const QString hudBg = isLight ? "rgba(255, 255, 255, 232)" : (isEng ? "rgba(11, 18, 32, 224)" : "rgba(22, 24, 29, 224)");
+        const QString hudBorder = isLight ? "#cbd5e1" : (isEng ? "#1e3a5f" : "#2e3340");
+        const QString hudAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+        const QString hudHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#323a4c");
+        m_canvasHudTop->setStyleSheet(QString(
+            "QFrame#canvasHudTop { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
+            "QLabel#hudSymTitle { background: transparent; color: %3; font-size: 11px; font-weight: 700; }"
+            "QLabel#hudSymMeta { background: transparent; color: %4; font-size: 10px; font-weight: 600; }"
+            "QLabel#hudSrcOk { background-color: rgba(16,185,129,0.16); color: #10b981; border: 1px solid rgba(16,185,129,0.45); border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; }"
+            "QLabel#hudSrcWarn { background-color: rgba(245,158,11,0.18); color: #f59e0b; border: 1px solid rgba(245,158,11,0.5); border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; }"
+        ).arg(hudBg, hudBorder, fg, textSec));
+
+        m_canvasHudBottom->setStyleSheet(QString(
+            "QFrame#canvasHudBottom { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
+            "QPushButton { background: transparent; color: %3; border: none; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+            "QPushButton:hover { background-color: %4; color: %5; }"
+        ).arg(hudBg, hudBorder, fg, hudHover, hudAccent));
+        repositionCanvasHud();
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -772,6 +803,7 @@ void SymbolEditor::applySymbolDefinition(const SymbolDefinition& def) {
             .arg(pinCount).arg(pinCount == 1 ? "" : "s")
             .arg(def.primitives().size()).arg(def.primitives().size() == 1 ? "" : "s"));
     }
+    updateCanvasHudInfo();
     // 1. Capture current selection indices
     QList<int> selectedIndices;
     for (QGraphicsItem* item : m_canvas->scene()->selectedItems()) {
@@ -1194,6 +1226,7 @@ void SymbolEditor::setupUI() {
     // ── Main Canvas ─────────────────────────────────────────────────────────
     m_canvas = new SymbolCanvas(this, this);
     setCentralWidget(m_canvas);
+    setupCanvasHud();
     connectViewSignals();
 
     // ── Menus & Toolbars ───────────────────────────────────────────────────
@@ -1383,6 +1416,53 @@ void SymbolEditor::setupUI() {
         propsToggle->setToolTip("Toggle Right Sidebar");
         m_toolbar->addAction(propsToggle);
     }
+
+    m_toolbar->addSeparator();
+
+    // Quick Grid Size picker
+    auto* tbGridCombo = new QComboBox(this);
+    tbGridCombo->setObjectName("tbPillCombo");
+    tbGridCombo->addItems({"5", "10", "15", "25", "50"});
+    tbGridCombo->setCurrentText("15");
+    tbGridCombo->setToolTip("Canvas Grid Spacing");
+    connect(tbGridCombo, &QComboBox::currentTextChanged, this, &SymbolEditor::onGridSizeChanged);
+    m_toolbar->addWidget(tbGridCombo);
+
+    // Grid Style toggle (Dots / Lines)
+    m_tbGridStyleBtn = new QPushButton("Dots", this);
+    m_tbGridStyleBtn->setObjectName("tbPillBtn");
+    m_tbGridStyleBtn->setCursor(Qt::PointingHandCursor);
+    m_tbGridStyleBtn->setToolTip("Toggle Grid Style (Dots / Lines)");
+    connect(m_tbGridStyleBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_canvas) return;
+        const bool toLines = (m_canvas->gridStyle() == SymbolEditorView::Dots);
+        m_canvas->setGridStyle(toLines ? SymbolEditorView::Lines : SymbolEditorView::Dots);
+        const QString lbl = toLines ? "Lines" : "Dots";
+        if (m_tbGridStyleBtn) m_tbGridStyleBtn->setText(lbl);
+        if (m_hudGridBtn)     m_hudGridBtn->setText(lbl);
+    });
+    m_toolbar->addWidget(m_tbGridStyleBtn);
+
+    // Snap-to-Grid toggle
+    m_tbSnapBtn = new QPushButton("Snap", this);
+    m_tbSnapBtn->setObjectName("tbPillBtn");
+    m_tbSnapBtn->setCheckable(true);
+    m_tbSnapBtn->setChecked(true);
+    m_tbSnapBtn->setCursor(Qt::PointingHandCursor);
+    m_tbSnapBtn->setToolTip("Toggle Snap to Grid");
+    connect(m_tbSnapBtn, &QPushButton::toggled, this, [this](bool on) {
+        if (m_canvas) m_canvas->setSnapToGrid(on);
+        if (statusBar()) statusBar()->showMessage(on ? "Grid snap: ON" : "Grid snap: OFF", 1500);
+    });
+    m_toolbar->addWidget(m_tbSnapBtn);
+
+    // Center Symbol at Origin (0,0)
+    auto* centerOriginBtn = new QPushButton("Center 0,0", this);
+    centerOriginBtn->setObjectName("tbPillBtn");
+    centerOriginBtn->setCursor(Qt::PointingHandCursor);
+    centerOriginBtn->setToolTip("Center entire symbol on canvas origin (0, 0)");
+    connect(centerOriginBtn, &QPushButton::clicked, this, &SymbolEditor::onCenterSymbolAtOrigin);
+    m_toolbar->addWidget(centerOriginBtn);
 }
 
 #include <QApplication>
@@ -1778,8 +1858,175 @@ void SymbolEditor::createToolBar() {
 
 }
 
+void SymbolEditor::setupCanvasHud() {
+    if (!m_canvas || !m_canvas->viewport()) return;
+    m_canvas->viewport()->installEventFilter(this);
+
+    // Top-left floating symbol badge
+    m_canvasHudTop = new QFrame(m_canvas->viewport());
+    m_canvasHudTop->setObjectName("canvasHudTop");
+    auto* topLay = new QHBoxLayout(m_canvasHudTop);
+    topLay->setContentsMargins(10, 5, 10, 5);
+    topLay->setSpacing(8);
+
+    m_hudSymTitle = new QLabel("Untitled", m_canvasHudTop);
+    m_hudSymTitle->setObjectName("hudSymTitle");
+    m_hudSymMeta = new QLabel("0 Pins", m_canvasHudTop);
+    m_hudSymMeta->setObjectName("hudSymMeta");
+    m_hudSrcBadge = new QLabel("✓ Ready", m_canvasHudTop);
+    m_hudSrcBadge->setObjectName("hudSrcOk");
+
+    topLay->addWidget(m_hudSymTitle);
+    topLay->addWidget(m_hudSymMeta);
+    topLay->addWidget(m_hudSrcBadge);
+    m_canvasHudTop->adjustSize();
+    m_canvasHudTop->show();
+
+    // Bottom-right floating viewport controls
+    m_canvasHudBottom = new QFrame(m_canvas->viewport());
+    m_canvasHudBottom->setObjectName("canvasHudBottom");
+    auto* botLay = new QHBoxLayout(m_canvasHudBottom);
+    botLay->setContentsMargins(6, 4, 6, 4);
+    botLay->setSpacing(2);
+
+    auto* zOutBtn = new QPushButton("-", m_canvasHudBottom);
+    zOutBtn->setToolTip("Zoom Out");
+    zOutBtn->setCursor(Qt::PointingHandCursor);
+    connect(zOutBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomOut);
+
+    auto* zFitBtn = new QPushButton("Fit", m_canvasHudBottom);
+    zFitBtn->setToolTip("Zoom to Fit Symbol");
+    zFitBtn->setCursor(Qt::PointingHandCursor);
+    connect(zFitBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomFit);
+
+    auto* zInBtn = new QPushButton("+", m_canvasHudBottom);
+    zInBtn->setToolTip("Zoom In");
+    zInBtn->setCursor(Qt::PointingHandCursor);
+    connect(zInBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomIn);
+
+    m_hudGridBtn = new QPushButton("Dots", m_canvasHudBottom);
+    m_hudGridBtn->setToolTip("Toggle Grid Style (Dots / Lines)");
+    m_hudGridBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_hudGridBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_canvas) return;
+        const bool toLines = (m_canvas->gridStyle() == SymbolEditorView::Dots);
+        m_canvas->setGridStyle(toLines ? SymbolEditorView::Lines : SymbolEditorView::Dots);
+        const QString lbl = toLines ? "Lines" : "Dots";
+        if (m_hudGridBtn)     m_hudGridBtn->setText(lbl);
+        if (m_tbGridStyleBtn) m_tbGridStyleBtn->setText(lbl);
+    });
+
+    auto* ctrBtn = new QPushButton("0,0", m_canvasHudBottom);
+    ctrBtn->setToolTip("Center Symbol at Origin (0, 0)");
+    ctrBtn->setCursor(Qt::PointingHandCursor);
+    connect(ctrBtn, &QPushButton::clicked, this, &SymbolEditor::onCenterSymbolAtOrigin);
+
+    botLay->addWidget(zOutBtn);
+    botLay->addWidget(zFitBtn);
+    botLay->addWidget(zInBtn);
+    botLay->addWidget(m_hudGridBtn);
+    botLay->addWidget(ctrBtn);
+    m_canvasHudBottom->adjustSize();
+    m_canvasHudBottom->show();
+
+    repositionCanvasHud();
+}
+
+void SymbolEditor::repositionCanvasHud() {
+    if (!m_canvas || !m_canvas->viewport()) return;
+    const QSize vp = m_canvas->viewport()->size();
+    if (m_canvasHudTop) {
+        m_canvasHudTop->adjustSize();
+        m_canvasHudTop->move(12, 12);
+        m_canvasHudTop->raise();
+    }
+    if (m_canvasHudBottom) {
+        m_canvasHudBottom->adjustSize();
+        m_canvasHudBottom->move(qMax(12, vp.width() - m_canvasHudBottom->width() - 12),
+                                qMax(12, vp.height() - m_canvasHudBottom->height() - 12));
+        m_canvasHudBottom->raise();
+    }
+}
+
+void SymbolEditor::updateCanvasHudInfo() {
+    if (!m_canvasHudTop) return;
+    int pinCount = 0;
+    for (const auto& pr : m_symbol.primitives()) {
+        if (pr.type == SymbolPrimitive::Pin) ++pinCount;
+    }
+    if (m_hudSymTitle) {
+        m_hudSymTitle->setText(m_symbol.name().isEmpty() ? "Untitled" : m_symbol.name());
+    }
+    if (m_hudSymMeta) {
+        const QString cat = m_symbol.category().isEmpty() ? "Symbol" : m_symbol.category();
+        m_hudSymMeta->setText(QString("•  %1  •  %2 Pin%3").arg(cat).arg(pinCount).arg(pinCount == 1 ? "" : "s"));
+    }
+    repositionCanvasHud();
+}
+
+bool SymbolEditor::eventFilter(QObject* watched, QEvent* event) {
+    if (m_canvas && watched == m_canvas->viewport() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        repositionCanvasHud();
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void SymbolEditor::onCenterSymbolAtOrigin() {
+    SymbolDefinition oldDef = symbolDefinition();
+    if (oldDef.primitives().isEmpty()) return;
+    const QRectF bounds = oldDef.boundingRect();
+    if (!bounds.isValid() || bounds.isEmpty()) return;
+
+    const qreal grid = (m_canvas && m_canvas->gridSize() > 0.0) ? m_canvas->gridSize() : 10.0;
+    const QPointF center = bounds.center();
+    const qreal dx = -std::round(center.x() / grid) * grid;
+    const qreal dy = -std::round(center.y() / grid) * grid;
+    if (std::abs(dx) < 1e-6 && std::abs(dy) < 1e-6) {
+        if (statusBar()) statusBar()->showMessage("Symbol is already centered on origin (0, 0)", 2000);
+        return;
+    }
+
+    SymbolDefinition newDef = oldDef;
+    for (auto& pr : newDef.primitives()) {
+        auto shiftKey = [&](const char* kx, const char* ky) {
+            if (pr.data.contains(kx)) pr.data[kx] = pr.data[kx].toDouble() + dx;
+            if (pr.data.contains(ky)) pr.data[ky] = pr.data[ky].toDouble() + dy;
+        };
+        shiftKey("x", "y");
+        shiftKey("x1", "y1");
+        shiftKey("x2", "y2");
+        shiftKey("x3", "y3");
+        shiftKey("x4", "y4");
+        shiftKey("centerX", "centerY");
+        shiftKey("cx", "cy");
+        if (pr.data.contains("points") && pr.data["points"].isArray()) {
+            QJsonArray pts = pr.data["points"].toArray();
+            QJsonArray shifted;
+            for (const auto& v : pts) {
+                QJsonObject o = v.toObject();
+                o["x"] = o["x"].toDouble() + dx;
+                o["y"] = o["y"].toDouble() + dy;
+                shifted.append(o);
+            }
+            pr.data["points"] = shifted;
+        }
+    }
+    if (m_undoStack) {
+        m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Center Symbol at Origin"));
+    } else {
+        applySymbolDefinition(newDef);
+    }
+    onZoomFit();
+    if (statusBar()) statusBar()->showMessage("Centered symbol at origin (0, 0)", 2500);
+}
+
 void SymbolEditor::createStatusBar() {
     m_statusBar->setSizeGripEnabled(false);
+
+    m_toolStatusLabel = new QLabel("Tool: Select", this);
+    m_toolStatusLabel->setObjectName("statusPill");
+    m_statusBar->addPermanentWidget(m_toolStatusLabel);
 
     m_statsLabel = new QLabel("0 Pins  •  0 Primitives", this);
     m_statsLabel->setObjectName("statusAccentPill");
@@ -2147,6 +2394,15 @@ void SymbolEditor::onToolSelected() {
     }
     
     m_canvas->setCurrentTool(static_cast<int>(tool));
+    if (m_toolStatusLabel) {
+        static const char* kToolNames[] = {
+            "Select", "Line", "Rect", "Circle", "Arc", "Text", "Pin",
+            "Polygon", "Erase", "Zoom Area", "Anchor", "Bezier", "Image", "Pen"
+        };
+        const int ti = static_cast<int>(tool);
+        const char* tname = (ti >= 0 && ti < 14) ? kToolNames[ti] : "Select";
+        m_toolStatusLabel->setText(QString("Tool: %1").arg(tname));
+    }
     m_canvas->setDragMode(tool == Select ? QGraphicsView::RubberBandDrag
                                          : QGraphicsView::NoDrag);
     m_canvas->m_polyPoints.clear();

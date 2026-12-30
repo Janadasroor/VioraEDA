@@ -165,6 +165,17 @@ PropertyEditor::PropertyEditor(QWidget *parent)
 
 PropertyEditor::~PropertyEditor() {}
 
+void PropertyEditor::setCustomEmptyWidget(QWidget* widget) {
+    if (!m_stack || !widget) return;
+    if (m_emptyState && m_emptyState != widget) {
+        m_stack->removeWidget(m_emptyState);
+        m_emptyState->deleteLater();
+    }
+    m_emptyState = widget;
+    m_stack->insertWidget(0, m_emptyState);
+    updateEmptyState();
+}
+
 void PropertyEditor::updateEmptyState() {
     if (!m_stack || !m_table || !m_emptyState) return;
     m_stack->setCurrentWidget(m_table->rowCount() > 0 ? static_cast<QWidget*>(m_table) : m_emptyState);

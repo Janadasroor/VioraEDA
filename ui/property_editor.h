@@ -30,6 +30,7 @@ public:
     void beginUpdate();
     void endUpdate();
     void applyTheme();
+    void setCustomEmptyWidget(QWidget* widget);
 
 Q_SIGNALS:
     // Emitted when a property changes. 
