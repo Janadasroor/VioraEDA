@@ -33,6 +33,14 @@ PCBLayerPanel::PCBLayerPanel(QWidget* parent)
             this, [this](int layerId, bool visible) {
                 emit layerVisibilityChanged(layerId, visible);
             });
+
+    connect(&PCBLayerManager::instance(), &PCBLayerManager::layerListChanged,
+            this, &PCBLayerPanel::refreshLayers);
+
+    connect(&PCBLayerManager::instance(), &PCBLayerManager::layerLockedChanged,
+            this, [this](int, bool) {
+                refreshLayers();
+            });
 }
 
 void PCBLayerPanel::setupUI() {

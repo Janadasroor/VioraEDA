@@ -466,7 +466,7 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
         if (selectedAct == routeAct) setCurrentTool("Trace");
         else if (selectedAct == viaAct) setCurrentTool("Via");
         else if (selectedAct == addCompAct) setCurrentTool("Component");
-        else if (selectedAct == addPourAct) setCurrentTool("Copper Pour");
+        else if (selectedAct == addPourAct) setCurrentTool("Filled Zone");
         else if (selectedAct == fillZonesAct) {
             for (auto* it : scene()->items()) {
                 if (auto* pour = dynamic_cast<CopperPourItem*>(it)) pour->rebuild();
@@ -568,11 +568,15 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
         if (tuned > 0) emit statusMessage("Phase tuning applied: meanders added to match lengths.");
         else emit statusMessage("Phase tuning: lengths already matched within tolerance.");
     } else if (selectedAct == rotateAct) {
-        if (m_undoStack) {
-            m_undoStack->push(new PCBRotateItemCommand(scene(), selectedPCBItems, 90));
-        } else {
-            for (auto* it : selectedPCBItems) {
-                if (!it->isLocked()) it->setRotation(it->rotation() + 90);
+        QList<PCBItem*> unlocked;
+        for (auto* it : selectedPCBItems) {
+            if (it && !it->isLocked()) unlocked.append(it);
+        }
+        if (!unlocked.isEmpty()) {
+            if (m_undoStack) {
+                m_undoStack->push(new PCBRotateItemCommand(scene(), unlocked, 90));
+            } else {
+                for (auto* it : unlocked) it->setRotation(it->rotation() + 90);
             }
         }
     } else if (selectedAct == deleteAct) {
@@ -614,13 +618,15 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
             viewport()->update();
         }
     } else if (selectedAct == flipAct) {
-        if (m_undoStack) {
-            m_undoStack->push(new PCBFlipItemCommand(scene(), selectedPCBItems));
-        } else {
-            for (auto* it : selectedPCBItems) {
-                if (!it->isLocked()) {
-                    it->setLayer(it->layer() == 0 ? 1 : 0);
-                }
+        QList<PCBItem*> unlocked;
+        for (auto* it : selectedPCBItems) {
+            if (it && !it->isLocked()) unlocked.append(it);
+        }
+        if (!unlocked.isEmpty()) {
+            if (m_undoStack) {
+                m_undoStack->push(new PCBFlipItemCommand(scene(), unlocked));
+            } else {
+                for (auto* it : unlocked) it->setLayer(it->layer() == 0 ? 1 : 0);
             }
         }
     } else if (selectedAct == lockAct) {
@@ -633,9 +639,15 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
             }
         }
     } else if (selectedAct == zoomSelAct) {
-        fitInView(scene()->selectionArea().boundingRect(), Qt::KeepAspectRatio);
-        // Zoom out slightly for padding
-        scale(0.8, 0.8);
+        QRectF selBounds;
+        for (QGraphicsItem* it : scene()->selectedItems()) {
+            selBounds = selBounds.united(it->sceneBoundingRect());
+        }
+        if (!selBounds.isEmpty()) {
+            fitInView(selBounds, Qt::KeepAspectRatio);
+            // Zoom out slightly for padding
+            scale(0.8, 0.8);
+        }
     }
 }
 

@@ -554,11 +554,28 @@ void MainWindow::onOpenCommandPalette() {
     palette->show();
 }
 
-void MainWindow::onAlignLeft() {
-    QList<PCBItem*> items;
-    for (auto* it : m_scene->selectedItems()) {
-        if (auto* pi = dynamic_cast<PCBItem*>(it)) items.append(pi);
+static QList<PCBItem*> filterUnlockedPCBItems(const QList<PCBItem*>& items) {
+    QList<PCBItem*> out;
+    for (PCBItem* pi : items) {
+        if (pi && !pi->isLocked()) out.append(pi);
     }
+    return out;
+}
+
+static QList<PCBItem*> selectedUnlockedPCBItems(QGraphicsScene* scene) {
+    QList<PCBItem*> items;
+    if (!scene) return items;
+    for (auto* it : scene->selectedItems()) {
+        if (auto* pi = dynamic_cast<PCBItem*>(it)) {
+            if (!pi->isLocked()) items.append(pi);
+        }
+    }
+    return items;
+}
+
+void MainWindow::onAlignLeft() {
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = selectedUnlockedPCBItems(m_scene);
     if (items.size() > 1) {
         m_undoStack->push(new PCBAlignItemCommand(m_scene, items, PCBAlignItemCommand::AlignLeft));
         statusBar()->showMessage("Aligned Left", 2000);
@@ -566,10 +583,8 @@ void MainWindow::onAlignLeft() {
 }
 
 void MainWindow::onAlignRight() {
-    QList<PCBItem*> items;
-    for (auto* it : m_scene->selectedItems()) {
-        if (auto* pi = dynamic_cast<PCBItem*>(it)) items.append(pi);
-    }
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = selectedUnlockedPCBItems(m_scene);
     if (items.size() > 1) {
         m_undoStack->push(new PCBAlignItemCommand(m_scene, items, PCBAlignItemCommand::AlignRight));
         statusBar()->showMessage("Aligned Right", 2000);
@@ -577,10 +592,8 @@ void MainWindow::onAlignRight() {
 }
 
 void MainWindow::onAlignTop() {
-    QList<PCBItem*> items;
-    for (auto* it : m_scene->selectedItems()) {
-        if (auto* pi = dynamic_cast<PCBItem*>(it)) items.append(pi);
-    }
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = selectedUnlockedPCBItems(m_scene);
     if (items.size() > 1) {
         m_undoStack->push(new PCBAlignItemCommand(m_scene, items, PCBAlignItemCommand::AlignTop));
         statusBar()->showMessage("Aligned Top", 2000);
@@ -588,10 +601,8 @@ void MainWindow::onAlignTop() {
 }
 
 void MainWindow::onAlignBottom() {
-    QList<PCBItem*> items;
-    for (auto* it : m_scene->selectedItems()) {
-        if (auto* pi = dynamic_cast<PCBItem*>(it)) items.append(pi);
-    }
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = selectedUnlockedPCBItems(m_scene);
     if (items.size() > 1) {
         m_undoStack->push(new PCBAlignItemCommand(m_scene, items, PCBAlignItemCommand::AlignBottom));
         statusBar()->showMessage("Aligned Bottom", 2000);
@@ -599,10 +610,8 @@ void MainWindow::onAlignBottom() {
 }
 
 void MainWindow::onAlignCenterX() {
-    QList<PCBItem*> items;
-    for (auto* it : m_scene->selectedItems()) {
-        if (auto* pi = dynamic_cast<PCBItem*>(it)) items.append(pi);
-    }
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = selectedUnlockedPCBItems(m_scene);
     if (items.size() > 1) {
         m_undoStack->push(new PCBAlignItemCommand(m_scene, items, PCBAlignItemCommand::AlignCenterX));
         statusBar()->showMessage("Aligned Center X", 2000);
@@ -610,10 +619,8 @@ void MainWindow::onAlignCenterX() {
 }
 
 void MainWindow::onAlignCenterY() {
-    QList<PCBItem*> items;
-    for (auto* it : m_scene->selectedItems()) {
-        if (auto* pi = dynamic_cast<PCBItem*>(it)) items.append(pi);
-    }
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = selectedUnlockedPCBItems(m_scene);
     if (items.size() > 1) {
         m_undoStack->push(new PCBAlignItemCommand(m_scene, items, PCBAlignItemCommand::AlignCenterY));
         statusBar()->showMessage("Aligned Center Y", 2000);
@@ -621,10 +628,8 @@ void MainWindow::onAlignCenterY() {
 }
 
 void MainWindow::onDistributeH() {
-    QList<PCBItem*> items;
-    for (auto* it : m_scene->selectedItems()) {
-        if (auto* pi = dynamic_cast<PCBItem*>(it)) items.append(pi);
-    }
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = selectedUnlockedPCBItems(m_scene);
     if (items.size() > 2) {
         m_undoStack->push(new PCBAlignItemCommand(m_scene, items, PCBAlignItemCommand::DistributeH));
         statusBar()->showMessage("Distributed Horizontally", 2000);
@@ -632,10 +637,8 @@ void MainWindow::onDistributeH() {
 }
 
 void MainWindow::onDistributeV() {
-    QList<PCBItem*> items;
-    for (auto* it : m_scene->selectedItems()) {
-        if (auto* pi = dynamic_cast<PCBItem*>(it)) items.append(pi);
-    }
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = selectedUnlockedPCBItems(m_scene);
     if (items.size() > 2) {
         m_undoStack->push(new PCBAlignItemCommand(m_scene, items, PCBAlignItemCommand::DistributeV));
         statusBar()->showMessage("Distributed Vertically", 2000);
@@ -643,7 +646,8 @@ void MainWindow::onDistributeV() {
 }
 
 void MainWindow::onRotate() {
-    QList<PCBItem*> items = uniqueTopLevelPCBItems(m_scene->selectedItems());
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = filterUnlockedPCBItems(uniqueTopLevelPCBItems(m_scene->selectedItems()));
     if (items.isEmpty()) return;
     
     m_undoStack->push(new PCBRotateItemCommand(m_scene, items, 90));
@@ -651,7 +655,8 @@ void MainWindow::onRotate() {
 }
 
 void MainWindow::onMirror() {
-    QList<PCBItem*> items = uniqueTopLevelPCBItems(m_scene->selectedItems());
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = filterUnlockedPCBItems(uniqueTopLevelPCBItems(m_scene->selectedItems()));
     if (items.isEmpty()) return;
     
     m_undoStack->push(new PCBMirrorItemCommand(m_scene, items));
@@ -659,7 +664,8 @@ void MainWindow::onMirror() {
 }
 
 void MainWindow::onFlip() {
-    QList<PCBItem*> items = uniqueTopLevelPCBItems(m_scene->selectedItems());
+    if (!m_scene || !m_undoStack) return;
+    QList<PCBItem*> items = filterUnlockedPCBItems(uniqueTopLevelPCBItems(m_scene->selectedItems()));
     if (items.isEmpty()) return;
     
     m_undoStack->push(new PCBFlipItemCommand(m_scene, items));
@@ -798,6 +804,7 @@ void MainWindow::applyNetHighlighting() {
 }
 
 void MainWindow::onBringToFront() {
+    if (!m_scene) return;
     QList<QGraphicsItem*> selected = m_scene->selectedItems();
     if (selected.isEmpty()) return;
     
@@ -808,6 +815,7 @@ void MainWindow::onBringToFront() {
 }
 
 void MainWindow::onSendToBack() {
+    if (!m_scene) return;
     QList<QGraphicsItem*> selected = m_scene->selectedItems();
     if (selected.isEmpty()) return;
     
@@ -868,6 +876,7 @@ void MainWindow::onViaStitching() {
 
 void MainWindow::onOpenFootprintEditor() {
     FootprintEditor* editor = new FootprintEditor(this);
+    editor->setAttribute(Qt::WA_DeleteOnClose, true);
     connect(editor, &FootprintEditor::footprintSaved, this, [this](const FootprintDefinition& def) {
         auto libs = FootprintLibraryManager::instance().libraries();
         if (!libs.isEmpty()) {
@@ -880,6 +889,7 @@ void MainWindow::onOpenFootprintEditor() {
 
 void MainWindow::onOpenGeminiAI() {
     GeminiDialog* dialog = new GeminiDialog(m_scene, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose, true);
     dialog->show();
 }
 

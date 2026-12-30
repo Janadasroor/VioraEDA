@@ -4,6 +4,7 @@
  */
 
 #include "mainwindow.h"
+#include <QWidgetAction>
 #include "pcb_panelizer.h"
 #include "pcb_export_manager.h"
 #include "pcb_api.h"
@@ -1492,6 +1493,20 @@ QIcon MainWindow::createPCBIcon(const QString& name) {
     return QIcon(pixmap);
 }
 
+static void clearToolbarWidgets(QToolBar* tb) {
+    if (!tb) return;
+    const QList<QAction*> acts = tb->actions();
+    for (QAction* act : acts) {
+        if (auto* wa = qobject_cast<QWidgetAction*>(act)) {
+            if (QWidget* w = wa->defaultWidget()) {
+                w->hide();
+                w->deleteLater();
+            }
+        }
+    }
+    tb->clear();
+}
+
 void MainWindow::updateOptionsBar(const QString& toolName) {
     if (!m_optionsToolbar) return;
     
@@ -1500,7 +1515,7 @@ void MainWindow::updateOptionsBar(const QString& toolName) {
         m_toolActions[toolName]->setChecked(true);
     }
     
-    m_optionsToolbar->clear();
+    clearToolbarWidgets(m_optionsToolbar);
     
     QLabel* title = new QLabel("<b>" + toolName.toUpper() + " SETTINGS:</b>  ");
     title->setStyleSheet("color: #ec4899; margin-right: 5px;"); // Pink accent for PCB
@@ -1744,7 +1759,7 @@ void MainWindow::updateOptionsBar(const QString& toolName) {
 void MainWindow::updatePropertyBar() {
     if (!m_propertyBar || !m_scene) return;
 
-    m_propertyBar->clear();
+    clearToolbarWidgets(m_propertyBar);
     QList<QGraphicsItem*> selected = m_scene->selectedItems();
 
     if (selected.isEmpty()) {

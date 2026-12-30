@@ -13,6 +13,7 @@
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QMessageBox>
+#include <QSignalBlocker>
 #include <QFileInfo>
 #include <QDebug>
 #include <QFontDatabase>
@@ -306,7 +307,6 @@ void NetlistImportDialog::loadFromSchematic() {
     }
 
     ECOPackage eco = sync.pendingECO();
-    sync.clearPendingECO();
 
     // Convert ECOPackage to NetlistImportPackage
     m_importPkg = NetlistImportPackage();
@@ -347,6 +347,7 @@ void NetlistImportDialog::loadFromSchematic() {
 // ============================================================================
 
 void NetlistImportDialog::populateComponentTable() {
+    QSignalBlocker blocker(m_componentTable);
     m_componentTable->setRowCount(m_importPkg.components.size());
 
     for (int row = 0; row < m_importPkg.components.size(); ++row) {
@@ -402,7 +403,9 @@ void NetlistImportDialog::onFootprintCellChanged(int row, int col) {
     if (col == 4 && row < m_importPkg.components.size()) { // Footprint column
         QTableWidgetItem* item = m_componentTable->item(row, col);
         if (item) {
-            m_importPkg.components[row].footprint = item->text().trimmed();
+            QString fpText = item->text().trimmed();
+            if (fpText == QStringLiteral("⚠ Not assigned")) fpText.clear();
+            m_importPkg.components[row].footprint = fpText;
             if (m_importPkg.components[row].footprint.isEmpty()) {
                 item->setForeground(Qt::red);
             } else {
@@ -468,10 +471,13 @@ void NetlistImportDialog::updateValidationStatus() {
 
     for (const QString& issue : issues) {
         if (issue.startsWith("Error:")) {
-            html += QString("<p style='color: #ff6b6b;'>❌ %1</p>").arg(issue.mid(7).trimmed());
+            html += QString("<p style='color: #ff6b6b;'>❌ %1</p>").arg(issue.mid(6).trimmed());
             errors++;
+        } else if (issue.startsWith("Warning:")) {
+            html += QString("<p style='color: #ffd93d;'>⚠️ %1</p>").arg(issue.mid(8).trimmed());
+            warnings++;
         } else {
-            html += QString("<p style='color: #ffd93d;'>⚠️ %1</p>").arg(issue.mid(9).trimmed());
+            html += QString("<p style='color: #ffd93d;'>⚠️ %1</p>").arg(issue.trimmed());
             warnings++;
         }
     }
@@ -497,6 +503,9 @@ void NetlistImportDialog::updateValidationStatus() {
 }
 
 void NetlistImportDialog::onImport() {
+    if (m_importPkg.format == "ECO") {
+        SyncManager::instance().clearPendingECO();
+    }
     // Convert to ECOPackage
     m_resultECO = PCBNetlistImporter::toECOPackage(m_importPkg);
     m_importReady = true;

@@ -55,6 +55,9 @@
 #include "../pcb/analysis/signal_integrity_engine.h"
 #include "../pcb/analysis/length_match_manager.h"
 #include "../pcb/dialogs/layer_stackup_dialog.h"
+#include "../pcb/layers/pcb_layer_panel.h"
+#include "../pcb/ui/pcb_property_editor.h"
+#include "../pcb/dialogs/fanout_wizard_dialog.h"
 #include "../pcb/items/teardrop_item.h"
 #include "../core/design_rules/net_class.h"
 
@@ -2912,4 +2915,83 @@ void TestPCBSystem::testWaveADManufacturingMCADAndAnalysis() {
     lm.setStackup(savedStackup);
 }
 
+void TestPCBSystem::testWaveAEEditorDialogsAndLayerPanel() {
+    auto& lm = PCBLayerManager::instance();
+    const int savedCopper = lm.copperLayerCount();
+    const auto savedStackup = lm.stackup();
+
+    // 1. LayerStackupDialog 6-layer generation produces exactly 6 copper layers (not 7)
+    {
+        LayerStackupDialog dlg;
+        auto combos = dlg.findChildren<QComboBox*>();
+        // Find the copper layer count combo (contains "6 Layers")
+        QComboBox* countCombo = nullptr;
+        for (QComboBox* cb : combos) {
+            if (cb->findText("6 Layers") >= 0) {
+                countCombo = cb;
+                break;
+            }
+        }
+        QVERIFY(countCombo != nullptr);
+        countCombo->setCurrentIndex(countCombo->findText("6 Layers"));
+        QCOMPARE(dlg.copperLayerCount(), 6);
+
+        // 8-layer generation produces exactly 8 copper layers
+        countCombo->setCurrentIndex(countCombo->findText("8 Layers"));
+        QCOMPARE(dlg.copperLayerCount(), 8);
+    }
+
+    // 2. FanoutWizardDialog default includeUnconnected matches FanoutOptions default (true)
+    {
+        FanoutWizardDialog dlg(nullptr);
+        QCOMPARE(dlg.options().includeUnconnected, true);
+    }
+
+    // 3. PCBPropertyEditor layer combo reflects active 2-layer PCBLayerManager (no forced In1..In4)
+    {
+        lm.setCopperLayerCount(2);
+        QGraphicsScene scene;
+        auto* trace = new TraceItem(QPointF(0, 0), QPointF(10, 0), 0.25);
+        trace->setLayer(PCBLayerManager::TopCopper);
+        scene.addItem(trace);
+
+        Flux::PCBPropertyEditor propEditor;
+        propEditor.setPCBItems({trace});
+
+        QComboBox* layerCombo = nullptr;
+        for (QComboBox* cb : propEditor.findChildren<QComboBox*>()) {
+            if (cb->findText("Top Copper") >= 0 || cb->findText("F.Cu", Qt::MatchContains) >= 0) {
+                layerCombo = cb;
+                break;
+            }
+        }
+        QVERIFY(layerCombo != nullptr);
+        QCOMPARE(layerCombo->findText("In1.Cu", Qt::MatchContains), -1);
+    }
+
+    // 4. PCBLayerPanel syncs automatically when PCBLayerManager emits layerListChanged
+    {
+        lm.setCopperLayerCount(2);
+        PCBLayerPanel panel;
+        auto* tree = panel.findChild<QTreeWidget*>();
+        QVERIFY(tree != nullptr);
+
+        auto countLayers = [tree]() {
+            int total = tree->topLevelItemCount();
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                total += tree->topLevelItem(i)->childCount();
+            }
+            return total;
+        };
+        const int before = countLayers();
+        lm.setCopperLayerCount(4);
+        const int after = countLayers();
+        QVERIFY2(after > before, qPrintable(QString("Expected layer panel count to grow on 2->4 layers: before=%1 after=%2").arg(before).arg(after)));
+    }
+
+    lm.setCopperLayerCount(savedCopper);
+    lm.setStackup(savedStackup);
+}
+
 QTEST_MAIN(TestPCBSystem)
+

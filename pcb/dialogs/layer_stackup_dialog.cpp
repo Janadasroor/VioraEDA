@@ -147,7 +147,8 @@ void LayerStackupDialog::setupUI() {
     m_layerCountCombo->addItems({"2 Layers", "4 Layers", "6 Layers", "8 Layers", "10 Layers", "16 Layers", "32 Layers"});
     m_layerCountCombo->setCurrentIndex(1); // 4 layers
     connect(m_layerCountCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
-        int counts[] = {2, 4, 6, 8, 10, 16, 32};
+        static constexpr int counts[] = {2, 4, 6, 8, 10, 16, 32};
+        if (idx < 0 || idx >= static_cast<int>(sizeof(counts) / sizeof(counts[0]))) return;
         onLayerCountChanged(counts[idx]);
     });
     presetLayout->addWidget(m_layerCountCombo);
@@ -267,8 +268,8 @@ void LayerStackupDialog::loadDefaultStackup(int layerCount) {
         m_layers.append({"Prepreg (1080)", "Dielectric", "FR-4 Prepreg", 0.200, 4.3, 0.02, QColor("#a16207"), false});
     } else {
         // 6+ Layers auto-generate
-        double innerCoreThickness = 1.2 / (layerCount - 1);
-        for (int i = 1; i < layerCount; ++i) {
+        double innerCoreThickness = 1.2 / std::max(1, layerCount - 1);
+        for (int i = 1; i < layerCount - 1; ++i) {
             m_layers.append({QString("Prepreg %1").arg(i), "Dielectric", "FR-4 Prepreg", innerCoreThickness, 4.3, 0.02, QColor("#a16207"), false});
             m_layers.append({QString("In%1.Cu").arg(i), "Copper", "1 oz Cu", 0.035, 1.0, 0.0, QColor("#a855f7"), true});
         }
@@ -337,14 +338,51 @@ void LayerStackupDialog::onPresetSelected(const QString& presetName) {
 }
 
 void LayerStackupDialog::onTableDataChanged() {
+    m_table->blockSignals(true);
     for (int r = 0; r < m_table->rowCount() && r < m_layers.size(); ++r) {
+        if (auto* item = m_table->item(r, 0)) {
+            const QString n = item->text().trimmed();
+            if (!n.isEmpty()) m_layers[r].name = n;
+        }
+        if (auto* item = m_table->item(r, 1)) {
+            const QString ty = item->text().trimmed();
+            if (!ty.isEmpty()) {
+                m_layers[r].type = ty;
+                m_layers[r].isCopper = (ty.compare("Copper", Qt::CaseInsensitive) == 0);
+            }
+        }
+        if (auto* item = m_table->item(r, 2)) {
+            m_layers[r].material = item->text().trimmed();
+        }
         if (auto* item = m_table->item(r, 3)) {
-            m_layers[r].thicknessMm = item->text().toDouble();
+            bool ok = false;
+            double v = item->text().toDouble(&ok);
+            if (ok && v > 0.0) {
+                m_layers[r].thicknessMm = v;
+            } else {
+                item->setText(QString::number(m_layers[r].thicknessMm, 'f', 3));
+            }
         }
         if (auto* item = m_table->item(r, 5)) {
-            m_layers[r].dielectricEr = item->text().toDouble();
+            bool ok = false;
+            double v = item->text().toDouble(&ok);
+            if (ok && v >= 1.0) {
+                m_layers[r].dielectricEr = v;
+            } else {
+                item->setText(QString::number(m_layers[r].dielectricEr, 'f', 1));
+            }
+        }
+        if (auto* item = m_table->item(r, 6)) {
+            bool ok = false;
+            double v = item->text().toDouble(&ok);
+            if (ok && v >= 0.0) {
+                m_layers[r].lossTangent = v;
+            } else {
+                item->setText(QString::number(m_layers[r].lossTangent, 'f', 3));
+            }
         }
     }
+    m_table->blockSignals(false);
     updateGraphicPreview();
     calculateImpedance();
 }
@@ -417,14 +455,18 @@ void LayerStackupDialog::calculateImpedance() {
     double er = 4.3;
     double t = 0.035;
 
-    for (const auto& l : m_layers) {
-        if (l.isCopper && l.thicknessMm > 0.0) {
-            t = l.thicknessMm;
+    int topCuIdx = -1;
+    for (int i = 0; i < m_layers.size(); ++i) {
+        if (m_layers[i].isCopper && m_layers[i].thicknessMm > 0.0) {
+            t = m_layers[i].thicknessMm;
+            topCuIdx = i;
             break;
         }
     }
-    for (const auto& l : m_layers) {
-        if (l.type == "Dielectric" && l.thicknessMm > 0.0) {
+    for (int i = topCuIdx + 1; i < m_layers.size(); ++i) {
+        const auto& l = m_layers[i];
+        const bool isDielectric = (l.type == "Dielectric" || l.type == "Core" || l.type == "Prepreg");
+        if (isDielectric && l.thicknessMm > 0.0) {
             h = l.thicknessMm;
             er = std::max(1.0, l.dielectricEr);
             break;

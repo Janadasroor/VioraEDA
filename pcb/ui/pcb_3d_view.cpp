@@ -1040,7 +1040,7 @@ void PCB3DView::resetCamera() {
 }
 
 void PCB3DView::fitBoard() {
-    if (m_sceneDirty && m_scene && context() && context()->isValid()) {
+    if (m_sceneDirty && m_scene && isValid() && m_glSupported && m_vao.isCreated() && context() && context()->isValid()) {
         makeCurrent();
         rebuildSceneCache();
         doneCurrent();
@@ -2801,11 +2801,11 @@ void PCB3DView::rebuildSceneCache() {
         }
     }
 
-    // Internal copper planes (use real imported In1.Cu/In2.Cu pours when present, else solid fallback)
+    // Internal copper planes (use real imported In1.Cu/In2.Cu pours when present, else solid fallback on >2-layer boards)
     if (!copperIn1V.isEmpty() || !copperIn2V.isEmpty()) {
         flushLayer(copperIn1V, LayerFlag::CopperInner, MaterialKind::CopperInner, false, 0.22f);
         flushLayer(copperIn2V, LayerFlag::CopperInner, MaterialKind::CopperInner, false, -0.22f);
-    } else {
+    } else if (PCBLayerManager::instance().copperLayerCount() > 2) {
         const float innerZ1 = z * 0.34f;
         const float innerZ2 = -z * 0.34f;
         QVector<Vertex> fb1, fb2;

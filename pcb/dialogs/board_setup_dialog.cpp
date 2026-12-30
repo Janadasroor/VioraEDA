@@ -190,14 +190,32 @@ QWidget* BoardSetupDialog::createStackupTab() {
 }
 
 void BoardSetupDialog::onLayerCountChanged(int count) {
+    if (count < 2) count = 2;
+    if (count % 2 != 0) count += 1;
     const QString previousFinish = m_currentStackup.surfaceFinish;
     const double previousMaskExpansion = m_currentStackup.solderMaskExpansion;
     const double previousPasteExpansion = m_currentStackup.pasteExpansion;
-    PCBLayerManager::instance().updateStackupFromLayerCount(count);
-    m_currentStackup = PCBLayerManager::instance().stackup();
-    m_currentStackup.surfaceFinish = previousFinish.isEmpty() ? m_currentStackup.surfaceFinish : previousFinish;
-    m_currentStackup.solderMaskExpansion = previousMaskExpansion;
-    m_currentStackup.pasteExpansion = previousPasteExpansion;
+
+    PCBLayerManager::BoardStackup nextStackup;
+    nextStackup.finishThickness = 1.6;
+    nextStackup.surfaceFinish = previousFinish.isEmpty() ? QStringLiteral("ENIG") : previousFinish;
+    nextStackup.solderMaskExpansion = previousMaskExpansion;
+    nextStackup.pasteExpansion = previousPasteExpansion;
+    nextStackup.stack.append({PCBLayerManager::TopSoldermask, "Top Solder Mask", "Soldermask", 0.02, 3.5, "Epoxy", 0.0});
+    nextStackup.stack.append({PCBLayerManager::TopCopper, "Top Copper", "Copper", 0.035, 0.0, "Copper", 1.0});
+    if (count > 2) {
+        const double coreThickness = 1.6 / (count - 1);
+        for (int i = 1; i < count - 1; ++i) {
+            nextStackup.stack.append({-1, "Dielectric", "Prepreg", coreThickness, 4.2, "FR-4", 0.0});
+            nextStackup.stack.append({100 + i, QString("In%1.Cu").arg(i), "Copper", 0.035, 0.0, "Copper", 1.0});
+        }
+        nextStackup.stack.append({-1, "Dielectric", "Core", coreThickness, 4.2, "FR-4", 0.0});
+    } else {
+        nextStackup.stack.append({-1, "Dielectric", "Core", 1.5, 4.2, "FR-4", 0.0});
+    }
+    nextStackup.stack.append({PCBLayerManager::BottomCopper, "Bottom Copper", "Copper", 0.035, 0.0, "Copper", 1.0});
+    nextStackup.stack.append({PCBLayerManager::BottomSoldermask, "Bottom Solder Mask", "Soldermask", 0.02, 3.5, "Epoxy", 0.0});
+    m_currentStackup = nextStackup;
     if (m_surfaceFinishCombo) {
         int idx = m_surfaceFinishCombo->findText(m_currentStackup.surfaceFinish);
         if (idx >= 0) m_surfaceFinishCombo->setCurrentIndex(idx);
@@ -267,17 +285,103 @@ void BoardSetupDialog::updateTable() {
 }
 
 void BoardSetupDialog::onApply() {
-    // Collect values from table
+    // 1. Validate Net Classes first (before mutating any global manager)
+    QList<NetClass> pendingClasses;
+    QSet<QString> pendingClassNames;
+    QStringList netClassErrors;
+    for (int i = 0; i < m_netClassTable->rowCount(); ++i) {
+        auto* nameItem = m_netClassTable->item(i, 0);
+        if (!nameItem) continue;
+        QString name = nameItem->text().trimmed();
+        if (name.isEmpty()) {
+            netClassErrors.append(QString("Row %1 has an empty net class name.").arg(i + 1));
+            continue;
+        }
+
+        auto* wSB = qobject_cast<QDoubleSpinBox*>(m_netClassTable->cellWidget(i, 1));
+        auto* cSB = qobject_cast<QDoubleSpinBox*>(m_netClassTable->cellWidget(i, 2));
+        auto* dSB = qobject_cast<QDoubleSpinBox*>(m_netClassTable->cellWidget(i, 3));
+        auto* hSB = qobject_cast<QDoubleSpinBox*>(m_netClassTable->cellWidget(i, 4));
+        if (!wSB || !cSB || !dSB || !hSB) continue;
+
+        double width = wSB->value();
+        double clearance = cSB->value();
+        double viaDiam = dSB->value();
+        double viaDrill = hSB->value();
+        if (viaDrill >= viaDiam) {
+            netClassErrors.append(QString("Net class '%1': Via Drill (%2 mm) must be smaller than Via Diameter (%3 mm).")
+                .arg(name).arg(viaDrill, 0, 'f', 3).arg(viaDiam, 0, 'f', 3));
+            continue;
+        }
+        pendingClasses.append(NetClass(name, width, clearance, viaDiam, viaDrill));
+        pendingClassNames.insert(name);
+    }
+
+    if (!netClassErrors.isEmpty()) {
+        QMessageBox::warning(this, "Invalid Net Classes",
+            QString("Please fix the following net class errors before Apply:\n\n%1")
+                .arg(netClassErrors.join("\n")));
+        return;
+    }
+
+    // 2. Validate custom clearance rules before mutating any global manager
+    QList<ClearanceRule> rules;
+    QMap<QString, double> seenRuleClearance;
+    QStringList duplicateConflicts;
+    for (int i = 0; i < m_clearanceRulesTable->rowCount(); ++i) {
+        auto* lhsItem = m_clearanceRulesTable->item(i, 0);
+        auto* rhsItem = m_clearanceRulesTable->item(i, 1);
+        if (!lhsItem || !rhsItem) continue;
+        QString lhs = lhsItem->text().trimmed();
+        QString rhs = rhsItem->text().trimmed();
+        auto* cSB = qobject_cast<QDoubleSpinBox*>(m_clearanceRulesTable->cellWidget(i, 2));
+        if (!cSB || lhs.isEmpty() || rhs.isEmpty()) continue;
+
+        if (lhs.compare("ANY", Qt::CaseInsensitive) == 0) lhs = "ANY";
+        if (rhs.compare("ANY", Qt::CaseInsensitive) == 0) rhs = "ANY";
+        const QString k1 = (lhs < rhs) ? lhs : rhs;
+        const QString k2 = (lhs < rhs) ? rhs : lhs;
+        const QString key = k1 + "|" + k2;
+        const double clearance = cSB->value();
+        if (seenRuleClearance.contains(key)) {
+            const double prev = seenRuleClearance.value(key);
+            if (!qFuzzyCompare(prev + 1.0, clearance + 1.0)) {
+                duplicateConflicts.append(
+                    QString("Rule '%1 ↔ %2' has conflicting clearances: %3mm and %4mm")
+                        .arg(k1).arg(k2).arg(prev).arg(clearance));
+            }
+            continue;
+        }
+        seenRuleClearance.insert(key, clearance);
+
+        ClearanceRule r;
+        r.lhs = lhs;
+        r.rhs = rhs;
+        r.clearance = clearance;
+        rules.append(r);
+    }
+
+    if (!duplicateConflicts.isEmpty()) {
+        QMessageBox::warning(
+            this,
+            "Invalid Clearance Rules",
+            QString("Please resolve conflicting duplicate rules before Apply:\n\n%1")
+                .arg(duplicateConflicts.join("\n")));
+        return;
+    }
+
+    // 3. All validations passed — collect stackup and commit atomically
     for (int i = 0; i < m_currentStackup.stack.size(); ++i) {
         auto& layer = m_currentStackup.stack[i];
-        layer.name = m_stackupTable->item(i, 0)->text();
+        if (auto* nameItem = m_stackupTable->item(i, 0)) {
+            layer.name = nameItem->text();
+        }
         if (auto* typeCombo = qobject_cast<QComboBox*>(m_stackupTable->cellWidget(i, 1))) {
             layer.type = typeCombo->currentText();
         }
         if (auto* materialCombo = qobject_cast<QComboBox*>(m_stackupTable->cellWidget(i, 2))) {
             layer.material = materialCombo->currentText();
         }
-        
         if (auto* thickSpin = qobject_cast<QDoubleSpinBox*>(m_stackupTable->cellWidget(i, 3))) {
             layer.thickness = thickSpin->value();
         }
@@ -300,83 +404,32 @@ void BoardSetupDialog::onApply() {
     double totalThickness = 0.0;
     for (const auto& layer : m_currentStackup.stack) totalThickness += layer.thickness;
     m_currentStackup.finishThickness = totalThickness;
-    
-    PCBLayerManager::instance().setCopperLayerCount(m_layerCountSpin->value());
-    PCBLayerManager::instance().setStackup(m_currentStackup);
-    
-    // Save Net Classes
-    for (int i = 0; i < m_netClassTable->rowCount(); ++i) {
-        if (!m_netClassTable->item(i, 0)) continue;
-        QString name = m_netClassTable->item(i, 0)->text();
-        
-        auto* wSB = qobject_cast<QDoubleSpinBox*>(m_netClassTable->cellWidget(i, 1));
-        auto* cSB = qobject_cast<QDoubleSpinBox*>(m_netClassTable->cellWidget(i, 2));
-        auto* dSB = qobject_cast<QDoubleSpinBox*>(m_netClassTable->cellWidget(i, 3));
-        auto* hSB = qobject_cast<QDoubleSpinBox*>(m_netClassTable->cellWidget(i, 4));
-        
-        if (!wSB || !cSB || !dSB || !hSB) continue;
 
-        double width = wSB->value();
-        double clearance = cSB->value();
-        double viaDiam = dSB->value();
-        double viaDrill = hSB->value();
-        
-        NetClass nc(name, width, clearance, viaDiam, viaDrill);
+    int layerCount = m_layerCountSpin ? m_layerCountSpin->value() : 2;
+    if (layerCount % 2 != 0) layerCount += 1;
+    PCBLayerManager::instance().setCopperLayerCount(layerCount);
+    PCBLayerManager::instance().setStackup(m_currentStackup);
+
+    // Sync removed net classes
+    for (const auto& existing : NetClassManager::instance().classes()) {
+        if (existing.name != "Default" && !pendingClassNames.contains(existing.name)) {
+            NetClassManager::instance().removeClass(existing.name);
+        }
+    }
+    for (const auto& nc : pendingClasses) {
         NetClassManager::instance().addClass(nc);
     }
-    
+
     // Save Net Assignments
     for (int i = 0; i < m_netAssignmentTable->rowCount(); ++i) {
-        QString netName = m_netAssignmentTable->item(i, 0)->text();
+        auto* netItem = m_netAssignmentTable->item(i, 0);
+        if (!netItem) continue;
+        QString netName = netItem->text();
         if (auto* combo = qobject_cast<QComboBox*>(m_netAssignmentTable->cellWidget(i, 1))) {
-            NetClassManager::instance().assignNetToClass(netName, combo->currentText());
+            const QString chosen = combo->currentText();
+            NetClassManager::instance().assignNetToClass(
+                netName, pendingClassNames.contains(chosen) ? chosen : QStringLiteral("Default"));
         }
-    }
-
-    // Save custom clearance rules (Net/Class A, Net/Class B, Clearance)
-    QList<ClearanceRule> rules;
-    QMap<QString, double> seenRuleClearance;
-    QStringList duplicateConflicts;
-    for (int i = 0; i < m_clearanceRulesTable->rowCount(); ++i) {
-        if (!m_clearanceRulesTable->item(i, 0) || !m_clearanceRulesTable->item(i, 1)) continue;
-        QString lhs = m_clearanceRulesTable->item(i, 0)->text().trimmed();
-        QString rhs = m_clearanceRulesTable->item(i, 1)->text().trimmed();
-        auto* cSB = qobject_cast<QDoubleSpinBox*>(m_clearanceRulesTable->cellWidget(i, 2));
-        if (!cSB || lhs.isEmpty() || rhs.isEmpty()) continue;
-
-        // Canonicalize ANY and build order-independent key for duplicate detection.
-        if (lhs.compare("ANY", Qt::CaseInsensitive) == 0) lhs = "ANY";
-        if (rhs.compare("ANY", Qt::CaseInsensitive) == 0) rhs = "ANY";
-        const QString k1 = (lhs < rhs) ? lhs : rhs;
-        const QString k2 = (lhs < rhs) ? rhs : lhs;
-        const QString key = k1 + "|" + k2;
-        const double clearance = cSB->value();
-        if (seenRuleClearance.contains(key)) {
-            const double prev = seenRuleClearance.value(key);
-            if (!qFuzzyCompare(prev + 1.0, clearance + 1.0)) {
-                duplicateConflicts.append(
-                    QString("Rule '%1 ↔ %2' has conflicting clearances: %3mm and %4mm")
-                        .arg(k1).arg(k2).arg(prev).arg(clearance));
-            }
-            // Same pair repeated; keep first and skip duplicates.
-            continue;
-        }
-        seenRuleClearance.insert(key, clearance);
-
-        ClearanceRule r;
-        r.lhs = lhs;
-        r.rhs = rhs;
-        r.clearance = clearance;
-        rules.append(r);
-    }
-
-    if (!duplicateConflicts.isEmpty()) {
-        QMessageBox::warning(
-            this,
-            "Invalid Clearance Rules",
-            QString("Please resolve conflicting duplicate rules before Apply:\n\n%1")
-                .arg(duplicateConflicts.join("\n")));
-        return;
     }
 
     NetClassManager::instance().setClearanceRules(rules);
@@ -518,10 +571,21 @@ void BoardSetupDialog::onAddNetClass() {
 
 void BoardSetupDialog::onRemoveNetClass() {
     int row = m_netClassTable->currentRow();
-    if (row >= 0) {
-        QString name = m_netClassTable->item(row, 0)->text();
-        if (name != "Default") {
-            m_netClassTable->removeRow(row);
+    if (row < 0) return;
+    auto* item = m_netClassTable->item(row, 0);
+    if (!item) return;
+    QString name = item->text();
+    if (name != "Default") {
+        m_netClassTable->removeRow(row);
+        for (int i = 0; i < m_netAssignmentTable->rowCount(); ++i) {
+            if (auto* combo = qobject_cast<QComboBox*>(m_netAssignmentTable->cellWidget(i, 1))) {
+                int idx = combo->findText(name);
+                if (idx >= 0) {
+                    const bool wasSelected = (combo->currentIndex() == idx);
+                    combo->removeItem(idx);
+                    if (wasSelected) combo->setCurrentText("Default");
+                }
+            }
         }
     }
 }

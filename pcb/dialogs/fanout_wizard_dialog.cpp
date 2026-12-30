@@ -7,6 +7,7 @@
 #include <QVBoxLayout>
 #include <QFormLayout>
 #include <QDialogButtonBox>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QGroupBox>
 #include "theme_manager.h"
@@ -82,7 +83,7 @@ void FanoutWizardDialog::setupUI() {
 
     m_powerOnlyCheck = new QCheckBox("Only fan-out power nets (VCC, GND, etc.)", this);
     m_unconnectedCheck = new QCheckBox("Include unconnected pins", this);
-    m_unconnectedCheck->setChecked(false);
+    m_unconnectedCheck->setChecked(true);
     
     mainLayout->addWidget(m_powerOnlyCheck);
     mainLayout->addWidget(m_unconnectedCheck);
@@ -109,4 +110,13 @@ FanoutWizardDialog::FanoutOptions FanoutWizardDialog::options() const {
     opts.onlyPowerNets = m_powerOnlyCheck->isChecked();
     opts.includeUnconnected = m_unconnectedCheck->isChecked();
     return opts;
+}
+
+void FanoutWizardDialog::accept() {
+    if (m_viaDrillSpin && m_viaDiaSpin && m_viaDrillSpin->value() >= m_viaDiaSpin->value()) {
+        QMessageBox::warning(this, "Invalid Via Geometry",
+            "Via drill size must be smaller than via diameter.");
+        return;
+    }
+    QDialog::accept();
 }

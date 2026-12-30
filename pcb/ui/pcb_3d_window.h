@@ -42,6 +42,7 @@ private:
     class QComboBox* m_focusCombo = nullptr;
     class QLabel* m_collisionLabel = nullptr;
     class QLabel* m_measureLabel = nullptr;
+    class QTimer* m_sceneRefreshTimer = nullptr;
 };
 
 #endif // PCB_3D_WINDOW_H

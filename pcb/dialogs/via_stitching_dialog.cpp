@@ -10,6 +10,7 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QMessageBox>
 #include "../layers/pcb_layer.h"
 #include <algorithm>
 
@@ -55,10 +56,12 @@ void ViaStitchingDialog::setupUI() {
 
     m_startLayerCombo = new QComboBox();
     m_endLayerCombo = new QComboBox();
-    QList<PCBLayer*> copper = PCBLayerManager::instance().copperLayers();
+    QList<PCBLayer*> copper;
+    for (PCBLayer* layer : PCBLayerManager::instance().copperLayers()) {
+        if (layer) copper.append(layer);
+    }
     std::sort(copper.begin(), copper.end(), [](PCBLayer* a, PCBLayer* b) { return a->id() < b->id(); });
     for (PCBLayer* layer : copper) {
-        if (!layer) continue;
         m_startLayerCombo->addItem(layer->name(), layer->id());
         m_endLayerCombo->addItem(layer->name(), layer->id());
     }
@@ -92,4 +95,23 @@ void ViaStitchingDialog::setupUI() {
     btnLayout->addWidget(okBtn);
     btnLayout->addWidget(cancelBtn);
     mainLayout->addLayout(btnLayout);
+}
+
+void ViaStitchingDialog::accept() {
+    if (m_viaDrill->value() >= m_viaDiam->value()) {
+        QMessageBox::warning(this, "Invalid Via Geometry",
+            "Via drill size must be smaller than via diameter.");
+        return;
+    }
+    if (m_netEdit->text().trimmed().isEmpty()) {
+        QMessageBox::warning(this, "Invalid Net",
+            "Please enter a non-empty net name for via stitching.");
+        return;
+    }
+    if (m_startLayerCombo->count() > 1 && startLayer() == endLayer()) {
+        QMessageBox::warning(this, "Invalid Layer Span",
+            "Start layer and end layer must be different.");
+        return;
+    }
+    QDialog::accept();
 }

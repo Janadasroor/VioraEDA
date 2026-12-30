@@ -335,17 +335,18 @@ void PCBPropertyEditor::populateProperties() {
             layerIds.append(id);
         };
 
-        addL(PCBLayerManager::TopCopper, "F.Cu (Top Copper)");
-        addL(PCBLayerManager::BottomCopper, "B.Cu (Bottom Copper)");
-        const int innerCount = qMax(4, PCBLayerManager::instance().copperLayerCount() - 2);
-        for (int i = 1; i <= innerCount && i <= 30; ++i) {
-            addL(100 + i, QString("In%1.Cu (Inner %1)").arg(i));
+        const int activeInnerCount = qMax(0, PCBLayerManager::instance().copperLayerCount() - 2);
+        for (const PCBLayer& l : PCBLayerManager::instance().layers()) {
+            if (l.id() >= 101 && l.id() <= 130 && (l.id() - 100) > activeInnerCount && l.id() != currentLayer) {
+                continue;
+            }
+            if (!layerIds.contains(l.id())) {
+                addL(l.id(), l.name());
+            }
         }
-        addL(PCBLayerManager::TopSilkscreen, "F.SilkS (Top Silk)");
-        addL(PCBLayerManager::BottomSilkscreen, "B.SilkS (Bottom Silk)");
-        addL(PCBLayerManager::TopSoldermask, "F.Mask (Top Mask)");
-        addL(PCBLayerManager::BottomSoldermask, "B.Mask (Bottom Mask)");
-        addL(PCBLayerManager::EdgeCuts, "Edge.Cuts (Board Outline)");
+        if (!layerIds.contains(currentLayer)) {
+            addL(currentLayer, QString("Layer %1").arg(currentLayer));
+        }
 
         combo->addItems(layerNames);
 

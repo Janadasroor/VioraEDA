@@ -294,6 +294,7 @@ void MainWindow::applyECO(const ECOPackage& package) {
 }
 
 void MainWindow::onPropertyChanged(const QString& name, const QVariant& value) {
+    if (!m_scene) return;
     QList<QGraphicsItem*> selected = m_scene->selectedItems();
     if (selected.isEmpty()) {
         // If no items are selected, check if we are editing tool properties
@@ -303,7 +304,7 @@ void MainWindow::onPropertyChanged(const QString& name, const QVariant& value) {
         return;
     }
     
-    m_undoStack->beginMacro(QString("Change PCB Property: %1").arg(name));
+    if (m_undoStack) m_undoStack->beginMacro(QString("Change PCB Property: %1").arg(name));
 
     for (QGraphicsItem* gItem : selected) {
         PCBItem* item = dynamic_cast<PCBItem*>(gItem);
@@ -746,7 +747,7 @@ void MainWindow::onPropertyChanged(const QString& name, const QVariant& value) {
         item->update();
     }
 
-    m_undoStack->endMacro();
+    if (m_undoStack) m_undoStack->endMacro();
 }
 
 void MainWindow::onSnippetGenerated(const QString& jsonSnippet) {

@@ -22,6 +22,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QTimer>
 #include <QPushButton>
 #include <QSet>
 #include <QSpinBox>
@@ -297,7 +298,7 @@ statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; fo
         if (img.size() != targetSize)
             img = img.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         if (fmt == "PNG" && transparentBg->isChecked()) {
-            const QColor keyColor = QColor::fromRgbF(0.07, 0.09, 0.12, 1.0);
+            const QColor keyColor = QColor::fromRgbF(0.11, 0.14, 0.18, 1.0);
             QImage rgba = img.convertToFormat(QImage::Format_RGBA8888);
             for (int y = 0; y < rgba.height(); ++y) {
                 QRgb* line = reinterpret_cast<QRgb*>(rgba.scanLine(y));
@@ -387,10 +388,18 @@ statusBar()->setStyleSheet("QStatusBar { background: #10151b; color: #9fb0c0; fo
 
     refreshNetList();
     refreshComponentList();
+    m_sceneRefreshTimer = new QTimer(this);
+    m_sceneRefreshTimer->setSingleShot(true);
+    m_sceneRefreshTimer->setInterval(200);
+    connect(m_sceneRefreshTimer, &QTimer::timeout, this, [this]() {
+        refreshNetList();
+        refreshComponentList();
+    });
     if (m_scene) {
         connect(m_scene, &QGraphicsScene::changed, this, [this](const QList<QRectF>&) {
-            refreshNetList();
-            refreshComponentList();
+            if (m_sceneRefreshTimer && !m_sceneRefreshTimer->isActive()) {
+                m_sceneRefreshTimer->start();
+            }
         });
     }
 
