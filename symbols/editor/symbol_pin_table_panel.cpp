@@ -391,8 +391,10 @@ void SymbolPinTablePanel::onPinStackSelected() {
     std::sort(sortedIndices.begin(), sortedIndices.end(), std::greater<int>());
     int removedBeforeMaster = 0;
 
+    if (masterIdx < 0 || masterIdx >= oldDef.primitives().size()) return;
     for (int idx : sortedIndices) {
         if (idx == masterIdx) continue;
+        if (idx < 0 || idx >= oldDef.primitives().size()) continue;
         
         const auto& slave = oldDef.primitives().at(idx);
         slaveNumbers.append(QString::number(slave.data["number"].toInt()));

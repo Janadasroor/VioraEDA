@@ -50,6 +50,10 @@ void AddPrimitiveCommand::undo() {
         m_editor->m_canvas->m_drawnItems.removeAt(idx);
         if (idx < m_editor->m_symbol.primitives().size())
             m_editor->m_symbol.removePrimitive(idx);
+        for (int i = idx; i < m_editor->m_canvas->m_drawnItems.size(); ++i) {
+            if (m_editor->m_canvas->m_drawnItems[i])
+                m_editor->m_canvas->m_drawnItems[i]->setData(1, i);
+        }
     }
     m_editor->m_canvas->updateOverlayLabels();
     m_editor->updateCodePreview();
@@ -63,7 +67,9 @@ void AddPrimitiveCommand::undo() {
 RemovePrimitiveCommand::RemovePrimitiveCommand(QPointer<SymbolEditor> editor, int index)
     : m_editor(editor), m_index(index) {
     setText("Delete Item");
-    if (editor && editor->m_canvas && index >= 0 && index < editor->m_canvas->m_drawnItems.size()) {
+    if (editor && editor->m_canvas && index >= 0 &&
+        index < editor->m_canvas->m_drawnItems.size() &&
+        index < editor->m_symbol.primitives().size()) {
         m_visual = editor->m_canvas->m_drawnItems.at(index);
         m_prim   = editor->m_symbol.primitives().at(index);
     }
@@ -88,6 +94,7 @@ void RemovePrimitiveCommand::redo() {
     }
     m_editor->m_canvas->updateOverlayLabels();
     m_editor->updateCodePreview();
+    m_editor->m_canvas->updateGuideAnchors();
 }
 
 void RemovePrimitiveCommand::undo() {
@@ -101,6 +108,7 @@ void RemovePrimitiveCommand::undo() {
         m_editor->m_canvas->m_drawnItems[i]->setData(1, i);
     m_editor->m_canvas->updateOverlayLabels();
     m_editor->updateCodePreview();
+    m_editor->m_canvas->updateGuideAnchors();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

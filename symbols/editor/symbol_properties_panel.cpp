@@ -325,6 +325,7 @@ void SymbolPropertiesPanel::saveToDefinition(SymbolDefinition& def) const {
     def.setDescription(m_descriptionEdit->text());
     def.setCategory(m_categoryCombo->currentText());
     def.setReferencePrefix(m_prefixEdit->text());
+    if (m_footprintEdit) def.setDefaultFootprint(m_footprintEdit->text());
     def.setModelSource(m_modelSourceCombo->currentData().toString());
     def.setModelPath(m_modelPathEdit->text());
     def.setModelName(m_modelNameEdit->text());
@@ -335,6 +336,7 @@ void SymbolPropertiesPanel::saveToDefinition(SymbolDefinition& def) const {
 void SymbolPropertiesPanel::blockAllSignals(bool block) {
     m_nameEdit->blockSignals(block);
     m_descriptionEdit->blockSignals(block);
+    if (m_categoryCombo) m_categoryCombo->blockSignals(block);
     m_prefixEdit->blockSignals(block);
     m_footprintEdit->blockSignals(block);
     m_modelSourceCombo->blockSignals(block);

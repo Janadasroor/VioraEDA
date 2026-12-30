@@ -192,7 +192,7 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
 }
 
 QPointF SymbolEditorView::snapToGrid(QPointF pos) const {
-    if (!m_snapToGrid) return pos;
+    if (!m_snapToGrid || m_gridSize <= 0.0) return pos;
     return QPointF(std::round(pos.x() / m_gridSize) * m_gridSize,
                    std::round(pos.y() / m_gridSize) * m_gridSize);
 }

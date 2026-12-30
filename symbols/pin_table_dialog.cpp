@@ -75,8 +75,10 @@ void PinTableDialog::validate() {
     QSet<QString> dupNumbers;
 
     for (int i = 0; i < m_table->rowCount(); ++i) {
-        QString name = m_table->item(i, 1)->text();
-        QString num = m_table->item(i, 2)->text();
+        auto* nameIt = m_table->item(i, 1);
+        auto* numIt = m_table->item(i, 2);
+        QString name = nameIt ? nameIt->text() : QString();
+        QString num = numIt ? numIt->text() : QString();
 
         if (names.contains(name)) dupNames.insert(name);
         else names.insert(name);
@@ -88,12 +90,14 @@ void PinTableDialog::validate() {
     for (int i = 0; i < m_table->rowCount(); ++i) {
         auto* nameItem = m_table->item(i, 1);
         auto* numItem = m_table->item(i, 2);
-        
-        if (dupNames.contains(nameItem->text())) nameItem->setBackground(QBrush(QColor(255, 50, 50, 100)));
-        else nameItem->setBackground(Qt::NoBrush);
-
-        if (dupNumbers.contains(numItem->text())) numItem->setBackground(QBrush(QColor(255, 50, 50, 100)));
-        else numItem->setBackground(Qt::NoBrush);
+        if (nameItem) {
+            if (dupNames.contains(nameItem->text())) nameItem->setBackground(QBrush(QColor(255, 50, 50, 100)));
+            else nameItem->setBackground(Qt::NoBrush);
+        }
+        if (numItem) {
+            if (dupNumbers.contains(numItem->text())) numItem->setBackground(QBrush(QColor(255, 50, 50, 100)));
+            else numItem->setBackground(Qt::NoBrush);
+        }
     }
 }
 
@@ -122,12 +126,18 @@ void PinTableDialog::onImportCSV() {
         m_table->setItem(r, 0, new QTableWidgetItem(QString::number(r)));
         m_table->item(r, 0)->setFlags(m_table->item(r, 0)->flags() & ~Qt::ItemIsEditable);
         
-        m_table->setItem(r, 1, new QTableWidgetItem(fields.value(0))); // Name
-        m_table->setItem(r, 2, new QTableWidgetItem(fields.value(1))); // Num
-        m_table->setItem(r, 3, new QTableWidgetItem(fields.value(3, "Right"))); // Ori
-        m_table->setItem(r, 4, new QTableWidgetItem(fields.value(2, "Passive"))); // Type
-        // ... fill other defaults
-        for (int c = 5; c < 10; ++c) m_table->setItem(r, c, new QTableWidgetItem(""));
+        m_table->setItem(r, 1, new QTableWidgetItem(fields.value(0).trimmed())); // Name
+        m_table->setItem(r, 2, new QTableWidgetItem(fields.value(1).trimmed())); // Num
+        m_table->setItem(r, 3, new QTableWidgetItem(fields.value(2, "Right").trimmed())); // Ori
+        m_table->setItem(r, 4, new QTableWidgetItem(fields.value(3, "Passive").trimmed())); // Type
+        m_table->setItem(r, 5, new QTableWidgetItem(fields.value(4, "0").trimmed())); // SwapGrp
+        m_table->setItem(r, 6, new QTableWidgetItem(fields.value(5, "0").trimmed())); // JumperGrp
+        auto* visItem = new QTableWidgetItem();
+        const QString visText = fields.value(6, "true").trimmed().toLower();
+        visItem->setCheckState((visText == "false" || visText == "0" || visText == "no") ? Qt::Unchecked : Qt::Checked);
+        m_table->setItem(r, 7, visItem);
+        m_table->setItem(r, 8, new QTableWidgetItem(fields.value(7).trimmed())); // Stacked
+        m_table->setItem(r, 9, new QTableWidgetItem(fields.value(8).trimmed())); // Alternates
     }
     m_table->blockSignals(false);
     validate();
@@ -144,8 +154,12 @@ void PinTableDialog::onExportCSV() {
     for (int i = 0; i < m_table->rowCount(); ++i) {
         QStringList row;
         for (int j = 1; j < m_table->columnCount(); ++j) {
-            if (auto* it = m_table->item(i, j)) row.append(it->text());
-            else row.append("");
+            if (auto* it = m_table->item(i, j)) {
+                if (j == 7) row.append(it->checkState() == Qt::Checked ? "true" : "false");
+                else row.append(it->text());
+            } else {
+                row.append("");
+            }
         }
         out << row.join(",") << "\n";
     }
@@ -153,17 +167,22 @@ void PinTableDialog::onExportCSV() {
 
 QList<QMap<QString, QVariant>> PinTableDialog::results() const {
     QList<QMap<QString, QVariant>> res;
+    auto cellText = [this](int row, int col) -> QString {
+        auto* it = m_table->item(row, col);
+        return it ? it->text() : QString();
+    };
     for (int i = 0; i < m_table->rowCount(); ++i) {
         QMap<QString, QVariant> m;
-        m["name"] = m_table->item(i, 1)->text();
-        m["number"] = m_table->item(i, 2)->text().toInt();
-        m["orientation"] = m_table->item(i, 3)->text();
-        m["electricalType"] = m_table->item(i, 4)->text();
-        m["swapGroup"] = m_table->item(i, 5)->text().toInt();
-        m["jumperGroup"] = m_table->item(i, 6)->text().toInt();
-        m["visible"] = (m_table->item(i, 7)->checkState() == Qt::Checked);
-        m["stackedNumbers"] = m_table->item(i, 8)->text();
-        m["alternateNames"] = m_table->item(i, 9)->text();
+        m["name"] = cellText(i, 1);
+        m["number"] = cellText(i, 2).toInt();
+        m["orientation"] = cellText(i, 3);
+        m["electricalType"] = cellText(i, 4);
+        m["swapGroup"] = cellText(i, 5).toInt();
+        m["jumperGroup"] = cellText(i, 6).toInt();
+        auto* visIt = m_table->item(i, 7);
+        m["visible"] = visIt ? (visIt->checkState() == Qt::Checked) : true;
+        m["stackedNumbers"] = cellText(i, 8);
+        m["alternateNames"] = cellText(i, 9);
         res.append(m);
     }
     return res;

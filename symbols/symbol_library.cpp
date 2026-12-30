@@ -584,6 +584,7 @@ QStringList SymbolLibrary::categories() const {
 
 QList<SymbolDefinition*> SymbolLibrary::symbolsInCategory(const QString& category) {
     ensureLoaded();
+    QReadLocker locker(&m_lock);
     QList<SymbolDefinition*> result;
     for (auto it = m_symbols.begin(); it != m_symbols.end(); ++it) {
         if (it.value().category() == category) {
@@ -648,17 +649,29 @@ bool SymbolLibrary::save(const QString& filePath) {
         qWarning() << "No path specified for saving library";
         return false;
     }
-    
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
+
+    QByteArray payload;
+    {
+        QReadLocker locker(&m_lock);
+        payload = QJsonDocument(toJson()).toJson(QJsonDocument::Indented);
+    }
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         qWarning() << "Failed to open file for writing:" << path;
         return false;
     }
-    
-    QJsonDocument doc(toJson());
-    file.write(doc.toJson(QJsonDocument::Indented));
-    m_path = path;
-    
+
+    if (file.write(payload) != payload.size() || !file.commit()) {
+        qWarning() << "Failed to commit library file:" << path << file.errorString();
+        return false;
+    }
+
+    {
+        QWriteLocker locker(&m_lock);
+        m_path = path;
+    }
+
     qDebug() << "Saved library:" << m_name << "to" << path;
     return true;
 }

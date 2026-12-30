@@ -1189,6 +1189,7 @@ void SymbolEditor::setupUI() {
 }
 
 #include <QApplication>
+#include <QMetaMethod>
 
 void SymbolEditor::onPlaceInSchematic() {
     SymbolDefinition def = symbolDefinition();
@@ -1196,7 +1197,11 @@ void SymbolEditor::onPlaceInSchematic() {
         QMessageBox::warning(this, "Place Symbol", "Current symbol is empty or invalid.");
         return;
     }
+    const bool hasSignalReceiver = isSignalConnected(QMetaMethod::fromSignal(&SymbolEditor::placeInSchematicRequested));
     Q_EMIT placeInSchematicRequested(def);
+    if (hasSignalReceiver) {
+        return;
+    }
 
     if (g_symbolEditorHostCallbacks.placeInSchematic &&
         g_symbolEditorHostCallbacks.placeInSchematic(def)) {
@@ -2209,6 +2214,7 @@ void SymbolEditor::onExportVioSym() {
     file.write(doc.toJson(QJsonDocument::Indented));
     file.close();
 
+    m_symbol = def;
     SymbolLibraryManager::instance().reloadUserLibraries();
     if (m_libraryBrowser) m_libraryBrowser->populateLibraryTree();
     statusBar()->showMessage("Exported symbol to " + path, 4000);
@@ -3422,7 +3428,15 @@ void SymbolEditor::onPropertyChanged(const QString& name, const QVariant& value)
 
             const QString dataKey = keyMap.value(key, key);
 
-            if (dataKey == "unit") {
+            if (dataKey == "pinModes") {
+                if (value.typeId() == QMetaType::QJsonArray) {
+                    prim.data["pinModes"] = value.toJsonArray();
+                } else {
+                    PinModesDialog dlg(prim.data.value("pinModes").toArray(), this);
+                    if (dlg.exec() != QDialog::Accepted) return;
+                    prim.data["pinModes"] = dlg.results();
+                }
+            } else if (dataKey == "unit") {
                 prim.setUnit(value.toInt());
             } else if (dataKey == "bodyStyle") {
                 if (value.typeId() == QMetaType::QString) {
@@ -3648,15 +3662,21 @@ void SymbolEditor::closeEvent(QCloseEvent* event) {
     const QString btnPressed = isDark ? "#52525b" : "#e2e8f0";
     const QString border = isDark ? "#52525b" : "#cbd5e1";
     const QString fg = isDark ? "#e4e4e7" : "#1e293b";
-    const bool metadataDirty =
-        (m_symbol.name() != m_nameEdit->text()) ||
-        (m_symbol.description() != m_descriptionEdit->text()) ||
-        (m_symbol.category() != m_categoryCombo->currentText()) ||
-        (m_symbol.referencePrefix() != m_prefixEdit->text()) ||
-        (m_symbol.modelSource() != m_modelSourceCombo->currentData().toString()) ||
-        (m_symbol.modelPath() != m_modelPathEdit->text()) ||
-        (m_symbol.modelName() != m_modelNameEdit->text());
-    const bool hasUnsavedChanges = (m_undoStack && !m_undoStack->isClean()) || metadataDirty;
+    auto isMetadataDirty = [&]() -> bool {
+        return (m_nameEdit && m_symbol.name() != m_nameEdit->text()) ||
+               (m_descriptionEdit && m_symbol.description() != m_descriptionEdit->text()) ||
+               (m_categoryCombo && m_symbol.category() != m_categoryCombo->currentText()) ||
+               (m_prefixEdit && m_symbol.referencePrefix() != m_prefixEdit->text()) ||
+               (m_footprintEdit && m_symbol.defaultFootprint() != m_footprintEdit->text()) ||
+               (m_modelSourceCombo && m_symbol.modelSource() != m_modelSourceCombo->currentData().toString()) ||
+               (m_modelPathEdit && m_symbol.modelPath() != m_modelPathEdit->text()) ||
+               (m_modelNameEdit && m_symbol.modelName() != m_modelNameEdit->text()) ||
+               (m_spiceSubcircuitEdit && m_symbol.spiceSubcircuitCode() != m_spiceSubcircuitEdit->toPlainText().trimmed());
+    };
+    auto isDocumentDirty = [&]() -> bool {
+        return (m_undoStack && !m_undoStack->isClean()) || isMetadataDirty();
+    };
+    const bool hasUnsavedChanges = isDocumentDirty();
     if (hasUnsavedChanges) {
         QMessageBox msg(this);
         msg.setWindowTitle("Unsaved Changes");
@@ -3676,11 +3696,11 @@ void SymbolEditor::closeEvent(QCloseEvent* event) {
         QAbstractButton* clicked = msg.clickedButton();
         if (clicked == saveAsBtn) {
             onExportVioSym();
-            if (m_undoStack->isClean()) event->accept();
+            if (!isDocumentDirty()) event->accept();
             else event->ignore();
         } else if (clicked == saveLibBtn) {
             onSaveToLibrary();
-            if (m_undoStack->isClean()) event->accept();
+            if (!isDocumentDirty()) event->accept();
             else event->ignore();
         } else if (clicked == discardBtn) {
             event->accept();

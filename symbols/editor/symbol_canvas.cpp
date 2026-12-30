@@ -279,6 +279,17 @@ void SymbolCanvas::clearScene() {
         m_previewItem = nullptr;
     }
     m_polyPoints.clear();
+    m_penPoints.clear();
+    m_penPointMarkers.clear();
+    m_penHandleLines.clear();
+    m_penHandleDots.clear();
+    m_penMidpointDots.clear();
+    m_penPreviewItem = nullptr;
+    m_bezierEditMarkers.clear();
+    m_bezierEditLines.clear();
+    m_bezierEditPoints.clear();
+    m_editingBezierIndex = -1;
+    m_selectedBezierPoint = -1;
     if (m_scene) {
         m_scene->clear();
     }

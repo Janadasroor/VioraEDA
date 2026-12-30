@@ -299,6 +299,8 @@ void SelectTool::onItemsMoved(QPointF delta) {
         shift("x",  localDx); shift("y",  localDy);
         shift("x1", localDx); shift("y1", localDy);
         shift("x2", localDx); shift("y2", localDy);
+        shift("x3", localDx); shift("y3", localDy);
+        shift("x4", localDx); shift("y4", localDy);
         shift("cx", localDx); shift("cy", localDy);
         shift("centerX", localDx); shift("centerY", localDy);
 
