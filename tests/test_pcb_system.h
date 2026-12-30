@@ -90,6 +90,7 @@ private slots:
     void testWaveACGerberExcellonAndKiCadRoundTrip();
     void testWaveADManufacturingMCADAndAnalysis();
     void testWaveAEEditorDialogsAndLayerPanel();
+    void testWaveAFToolStateMachinesSnapAndVia();
 };
 
 #endif // TEST_PCB_SYSTEM_H

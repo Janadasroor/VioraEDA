@@ -56,6 +56,13 @@
 #include "../pcb/analysis/length_match_manager.h"
 #include "../pcb/dialogs/layer_stackup_dialog.h"
 #include "../pcb/layers/pcb_layer_panel.h"
+#include <QMouseEvent>
+#include <QKeyEvent>
+#include "../pcb/tools/pcb_via_tool.h"
+#include "../pcb/tools/pcb_erase_tool.h"
+#include "../pcb/tools/pcb_rect_tool.h"
+#include "../pcb/tools/pcb_pour_tool.h"
+#include "../pcb/tools/pcb_trace_tool.h"
 #include "../pcb/ui/pcb_property_editor.h"
 #include "../pcb/dialogs/fanout_wizard_dialog.h"
 #include "../pcb/items/teardrop_item.h"
@@ -2993,5 +3000,107 @@ void TestPCBSystem::testWaveAEEditorDialogsAndLayerPanel() {
     lm.setStackup(savedStackup);
 }
 
+void TestPCBSystem::testWaveAFToolStateMachinesSnapAndVia() {
+    auto& lm = PCBLayerManager::instance();
+    const int savedCopper = lm.copperLayerCount();
+    lm.setCopperLayerCount(4);
+
+    // 1. PCBTraceTool ESC ignores when idle
+    {
+        QGraphicsScene scene;
+        PCBView view;
+        view.setScene(&scene);
+        PCBTraceTool tool;
+        tool.activate(&view);
+
+        QKeyEvent escIdle(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        escIdle.accept();
+        tool.keyPressEvent(&escIdle);
+        QCOMPARE(escIdle.isAccepted(), false);
+        tool.deactivate();
+    }
+
+    // 2. PCBPourTool & PCBRectTool & PCBEraseTool ESC ignores when idle
+    {
+        QGraphicsScene scene;
+        PCBView view;
+        view.setScene(&scene);
+
+        PCBPourTool pourTool;
+        pourTool.activate(&view);
+        QKeyEvent esc1(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        esc1.accept();
+        pourTool.keyPressEvent(&esc1);
+        QCOMPARE(esc1.isAccepted(), false);
+        pourTool.deactivate();
+
+        PCBRectTool rectTool;
+        rectTool.activate(&view);
+        QKeyEvent esc2(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        esc2.accept();
+        rectTool.keyPressEvent(&esc2);
+        QCOMPARE(esc2.isAccepted(), false);
+        rectTool.deactivate();
+
+        PCBEraseTool eraseTool;
+        eraseTool.activate(&view);
+        QKeyEvent esc3(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        esc3.accept();
+        eraseTool.keyPressEvent(&esc3);
+        QCOMPARE(esc3.isAccepted(), false);
+        eraseTool.deactivate();
+    }
+
+    // 3. PCBViaTool microvia mode enforces 0.35/0.15 cap over NetClass and clamps invalid startLayer
+    {
+        QGraphicsScene scene;
+        PCBView view;
+        view.setScene(&scene);
+        view.resize(400, 400);
+        view.setSceneRect(-50, -50, 100, 100);
+        view.centerOn(0, 0);
+
+        // Register a NetClass with large via (1.2 / 0.6 mm) and assign net "PWR_HV"
+        auto& ncm = NetClassManager::instance();
+        ncm.addClass(NetClass("HV_WAVE_AF", 0.5, 0.3, 1.2, 0.6));
+        ncm.assignNetToClass("PWR_HV", "HV_WAVE_AF");
+
+        auto* trace = new TraceItem(QPointF(-10, 0), QPointF(10, 0), 0.5);
+        trace->setLayer(PCBLayerManager::TopCopper);
+        trace->setNetName("PWR_HV");
+        scene.addItem(trace);
+
+        PCBViaTool viaTool;
+        viaTool.activate(&view);
+        viaTool.setToolProperty("Microvia", true);
+        viaTool.setToolProperty("Start Layer", 999); // invalid copper layer
+
+        QPoint vp = view.mapFromScene(QPointF(0, 0));
+        QMouseEvent click(QEvent::MouseButtonPress, QPointF(vp), QPointF(vp), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        viaTool.mousePressEvent(&click);
+
+        ViaItem* placed = nullptr;
+        for (QGraphicsItem* gi : scene.items()) {
+            if (auto* v = dynamic_cast<ViaItem*>(gi)) {
+                if (v->flags() & QGraphicsItem::ItemIsSelectable) {
+                    placed = v;
+                    break;
+                }
+            }
+        }
+        QVERIFY(placed != nullptr);
+        QVERIFY2(placed->diameter() <= 0.35 + 1e-6, qPrintable(QString("Expected microvia dia <= 0.35, got %1").arg(placed->diameter())));
+        QVERIFY2(placed->drillSize() <= 0.15 + 1e-6, qPrintable(QString("Expected microvia drill <= 0.15, got %1").arg(placed->drillSize())));
+        QCOMPARE(placed->startLayer(), static_cast<int>(PCBLayerManager::TopCopper));
+        QCOMPARE(placed->endLayer(), 101); // adjacent inner layer In1.Cu on 4-layer board
+
+        viaTool.deactivate();
+        ncm.removeClass("HV_WAVE_AF");
+    }
+
+    lm.setCopperLayerCount(savedCopper);
+}
+
 QTEST_MAIN(TestPCBSystem)
+
 

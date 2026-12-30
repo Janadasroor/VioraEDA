@@ -20,8 +20,21 @@ QCursor PCBEraseTool::cursor() const {
     return QCursor(pix.scaled(24, 24, Qt::KeepAspectRatio), 0, 24);
 }
 
+void PCBEraseTool::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Escape) {
+        event->ignore(); // Let PCBView return to Select tool
+        return;
+    }
+    PCBTool::keyPressEvent(event);
+}
+
 void PCBEraseTool::mousePressEvent(QMouseEvent* event) {
     if (!view() || !view()->scene()) return;
+
+    if (event->button() == Qt::RightButton) {
+        event->ignore(); // Let PCBView return to Select tool
+        return;
+    }
 
     if (event->button() == Qt::LeftButton) {
         QGraphicsItem* hit = view()->itemAt(event->pos());
@@ -45,13 +58,8 @@ void PCBEraseTool::mousePressEvent(QMouseEvent* event) {
                     view()->scene()->removeItem(pcbItem);
                     delete pcbItem;
                 }
-            } else if (!pcbItem) {
-                // If it's a raw shape
-                if (hit->flags() & QGraphicsItem::ItemIsSelectable) {
-                    view()->scene()->removeItem(hit);
-                    delete hit;
-                }
             }
         }
+        event->accept();
     }
 }

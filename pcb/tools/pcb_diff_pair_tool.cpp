@@ -111,6 +111,15 @@ void PCBDiffPairTool::deactivate() {
 
 void PCBDiffPairTool::mousePressEvent(QMouseEvent* event) {
     if (!view()) return;
+    if (event->button() == Qt::RightButton) {
+        if (m_isDiffRouting) {
+            finishDiffPair();
+            event->accept();
+            return;
+        }
+        event->ignore();
+        return;
+    }
     if (event->button() != Qt::LeftButton) {
         event->ignore();
         return;
@@ -133,8 +142,8 @@ void PCBDiffPairTool::mousePressEvent(QMouseEvent* event) {
         QPointF n_pos = p_pos + QPointF(0, m_pairGap + m_traceWidth);
         startDiffPair(p_pos, n_pos);
     } else {
-        const bool constrain45 = event->modifiers() & Qt::ShiftModifier;
-        if (constrain45) {
+        const bool freeAngle = event->modifiers() & Qt::ShiftModifier;
+        if (!freeAngle) {
             snappedPos = constrainAngle(m_lastP, snappedPos, true);
         }
         addDiffSegment(snappedPos);
@@ -146,7 +155,7 @@ void PCBDiffPairTool::mouseMoveEvent(QMouseEvent* event) {
     if (m_isDiffRouting) {
         QPointF scenePos = view()->mapToScene(event->pos());
         QPointF snapped = view()->snapToGrid(scenePos);
-        if (event->modifiers() & Qt::ShiftModifier) {
+        if (!(event->modifiers() & Qt::ShiftModifier)) {
             snapped = constrainAngle(m_lastP, snapped, true);
         }
         updateDiffPreview(snapped);
@@ -381,8 +390,10 @@ void PCBDiffPairTool::startDiffPair(QPointF p_pos, QPointF n_pos) {
     m_lastP = p_pos;
     m_lastN = n_pos;
     
-    // Use base class startTrace for the P signal and guides.
+    // Use base class startTrace for the P signal and guides, preserving detected P-net.
+    const QString savedTargetNet = m_targetNet;
     startTrace(p_pos);
+    if (!savedTargetNet.isEmpty()) m_targetNet = savedTargetNet;
     m_lastP = p_pos;
     m_lastN = n_pos;
     
@@ -406,7 +417,7 @@ void PCBDiffPairTool::startDiffPair(QPointF p_pos, QPointF n_pos) {
     if (view()) {
         const QString pNet = makeDiffNet(m_currentNet.isEmpty() ? "DIFF" : m_currentNet, true);
         const QString nNet = makeDiffNet(m_currentNet.isEmpty() ? "DIFF" : m_currentNet, false);
-        view()->statusMessage(QString("Diff Pair: %1 / %2 | Width: %3mm Gap: %4mm | [Shift] 45deg")
+        view()->statusMessage(QString("Diff Pair: %1 / %2 | Width: %3mm Gap: %4mm | [Shift] Free Angle")
                               .arg(pNet).arg(nNet).arg(m_traceWidth).arg(m_pairGap));
     }
 }
@@ -470,7 +481,7 @@ void PCBDiffPairTool::updateDiffPreview(QPointF p_pos) {
 }
 
 void PCBDiffPairTool::addDiffSegment(QPointF p_pos) {
-    if (!m_isDiffRouting) return;
+    if (!m_isDiffRouting || !view() || !view()->scene()) return;
 
     const QVector<QPointF> pPolyline = primaryRoutePolyline(m_lastP, p_pos);
     if (pPolyline.size() < 2) return;
@@ -493,6 +504,7 @@ void PCBDiffPairTool::addDiffSegment(QPointF p_pos) {
 
     for (int i = 0; i + 1 < pPolyline.size(); ++i) addSeg(pPolyline[i], pPolyline[i + 1], pNet);
     for (int i = 0; i + 1 < nPolyline.size(); ++i) addSeg(nPolyline[i], nPolyline[i + 1], nNet);
+    commitShovedItems();
 
     m_lastP = pPolyline.last();
     m_lastN = nPolyline.last();
@@ -508,16 +520,15 @@ void PCBDiffPairTool::finishDiffPair() {
 }
 
 void PCBDiffPairTool::cleanupDiffPreview() {
-    if (m_previewN1 && view() && view()->scene()) {
-        view()->scene()->removeItem(m_previewN1);
-        view()->scene()->removeItem(m_previewN2);
-        view()->scene()->removeItem(m_clearanceHaloN1);
-        view()->scene()->removeItem(m_clearanceHaloN2);
-        delete m_previewN1;
-        delete m_previewN2;
-        delete m_clearanceHaloN1;
-        delete m_clearanceHaloN2;
-    }
+    auto disposeItem = [](QGraphicsItem* gi) {
+        if (!gi) return;
+        if (gi->scene()) gi->scene()->removeItem(gi);
+        delete gi;
+    };
+    disposeItem(m_previewN1);
+    disposeItem(m_previewN2);
+    disposeItem(m_clearanceHaloN1);
+    disposeItem(m_clearanceHaloN2);
     m_previewN1 = m_previewN2 = nullptr;
     m_clearanceHaloN1 = m_clearanceHaloN2 = nullptr;
 }
