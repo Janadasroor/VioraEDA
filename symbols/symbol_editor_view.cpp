@@ -119,7 +119,11 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
     minorPen.setCosmetic(true);
     majorPen.setCosmetic(true);
 
-    // ---- Minor grid lines ----
+    const qreal majorStartX = std::floor(rect.left() / majorGrid) * majorGrid;
+    const qreal majorStartY = std::floor(rect.top()  / majorGrid) * majorGrid;
+
+    // ---- Minor & major grid lines (only when GridStyle::Lines) ----
+    if (m_gridStyle == GridStyle::Lines) {
     if (drawFine) {
         painter->setPen(minorPen);
         for (qreal y = startY; y < rect.bottom(); y += fineGrid) {
@@ -136,15 +140,15 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
     QPen majorThickPen(mainColor, 0.0);
     majorThickPen.setCosmetic(true);
     painter->setPen(majorThickPen);
-    qreal majorStartX = std::floor(rect.left() / majorGrid) * majorGrid;
-    qreal majorStartY = std::floor(rect.top()  / majorGrid) * majorGrid;
     for (qreal y = majorStartY; y < rect.bottom(); y += majorGrid)
         painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
     for (qreal x = majorStartX; x < rect.right(); x += majorGrid)
         painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
 
-    // ---- Dots at every grid intersection ----
-    {
+    }
+
+    // ---- Dots at every grid intersection (only when GridStyle::Dots) ----
+    if (m_gridStyle == GridStyle::Dots) {
         QPen dotPen(dotColor, 0);
         dotPen.setCosmetic(true);
         painter->setPen(dotPen);

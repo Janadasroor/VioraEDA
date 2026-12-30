@@ -219,7 +219,8 @@ void SymbolPropertiesPanel::applyTheme() {
     PCBTheme* theme = ThemeManager::theme();
     if (!theme) return;
 
-    bool isLightTheme = (theme->type() == PCBTheme::Light);
+    const bool isLightTheme = (theme->type() == PCBTheme::Light);
+    const bool isEngTheme = (theme->type() == PCBTheme::Engineering);
     QString tabStyle;
     if (isLightTheme) {
         tabStyle = R"(
@@ -247,30 +248,21 @@ void SymbolPropertiesPanel::applyTheme() {
             }
         )";
     } else {
-        tabStyle = R"(
-            QTabWidget::pane { border: 1px solid #3f3f46; border-right: none; background-color: #1e1e1e; }
-            QTabBar::tab {
-                background-color: #2d2d2d;
-                color: #9ca3af;
-                border: 1px solid #3f3f46;
-                border-left: none;
-                border-top-right-radius: 4px;
-                border-bottom-right-radius: 4px;
-                padding: 2px 2px;
-                min-width: 24px;
-                min-height: 64px;
-                font-weight: 600;
-                margin: 0;
-            }
-            QTabBar::tab:selected {
-                background-color: #1e1e1e;
-                color: #e5e7eb;
-                border-right: 3px solid #10b981;
-            }
-            QTabBar::tab:hover:!selected {
-                background-color: #3f3f46;
-            }
-        )";
+        const QString paneBg = theme->panelBackground().name();
+        const QString tabBg = isEngTheme ? "#0f172a" : "#2d2d2d";
+        const QString tabBorder = theme->panelBorder().name();
+        const QString tabSelFg = theme->textColor().name();
+        const QString tabIdleFg = theme->textSecondary().name();
+        const QString tabHover = isEngTheme ? "#1e293b" : "#3f3f46";
+        const QString tabAccent = isEngTheme ? theme->accentColor().name() : "#10b981";
+        tabStyle = QString(
+            "QTabWidget::pane { border: 1px solid %1; border-right: none; background-color: %2; }"
+            "QTabBar::tab { background-color: %3; color: %4; border: 1px solid %1; border-left: none;"
+            "  border-top-right-radius: 4px; border-bottom-right-radius: 4px; padding: 2px 2px;"
+            "  min-width: 24px; min-height: 64px; font-weight: 600; margin: 0; }"
+            "QTabBar::tab:selected { background-color: %2; color: %5; border-right: 3px solid %6; }"
+            "QTabBar::tab:hover:!selected { background-color: %7; }"
+        ).arg(tabBorder, paneBg, tabBg, tabIdleFg, tabSelFg, tabAccent, tabHover);
     }
     m_propsTabWidget->setStyleSheet(tabStyle);
 
@@ -280,26 +272,29 @@ void SymbolPropertiesPanel::applyTheme() {
     QString textSec = theme->textSecondary().name();
     QString border = theme->panelBorder().name();
     QString accent = theme->accentColor().name();
-    QString focusColor = "#52525b";
-    QString inputBg = (theme->type() == PCBTheme::Light) ? "#ffffff" : "#121212";
-    QString btnBg = (theme->type() == PCBTheme::Light) ? "#f8fafc" : "#2d2d30";
-    QString btnHover = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3c3c3c";
-    QString selBg = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3c3c3c";
-    QString selText = (theme->type() == PCBTheme::Light) ? "#111111" : "#ffffff";
-    QString btnPressed = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3f3f46";
+    QString focusColor = isEngTheme ? accent : (isLightTheme ? "#64748b" : "#52525b");
+    QString inputBg = isLightTheme ? "#ffffff" : (isEngTheme ? "#0b1220" : "#121212");
+    QString btnBg = isLightTheme ? "#f8fafc" : (isEngTheme ? "#1e293b" : "#2d2d30");
+    QString btnHover = isLightTheme ? "#e2e8f0" : (isEngTheme ? "#334155" : "#3c3c3c");
+    QString selBg = isLightTheme ? "#dbeafe" : (isEngTheme ? "#0e7490" : "#3c3c3c");
+    QString selText = isLightTheme ? "#0f172a" : "#ffffff";
+    QString btnPressed = isLightTheme ? "#cbd5e1" : (isEngTheme ? "#0f172a" : "#3f3f46");
 
-    setStyleSheet(QString(
+    const QString propStyle = QString(
         "QWidget { selection-background-color: %10; selection-color: %11; }"
         "QGroupBox { border: 1px solid %5; margin-top: 15px; padding-top: 15px; color: %13; font-size: 12px; font-weight: bold; border-radius: 4px; }"
         "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
         "QLineEdit, QComboBox, QPlainTextEdit { background-color: %7; border: 1px solid %5; padding: 4px 8px; color: %3; border-radius: 3px; }"
         "QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: %13; }"
         "QLineEdit::selection, QComboBox::selection, QPlainTextEdit::selection { background: %10; color: %11; }"
-        "QComboBox QAbstractItemView { background: %7; selection-background-color: %10; selection-color: %11; }"
+        "QComboBox QAbstractItemView { background: %7; color: %3; selection-background-color: %10; selection-color: %11; }"
         "QPushButton { background-color: %8; border: 1px solid %5; padding: 6px 12px; color: %3; border-radius: 4px; }"
         "QPushButton:hover { background-color: %9; border-color: %13; }"
         "QPushButton:pressed { background-color: %12; color: %3; border-color: %5; }"
-    ).arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover, selBg, selText, btnPressed, focusColor));
+    );
+    setStyleSheet(propStyle.arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover)
+                           .replace("%10", selBg).replace("%11", selText)
+                           .replace("%12", btnPressed).replace("%13", focusColor));
 }
 
 void SymbolPropertiesPanel::loadFromDefinition(const SymbolDefinition& def) {

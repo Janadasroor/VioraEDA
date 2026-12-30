@@ -442,13 +442,15 @@ void SymbolEditor::applyTheme() {
     QString textSec = theme->textSecondary().name();
     QString border = theme->panelBorder().name();
     QString accent = theme->accentColor().name();
-    QString focusColor = "#52525b";
-    QString inputBg = (theme->type() == PCBTheme::Light) ? "#ffffff" : "#121212";
-    QString btnBg = (theme->type() == PCBTheme::Light) ? "#f8fafc" : "#2d2d30";
-    QString btnHover = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3c3c3c";
-    QString selBg = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3c3c3c";
-    QString selText = (theme->type() == PCBTheme::Light) ? "#111111" : "#ffffff";
-    QString btnPressed = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3f3f46";
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isEng = (theme->type() == PCBTheme::Engineering);
+    QString focusColor = isEng ? accent : (isLight ? "#64748b" : "#52525b");
+    QString inputBg = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#121212");
+    QString btnBg = isLight ? "#f8fafc" : (isEng ? "#1e293b" : "#2d2d30");
+    QString btnHover = isLight ? "#e2e8f0" : (isEng ? "#334155" : "#3c3c3c");
+    QString selBg = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#3c3c3c");
+    QString selText = isLight ? "#0f172a" : "#ffffff";
+    QString btnPressed = isLight ? "#cbd5e1" : (isEng ? "#0f172a" : "#3f3f46");
 
     if (theme->type() == PCBTheme::Light) {
         QPalette pal = palette();
@@ -505,11 +507,20 @@ void SymbolEditor::applyTheme() {
             p.setColor(QPalette::HighlightedText, QColor(selText));
             dsb->setPalette(p);
         }
+    } else {
+        // Clear any sticky Light-theme inline stylesheets when switching back to Dark/Engineering
+        for (auto* cb : findChildren<QComboBox*>()) cb->setStyleSheet(QString());
+        for (auto* sb : findChildren<QSpinBox*>()) sb->setStyleSheet(QString());
+        for (auto* dsb : findChildren<QDoubleSpinBox*>()) dsb->setStyleSheet(QString());
     }
 
-    setStyleSheet(QString(
+    const QString mainStyle = QString(
         "QWidget { selection-background-color: %10; selection-color: %11; }"
         "QMainWindow { background-color: %1; }"
+        "QMenuBar { background-color: %2; color: %3; border-bottom: 1px solid %5; }"
+        "QMenuBar::item:selected { background-color: %9; }"
+        "QMenu { background-color: %2; color: %3; border: 1px solid %5; }"
+        "QMenu::item:selected { background-color: %10; color: %11; }"
         "QDockWidget { color: %3; font-weight: bold; }"
         "QDockWidget::title { background-color: %2; padding: 6px; border-bottom: 1px solid %5; }"
         "QGroupBox { border: 1px solid %5; margin-top: 15px; padding-top: 15px; color: %13; font-size: 12px; font-weight: bold; border-radius: 4px; }"
@@ -517,14 +528,25 @@ void SymbolEditor::applyTheme() {
         "QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background-color: %7; border: 1px solid %5; padding: 4px 8px; color: %3; border-radius: 3px; }"
         "QLineEdit:focus, QComboBox:focus { border-color: %13; }"
         "QLineEdit::selection, QComboBox::selection, QSpinBox::selection, QDoubleSpinBox::selection { background: %10; color: %11; }"
-        "QComboBox QAbstractItemView { background: %7; selection-background-color: %10; selection-color: %11; }"
+        "QComboBox QAbstractItemView { background: %7; color: %3; selection-background-color: %10; selection-color: %11; }"
         "QPushButton { background-color: %8; border: 1px solid %5; padding: 6px 12px; color: %3; border-radius: 4px; }"
         "QPushButton:hover { background-color: %9; border-color: %13; }"
         "QPushButton:pressed { background-color: %12; color: %3; border-color: %5; }"
         "QPushButton:default { background-color: %8; border-color: %5; }"
         "QPushButton:default:pressed { background-color: %12; border-color: %5; }"
         "QScrollArea { border: none; background-color: %1; }"
-    ).arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover, selBg, selText, btnPressed, focusColor));
+    );
+    setStyleSheet(mainStyle.arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover)
+                           .replace("%10", selBg).replace("%11", selText)
+                           .replace("%12", btnPressed).replace("%13", focusColor));
+    if (menuBar()) {
+        menuBar()->setStyleSheet(QString(
+            "QMenuBar { background-color: %1; color: %2; border-bottom: 1px solid %3; }"
+            "QMenuBar::item:selected { background-color: %4; }"
+            "QMenu { background-color: %1; color: %2; border: 1px solid %3; }"
+            "QMenu::item:selected { background-color: %5; color: %6; }"
+        ).arg(panelBg, fg, border, btnHover, selBg, selText));
+    }
 
     QString toolbarStyle = theme->toolbarStylesheet();
     if (theme->type() == PCBTheme::Light) {
@@ -617,17 +639,16 @@ void SymbolEditor::applyTheme() {
         m_pinTablePanel->applyTheme();
     }
 
+    const QString codeBg = isLight ? "#f8fafc" : (isEng ? "#060b16" : "#0d1117");
     if (m_codePreview) {
         m_codePreview->setStyleSheet(QString("background-color: %1; color: %2; border: none;").arg(
-            (theme->type() == PCBTheme::Light) ? "#f8fafc" : "#0d1117",
-            (theme->type() == PCBTheme::Light) ? "#334155" : "#d1d5db"
+            codeBg, isLight ? "#334155" : "#d1d5db"
         ));
     }
     
     if (m_srcList) {
         m_srcList->setStyleSheet(QString("QListWidget { background-color: %1; color: %2; font-size: 11px; border: none; }").arg(
-            (theme->type() == PCBTheme::Light) ? "#f8fafc" : "#0d1117",
-            (theme->type() == PCBTheme::Light) ? "#ef4444" : "#ff6b6b"
+            codeBg, isLight ? "#dc2626" : "#f87171"
         ));
     }
 
@@ -1461,7 +1482,7 @@ void SymbolEditor::createToolBar() {
     addTool("Arc",     ":/icons/tool_arc.svg",     Arc,     "A");
     addTool("Polygon", ":/icons/tool_polygon.svg", Polygon, "G");
     addTool("Bezier",  ":/icons/tool_bezier.svg",  Bezier,  "B");
-    addTool("Pen",     ":/icons/tool_pen.svg",     Pen,     "Y");
+    addTool("Pen",     ":/icons/tool_pen.svg",     Pen,     "Shift+P");
     addTool("Image",   ":/icons/tool_image.svg",   SymbolEditor::Image,  "I");
     addTool("Text",    ":/icons/tool_text.svg",    Text,    "T");
     addTool("Erase",   ":/icons/tool_erase.svg",   Erase,   "E");
