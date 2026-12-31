@@ -157,6 +157,65 @@ bool parseSteppedSignalName(const QString& name, QString& baseName, QString& ste
     return false;
 }
 
+bool extractCrossProbeTarget(const QString& signalName, QString& targetType, QString& targetId) {
+    QString baseName, stepLabel;
+    parseSteppedSignalName(signalName.trimmed(), baseName, stepLabel);
+    if (baseName.endsWith(" (Phase)", Qt::CaseInsensitive)) {
+        baseName.chop(8);
+        baseName = baseName.trimmed();
+    }
+    if (baseName.startsWith("RMS(", Qt::CaseInsensitive) && baseName.endsWith(')')) {
+        baseName = baseName.mid(4, baseName.size() - 5).trimmed();
+    }
+    if (baseName.isEmpty()) return false;
+
+    if (baseName.startsWith("V(", Qt::CaseInsensitive) && baseName.endsWith(')')) {
+        targetType = QStringLiteral("net");
+        targetId = baseName.mid(2, baseName.size() - 3).trimmed();
+        return !targetId.isEmpty();
+    }
+    if ((baseName.startsWith("I(", Qt::CaseInsensitive) || baseName.startsWith("P(", Qt::CaseInsensitive))
+        && baseName.endsWith(')')) {
+        targetType = QStringLiteral("component");
+        targetId = baseName.mid(2, baseName.size() - 3).trimmed();
+        if (targetId.contains('#')) targetId = targetId.section('#', 0, 0).trimmed();
+        return !targetId.isEmpty();
+    }
+    if (baseName.contains("#branch", Qt::CaseInsensitive)) {
+        targetType = QStringLiteral("component");
+        targetId = baseName.section('#', 0, 0).trimmed();
+        return !targetId.isEmpty();
+    }
+    targetType = QStringLiteral("net");
+    targetId = baseName;
+    return true;
+}
+
+bool signalMatchesCrossProbeQuery(const QString& signalName, const QString& query) {
+    const QString q = query.trimmed();
+    if (q.isEmpty()) return false;
+    if (signalName.compare(q, Qt::CaseInsensitive) == 0) return true;
+
+    QString baseName, stepLabel;
+    parseSteppedSignalName(signalName.trimmed(), baseName, stepLabel);
+    if (baseName.endsWith(" (Phase)", Qt::CaseInsensitive)) {
+        baseName.chop(8);
+        baseName = baseName.trimmed();
+    }
+    if (baseName.compare(q, Qt::CaseInsensitive) == 0) return true;
+
+    QString qType, qId;
+    QString sType, sId;
+    if (extractCrossProbeTarget(q, qType, qId) && extractCrossProbeTarget(baseName, sType, sId)) {
+        if (sId.compare(qId, Qt::CaseInsensitive) == 0) {
+            // Bare net query matches V(net); explicit I(X)/P(X) matches component signals
+            if (q.contains('(') || q.contains('#')) return sType == qType;
+            return true;
+        }
+    }
+    return false;
+}
+
 QColor sweepStepColor(const QColor& baseColor, int stepIndex, int totalSteps) {
     if (totalSteps <= 1) return baseColor;
     float h = 0.0f, s = 0.0f, l = 0.0f, a = 1.0f;
@@ -887,6 +946,27 @@ void VioChartView::wheelEvent(QWheelEvent *event) {
 
 void VioChartView::drawForeground(QPainter *painter, const QRectF &rect) {
     QChartView::drawForeground(painter, rect);
+    if (!m_crossProbeBadgeText.isEmpty() && chart()) {
+        const QRectF pa = chart()->plotArea();
+        if (pa.isValid()) {
+            painter->save();
+            QFont bf("Monospace");
+            bf.setPixelSize(10);
+            bf.setBold(true);
+            painter->setFont(bf);
+            const QFontMetrics bfm(bf);
+            const qreal bw = std::min(pa.width() - 16.0, bfm.horizontalAdvance(m_crossProbeBadgeText) + 18.0);
+            const qreal bh = 20.0;
+            const QRectF br(pa.left() + 8.0, pa.top() + 8.0, bw, bh);
+            painter->setPen(QPen(m_crossProbeBadgeColor, 1.2));
+            painter->setBrush(QColor(12, 16, 23, 232));
+            painter->drawRoundedRect(br, 4.0, 4.0);
+            painter->setPen(m_crossProbeBadgeColor);
+            painter->drawText(br.adjusted(7, 0, -7, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                              bfm.elidedText(m_crossProbeBadgeText, Qt::ElideRight, static_cast<int>(bw - 14)));
+            painter->restore();
+        }
+    }
     if (m_dropHighlight && chart()) {
         const QRectF pa = chart()->plotArea();
         if (pa.isValid()) {
@@ -1382,6 +1462,8 @@ void WaveformViewer::setupUi() {
             const QString fullKey = it->data(Qt::UserRole).toString();
             if (!fullKey.isEmpty() && m_signals.contains(fullKey)) {
                 m_activeSeriesName = fullKey;
+                setHighlightedSignal(fullKey);
+                emitCrossProbeForSignal(fullKey);
                 if (m_cursorsEnabled) updateCursors();
             }
         }
@@ -3230,6 +3312,8 @@ void WaveformViewer::updateLegend() {
                             break;
                         }
                     }
+                    setHighlightedSignal(name);
+                    emitCrossProbeForSignal(name);
                 }
             });
 
@@ -3954,6 +4038,7 @@ void WaveformViewer::showSignalContextMenu(const QString& seriesName, const QPoi
     QAction *newPaneAct = paneMenu->addAction("New Pane");
 
     menu.addSeparator();
+    QAction *locateAct = menu.addAction("Locate on Schematic");
     QAction *rmsAct = menu.addAction("Add Rolling RMS Trace");
     QAction *exprAct = menu.addAction("Math Equation...");
 
@@ -3976,6 +4061,11 @@ void WaveformViewer::showSignalContextMenu(const QString& seriesName, const QPoi
         return;
     }
 
+    if (chosen == locateAct) {
+        setHighlightedSignal(actualName);
+        emitCrossProbeForSignal(actualName);
+        return;
+    }
     if (chosen == rmsAct) {
         addRollingRmsTrace(actualName);
         return;
@@ -4999,4 +5089,129 @@ void WaveformViewer::onCopyMeasTsvRequested() {
     if (auto* cb = QApplication::clipboard()) {
         cb->setText(lines.join('\n'));
     }
+}
+
+
+void WaveformViewer::emitCrossProbeForSignal(const QString& signalName) {
+    QString targetType, targetId;
+    if (extractCrossProbeTarget(signalName, targetType, targetId)) {
+        Q_EMIT signalCrossProbeRequested(targetType, targetId);
+    }
+}
+
+void WaveformViewer::setHighlightedSignal(const QString& netOrSignalName) {
+    const QString query = netOrSignalName.trimmed();
+    if (m_highlightedNetOrSignal.compare(query, Qt::CaseInsensitive) == 0 && !query.isEmpty()) {
+        return;
+    }
+    m_highlightedNetOrSignal = query;
+
+    // First pass: check if any plotted series matches query
+    bool anyMatch = false;
+    if (!query.isEmpty()) {
+        for (auto* pane : m_panes) {
+            if (!pane || !pane->chart) continue;
+            for (auto* absSeries : pane->chart->series()) {
+                if (signalMatchesCrossProbeQuery(absSeries->name(), query)) {
+                    anyMatch = true;
+                    break;
+                }
+            }
+            if (anyMatch) break;
+        }
+    }
+
+    for (auto* pane : m_panes) {
+        if (!pane || !pane->chart) continue;
+        QString matchedLabel;
+        QColor matchedColor("#38bdf8");
+
+        for (auto* absSeries : pane->chart->series()) {
+            auto* ls = qobject_cast<QLineSeries*>(absSeries);
+            if (!ls) continue;
+            const QString sName = ls->name();
+            const QString key = findSignalKeyByAlias(m_signals.keys(), sName);
+            const double baseWidth = (!key.isEmpty() && m_signals.contains(key)) ? m_signals[key].lineWidth : 1.5;
+            const Qt::PenStyle baseStyle = (!key.isEmpty() && m_signals.contains(key)) ? m_signals[key].penStyle : ls->pen().style();
+            const bool isPhase = sName.endsWith(" (Phase)", Qt::CaseInsensitive);
+
+            QPen pen = ls->pen();
+            QColor col = pen.color();
+            if (!anyMatch) {
+                col.setAlpha(isPhase ? 195 : 255);
+                pen.setColor(col);
+                pen.setWidthF(isPhase ? std::max(1.2, baseWidth * 0.8) : baseWidth);
+                pen.setStyle(isPhase ? Qt::DashLine : baseStyle);
+            } else if (signalMatchesCrossProbeQuery(sName, query)) {
+                col.setAlpha(255);
+                pen.setColor(col);
+                pen.setWidthF(std::max(3.0, baseWidth + 1.4));
+                if (matchedLabel.isEmpty() && !isPhase) {
+                    matchedLabel = sName;
+                    matchedColor = col;
+                }
+            } else {
+                col.setAlpha(isPhase ? 45 : 75);
+                pen.setColor(col);
+                pen.setWidthF(std::max(1.0, baseWidth * 0.85));
+            }
+            ls->setPen(pen);
+        }
+
+        if (pane->view) {
+            if (!matchedLabel.isEmpty()) {
+                pane->view->setCrossProbeBadge(QString("Cross-Probe: %1").arg(matchedLabel), matchedColor);
+            } else {
+                pane->view->setCrossProbeBadge(QString());
+            }
+        }
+    }
+}
+
+bool WaveformViewer::focusSignalByNet(const QString& netOrSignalName) {
+    const QString query = netOrSignalName.trimmed();
+    if (query.isEmpty() || !m_nodeList) return false;
+
+    QString matchedKey;
+    QListWidgetItem* matchedItem = nullptr;
+    for (int i = 0; i < m_nodeList->count(); ++i) {
+        QListWidgetItem* it = m_nodeList->item(i);
+        if (!it) continue;
+        if (signalMatchesCrossProbeQuery(it->text(), query)) {
+            matchedKey = findSignalKeyByAlias(m_signals.keys(), it->text());
+            matchedItem = it;
+            break;
+        }
+    }
+    if (matchedKey.isEmpty() || !matchedItem) return false;
+
+    bool needsPlot = false;
+    if (matchedItem->checkState() != Qt::Checked) {
+        m_nodeList->blockSignals(true);
+        matchedItem->setCheckState(Qt::Checked);
+        updateNodeItemStyle(matchedItem);
+        m_nodeList->blockSignals(false);
+        needsPlot = true;
+    }
+
+    m_nodeList->setCurrentItem(matchedItem);
+    m_activeSeriesName = matchedKey;
+
+    if (m_signals.contains(matchedKey)) {
+        const int pi = m_signals[matchedKey].paneIndex;
+        if (pi >= 0 && pi < m_panes.size()) {
+            setFocusedPaneIndex(pi);
+        }
+    }
+
+    if (needsPlot) {
+        updatePlot(false);
+    }
+    setHighlightedSignal(matchedKey);
+    if (m_cursorsEnabled) {
+        updateCursors();
+    } else {
+        updateZoomAnalysis();
+    }
+    return true;
 }

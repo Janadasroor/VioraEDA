@@ -766,6 +766,7 @@ void SchematicEditor::addSchematicTab(const QString& name) {
                 m_simulationPanel->onClearFocusedPaneProbes();
             }
             m_simulationPanel->addProbe(netName);
+            m_simulationPanel->focusCrossProbedNet(netName);
             statusBar()->showMessage("Probed signal: " + netName, 3000);
         }
     });

@@ -672,6 +672,8 @@ void SimulationPanel::createMainView(QSplitter* splitter) {
     // hide WaveformViewer's redundant inner list & source label until detached to dock.
     m_waveformViewer->setNodeListVisible(false);
     m_waveformViewer->setSourceLabelVisible(false);
+    connect(m_waveformViewer, &WaveformViewer::signalCrossProbeRequested,
+            this, &SimulationPanel::simulationTargetRequested);
 
     QStackedWidget* wavesStack = new QStackedWidget();
     wavesStack->addWidget(m_waveformViewer);

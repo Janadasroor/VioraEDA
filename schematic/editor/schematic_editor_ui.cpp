@@ -2295,10 +2295,33 @@ void SchematicEditor::navigateToSimulationTarget(const QString& targetType, cons
     }
 
     if (targetType == "net") {
-        if (m_netManager) {
-            const auto conns = m_netManager->getConnections(targetId);
-            if (!conns.isEmpty()) {
-                m_view->centerOn(conns.first().connectionPoint);
+        if (m_scene) {
+            m_scene->clearSelection();
+            QList<QGraphicsItem*> matchedItems;
+            for (QGraphicsItem* item : m_scene->items()) {
+                if (auto* si = dynamic_cast<SchematicItem*>(item)) {
+                    if (si->itemType() == SchematicItem::LabelType
+                        && si->value().compare(targetId, Qt::CaseInsensitive) == 0) {
+                        si->setSelected(true);
+                        matchedItems.append(si);
+                    }
+                }
+            }
+            if (m_netManager) {
+                const auto conns = m_netManager->getConnections(targetId);
+                for (const auto& c : conns) {
+                    if (c.item) {
+                        c.item->setSelected(true);
+                        matchedItems.append(c.item);
+                    }
+                }
+                if (!conns.isEmpty() && m_view) {
+                    m_view->centerOn(conns.first().connectionPoint);
+                    return;
+                }
+            }
+            if (!matchedItems.isEmpty() && m_view) {
+                m_view->centerOn(matchedItems.first());
             }
         }
     }

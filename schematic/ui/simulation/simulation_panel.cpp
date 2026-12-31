@@ -1985,6 +1985,15 @@ void SimulationPanel::cancelPendingRun() {
 
 void SimulationPanel::setCurrentlyHoveredNet(const QString& netName) {
     m_currentlyHoveredNet = netName;
+    if (m_waveformViewer) {
+        m_waveformViewer->setHighlightedSignal(netName);
+    }
+}
+
+void SimulationPanel::focusCrossProbedNet(const QString& netName) {
+    if (m_waveformViewer) {
+        m_waveformViewer->focusSignalByNet(netName);
+    }
 }
 
 void SimulationPanel::onRunSimulation() {

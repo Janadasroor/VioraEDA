@@ -84,6 +84,8 @@ private:
     QString m_cursorHudText;
     QString m_bodeHudText;
     QVector<BodeMarker> m_bodeMarkers;
+    QString m_crossProbeBadgeText;
+    QColor m_crossProbeBadgeColor = QColor("#38bdf8");
 
 public:
     void setCursorsEnabled(bool enabled) { m_showCursors = enabled; viewport()->update(); }
@@ -94,6 +96,13 @@ public:
         m_bodeHudText = summaryHud;
         m_bodeMarkers = markers;
         viewport()->update();
+    }
+    void setCrossProbeBadge(const QString& text, const QColor& color = QColor("#38bdf8")) {
+        if (m_crossProbeBadgeText != text || m_crossProbeBadgeColor != color) {
+            m_crossProbeBadgeText = text;
+            m_crossProbeBadgeColor = color;
+            viewport()->update();
+        }
     }
     void clearBodeOverlay() {
         if (!m_bodeHudText.isEmpty() || !m_bodeMarkers.isEmpty()) {
@@ -182,6 +191,12 @@ public:
     void setCurrentSignal(const QString& name);
     QStringList getSignalsInPane(int index) const;
     bool exportMeasurementsCsv(const QString& filePath = QString());
+    void setHighlightedSignal(const QString& netOrSignalName);
+    bool focusSignalByNet(const QString& netOrSignalName);
+    QString highlightedSignal() const { return m_highlightedNetOrSignal; }
+
+Q_SIGNALS:
+    void signalCrossProbeRequested(const QString& targetType, const QString& targetId);
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -241,6 +256,8 @@ private:
     QAction *m_stepFilterLabelAction = nullptr;
     QAction *m_stepFilterComboAction = nullptr;
     QString m_selectedStepFilter; // empty = All Steps
+    QString m_highlightedNetOrSignal;
+    void emitCrossProbeForSignal(const QString& signalName);
     void refreshStepFilterOptions();
     QSplitter *m_measSplitter = nullptr;
     QAction *m_measAction = nullptr;

@@ -160,6 +160,7 @@ public:
     void cancelPendingRun();
     void prepareForRealTimeRun(int maxPts);
     void setCurrentlyHoveredNet(const QString& netName);
+    void focusCrossProbedNet(const QString& netName);
     bool isSParameterModeSelected() const {
         return m_analysisType && m_analysisType->currentIndex() == 5;
     }
