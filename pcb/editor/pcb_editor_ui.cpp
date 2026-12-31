@@ -104,12 +104,63 @@ void MainWindow::applyTheme() {
     if (!theme) return;
     theme->applyToWidget(this);
     
-    // Apply specific toolbars and dock styling for premium look
+    const bool isLightTheme = (theme->type() == PCBTheme::Light);
+    const bool isEngTheme = (theme->type() == PCBTheme::Engineering);
+    const QString panelBgCss = theme->panelBackground().name();
+    const QString borderCss = theme->panelBorder().name();
+    const QString fgCss = theme->textColor().name();
+    const QString mutedCss = theme->textSecondary().name();
+    const QString accentCss = theme->accentColor().name();
+    const QString inputBgCss = isLightTheme ? QStringLiteral("#ffffff") : (isEngTheme ? QStringLiteral("#0b1220") : QStringLiteral("#111318"));
+    const QString dockTitleBgCss = isLightTheme ? QStringLiteral("#f1f5f9") : (isEngTheme ? QStringLiteral("#0b1220") : QStringLiteral("#161920"));
+    const QString dockHoverBgCss = isLightTheme ? QStringLiteral("#e2e8f0") : (isEngTheme ? QStringLiteral("#1e3a5f") : QStringLiteral("#2d3340"));
+    const QString arrowIconCss = isLightTheme ? QStringLiteral(":/icons/arrow_down_dark.svg") : QStringLiteral(":/icons/arrow_down.svg");
+
+    // 1px studio splitters + crisp dock tabs + menu bar across MainWindow
+    QString mwStudioCss = QStringLiteral(
+        "QMainWindow::separator { background: @border; width: 1px; height: 1px; }"
+        "QMainWindow::separator:hover { background: @accent; }"
+        "QMainWindow > QTabBar::tab { background: @dockTitleBg; color: @muted; border: none; border-right: 1px solid @border; border-top: 1px solid @border; padding: 4px 10px; font-size: 10px; font-weight: 600; min-height: 20px; }"
+        "QMainWindow > QTabBar::tab:selected { background: @panelBg; color: @accent; border-bottom: 2px solid @accent; font-weight: 700; }"
+        "QMainWindow > QTabBar::tab:hover:!selected { color: @fg; }"
+        "QMenuBar { background: @dockTitleBg; color: @fg; border-bottom: 1px solid @border; padding: 2px 4px; font-size: 11px; }"
+        "QMenuBar::item { background: transparent; padding: 4px 8px; border-radius: 4px; }"
+        "QMenuBar::item:selected { background: @dockHoverBg; color: @accent; }"
+    );
+    mwStudioCss.replace("@border", borderCss).replace("@accent", accentCss)
+               .replace("@dockTitleBg", dockTitleBgCss).replace("@muted", mutedCss)
+               .replace("@panelBg", panelBgCss).replace("@fg", fgCss).replace("@dockHoverBg", dockHoverBgCss);
+    setStyleSheet(styleSheet() + QStringLiteral("\n") + mwStudioCss);
+
+    QString tbComboExtra = QStringLiteral(
+        "QToolBar QLabel { background: transparent; color: @muted; font-size: 11px; font-weight: 600; }"
+        "QToolBar QComboBox { background-color: @inputBg; color: @fg; border: 1px solid @border; border-radius: 5px; padding: 2px 20px 2px 7px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+        "QToolBar QComboBox:hover, QToolBar QComboBox:focus { border-color: @accent; }"
+        "QToolBar QComboBox::drop-down { border: none; width: 18px; background: transparent; }"
+        "QToolBar QComboBox::down-arrow { image: url(@arrowIcon); width: 10px; height: 10px; }"
+        "QToolBar QComboBox QAbstractItemView { background-color: @inputBg; color: @fg; selection-background-color: @accent; selection-color: #ffffff; border: 1px solid @border; }"
+    );
+    tbComboExtra.replace("@muted", mutedCss).replace("@inputBg", inputBgCss).replace("@fg", fgCss)
+                .replace("@border", borderCss).replace("@accent", accentCss).replace("@arrowIcon", arrowIconCss);
+
     for (auto toolbar : findChildren<QToolBar*>()) {
-        toolbar->setStyleSheet(theme->toolbarStylesheet());
+        toolbar->setStyleSheet(theme->toolbarStylesheet() + QStringLiteral("\n") + tbComboExtra);
     }
+
+    QString studioDockCss = QStringLiteral(
+        "QDockWidget { background: @panelBg; border: none; color: @fg; }"
+        "QWidget#studioDockTitle { background: @dockTitleBg; border-bottom: 1px solid @border; min-height: 28px; max-height: 28px; }"
+        "QLabel#studioDockTitleLabel { background: transparent; color: @muted; font-size: 10px; font-weight: 700; letter-spacing: 0.9px; padding: 0; margin: 0; }"
+        "QToolButton#studioDockCloseBtn { background: transparent; border: none; border-radius: 3px; color: @muted; font-size: 14px; font-weight: 600; padding: 0; }"
+        "QToolButton#studioDockCloseBtn:hover { background: @dockHoverBg; color: @fg; }"
+        "QTreeWidget, QListWidget { border: none; }"
+    );
+    studioDockCss.replace("@panelBg", panelBgCss).replace("@dockTitleBg", dockTitleBgCss)
+                 .replace("@border", borderCss).replace("@muted", mutedCss)
+                 .replace("@dockHoverBg", dockHoverBgCss).replace("@fg", fgCss);
+
     for (auto dock : findChildren<QDockWidget*>()) {
-        dock->setStyleSheet(theme->dockStylesheet());
+        dock->setStyleSheet(studioDockCss);
     }
     for (QTabBar* tb : findChildren<QTabBar*>()) {
         QFont f = tb->font();
@@ -1131,10 +1182,39 @@ void MainWindow::createDockWidgets() {
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
     setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks | QMainWindow::AllowTabbedDocks | QMainWindow::GroupedDragging);
 
+    auto makeStudioDockTitle = [this](QDockWidget* dock, const QString& title, bool closable) {
+        auto* bar = new QWidget(dock);
+        bar->setObjectName("studioDockTitle");
+        bar->setMinimumHeight(28);
+        bar->setFixedHeight(28);
+        bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto* lay = new QHBoxLayout(bar);
+        lay->setContentsMargins(10, 4, 6, 4);
+        lay->setSpacing(4);
+        auto* lbl = new QLabel(title.toUpper(), bar);
+        lbl->setObjectName("studioDockTitleLabel");
+        lbl->setMinimumHeight(18);
+        lbl->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+        lay->addWidget(lbl);
+        lay->addStretch();
+        if (closable) {
+            auto* closeBtn = new QToolButton(bar);
+            closeBtn->setObjectName("studioDockCloseBtn");
+            closeBtn->setText(QString::fromUtf8("×"));
+            closeBtn->setFixedSize(18, 18);
+            closeBtn->setToolTip("Close panel");
+            closeBtn->setCursor(Qt::PointingHandCursor);
+            connect(closeBtn, &QToolButton::clicked, dock, &QDockWidget::close);
+            lay->addWidget(closeBtn);
+        }
+        dock->setTitleBarWidget(bar);
+    };
+
     // === Layer Dock ===
     m_layerDock = new QDockWidget("Layers", this);
     m_layerDock->setObjectName("LayerDock");
     m_layerDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_layerDock, "Layers", true);
     m_layerDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_layerPanel = new PCBLayerPanel(m_layerDock);
 
@@ -1161,6 +1241,7 @@ void MainWindow::createDockWidgets() {
     m_drcDock = new QDockWidget("DRC", this);
     m_drcDock->setObjectName("DRCDock");
     m_drcDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_drcDock, "Design Rules Check", true);
     m_drcDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_drcPanel = new PCBDRCPanel(m_drcDock);
     m_drcPanel->setScene(m_scene);
@@ -1173,6 +1254,7 @@ void MainWindow::createDockWidgets() {
     m_propertiesDock = new QDockWidget("Properties", this);
     m_propertiesDock->setObjectName("PropertiesDock");
     m_propertiesDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_propertiesDock, "Properties", true);
     m_propertiesDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_propertyEditor = new Flux::PCBPropertyEditor();
     m_propertiesDock->setWidget(m_propertyEditor);
@@ -1183,6 +1265,7 @@ void MainWindow::createDockWidgets() {
     m_geminiDock = new QDockWidget("AI", this);
     m_geminiDock->setObjectName("GeminiDock");
     m_geminiDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_geminiDock, "AI Co-Pilot", true);
     m_geminiDock->setAllowedAreas(Qt::AllDockWidgetAreas);
 
     QLabel* placeholder = new QLabel("AI Assistant panel will initialize when opened.", m_geminiDock);
@@ -1203,18 +1286,20 @@ void MainWindow::createDockWidgets() {
     ensureRightBottomDockTabs();
 
     // === Left Side: Library ===
-    m_libraryDock = new QDockWidget("Component Library", this);
+    m_libraryDock = new QDockWidget("Parts", this);
     m_libraryDock->setObjectName("LibraryDock");
     m_libraryDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     m_libraryDock->setAllowedAreas(Qt::AllDockWidgetAreas);
+    makeStudioDockTitle(m_libraryDock, "Components", true);
     m_componentsPanel = new PCBComponentsWidget(this);
     m_libraryDock->setWidget(m_componentsPanel);
     addDockWidget(Qt::LeftDockWidgetArea, m_libraryDock);
 
     // === Left Side Tab 2: Design Explorer (Nets & Placed Parts) ===
-    m_explorerDock = new QDockWidget("Design Explorer", this);
+    m_explorerDock = new QDockWidget("Explorer", this);
     m_explorerDock->setObjectName("DesignExplorerDock");
     m_explorerDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_explorerDock, "Design Explorer", true);
     m_explorerDock->setAllowedAreas(Qt::AllDockWidgetAreas);
 
     QWidget* expRoot = new QWidget(m_explorerDock);

@@ -148,6 +148,7 @@ MainWindow::MainWindow(QWidget *parent)
     createToolBar();
     createDockWidgets();
     createStatusBar();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &MainWindow::applyTheme);
     applyTheme();
 
     connect(&SyncManager::instance(), &SyncManager::ecoAvailable, this, &MainWindow::handleIncomingECO);
@@ -222,6 +223,23 @@ MainWindow::MainWindow(QWidget *parent)
         // Only enforce default tabbed docks if no saved window state was restored
         if (!restoredState) {
             ensureRightBottomDockTabs();
+        }
+        // Keep left Explorer tabified with Parts (avoid vertically crushing the Footprint tree)
+        if (m_libraryDock && m_explorerDock &&
+            dockWidgetArea(m_libraryDock) == Qt::LeftDockWidgetArea &&
+            dockWidgetArea(m_explorerDock) == Qt::LeftDockWidgetArea) {
+            tabifyDockWidget(m_libraryDock, m_explorerDock);
+            m_libraryDock->raise();
+        }
+        // Enforce balanced studio dock proportions so the PCB canvas owns >60% of the viewport
+        QList<QDockWidget*> hDocks;
+        QList<int> hSizes;
+        if (m_libraryDock && m_libraryDock->isVisible()) { hDocks << m_libraryDock; hSizes << 256; }
+        if (m_layerDock && m_layerDock->isVisible())     { hDocks << m_layerDock;   hSizes << 264; }
+        if (!hDocks.isEmpty()) resizeDocks(hDocks, hSizes, Qt::Horizontal);
+        for (QTabBar* tb : findChildren<QTabBar*>(QString(), Qt::FindDirectChildrenOnly)) {
+            tb->setElideMode(Qt::ElideNone);
+            tb->setUsesScrollButtons(false);
         }
 
         // Restore last open file if no valid file was set by caller

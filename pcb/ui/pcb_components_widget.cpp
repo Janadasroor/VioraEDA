@@ -115,57 +115,25 @@ PCBComponentsWidget::PCBComponentsWidget(QWidget *parent)
     filterLayout->addWidget(m_filterCombo);
     layout->addWidget(filterContainer);
 
-    // ── Action Cards Container ───────────────────────────────────────────
+    // ── Compact Studio Quick-Action Row ─────────────────────────────────
     m_actionContainer = new QWidget(this);
-    QVBoxLayout* actionLayout = new QVBoxLayout(m_actionContainer);
-    actionLayout->setContentsMargins(10, 0, 10, 8);
+    QHBoxLayout* actionLayout = new QHBoxLayout(m_actionContainer);
+    actionLayout->setContentsMargins(10, 0, 10, 6);
     actionLayout->setSpacing(6);
 
-    auto createActionCard = [this, actionLayout](const QString& iconPath, const QString& title, const QString& subTitle, const char* slot) {
-        QPushButton* btn = new QPushButton(this);
+    auto createQuickBtn = [this, actionLayout](const QString& label, const QString& tip, const char* slot) {
+        QPushButton* btn = new QPushButton(label, m_actionContainer);
         btn->setCursor(Qt::PointingHandCursor);
-        btn->setFixedHeight(48);
-        btn->setObjectName("CompActionCard");
-
-        QHBoxLayout* row = new QHBoxLayout(btn);
-        row->setContentsMargins(10, 6, 10, 6);
-        row->setSpacing(10);
-
-        QLabel* iconLbl = new QLabel(btn);
-        iconLbl->setFixedSize(18, 18);
-        iconLbl->setProperty("compCardIconPath", iconPath);
-        iconLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
-        row->addWidget(iconLbl);
-
-        QVBoxLayout* textCol = new QVBoxLayout();
-        textCol->setContentsMargins(0, 0, 0, 0);
-        textCol->setSpacing(1);
-
-        QLabel* titleLabel = new QLabel(title, btn);
-        titleLabel->setObjectName("CompActionTitle");
-        titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-
-        QLabel* descLabel = new QLabel(subTitle, btn);
-        descLabel->setObjectName("CompActionDesc");
-        descLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-
-        textCol->addWidget(titleLabel);
-        textCol->addWidget(descLabel);
-        row->addLayout(textCol, 1);
-
-        QLabel* chevLbl = new QLabel(btn);
-        chevLbl->setFixedSize(12, 12);
-        chevLbl->setProperty("compCardChevron", true);
-        chevLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
-        row->addWidget(chevLbl);
-
+        btn->setToolTip(tip);
+        btn->setFixedHeight(26);
+        btn->setObjectName("CompQuickBtn");
         connect(btn, SIGNAL(clicked()), this, slot);
-        actionLayout->addWidget(btn);
+        actionLayout->addWidget(btn, 1);
         return btn;
     };
 
-    createActionCard(":/icons/tool_footprint_wizard.svg", "New Footprint", "Open wizard to generate footprints", SLOT(onCreateFootprint()));
-    createActionCard(":/icons/tool_search.svg", "Browse Libraries", "Search global footprint database", SLOT(onOpenLibraryBrowser()));
+    createQuickBtn("+ New Footprint", "Open wizard to generate footprints", SLOT(onCreateFootprint()));
+    createQuickBtn("Libraries", "Search global footprint database", SLOT(onOpenLibraryBrowser()));
 
     layout->addWidget(m_actionContainer);
 
@@ -191,13 +159,14 @@ PCBComponentsWidget::PCBComponentsWidget(QWidget *parent)
     connect(m_componentList, &QTreeWidget::itemClicked, this, &PCBComponentsWidget::onItemClicked);
     layout->addWidget(m_componentList, 1);
 
-    // ── Preview Panel ───────────────────────────────────────────────────
+    // ── Preview Panel (Hidden until a footprint is selected) ────────────
     QWidget* previewPanel = new QWidget(this);
-    previewPanel->setFixedHeight(150);
+    previewPanel->setFixedHeight(124);
     previewPanel->setObjectName("CompPreviewPanel");
+    previewPanel->hide();
     
     QVBoxLayout* previewLayout = new QVBoxLayout(previewPanel);
-    previewLayout->setContentsMargins(10, 10, 10, 10);
+    previewLayout->setContentsMargins(8, 8, 8, 8);
     
     m_previewView = new FootprintPreviewView(this);
     m_previewView->setObjectName("CompPreviewView");
@@ -541,6 +510,7 @@ void PCBComponentsWidget::onItemClicked(QTreeWidgetItem *item, int column) {
         QString libName = item->data(0, Qt::UserRole + 1).toString();
         
         if (!fpName.isEmpty()) {
+            if (auto* pp = findChild<QWidget*>("CompPreviewPanel")) pp->show();
             updatePreview(fpName, libName);
             addRecentFootprint(fpName);
             emit footprintSelected(fpName);
@@ -601,13 +571,13 @@ void PCBComponentsWidget::applyTheme() {
         "QWidget#PCBComponentsWidget { background-color: %2; color: %4; }"
         "QLineEdit#CompSearchBox { background-color: %8; border: 1px solid %3; border-radius: 6px; padding: 6px 8px; color: %4; font-size: 12px; }"
         "QLineEdit#CompSearchBox:focus { border-color: %6; }"
-        "QComboBox#CompFilterCombo { background-color: %8; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; font-size: 11px; color: %4; }"
-        "QComboBox#CompFilterCombo::drop-down { border: none; }"
+        "QComboBox#CompFilterCombo { background-color: %8; border: 1px solid %3; border-radius: 5px; padding: 4px 24px 4px 8px; font-size: 11px; font-weight: 600; color: %4; }"
+        "QComboBox#CompFilterCombo:hover, QComboBox#CompFilterCombo:focus { border-color: %6; }"
+        "QComboBox#CompFilterCombo::drop-down { border: none; width: 20px; background: transparent; }"
+        "QComboBox#CompFilterCombo::down-arrow { image: url(" + QString(isLight ? ":/icons/arrow_down_dark.svg" : ":/icons/arrow_down.svg") + "); width: 10px; height: 10px; }"
         "QComboBox#CompFilterCombo QAbstractItemView { background: %8; color: %4; border: 1px solid %3; }"
-        "QPushButton#CompActionCard { background-color: %9; border: 1px solid %3; border-radius: 6px; text-align: left; }"
-        "QPushButton#CompActionCard:hover { background-color: %10; border-color: %6; }"
-        "QLabel#CompActionTitle { color: %4; font-weight: 600; font-size: 12px; border: none; background: transparent; }"
-        "QLabel#CompActionDesc { color: %5; font-size: 10px; border: none; background: transparent; }"
+        "QPushButton#CompQuickBtn { background-color: %9; color: %4; border: 1px solid %3; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600; }"
+        "QPushButton#CompQuickBtn:hover { background-color: %10; border-color: %6; color: %6; }"
         "QWidget#CompSectionHeader { background-color: %2; border-top: 1px solid %3; border-bottom: 1px solid %3; }"
         "QLabel#CompSectionTitle { color: %5; font-size: 10px; font-weight: 700; letter-spacing: 0.6px; background: transparent; }"
         "QLabel#CompRecentEmpty { color: %5; font-size: 11px; padding: 8px 15px; background: %1; }"
