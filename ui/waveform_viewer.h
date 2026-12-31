@@ -15,6 +15,8 @@
 #include <vector>
 #include <QLabel>
 #include <QComboBox>
+class QTableWidget;
+class QFrame;
 #include <QtCharts/QChart>
 #include <QStack>
 #include <QSplitter>
@@ -177,6 +179,7 @@ public:
     void setSignalPaneIndex(const QString& name, int paneIndex);
     void setCurrentSignal(const QString& name);
     QStringList getSignalsInPane(int index) const;
+    bool exportMeasurementsCsv(const QString& filePath = QString());
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -203,6 +206,10 @@ private Q_SLOTS:
     void onStepFilterChanged(int index);
     void addRollingRmsTrace(const QString& sourceName);
     void onFftRequested();
+    void onToggleMeasDock(bool checked);
+    void refreshMeasurementsTable();
+    void onExportMeasCsvRequested();
+    void onCopyMeasTsvRequested();
     void exportImage();
     void onExpressionSubmitted(const QString &expression, const QColor &color = QColor(), const QString &targetName = QString());
     void onLegendCtrlClicked(const QString &seriesName);
@@ -232,6 +239,14 @@ private:
     QAction *m_stepFilterComboAction = nullptr;
     QString m_selectedStepFilter; // empty = All Steps
     void refreshStepFilterOptions();
+    QFrame *m_measDock = nullptr;
+    QTableWidget *m_measTable = nullptr;
+    QComboBox *m_measSignalCombo = nullptr;
+    QComboBox *m_measRangeCombo = nullptr;
+    QComboBox *m_measPinCombo = nullptr;
+    QComboBox *m_measPoutCombo = nullptr;
+    QLabel *m_measSummaryLabel = nullptr;
+    void refreshMeasSelectors();
     QLabel *m_coordLabel;
     QHBoxLayout *m_legendLayout;
     QLabel *m_xAxisTitleLabel;

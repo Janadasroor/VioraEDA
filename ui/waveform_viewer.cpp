@@ -1179,6 +1179,9 @@ void WaveformViewer::setupUi() {
     toolbar->addAction("Diff", QKeySequence(), this, &WaveformViewer::onSubtractRequested);
     toolbar->addAction("RMS", QKeySequence(), this, &WaveformViewer::onAddRmsTraceRequested);
     toolbar->addAction("FFT", QKeySequence(), this, &WaveformViewer::onFftRequested);
+    auto *measAct = toolbar->addAction(".meas", QKeySequence(), this, &WaveformViewer::onToggleMeasDock);
+    measAct->setCheckable(true);
+    measAct->setToolTip("Toggle interactive .meas auto-measurement table across .step runs");
     toolbar->addAction("Save", QKeySequence(), this, &WaveformViewer::exportImage);
     toolbar->addSeparator();
     auto *cursorAct = toolbar->addAction("Cursors", QKeySequence(), this, &WaveformViewer::toggleCursors);
@@ -1273,6 +1276,100 @@ void WaveformViewer::setupUi() {
 
     legendScroll->setWidget(m_legendContainer);
     layout->addWidget(legendScroll);
+
+    // Collapsible SPICE .meas Auto-Measurement Table Dock
+    m_measDock = new QFrame(this);
+    m_measDock->setObjectName("waveformMeasDock");
+    m_measDock->setFrameShape(QFrame::StyledPanel);
+    m_measDock->setFixedHeight(215);
+    m_measDock->hide();
+    auto *measLayout = new QVBoxLayout(m_measDock);
+    measLayout->setContentsMargins(8, 5, 8, 5);
+    measLayout->setSpacing(4);
+
+    auto *measHeader = new QHBoxLayout();
+    measHeader->setSpacing(6);
+    auto *measTitle = new QLabel(".meas Table", m_measDock);
+    measTitle->setObjectName("waveformMeasTitle");
+    measHeader->addWidget(measTitle);
+
+    m_measSummaryLabel = new QLabel("", m_measDock);
+    m_measSummaryLabel->setObjectName("waveformMeasSummary");
+    measHeader->addWidget(m_measSummaryLabel);
+    measHeader->addStretch();
+
+    measHeader->addWidget(new QLabel("Signal:", m_measDock));
+    m_measSignalCombo = new QComboBox(m_measDock);
+    m_measSignalCombo->setMinimumWidth(95);
+    m_measSignalCombo->addItem("All Checked", QString());
+    connect(m_measSignalCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &WaveformViewer::refreshMeasurementsTable);
+    measHeader->addWidget(m_measSignalCombo);
+
+    measHeader->addWidget(new QLabel("Window:", m_measDock));
+    m_measRangeCombo = new QComboBox(m_measDock);
+    m_measRangeCombo->addItem("Full Trace", 0);
+    m_measRangeCombo->addItem("Cursors [C1–C2]", 1);
+    connect(m_measRangeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &WaveformViewer::refreshMeasurementsTable);
+    measHeader->addWidget(m_measRangeCombo);
+
+    measHeader->addWidget(new QLabel("Pin:", m_measDock));
+    m_measPinCombo = new QComboBox(m_measDock);
+    m_measPinCombo->setMinimumWidth(78);
+    m_measPinCombo->addItem("Auto", QString());
+    connect(m_measPinCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &WaveformViewer::refreshMeasurementsTable);
+    measHeader->addWidget(m_measPinCombo);
+
+    measHeader->addWidget(new QLabel("Pout:", m_measDock));
+    m_measPoutCombo = new QComboBox(m_measDock);
+    m_measPoutCombo->setMinimumWidth(78);
+    m_measPoutCombo->addItem("Auto", QString());
+    connect(m_measPoutCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &WaveformViewer::refreshMeasurementsTable);
+    measHeader->addWidget(m_measPoutCombo);
+
+    auto *copyTsvBtn = new QToolButton(m_measDock);
+    copyTsvBtn->setText("Copy TSV");
+    copyTsvBtn->setToolTip("Copy measurement table as tab-separated values");
+    connect(copyTsvBtn, &QToolButton::clicked, this, &WaveformViewer::onCopyMeasTsvRequested);
+    measHeader->addWidget(copyTsvBtn);
+
+    auto *exportCsvBtn = new QToolButton(m_measDock);
+    exportCsvBtn->setText("Export CSV");
+    exportCsvBtn->setToolTip("Export .meas table to CSV file");
+    connect(exportCsvBtn, &QToolButton::clicked, this, &WaveformViewer::onExportMeasCsvRequested);
+    measHeader->addWidget(exportCsvBtn);
+
+    measLayout->addLayout(measHeader);
+
+    m_measTable = new QTableWidget(0, 13, m_measDock);
+    m_measTable->setObjectName("waveformMeasTable");
+    m_measTable->setHorizontalHeaderLabels({
+        "Signal", "Step", "RMS", "Mean", "Min", "Max", "Pk-Pk",
+        "Rise", "Fall", "Freq", "Duty %", "THD %", "Eff %"
+    });
+    m_measTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_measTable->horizontalHeader()->setStretchLastSection(true);
+    m_measTable->verticalHeader()->setVisible(false);
+    m_measTable->verticalHeader()->setDefaultSectionSize(22);
+    m_measTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_measTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_measTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_measTable->setAlternatingRowColors(true);
+    connect(m_measTable, &QTableWidget::cellClicked, this, [this](int row, int) {
+        if (!m_measTable) return;
+        if (auto* it = m_measTable->item(row, 0)) {
+            const QString fullKey = it->data(Qt::UserRole).toString();
+            if (!fullKey.isEmpty() && m_signals.contains(fullKey)) {
+                m_activeSeriesName = fullKey;
+                if (m_cursorsEnabled) updateCursors();
+            }
+        }
+    });
+    measLayout->addWidget(m_measTable, 1);
+    layout->addWidget(m_measDock);
  
     auto *footer = new QHBoxLayout();
     m_coordLabel = new QLabel("Ready");
@@ -1295,6 +1392,21 @@ void WaveformViewer::setupStyle() {
     const QString accent = theme ? theme->accentColor().name() : "#2563eb";
     const QString hover = isDark ? "#333333" : "#e5e7eb";
 
+    if (m_measDock) {
+        const QString altRow = isDark ? "#1a1d24" : "#f8fafc";
+        const QString hdrBg = isDark ? "#1e222b" : "#e2e8f0";
+        m_measDock->setStyleSheet(QString(
+            "QFrame#waveformMeasDock { background: %1; border-top: 1px solid %3; }"
+            "QLabel { color: %5; font-size: 10px; background: transparent; }"
+            "QLabel#waveformMeasTitle { color: #38bdf8; font-weight: 700; font-size: 11px; }"
+            "QLabel#waveformMeasSummary { color: %5; font-family: monospace; font-size: 10px; padding-left: 6px; }"
+            "QComboBox { background: %2; color: %4; border: 1px solid %3; border-radius: 3px; padding: 1px 5px; font-size: 10px; }"
+            "QToolButton { background: %2; color: %4; border: 1px solid %3; border-radius: 3px; padding: 2px 7px; font-size: 10px; font-weight: 600; }"
+            "QToolButton:hover { background: %6; border-color: %7; }"
+            "QTableWidget#waveformMeasTable { background: %2; alternate-background-color: %8; color: %4; gridline-color: %3; border: 1px solid %3; font-family: monospace; font-size: 10px; }"
+            "QTableWidget#waveformMeasTable QHeaderView::section { background: %9; color: %5; border: none; border-bottom: 1px solid %3; border-right: 1px solid %3; padding: 3px 6px; font-weight: 700; font-size: 10px; }"
+        ).arg(panelBg, windowBg, border, text, secondary, hover, accent, altRow, hdrBg));
+    }
     if (m_stepFilterLabel) {
         m_stepFilterLabel->setStyleSheet(QString("color: %1; font-size: 10px; font-weight: 700; padding-left: 6px; padding-right: 3px; background: transparent;").arg(secondary));
     }
@@ -2255,6 +2367,9 @@ void WaveformViewer::updateCursors() {
             p->view->setCursorHudText(QString());
         }
     }
+    if (m_measDock && m_measDock->isVisible() && m_measRangeCombo && m_measRangeCombo->currentData().toInt() == 1) {
+        refreshMeasurementsTable();
+    }
 }
 
 void WaveformViewer::updatePlot(bool autoScale) {
@@ -2529,6 +2644,11 @@ void WaveformViewer::updatePlot(bool autoScale) {
                 m_statsLabel->setText(QString("%1  Bode: %2").arg(targetKey, hudStr));
             }
         }
+    }
+
+    if (m_measDock && m_measDock->isVisible()) {
+        refreshMeasSelectors();
+        refreshMeasurementsTable();
     }
 }
 
@@ -4424,5 +4544,353 @@ void WaveformViewer::onStepFilterChanged(int index) {
     updatePlot(false);
     if (m_cursorsEnabled) {
         updateCursors();
+    }
+}
+
+
+void WaveformViewer::onToggleMeasDock(bool checked) {
+    if (!m_measDock) return;
+    m_measDock->setVisible(checked);
+    if (checked) {
+        refreshMeasSelectors();
+        refreshMeasurementsTable();
+    }
+}
+
+void WaveformViewer::refreshMeasSelectors() {
+    if (!m_measSignalCombo || !m_measPinCombo || !m_measPoutCombo) return;
+
+    QStringList baseSignals;
+    QStringList powerBaseSignals;
+    for (int i = 0; i < m_nodeList->count(); ++i) {
+        const QString txt = m_nodeList->item(i)->text();
+        QString bName, sLbl;
+        parseSteppedSignalName(txt, bName, sLbl);
+        if (!baseSignals.contains(bName)) baseSignals.append(bName);
+        if (bName.startsWith("P(", Qt::CaseInsensitive) && !powerBaseSignals.contains(bName)) {
+            powerBaseSignals.append(bName);
+        }
+    }
+
+    auto refillCombo = [](QComboBox* cb, const QString& defaultText, const QStringList& items) {
+        const QString prev = cb->currentData().toString();
+        cb->blockSignals(true);
+        cb->clear();
+        cb->addItem(defaultText, QString());
+        for (const QString& s : items) cb->addItem(s, s);
+        const int idx = prev.isEmpty() ? 0 : cb->findData(prev);
+        cb->setCurrentIndex(idx >= 0 ? idx : 0);
+        cb->blockSignals(false);
+    };
+
+    refillCombo(m_measSignalCombo, "All Checked", baseSignals);
+    refillCombo(m_measPinCombo, "Auto", powerBaseSignals);
+    refillCombo(m_measPoutCombo, "Auto", powerBaseSignals);
+}
+
+void WaveformViewer::refreshMeasurementsTable() {
+    if (!m_measTable || !m_nodeList) return;
+
+    const QString filterBase = m_measSignalCombo ? m_measSignalCombo->currentData().toString() : QString();
+    const bool useCursorGate = m_measRangeCombo && m_measRangeCombo->currentData().toInt() == 1
+                               && m_cursorsEnabled && std::abs(m_cursor2X - m_cursor1X) > 1e-15;
+    const double gateLo = std::min(m_cursor1X, m_cursor2X);
+    const double gateHi = std::max(m_cursor1X, m_cursor2X);
+
+    // Helper: compute trapezoidal mean over active window for any signal key
+    auto computeMeanForKey = [&](const QString& key, bool& ok) -> double {
+        ok = false;
+        if (!m_signals.contains(key)) return 0.0;
+        const auto& sig = m_signals[key];
+        const int n = std::min(sig.time.size(), sig.values.size());
+        if (n < 2) return 0.0;
+        const double xLo = useCursorGate ? std::max(gateLo, sig.time.first()) : sig.time.first();
+        const double xHi = useCursorGate ? std::min(gateHi, sig.time[n - 1]) : sig.time[n - 1];
+        if (xHi <= xLo) return 0.0;
+        double area = 0.0, totalDt = 0.0;
+        for (int i = 1; i < n; ++i) {
+            const double t0 = std::max(sig.time[i - 1], xLo);
+            const double t1 = std::min(sig.time[i], xHi);
+            const double dt = t1 - t0;
+            if (dt <= 0.0) continue;
+            const double segDt = sig.time[i] - sig.time[i - 1];
+            const double f0 = (segDt > 1e-18) ? (t0 - sig.time[i - 1]) / segDt : 0.0;
+            const double f1 = (segDt > 1e-18) ? (t1 - sig.time[i - 1]) / segDt : 1.0;
+            const double y0 = sig.values[i - 1] + f0 * (sig.values[i] - sig.values[i - 1]);
+            const double y1 = sig.values[i - 1] + f1 * (sig.values[i] - sig.values[i - 1]);
+            area += 0.5 * (y0 + y1) * dt;
+            totalDt += dt;
+        }
+        if (totalDt <= 0.0) return 0.0;
+        ok = true;
+        return area / totalDt;
+    };
+
+    // Resolve Pin/Pout base names (either user-selected or auto-detected P(IN)/P(VIN) vs P(OUT)/P(LOAD)/P(RLOAD))
+    QString pinBase = m_measPinCombo ? m_measPinCombo->currentData().toString() : QString();
+    QString poutBase = m_measPoutCombo ? m_measPoutCombo->currentData().toString() : QString();
+    if (pinBase.isEmpty() || poutBase.isEmpty()) {
+        for (auto it = m_signals.constBegin(); it != m_signals.constEnd(); ++it) {
+            QString bName, sLbl;
+            parseSteppedSignalName(it.key(), bName, sLbl);
+            const QString low = bName.toLower();
+            if (!low.startsWith("p(")) continue;
+            if (pinBase.isEmpty() && (low.contains("in") || low.contains("src") || low.contains("v1"))) {
+                pinBase = bName;
+            } else if (poutBase.isEmpty() && (low.contains("out") || low.contains("load") || low.contains("rl"))) {
+                poutBase = bName;
+            }
+        }
+    }
+
+    auto efficiencyForStep = [&](const QString& stepLabel, bool& hasEff) -> double {
+        hasEff = false;
+        if (pinBase.isEmpty() || poutBase.isEmpty() || pinBase == poutBase) return 0.0;
+        const QString pinKey = stepLabel.isEmpty() ? pinBase : QString("%1 [%2]").arg(pinBase, stepLabel);
+        const QString poutKey = stepLabel.isEmpty() ? poutBase : QString("%1 [%2]").arg(poutBase, stepLabel);
+        bool okIn = false, okOut = false;
+        const double pIn = std::abs(computeMeanForKey(pinKey, okIn));
+        const double pOut = std::abs(computeMeanForKey(poutKey, okOut));
+        if (!okIn || !okOut || pIn <= 1e-12) return 0.0;
+        hasEff = true;
+        return std::clamp(100.0 * pOut / pIn, 0.0, 100.0);
+    };
+
+    m_measTable->setRowCount(0);
+    int evaluatedRows = 0;
+    QSet<QString> distinctSteps;
+
+    for (int i = 0; i < m_nodeList->count(); ++i) {
+        QListWidgetItem* item = m_nodeList->item(i);
+        if (!item) continue;
+        const QString key = findSignalKeyByAlias(m_signals.keys(), item->text());
+        if (key.isEmpty()) continue;
+
+        QString baseName, stepLabel;
+        const bool isStepped = parseSteppedSignalName(key, baseName, stepLabel);
+        if (!m_selectedStepFilter.isEmpty() && isStepped && stepLabel != m_selectedStepFilter) continue;
+        if (!filterBase.isEmpty()) {
+            if (baseName.compare(filterBase, Qt::CaseInsensitive) != 0) continue;
+        } else if (item->checkState() != Qt::Checked) {
+            continue;
+        }
+
+        const auto& sig = m_signals[key];
+        const int n = std::min(sig.time.size(), sig.values.size());
+        if (n < 2) continue;
+
+        const double xLo = useCursorGate ? std::max(gateLo, sig.time.first()) : sig.time.first();
+        const double xHi = useCursorGate ? std::min(gateHi, sig.time[n - 1]) : sig.time[n - 1];
+        if (xHi <= xLo) continue;
+
+        // Gather windowed samples + exact trapezoidal RMS/Mean/Min/Max
+        double minV = 1e30, maxV = -1e30;
+        double area = 0.0, areaSq = 0.0, totalDt = 0.0;
+        std::vector<double> tWin, vWin;
+        tWin.reserve(static_cast<size_t>(n));
+        vWin.reserve(static_cast<size_t>(n));
+
+        for (int k = 0; k < n; ++k) {
+            if (sig.time[k] >= xLo && sig.time[k] <= xHi) {
+                tWin.push_back(sig.time[k]);
+                vWin.push_back(sig.values[k]);
+                minV = std::min(minV, sig.values[k]);
+                maxV = std::max(maxV, sig.values[k]);
+            }
+            if (k > 0) {
+                const double t0 = std::max(sig.time[k - 1], xLo);
+                const double t1 = std::min(sig.time[k], xHi);
+                const double dt = t1 - t0;
+                if (dt <= 0.0) continue;
+                const double segDt = sig.time[k] - sig.time[k - 1];
+                const double f0 = (segDt > 1e-18) ? (t0 - sig.time[k - 1]) / segDt : 0.0;
+                const double f1 = (segDt > 1e-18) ? (t1 - sig.time[k - 1]) / segDt : 1.0;
+                const double y0 = sig.values[k - 1] + f0 * (sig.values[k] - sig.values[k - 1]);
+                const double y1 = sig.values[k - 1] + f1 * (sig.values[k] - sig.values[k - 1]);
+                area += 0.5 * (y0 + y1) * dt;
+                areaSq += ((y0 * y0 + y0 * y1 + y1 * y1) / 3.0) * dt;
+                totalDt += dt;
+            }
+        }
+        if (totalDt <= 0.0 || tWin.size() < 2) continue;
+
+        const double meanV = area / totalDt;
+        const double rmsV = std::sqrt(std::max(0.0, areaSq / totalDt));
+        const double vpp = maxV - minV;
+
+        // 10%-90% Rise/Fall, 50% Duty & Frequency
+        bool hasRise = false, hasFall = false, hasDuty = false;
+        double riseT = 0.0, fallT = 0.0, dutyPct = 0.0, freqHz = 0.0;
+        if (!m_acMode && vpp > 1e-6) {
+            const double midV = 0.5 * (minV + maxV);
+            const double v10 = minV + 0.1 * vpp;
+            const double v90 = minV + 0.9 * vpp;
+            double highDt = 0.0, winDt = 0.0;
+            QVector<double> riseMids;
+            double t10Up = -1.0, t90Down = -1.0;
+            for (size_t k = 1; k < tWin.size(); ++k) {
+                const double dt = tWin[k] - tWin[k - 1];
+                if (dt <= 0.0) continue;
+                const double y0 = vWin[k - 1], y1 = vWin[k];
+                winDt += dt;
+                if (0.5 * (y0 + y1) >= midV) highDt += dt;
+                if (y0 < midV && y1 >= midV && std::abs(y1 - y0) > 1e-18) {
+                    riseMids.append(tWin[k - 1] + (midV - y0) / (y1 - y0) * dt);
+                }
+                if (!hasRise) {
+                    if (y0 < v10 && y1 >= v10 && std::abs(y1 - y0) > 1e-18) {
+                        t10Up = tWin[k - 1] + (v10 - y0) / (y1 - y0) * dt;
+                    }
+                    if (t10Up >= 0.0 && y0 < v90 && y1 >= v90 && std::abs(y1 - y0) > 1e-18) {
+                        const double t90 = tWin[k - 1] + (v90 - y0) / (y1 - y0) * dt;
+                        if (t90 > t10Up) { riseT = t90 - t10Up; hasRise = true; }
+                    }
+                }
+                if (!hasFall) {
+                    if (y0 > v90 && y1 <= v90 && std::abs(y1 - y0) > 1e-18) {
+                        t90Down = tWin[k - 1] + (v90 - y0) / (y1 - y0) * dt;
+                    }
+                    if (t90Down >= 0.0 && y0 > v10 && y1 <= v10 && std::abs(y1 - y0) > 1e-18) {
+                        const double t10 = tWin[k - 1] + (v10 - y0) / (y1 - y0) * dt;
+                        if (t10 > t90Down) { fallT = t10 - t90Down; hasFall = true; }
+                    }
+                }
+            }
+            if (winDt > 0.0) { hasDuty = true; dutyPct = 100.0 * highDt / winDt; }
+            if (riseMids.size() >= 2) {
+                const double avgP = (riseMids.last() - riseMids.first()) / (riseMids.size() - 1);
+                if (avgP > 1e-15) freqHz = 1.0 / avgP;
+            }
+        }
+
+        // Harmonic THD% via FftAnalyzer
+        bool hasThd = false;
+        double thdPct = 0.0;
+        if (!m_acMode && tWin.size() >= 32 && vpp > 1e-6) {
+            const auto fftRes = viospice::FftAnalyzer::compute(tWin, vWin, viospice::FftWindow::BlackmanHarris, 10);
+            if (fftRes.analysis.valid) {
+                hasThd = true;
+                thdPct = fftRes.analysis.thdPercent;
+                if (freqHz <= 0.0) freqHz = fftRes.analysis.fundamentalFreqHz;
+            }
+        }
+
+        bool hasEff = false;
+        const double effPct = efficiencyForStep(stepLabel, hasEff);
+        distinctSteps.insert(stepLabel.isEmpty() ? "Nominal" : stepLabel);
+
+        const QString unit = m_acMode ? "dB"
+            : (baseName.startsWith("I(", Qt::CaseInsensitive) ? "A"
+               : (baseName.startsWith("P(", Qt::CaseInsensitive) ? "W" : "V"));
+
+        const int row = m_measTable->rowCount();
+        m_measTable->insertRow(row);
+        auto setCell = [&](int col, const QString& text, const QColor& fg = QColor(), bool leftAlign = false) {
+            auto* ci = new QTableWidgetItem(text);
+            ci->setTextAlignment((leftAlign ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
+            if (fg.isValid()) ci->setForeground(fg);
+            if (col == 0) ci->setData(Qt::UserRole, key);
+            m_measTable->setItem(row, col, ci);
+        };
+
+        const QColor sigCol = item->foreground().color().isValid() ? item->foreground().color() : stableSignalColor(baseName);
+        setCell(0, baseName, sigCol, true);
+        setCell(1, stepLabel.isEmpty() ? "Nominal" : stepLabel, QColor("#94a3b8"), true);
+        setCell(2, SiFormatter::format(rmsV, unit));
+        setCell(3, SiFormatter::format(meanV, unit));
+        setCell(4, SiFormatter::format(minV, unit));
+        setCell(5, SiFormatter::format(maxV, unit));
+        setCell(6, SiFormatter::format(vpp, unit));
+        setCell(7, hasRise ? SiFormatter::format(riseT, "s") : "--");
+        setCell(8, hasFall ? SiFormatter::format(fallT, "s") : "--");
+        setCell(9, freqHz > 0.0 ? SiFormatter::format(freqHz, "Hz") : "--");
+        setCell(10, hasDuty ? QString("%1%").arg(dutyPct, 0, 'f', 1) : "--");
+        setCell(11, hasThd ? QString("%1%").arg(thdPct, 0, 'f', 2) : "--",
+                hasThd ? (thdPct > 8.0 ? QColor("#f43f5e") : (thdPct < 3.0 ? QColor("#34d399") : QColor("#fbbf24"))) : QColor());
+        setCell(12, hasEff ? QString("%1%").arg(effPct, 0, 'f', 2) : "--",
+                hasEff ? (effPct >= 85.0 ? QColor("#34d399") : (effPct < 70.0 ? QColor("#f43f5e") : QColor("#fbbf24"))) : QColor());
+        ++evaluatedRows;
+    }
+
+    if (m_measSummaryLabel) {
+        QString sum = QString("%1 rows  |  %2 %3")
+            .arg(evaluatedRows)
+            .arg(distinctSteps.size())
+            .arg(distinctSteps.size() == 1 ? "run" : ".step runs");
+        if (useCursorGate) sum += "  |  [C1–C2]";
+        if (!pinBase.isEmpty() && !poutBase.isEmpty()) sum += QString("  |  η = %1/%2").arg(poutBase, pinBase);
+        m_measSummaryLabel->setText(sum);
+    }
+}
+
+bool WaveformViewer::exportMeasurementsCsv(const QString& filePath) {
+    if (!m_measTable) return false;
+    if (m_measTable->rowCount() == 0) {
+        refreshMeasSelectors();
+        refreshMeasurementsTable();
+    }
+    QString outPath = filePath;
+    if (outPath.isEmpty()) {
+        outPath = QFileDialog::getSaveFileName(this, "Export .meas Table to CSV",
+                                               "vioraeda_measurements.csv", "CSV Files (*.csv)");
+    }
+    if (outPath.isEmpty()) return false;
+
+    QFile f(outPath);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) return false;
+    QTextStream ts(&f);
+
+    auto csvEsc = [](const QString& s) -> QString {
+        if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+            QString q = s;
+            q.replace('"', QStringLiteral("\"\""));
+            return QStringLiteral("\"") + q + QStringLiteral("\"");
+        }
+        return s;
+    };
+
+    const int cols = m_measTable->columnCount();
+    QStringList hdrs;
+    for (int c = 0; c < cols; ++c) {
+        auto* hi = m_measTable->horizontalHeaderItem(c);
+        hdrs << csvEsc(hi ? hi->text() : QString("Col%1").arg(c));
+    }
+    ts << hdrs.join(',') << "\n";
+
+    for (int r = 0; r < m_measTable->rowCount(); ++r) {
+        QStringList cells;
+        for (int c = 0; c < cols; ++c) {
+            auto* ci = m_measTable->item(r, c);
+            cells << csvEsc(ci ? ci->text() : QString());
+        }
+        ts << cells.join(',') << "\n";
+    }
+    return true;
+}
+
+void WaveformViewer::onExportMeasCsvRequested() {
+    exportMeasurementsCsv(QString());
+}
+
+void WaveformViewer::onCopyMeasTsvRequested() {
+    if (!m_measTable) return;
+    const int cols = m_measTable->columnCount();
+    QStringList lines;
+    QStringList hdrs;
+    for (int c = 0; c < cols; ++c) {
+        auto* hi = m_measTable->horizontalHeaderItem(c);
+        hdrs << (hi ? hi->text() : QString());
+    }
+    lines << hdrs.join('\t');
+    for (int r = 0; r < m_measTable->rowCount(); ++r) {
+        QStringList cells;
+        for (int c = 0; c < cols; ++c) {
+            auto* ci = m_measTable->item(r, c);
+            cells << (ci ? ci->text() : QString());
+        }
+        lines << cells.join('\t');
+    }
+    if (auto* cb = QApplication::clipboard()) {
+        cb->setText(lines.join('\n'));
     }
 }
