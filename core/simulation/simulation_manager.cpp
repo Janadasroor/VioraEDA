@@ -748,13 +748,42 @@ void SimulationManager::stopSimulation() {
     { std::lock_guard<std::mutex> lock(m_controlMutex); m_streamingControl = nullptr; }
     m_haltRequested = true;
     m_stopRequested = true;
-    sendCommandAsync("bg_halt");
     // Manager thread: stop the timer synchronously. The trailing flush is
     // queued, so tag it with this run's generation — if a newer run started
     // first, it must neither emit old points nor discard new ones.
     if (m_bufferTimer) m_bufferTimer->stop();
+    const quint64 gen = m_runGeneration.load();
+    if (m_state == SimulationState::Halted) {
+        // Engine is already parked: a redundant bg_halt produces no
+        // cbBGThreadRunning callback, so finalize the stopped run directly
+        // instead of leaving state stuck in Halted (isRunning() == true).
+        QString rawPath;
+        {
+            std::lock_guard<std::mutex> lock(m_netlistMutex);
+            if (m_currentNetlist.endsWith(".cir", Qt::CaseInsensitive)) {
+                rawPath = m_currentNetlist;
+                rawPath.replace(".cir", ".raw", Qt::CaseInsensitive);
+            } else if (!m_currentNetlist.isEmpty() && QFileInfo::exists(m_currentNetlist)) {
+                QFileInfo fi(m_currentNetlist);
+                rawPath = fi.absolutePath() + "/" + fi.completeBaseName() + ".raw";
+            } else {
+                rawPath = QDir::tempPath() + "/viospice.raw";
+            }
+        }
+        setState(SimulationState::Finished);
+        {
+            std::lock_guard<std::mutex> lock(m_workerSyncMutex);
+            m_ngspiceIsHalted = true;
+        }
+        m_workerSyncCond.notify_all();
+        QMetaObject::invokeMethod(this, [this, rawPath, gen]() {
+            if (gen != m_runGeneration.load()) return;
+            handleSimulationFinished(rawPath, gen);
+        }, Qt::QueuedConnection);
+        return;
+    }
+    sendCommandAsync("bg_halt");
     {
-        const quint64 gen = m_runGeneration.load();
         QMetaObject::invokeMethod(this, [this, gen]() { processBufferedData(gen); },
                                   Qt::QueuedConnection);
     }

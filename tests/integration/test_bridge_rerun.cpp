@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
         "V1 1 0 10\n"
         "R1 1 2 1k\n"
         "C1 2 0 1u\n"
-        ".tran 1u 10m\n"
+        ".tran 50u 10m\n"
         ".end\n";
 
     QSignalSpy errorSpy(&sim, &SimManager::errorOccurred);

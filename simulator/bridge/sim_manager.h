@@ -111,6 +111,7 @@ private:
     SimControl* m_control = nullptr;
     bool m_paused = false;
     bool m_resultsPending = false;
+    bool m_rawResultsReceivedForRun = false;
     SimAnalysisConfig m_lastConfig;
     // Core run-generation captured when the current shared run was started.
     // Core completions from an older generation (a newer core run began since,

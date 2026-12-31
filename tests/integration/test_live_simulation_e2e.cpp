@@ -158,7 +158,11 @@ int main(int argc, char** argv) {
         }
 
         sim.stopSimulation();
-        waitUntil([&]() { return !sim.isRunning(); }, 10000);
+        if (!waitUntil([&]() { return !sim.isRunning(); }, 10000)) {
+            fprintf(stderr, "PHASE-2: stopSimulation() while Halted left engine running (state=%d)\n",
+                    static_cast<int>(sim.state()));
+            ok = false;
+        }
     }
 
     sim.clearFluxScriptTargets();
@@ -200,7 +204,10 @@ int main(int argc, char** argv) {
                     sawUnpaused ? 1 : 0, bridge.isPaused() ? 1 : 0);
             ok = false;
         }
-        waitUntil([&]() { return !bridge.isRunning(); }, 10000);
+        if (!waitUntil([&]() { return !bridge.isRunning(); }, 10000)) {
+            fprintf(stderr, "PHASE-3: bridge.stopAll() while Halted left bridge running\n");
+            ok = false;
+        }
     }
 
     if (errorSpy.count() > 0) {

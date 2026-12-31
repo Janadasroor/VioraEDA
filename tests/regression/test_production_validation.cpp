@@ -25,9 +25,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <atomic>
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <cmath>
+#include <thread>
 #include <vector>
 
 #ifndef VIO_CMD_PATH
@@ -123,59 +126,79 @@ int main(int argc, char *argv[]) {
 	std::cout << "Tests found: " << cirFiles.size() << std::endl;
 	std::cout << "---" << std::endl;
 
-	int passed = 0, failed = 0, skipped = 0;
-	std::vector<TestResult> failures;
+	unsigned int jobs = std::thread::hardware_concurrency();
+	if (jobs == 0) jobs = 2;
+	const QByteArray jobsEnv = qgetenv("VIORA_TEST_JOBS");
+	if (!jobsEnv.isEmpty()) {
+		bool envOk = false;
+		const int parsed = jobsEnv.toInt(&envOk);
+		if (envOk && parsed > 0) jobs = static_cast<unsigned int>(parsed);
+	}
+	jobs = std::min<unsigned int>(jobs, static_cast<unsigned int>(cirFiles.size()));
+	std::cout << "Parallel workers: " << jobs << std::endl;
 
-	for (const QString &cirFile : cirFiles) {
-		QString cirPath = dir.absoluteFilePath(cirFile);
-		QString baseName = cirFile;
-		baseName.replace(".cir", "");
+	struct CaseOutcome {
+		TestResult result;
+		bool hasGolden = false;
+	};
+	std::vector<CaseOutcome> outcomes(static_cast<size_t>(cirFiles.size()));
+	std::atomic<size_t> nextIndex{0};
 
-		// Derive expected output paths
-		QString rawPath = dir.absoluteFilePath(baseName + ".raw");
-		QString jsonPath = dir.absoluteFilePath(baseName + ".json");
-		bool hasGolden = QFile::exists(jsonPath);
+	auto worker = [&]() {
+		while (true) {
+			const size_t idx = nextIndex.fetch_add(1);
+			if (idx >= static_cast<size_t>(cirFiles.size())) break;
 
-		// Run simulation
-		bool simOk = runSimulation(cirPath);
-		if (!simOk) {
-			TestResult r;
-			r.name = baseName;
-			r.error = "Simulation failed (non-zero exit or timeout)";
-			failures.push_back(r);
-			std::cerr << "FAIL: " << baseName.toStdString() << " — simulation error" << std::endl;
-			++failed;
-			continue;
-		}
+			const QString &cirFile = cirFiles.at(static_cast<int>(idx));
+			const QString cirPath = dir.absoluteFilePath(cirFile);
+			QString baseName = cirFile;
+			baseName.replace(".cir", "");
 
-		// Check .raw output was produced
-		if (!QFile::exists(rawPath)) {
-			TestResult r;
-			r.name = baseName;
-			r.error = "No .raw output file produced";
-			failures.push_back(r);
-			std::cerr << "FAIL: " << baseName.toStdString() << " — no .raw output" << std::endl;
-			++failed;
-			continue;
-		}
+			const QString rawPath = dir.absoluteFilePath(baseName + ".raw");
+			const QString jsonPath = dir.absoluteFilePath(baseName + ".json");
+			const bool hasGolden = QFile::exists(jsonPath);
 
-		// Verify golden reference if available
-		if (hasGolden) {
-			if (!verifyGoldenReference(jsonPath, rawPath, tolerance)) {
-				TestResult r;
-				r.name = baseName;
-				r.error = "Golden reference verification failed";
-				failures.push_back(r);
-				std::cerr << "FAIL: " << baseName.toStdString() << " — golden mismatch" << std::endl;
-				++failed;
+			CaseOutcome &out = outcomes[idx];
+			out.result.name = baseName;
+			out.hasGolden = hasGolden;
+
+			if (!runSimulation(cirPath)) {
+				out.result.error = "Simulation failed (non-zero exit or timeout)";
 				continue;
 			}
+			if (!QFile::exists(rawPath)) {
+				out.result.error = "No .raw output file produced";
+				continue;
+			}
+			if (hasGolden && !verifyGoldenReference(jsonPath, rawPath, tolerance)) {
+				out.result.error = "Golden reference verification failed";
+				continue;
+			}
+			out.result.passed = true;
 		}
+	};
 
-		std::cout << "PASS: " << baseName.toStdString();
-		if (hasGolden) std::cout << " (golden verified)";
-		std::cout << std::endl;
-		++passed;
+	std::vector<std::thread> pool;
+	pool.reserve(jobs);
+	for (unsigned int j = 0; j < jobs; ++j) {
+		pool.emplace_back(worker);
+	}
+	for (auto &t : pool) t.join();
+
+	int passed = 0, failed = 0, skipped = 0;
+	std::vector<TestResult> failures;
+	for (const auto &out : outcomes) {
+		if (!out.result.passed) {
+			failures.push_back(out.result);
+			std::cerr << "FAIL: " << out.result.name.toStdString()
+			          << " — " << out.result.error.toStdString() << std::endl;
+			++failed;
+		} else {
+			std::cout << "PASS: " << out.result.name.toStdString();
+			if (out.hasGolden) std::cout << " (golden verified)";
+			std::cout << std::endl;
+			++passed;
+		}
 	}
 
 	// Summary

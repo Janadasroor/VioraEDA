@@ -883,6 +883,7 @@ void SimManager::connectEngineSignals(SimulationManager* liveSim) {
         // would mix two different circuits.
         if (engine()->currentGeneration() != m_activeCoreGen) return;
         if (!m_ngspiceProcess && (!m_sharedNetlistPath.isEmpty() || m_control || m_stopRequested || !m_activeStepLabel.isEmpty() || !m_pendingStepRuns.isEmpty())) {
+            m_rawResultsReceivedForRun = true;
             parseRawResultsFile(rawPath, m_activeNetlistText, m_lastConfig.type);
         }
     });
@@ -891,8 +892,12 @@ void SimManager::connectEngineSignals(SimulationManager* liveSim) {
         // must not drive this bridge run's teardown.
         if (engine()->currentGeneration() != m_activeCoreGen) return;
         if (!m_resultsPending) {
+            const bool noRawResults = !m_rawResultsReceivedForRun;
             cleanupSimulation();
             emitStoppedOnce();
+            if (noRawResults) {
+                Q_EMIT simulationFinished(SimResults());
+            }
         }
     });
 }
@@ -1606,6 +1611,7 @@ bool SimManager::startSharedSimulation(const QString& netlistContent, const QStr
     m_sharedNetlistPath = tempFile->fileName();
     tempFile->deleteLater();
 
+    m_rawResultsReceivedForRun = false;
     Q_EMIT logMessage(startMessage);
     engine()->runSimulation(m_sharedNetlistPath, m_control);
     // runSimulation bumped the core generation: capture it so the completion
