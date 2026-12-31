@@ -14,6 +14,7 @@
 #include <QVector>
 #include <vector>
 #include <QLabel>
+#include <QComboBox>
 #include <QtCharts/QChart>
 #include <QStack>
 #include <QSplitter>
@@ -40,6 +41,7 @@ Q_SIGNALS:
     void contextMenuRequested(const QPoint &globalPos);
     void zoomRectCompleted(const QRectF &valueRect);
     void clicked();
+    void signalDropped(const QString& signalName);
 
 protected:
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -47,6 +49,10 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void drawForeground(QPainter *painter, const QRectF &rect) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
 
 private:
     int m_movingCursor = 0; // 0: none, 1: cursor1, 2: cursor2
@@ -70,6 +76,7 @@ public:
     };
 
 private:
+    bool m_dropHighlight = false;
     QString m_cursorHudText;
     QString m_bodeHudText;
     QVector<BodeMarker> m_bodeMarkers;
@@ -191,6 +198,9 @@ private Q_SLOTS:
     void updateZoomAnalysis();
     void onSubtractRequested();
     void onAddRmsTraceRequested();
+    void onAddPaneRequested();
+    void onStackCheckedSignals();
+    void onStepFilterChanged(int index);
     void addRollingRmsTrace(const QString& sourceName);
     void onFftRequested();
     void exportImage();
@@ -216,6 +226,12 @@ private:
     QSplitter* m_splitter;
     QListWidget *m_nodeList;
     QLabel *m_sourceLabel;
+    QLabel *m_stepFilterLabel = nullptr;
+    QComboBox *m_stepFilterCombo = nullptr;
+    QAction *m_stepFilterLabelAction = nullptr;
+    QAction *m_stepFilterComboAction = nullptr;
+    QString m_selectedStepFilter; // empty = All Steps
+    void refreshStepFilterOptions();
     QLabel *m_coordLabel;
     QHBoxLayout *m_legendLayout;
     QLabel *m_xAxisTitleLabel;

@@ -23,6 +23,13 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QKeyEvent>
+#include <QComboBox>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDragLeaveEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QDataStream>
 #include <QRubberBand>
 #include <QToolBar>
 #include <QApplication>
@@ -131,6 +138,55 @@ double toDb(double value) {
 
 QString formatDb(double value) {
     return QString::number(value, 'g', 4) + " dB";
+}
+
+bool parseSteppedSignalName(const QString& name, QString& baseName, QString& stepLabel) {
+    const int open = name.lastIndexOf(" [");
+    if (open > 0 && name.endsWith(']')) {
+        const QString lbl = name.mid(open + 2, name.size() - open - 3).trimmed();
+        if (!lbl.isEmpty()) {
+            baseName = name.left(open).trimmed();
+            stepLabel = lbl;
+            return true;
+        }
+    }
+    baseName = name;
+    stepLabel.clear();
+    return false;
+}
+
+QColor sweepStepColor(const QColor& baseColor, int stepIndex, int totalSteps) {
+    if (totalSteps <= 1) return baseColor;
+    float h = 0.0f, s = 0.0f, l = 0.0f, a = 1.0f;
+    baseColor.getHslF(&h, &s, &l, &a);
+    if (h < 0.0f) h = 0.58f;
+    const float t = static_cast<float>(stepIndex) / static_cast<float>(std::max(1, totalSteps - 1));
+    // Smoothly sweep hue by +/- 48 degrees and lightness across the family
+    float nh = std::fmod(h + (t - 0.5f) * 0.28f + 1.0f, 1.0f);
+    float ns = std::clamp(s * (0.95f + 0.12f * (0.5f - std::abs(t - 0.5f))), 0.45f, 1.0f);
+    float nl = std::clamp(l + (t - 0.5f) * 0.22f, 0.34f, 0.78f);
+    return QColor::fromHslF(nh, ns, nl, a);
+}
+
+QString extractDroppedSignalName(const QMimeData* mime) {
+    if (!mime) return QString();
+    if (mime->hasFormat("application/x-qabstractitemmodeldatalist")) {
+        QByteArray encoded = mime->data("application/x-qabstractitemmodeldatalist");
+        QDataStream stream(&encoded, QIODevice::ReadOnly);
+        while (!stream.atEnd()) {
+            int row = -1, col = -1;
+            QMap<int, QVariant> roleDataMap;
+            stream >> row >> col >> roleDataMap;
+            if (roleDataMap.contains(Qt::DisplayRole)) {
+                const QString text = roleDataMap.value(Qt::DisplayRole).toString().trimmed();
+                if (!text.isEmpty()) return text;
+            }
+        }
+    }
+    if (mime->hasText()) {
+        return mime->text().trimmed();
+    }
+    return QString();
 }
 
 void updateCategoryAxis(QValueAxis* axisVal, double minVal, double maxVal, const QString& unit) {
@@ -499,7 +555,50 @@ QList<QPointF> buildMinMaxSeries(const std::vector<double>& time,
 
 VioChartView::VioChartView(QChart *chart, QWidget *parent) : QChartView(chart, parent) {
     setMouseTracking(true);
+    setAcceptDrops(true);
     m_rubberBand = new QRubberBand(QRubberBand::Rectangle, this);
+}
+
+void VioChartView::dragEnterEvent(QDragEnterEvent *event) {
+    if (!extractDroppedSignalName(event->mimeData()).isEmpty()) {
+        event->acceptProposedAction();
+        m_dropHighlight = true;
+        viewport()->update();
+        return;
+    }
+    QChartView::dragEnterEvent(event);
+}
+
+void VioChartView::dragMoveEvent(QDragMoveEvent *event) {
+    if (!extractDroppedSignalName(event->mimeData()).isEmpty()) {
+        event->acceptProposedAction();
+        if (!m_dropHighlight) {
+            m_dropHighlight = true;
+            viewport()->update();
+        }
+        return;
+    }
+    QChartView::dragMoveEvent(event);
+}
+
+void VioChartView::dragLeaveEvent(QDragLeaveEvent *event) {
+    if (m_dropHighlight) {
+        m_dropHighlight = false;
+        viewport()->update();
+    }
+    QChartView::dragLeaveEvent(event);
+}
+
+void VioChartView::dropEvent(QDropEvent *event) {
+    m_dropHighlight = false;
+    viewport()->update();
+    const QString sigName = extractDroppedSignalName(event->mimeData());
+    if (!sigName.isEmpty()) {
+        event->acceptProposedAction();
+        Q_EMIT signalDropped(sigName);
+        return;
+    }
+    QChartView::dropEvent(event);
 }
 
 void VioChartView::setCursorPositions(double c1x, double c1y, double c2x, double c2y, QLineSeries *series) {
@@ -786,6 +885,20 @@ void VioChartView::wheelEvent(QWheelEvent *event) {
 
 void VioChartView::drawForeground(QPainter *painter, const QRectF &rect) {
     QChartView::drawForeground(painter, rect);
+    if (m_dropHighlight && chart()) {
+        const QRectF pa = chart()->plotArea();
+        if (pa.isValid()) {
+            painter->save();
+            painter->setPen(QPen(QColor("#38bdf8"), 2.0, Qt::DashLine));
+            painter->setBrush(QColor(56, 189, 248, 28));
+            painter->drawRoundedRect(pa.adjusted(2, 2, -2, -2), 6.0, 6.0);
+            QFont f("Inter", 10, QFont::Bold);
+            painter->setFont(f);
+            painter->setPen(QColor("#e0f2fe"));
+            painter->drawText(pa, Qt::AlignCenter, "Drop signal onto this pane");
+            painter->restore();
+        }
+    }
     
     QRectF plot = chart()->plotArea();
     
@@ -1071,6 +1184,27 @@ void WaveformViewer::setupUi() {
     
     auto *crosshairAct = toolbar->addAction("Crosshair", QKeySequence(), this, &WaveformViewer::toggleCrosshair);
     crosshairAct->setCheckable(true);
+    toolbar->addSeparator();
+    auto *addPaneAct = toolbar->addAction("+Pane", QKeySequence(), this, &WaveformViewer::onAddPaneRequested);
+    addPaneAct->setToolTip("Add a new stacked waveform pane");
+    auto *stackAct = toolbar->addAction("Stack", QKeySequence(), this, &WaveformViewer::onStackCheckedSignals);
+    stackAct->setToolTip("Stack checked signal groups into separate panes");
+
+    m_stepFilterLabel = new QLabel(" Step:", this);
+    m_stepFilterLabel->setObjectName("waveformStepLabel");
+    m_stepFilterLabelAction = toolbar->addWidget(m_stepFilterLabel);
+    m_stepFilterLabelAction->setVisible(false);
+
+    m_stepFilterCombo = new QComboBox(this);
+    m_stepFilterCombo->setObjectName("waveformStepCombo");
+    m_stepFilterCombo->setMinimumWidth(118);
+    m_stepFilterCombo->setMaximumWidth(190);
+    m_stepFilterCombo->setToolTip("Filter parametric .step sweep runs");
+    m_stepFilterCombo->addItem("All Steps", QString());
+    connect(m_stepFilterCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &WaveformViewer::onStepFilterChanged);
+    m_stepFilterComboAction = toolbar->addWidget(m_stepFilterCombo);
+    m_stepFilterComboAction->setVisible(false);
     
     QWidget* spacer = new QWidget();
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -1085,8 +1219,10 @@ void WaveformViewer::setupUi() {
     auto *mainArea = new QHBoxLayout();
     m_nodeList = new QListWidget(this);
     m_nodeList->setSelectionMode(QAbstractItemView::MultiSelection);
-    m_nodeList->setFixedWidth(120);
+    m_nodeList->setFixedWidth(138);
     m_nodeList->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_nodeList->setDragEnabled(true);
+    m_nodeList->setDragDropMode(QAbstractItemView::DragOnly);
 
     connect(m_nodeList, &QListWidget::itemSelectionChanged, this, &WaveformViewer::onNodeSelected);
     connect(m_nodeList, &QListWidget::itemChanged, this, [this](QListWidgetItem* item){
@@ -1157,6 +1293,15 @@ void WaveformViewer::setupStyle() {
     const QString accent = theme ? theme->accentColor().name() : "#2563eb";
     const QString hover = isDark ? "#333333" : "#e5e7eb";
 
+    if (m_stepFilterLabel) {
+        m_stepFilterLabel->setStyleSheet(QString("color: %1; font-size: 10px; font-weight: 700; padding-left: 6px; padding-right: 3px; background: transparent;").arg(secondary));
+    }
+    if (m_stepFilterCombo) {
+        m_stepFilterCombo->setStyleSheet(QString(
+            "QComboBox { background: %1; color: %2; border: 1px solid %3; border-radius: 3px; padding: 1px 6px; font-size: 10px; }"
+            "QComboBox QAbstractItemView { background: %1; color: %2; selection-background-color: %4; }"
+        ).arg(windowBg, text, border, accent));
+    }
     if (m_sourceLabel) {
         const QString srcCol = isDark ? "#7dd3fc" : "#0369a1";
         m_sourceLabel->setStyleSheet(QString("QLabel#waveformSourceLabel { color: %1; font-weight: 700; font-size: 10px; padding-right: 10px; background: transparent; }").arg(srcCol));
@@ -1259,6 +1404,8 @@ void WaveformViewer::clear() {
         if (p->view) p->view->setCursorPositions(m_cursor1X, 0, m_cursor2X, 0, nullptr);
     }
     m_activeSeriesName.clear();
+    m_selectedStepFilter.clear();
+    refreshStepFilterOptions();
 }
 
 void WaveformViewer::clearPane(int index) {
@@ -1438,6 +1585,7 @@ void WaveformViewer::addSignal(const QString& name, const QVector<double>& time,
         updateNodeItemStyle(item);
         m_nodeList->blockSignals(false);
     }
+    refreshStepFilterOptions();
 }
 
 void WaveformViewer::appendPoint(const QString& name, double x, double y) {
@@ -1745,10 +1893,60 @@ void WaveformViewer::onMouseMoved(const QPointF &value) {
         else if (sig.type == SignalType::POWER) hasP = true;
     }
     
-    // Mapping the mouse position back to the focused pane's series would be ideal.
-    // For now, just show the last reported value.y()
+    // Find nearest plotted trace in the hovered pane to report step/trace identity
+    auto* hoveredView = qobject_cast<VioChartView*>(sender());
+    QString nearestName;
+    double nearestVal = value.y();
+    double bestDist = std::numeric_limits<double>::max();
+    double ySpan = 1.0;
+    if (hoveredView && hoveredView->chart()) {
+        for (auto* p : m_panes) {
+            if (p && p->view == hoveredView && p->axisY) {
+                ySpan = std::max(1e-9, p->axisY->max() - p->axisY->min());
+                break;
+            }
+        }
+        for (auto* absSeries : hoveredView->chart()->series()) {
+            auto* ls = qobject_cast<QLineSeries*>(absSeries);
+            if (!ls || ls->count() < 2) continue;
+            const auto pts = ls->points();
+            auto it = std::lower_bound(pts.begin(), pts.end(), QPointF(value.x(), 0.0),
+                                       [](const QPointF& a, const QPointF& b) { return a.x() < b.x(); });
+            double yAtX = 0.0;
+            if (it == pts.begin()) {
+                yAtX = pts.first().y();
+            } else if (it == pts.end()) {
+                yAtX = pts.last().y();
+            } else {
+                const QPointF& p1 = *it;
+                const QPointF& p0 = *std::prev(it);
+                const double dx = p1.x() - p0.x();
+                const double t = (dx > 1e-18) ? (value.x() - p0.x()) / dx : 0.0;
+                yAtX = p0.y() + t * (p1.y() - p0.y());
+            }
+            const double dist = std::abs(yAtX - value.y()) / ySpan;
+            if (dist < bestDist) {
+                bestDist = dist;
+                nearestName = ls->name();
+                nearestVal = yAtX;
+            }
+        }
+    }
+
     coordStr += QString(" | Y: %1").arg(SiFormatter::format(value.y(), ""));
-    
+    if (!nearestName.isEmpty() && bestDist < 0.14) {
+        QString baseName, stepLabel;
+        const QString unit = nearestName.startsWith("I(", Qt::CaseInsensitive) ? "A"
+                           : (nearestName.startsWith("P(", Qt::CaseInsensitive) ? "W" : "V");
+        if (parseSteppedSignalName(nearestName, baseName, stepLabel)) {
+            coordStr += QString(" | Step [%1] %2 = %3")
+                .arg(stepLabel, baseName, SiFormatter::format(nearestVal, unit));
+        } else {
+            coordStr += QString(" | %1 = %2")
+                .arg(nearestName, SiFormatter::format(nearestVal, unit));
+        }
+    }
+
     m_coordLabel->setText(coordStr);
 }
 
@@ -1809,8 +2007,13 @@ void WaveformViewer::updateCursors() {
         return;
     }
 
-    m_cursor1X = m_panes.first()->view->cursor1X();
-    m_cursor2X = m_panes.first()->view->cursor2X();
+    if (auto* srcView = qobject_cast<VioChartView*>(sender())) {
+        m_cursor1X = srcView->cursor1X();
+        m_cursor2X = srcView->cursor2X();
+    } else {
+        m_cursor1X = m_panes.first()->view->cursor1X();
+        m_cursor2X = m_panes.first()->view->cursor2X();
+    }
 
     auto sampleSignalAt = [&](const QString& name, QLineSeries* fallbackSeries, double xAxis) -> double {
         const double x = m_acMode ? std::pow(10.0, xAxis) : xAxis;
@@ -2083,6 +2286,11 @@ void WaveformViewer::updatePlot(bool autoScale) {
             // nothing.
             const QString key = findSignalKeyByAlias(m_signals.keys(), name);
             if (!key.isEmpty()) {
+                QString baseName, stepLabel;
+                const bool isStepped = parseSteppedSignalName(key, baseName, stepLabel);
+                if (!m_selectedStepFilter.isEmpty() && isStepped && stepLabel != m_selectedStepFilter) {
+                    continue;
+                }
                 auto& sig = m_signals[key];
                 if (sig.time.isEmpty() || sig.values.isEmpty()) continue;
                 
@@ -2190,12 +2398,26 @@ void WaveformViewer::updatePlot(bool autoScale) {
 
     updateLegend();
 
+    // Build ordered list of unique .step labels for color-graded sweep families
+    QStringList allStepLabels;
+    for (int i = 0; i < m_nodeList->count(); ++i) {
+        QString bName, sLbl;
+        if (parseSteppedSignalName(m_nodeList->item(i)->text(), bName, sLbl) && !allStepLabels.contains(sLbl)) {
+            allStepLabels.append(sLbl);
+        }
+    }
+
     for (int i = 0; i < m_nodeList->count(); ++i) {
         QListWidgetItem* item = m_nodeList->item(i);
         if (item->checkState() == Qt::Checked) {
             QString name = item->text();
             const QString key = findSignalKeyByAlias(m_signals.keys(), name);
             if (!key.isEmpty()) {
+                QString baseName, stepLabel;
+                const bool isStepped = parseSteppedSignalName(key, baseName, stepLabel);
+                if (!m_selectedStepFilter.isEmpty() && isStepped && stepLabel != m_selectedStepFilter) {
+                    continue;
+                }
                 const auto& data = m_signals[key];
                 ChartPane* pane = nullptr;
                 if (data.paneIndex >= 0 && data.paneIndex < m_panes.size()) {
@@ -2207,7 +2429,17 @@ void WaveformViewer::updatePlot(bool autoScale) {
                 auto* series = new QLineSeries();
                 series->setUseOpenGL(shouldUseOpenGL());
                 series->setName(name);
-                series->setPen(QPen(data.customColor.isValid() ? data.customColor : item->foreground().color(), data.lineWidth, data.penStyle));
+                QColor traceColor = data.customColor.isValid() ? data.customColor : item->foreground().color();
+                if (!data.customColor.isValid() && isStepped && allStepLabels.size() > 1) {
+                    const int stepIdx = allStepLabels.indexOf(stepLabel);
+                    traceColor = sweepStepColor(stableSignalColor(baseName), std::max(0, stepIdx), allStepLabels.size());
+                    if (item->foreground().color() != traceColor) {
+                        const bool prevBlocked = m_nodeList->blockSignals(true);
+                        item->setForeground(traceColor);
+                        m_nodeList->blockSignals(prevBlocked);
+                    }
+                }
+                series->setPen(QPen(traceColor, data.lineWidth, data.penStyle));
 
                 const double minX = pane->axisX->min();
                 const double maxX = pane->axisX->max();
@@ -2515,6 +2747,27 @@ WaveformViewer::ChartPane* WaveformViewer::createPane(WaveformViewer::SignalType
     connect(pane->view, &VioChartView::contextMenuRequested, this, &WaveformViewer::onContextMenuRequested);
     connect(pane->view, &VioChartView::clicked, this, &WaveformViewer::onPaneClicked);
     connect(pane->view, &VioChartView::zoomRectCompleted, this, &WaveformViewer::onZoomRectCompleted);
+    connect(pane->view, &VioChartView::signalDropped, this, [this, pane](const QString& droppedName) {
+        const QString key = findSignalKeyByAlias(m_signals.keys(), droppedName);
+        if (key.isEmpty()) return;
+        const int targetIdx = m_panes.indexOf(pane);
+        if (targetIdx < 0) return;
+        m_signals[key].paneIndex = targetIdx;
+        m_focusedPane = pane;
+        for (int i = 0; i < m_nodeList->count(); ++i) {
+            QListWidgetItem* it = m_nodeList->item(i);
+            if (it && it->text().compare(key, Qt::CaseInsensitive) == 0) {
+                if (it->checkState() != Qt::Checked) {
+                    m_nodeList->blockSignals(true);
+                    it->setCheckState(Qt::Checked);
+                    updateNodeItemStyle(it);
+                    m_nodeList->blockSignals(false);
+                }
+                break;
+            }
+        }
+        updatePlot(true);
+    });
     
     return pane;
 }
@@ -2792,6 +3045,10 @@ void WaveformViewer::updateLegend() {
         QListWidgetItem* listItem = m_nodeList->item(i);
         if (listItem->checkState() == Qt::Checked) {
             QString name = listItem->text();
+            QString bName, sLbl;
+            if (!m_selectedStepFilter.isEmpty() && parseSteppedSignalName(name, bName, sLbl) && sLbl != m_selectedStepFilter) {
+                continue;
+            }
             QColor color = listItem->foreground().color();
             
             auto* tag = new QToolButton(m_legendContainer);
@@ -3212,11 +3469,39 @@ void WaveformViewer::showSignalContextMenu(const QString& seriesName, const QPoi
     }
 
     menu.addSeparator();
+    QMenu *paneMenu = menu.addMenu("Move to Pane");
+    QList<QAction*> paneActs;
+    for (int pi = 0; pi < m_panes.size(); ++pi) {
+        QAction* pa = paneMenu->addAction(QString("Pane %1").arg(pi + 1));
+        pa->setCheckable(true);
+        if (sig.paneIndex == pi) pa->setChecked(true);
+        paneActs.append(pa);
+    }
+    paneMenu->addSeparator();
+    QAction *newPaneAct = paneMenu->addAction("New Pane");
+
+    menu.addSeparator();
     QAction *rmsAct = menu.addAction("Add Rolling RMS Trace");
     QAction *exprAct = menu.addAction("Math Equation...");
 
     QAction *chosen = menu.exec(globalPos);
     if (!chosen) return;
+
+    if (chosen == newPaneAct) {
+        ChartPane* np = createPane(sig.type);
+        const int newIdx = m_panes.indexOf(np);
+        sig.paneIndex = newIdx;
+        m_focusedPane = np;
+        updatePlot(true);
+        return;
+    }
+    const int movedIdx = paneActs.indexOf(chosen);
+    if (movedIdx >= 0) {
+        sig.paneIndex = movedIdx;
+        if (movedIdx < m_panes.size()) m_focusedPane = m_panes[movedIdx];
+        updatePlot(true);
+        return;
+    }
 
     if (chosen == rmsAct) {
         addRollingRmsTrace(actualName);
@@ -3715,4 +4000,103 @@ void WaveformViewer::addRollingRmsTrace(const QString& sourceName) {
     }
     setSignalChecked(rmsName, true);
     updatePlot(false);
+}
+
+
+void WaveformViewer::onAddPaneRequested() {
+    ChartPane* pane = createPane(SignalType::OTHER);
+    if (!pane) return;
+    m_focusedPane = pane;
+    if (m_panes.size() > 1 && m_panes.first() && m_panes.first()->axisX && pane->axisX) {
+        pane->axisX->setRange(m_panes.first()->axisX->min(), m_panes.first()->axisX->max());
+    }
+    if (m_cursorsEnabled && pane->view) {
+        pane->view->setCursorsEnabled(true);
+        pane->view->setCursorPositions(m_cursor1X, 0, m_cursor2X, 0, nullptr);
+    }
+    for (auto* p : m_panes) {
+        if (!p || !p->view) continue;
+        if (p == pane) {
+            p->view->setStyleSheet("VioChartView { border: 2px solid #55aaff; background: transparent; padding: 0px; margin: 0px; }");
+        } else {
+            p->view->setStyleSheet("VioChartView { border: none; background: transparent; padding: 0px; margin: 0px; }");
+        }
+    }
+}
+
+void WaveformViewer::onStackCheckedSignals() {
+    if (!m_nodeList) return;
+    // Group checked signals by base signal name (so .step runs of V(OUT) stay together on one pane)
+    QStringList groupOrder;
+    QMap<QString, QStringList> groups;
+    for (int i = 0; i < m_nodeList->count(); ++i) {
+        QListWidgetItem* item = m_nodeList->item(i);
+        if (!item || item->checkState() != Qt::Checked) continue;
+        const QString key = findSignalKeyByAlias(m_signals.keys(), item->text());
+        if (key.isEmpty()) continue;
+        QString baseName, stepLabel;
+        parseSteppedSignalName(key, baseName, stepLabel);
+        if (!groups.contains(baseName)) {
+            groupOrder.append(baseName);
+        }
+        groups[baseName].append(key);
+    }
+    if (groupOrder.isEmpty()) return;
+
+    ensurePaneCount(groupOrder.size());
+    for (int gi = 0; gi < groupOrder.size(); ++gi) {
+        for (const QString& key : groups[groupOrder[gi]]) {
+            if (m_signals.contains(key)) {
+                m_signals[key].paneIndex = gi;
+            }
+        }
+    }
+    if (!m_panes.isEmpty()) {
+        m_focusedPane = m_panes.first();
+    }
+    updatePlot(true);
+    if (m_cursorsEnabled) {
+        updateCursors();
+    }
+}
+
+void WaveformViewer::refreshStepFilterOptions() {
+    if (!m_stepFilterCombo || !m_stepFilterLabel) return;
+    QStringList steps;
+    for (int i = 0; i < m_nodeList->count(); ++i) {
+        QString baseName, stepLabel;
+        if (parseSteppedSignalName(m_nodeList->item(i)->text(), baseName, stepLabel)) {
+            if (!steps.contains(stepLabel)) {
+                steps.append(stepLabel);
+            }
+        }
+    }
+
+    const bool hasSteps = !steps.isEmpty();
+    if (m_stepFilterLabelAction) m_stepFilterLabelAction->setVisible(hasSteps);
+    if (m_stepFilterComboAction) m_stepFilterComboAction->setVisible(hasSteps);
+
+    m_stepFilterCombo->blockSignals(true);
+    m_stepFilterCombo->clear();
+    m_stepFilterCombo->addItem("All Steps", QString());
+    for (const QString& s : steps) {
+        m_stepFilterCombo->addItem(s, s);
+    }
+    int restoreIdx = 0;
+    if (!m_selectedStepFilter.isEmpty()) {
+        const int idx = m_stepFilterCombo->findData(m_selectedStepFilter);
+        if (idx >= 0) restoreIdx = idx;
+        else m_selectedStepFilter.clear();
+    }
+    m_stepFilterCombo->setCurrentIndex(restoreIdx);
+    m_stepFilterCombo->blockSignals(false);
+}
+
+void WaveformViewer::onStepFilterChanged(int index) {
+    if (!m_stepFilterCombo) return;
+    m_selectedStepFilter = m_stepFilterCombo->itemData(index).toString();
+    updatePlot(false);
+    if (m_cursorsEnabled) {
+        updateCursors();
+    }
 }
