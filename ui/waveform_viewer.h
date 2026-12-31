@@ -228,6 +228,7 @@ private Q_SLOTS:
     void onExportMeasCsvRequested();
     void onCopyMeasTsvRequested();
     void onToggleMeasPopOut();
+    void onPlotMeasCurveRequested();
     void exportImage();
     void onExpressionSubmitted(const QString &expression, const QColor &color = QColor(), const QString &targetName = QString());
     void onLegendCtrlClicked(const QString &seriesName);
@@ -271,6 +272,19 @@ private:
     QComboBox *m_measPinCombo = nullptr;
     QComboBox *m_measPoutCombo = nullptr;
     QLabel *m_measSummaryLabel = nullptr;
+    struct MeasRow {
+        QString signalKey;
+        QString baseName;
+        QString stepLabel;
+        QString unit;
+        QString paramName;
+        double paramValue = 0.0;
+        bool hasParamValue = false;
+        double rms = 0.0, mean = 0.0, minV = 0.0, maxV = 0.0, vpp = 0.0;
+        double riseT = 0.0, fallT = 0.0, freqHz = 0.0, dutyPct = 0.0, thdPct = 0.0, effPct = 0.0;
+        bool hasRise = false, hasFall = false, hasDuty = false, hasThd = false, hasEff = false;
+    };
+    QVector<MeasRow> m_lastMeasRows;
     void refreshMeasSelectors();
     QLabel *m_coordLabel;
     QHBoxLayout *m_legendLayout;

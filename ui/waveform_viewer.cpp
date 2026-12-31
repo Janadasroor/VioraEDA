@@ -157,6 +157,38 @@ bool parseSteppedSignalName(const QString& name, QString& baseName, QString& ste
     return false;
 }
 
+bool parseStepParamValue(const QString& stepLabel, QString& paramName, double& paramValue) {
+    const int eq = stepLabel.indexOf('=');
+    if (eq <= 0) return false;
+    paramName = stepLabel.left(eq).trimmed();
+    QString raw = stepLabel.mid(eq + 1).trimmed();
+    if (raw.isEmpty()) return false;
+
+    // Strip trailing units like Ohm, Ω, V, A, Hz, F, H, s
+    static const QRegularExpression numRe(R"(^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Zµμ]*))");
+    const auto m = numRe.match(raw);
+    if (!m.hasMatch()) return false;
+    bool ok = false;
+    double val = m.captured(1).toDouble(&ok);
+    if (!ok) return false;
+    const QString suffix = m.captured(2);
+    double mult = 1.0;
+    if (suffix.startsWith("meg", Qt::CaseInsensitive)) mult = 1e6;
+    else if (!suffix.isEmpty()) {
+        const QChar c = suffix[0];
+        if (c == 'G') mult = 1e9;
+        else if (c == 'M') mult = 1e6;
+        else if (c == 'k' || c == 'K') mult = 1e3;
+        else if (c == 'm') mult = 1e-3;
+        else if (c == 'u' || c == QChar(0x00B5) || c == QChar(0x03BC)) mult = 1e-6;
+        else if (c == 'n') mult = 1e-9;
+        else if (c == 'p') mult = 1e-12;
+        else if (c == 'f') mult = 1e-15;
+    }
+    paramValue = val * mult;
+    return true;
+}
+
 bool extractCrossProbeTarget(const QString& signalName, QString& targetType, QString& targetId) {
     QString baseName, stepLabel;
     parseSteppedSignalName(signalName.trimmed(), baseName, stepLabel);
@@ -1420,6 +1452,13 @@ void WaveformViewer::setupUi() {
     connect(m_measPoutCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &WaveformViewer::refreshMeasurementsTable);
     measHeader->addWidget(m_measPoutCombo);
+
+    auto *plotCurveBtn = new QToolButton(m_measDock);
+    plotCurveBtn->setObjectName("waveformMeasPlotCurveBtn");
+    plotCurveBtn->setText("Plot Curve");
+    plotCurveBtn->setToolTip("Plot Efficiency %, THD %, RMS, Rise/Fall, or Pk-Pk vs. .step parameter");
+    connect(plotCurveBtn, &QToolButton::clicked, this, &WaveformViewer::onPlotMeasCurveRequested);
+    measHeader->addWidget(plotCurveBtn);
 
     auto *copyTsvBtn = new QToolButton(m_measDock);
     copyTsvBtn->setText("Copy TSV");
@@ -4853,6 +4892,7 @@ void WaveformViewer::refreshMeasurementsTable() {
     };
 
     m_measTable->setRowCount(0);
+    m_lastMeasRows.clear();
     int evaluatedRows = 0;
     QSet<QString> distinctSteps;
 
@@ -5005,6 +5045,29 @@ void WaveformViewer::refreshMeasurementsTable() {
                 hasThd ? (thdPct > 8.0 ? QColor("#f43f5e") : (thdPct < 3.0 ? QColor("#34d399") : QColor("#fbbf24"))) : QColor());
         setCell(12, hasEff ? QString("%1%").arg(effPct, 0, 'f', 2) : "--",
                 hasEff ? (effPct >= 85.0 ? QColor("#34d399") : (effPct < 70.0 ? QColor("#f43f5e") : QColor("#fbbf24"))) : QColor());
+        MeasRow mr;
+        mr.signalKey = key;
+        mr.baseName = baseName;
+        mr.stepLabel = stepLabel;
+        mr.unit = unit;
+        mr.hasParamValue = parseStepParamValue(stepLabel, mr.paramName, mr.paramValue);
+        mr.rms = rmsV;
+        mr.mean = meanV;
+        mr.minV = minV;
+        mr.maxV = maxV;
+        mr.vpp = vpp;
+        mr.riseT = riseT;
+        mr.fallT = fallT;
+        mr.freqHz = freqHz;
+        mr.dutyPct = dutyPct;
+        mr.thdPct = thdPct;
+        mr.effPct = effPct;
+        mr.hasRise = hasRise;
+        mr.hasFall = hasFall;
+        mr.hasDuty = hasDuty;
+        mr.hasThd = hasThd;
+        mr.hasEff = hasEff;
+        m_lastMeasRows.append(mr);
         ++evaluatedRows;
     }
 
@@ -5214,4 +5277,397 @@ bool WaveformViewer::focusSignalByNet(const QString& netOrSignalName) {
         updateZoomAnalysis();
     }
     return true;
+}
+
+
+namespace {
+
+class MeasCurveView : public QChartView {
+public:
+    struct PointMarker {
+        double x = 0.0;
+        double y = 0.0;
+        QString label;
+        QColor color;
+        QAbstractSeries* series = nullptr;
+        bool isOptimal = false;
+    };
+
+    explicit MeasCurveView(QChart* chart, QWidget* parent = nullptr)
+        : QChartView(chart, parent) {
+        setRenderHint(QPainter::Antialiasing, true);
+    }
+
+    void setOverlay(const QVector<PointMarker>& markers, const QString& hudText) {
+        m_markers = markers;
+        m_hudText = hudText;
+        viewport()->update();
+    }
+
+protected:
+    void drawForeground(QPainter* painter, const QRectF& rect) override {
+        QChartView::drawForeground(painter, rect);
+        if (!chart() || chart()->series().isEmpty()) return;
+        const QRectF pa = chart()->plotArea();
+        if (!pa.isValid()) return;
+
+        painter->save();
+        painter->setClipRect(pa);
+        QFont f("Monospace");
+        f.setPixelSize(10);
+        f.setBold(true);
+        painter->setFont(f);
+        const QFontMetrics fm(f);
+
+        QVector<QRectF> placedBadges;
+        for (const auto& m : m_markers) {
+            QAbstractSeries* ser = m.series ? m.series : chart()->series().first();
+            const QPointF pt = chart()->mapToPosition(QPointF(m.x, m.y), ser);
+            if (!pa.adjusted(-4, -4, 4, 4).contains(pt)) continue;
+
+            if (m.isOptimal) {
+                QColor stem = m.color;
+                stem.setAlpha(140);
+                painter->setPen(QPen(stem, 1.3, Qt::DashLine));
+                painter->drawLine(QPointF(pt.x(), pt.y()), QPointF(pt.x(), pa.bottom()));
+            }
+
+            // Data point node
+            painter->setPen(QPen(QColor("#090b0f"), 1.3));
+            painter->setBrush(m.color);
+            const qreal r = m.isOptimal ? 5.0 : 3.4;
+            painter->drawEllipse(pt, r, r);
+
+            if (m.isOptimal && !m.label.isEmpty()) {
+                const qreal tw = fm.horizontalAdvance(m.label) + 12.0;
+                const qreal th = 18.0;
+                qreal lx = std::clamp(pt.x() - tw * 0.5, pa.left() + 6.0, pa.right() - tw - 6.0);
+                qreal ly = (pt.y() - th - 10.0 >= pa.top() + 4.0) ? (pt.y() - th - 10.0) : (pt.y() + 10.0);
+                QRectF badge(lx, ly, tw, th);
+                for (const QRectF& prev : placedBadges) {
+                    if (badge.intersects(prev.adjusted(-2, -2, 2, 2))) {
+                        badge.moveTop(std::min(pa.bottom() - th - 4.0, prev.bottom() + 4.0));
+                    }
+                }
+                placedBadges.append(badge);
+
+                painter->setPen(QPen(m.color, 1.1));
+                painter->setBrush(QColor(12, 16, 23, 232));
+                painter->drawRoundedRect(badge, 4.0, 4.0);
+                painter->setPen(m.color);
+                painter->drawText(badge, Qt::AlignCenter, m.label);
+            }
+        }
+
+        if (!m_hudText.isEmpty()) {
+            const qreal hw = std::min(pa.width() - 16.0, fm.horizontalAdvance(m_hudText) + 20.0);
+            const qreal hh = 22.0;
+            const QRectF hud(pa.right() - hw - 8.0, pa.top() + 8.0, hw, hh);
+            painter->setPen(QPen(QColor(52, 211, 153, 140), 1.0));
+            painter->setBrush(QColor(12, 16, 23, 232));
+            painter->drawRoundedRect(hud, 5.0, 5.0);
+            painter->setPen(QColor("#e2e8f0"));
+            painter->drawText(hud.adjusted(8, 0, -8, 0), Qt::AlignCenter,
+                              fm.elidedText(m_hudText, Qt::ElideRight, static_cast<int>(hw - 16)));
+        }
+        painter->restore();
+    }
+
+private:
+    QVector<PointMarker> m_markers;
+    QString m_hudText;
+};
+
+} // namespace
+
+void WaveformViewer::onPlotMeasCurveRequested() {
+    if (m_lastMeasRows.isEmpty()) {
+        refreshMeasSelectors();
+        refreshMeasurementsTable();
+    }
+    if (m_lastMeasRows.isEmpty()) return;
+
+    const QVector<MeasRow> rowsSnapshot = m_lastMeasRows;
+    QStringList baseSignals;
+    bool anyEff = false, anyThd = false;
+    for (const auto& r : rowsSnapshot) {
+        if (!baseSignals.contains(r.baseName)) baseSignals.append(r.baseName);
+        if (r.hasEff) anyEff = true;
+        if (r.hasThd) anyThd = true;
+    }
+
+    auto* dlg = new QDialog(this);
+    dlg->setObjectName("measCurveDialog");
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setWindowTitle("Parametric .meas vs. .step Curve");
+
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isDark = !theme || theme->type() != PCBTheme::Light;
+    const QString bgPanel = isDark ? "#14161b" : "#ffffff";
+    const QString bgCard = isDark ? "#1b1f27" : "#f1f5f9";
+    const QString borderCol = isDark ? "#2d3340" : "#cbd5e1";
+    const QString textMain = isDark ? "#f1f5f9" : "#0f172a";
+    const QString textMuted = isDark ? "#94a3b8" : "#475569";
+
+    dlg->setStyleSheet(QString(
+        "QDialog { background: %1; color: %2; }"
+        "QLabel { color: %2; background: transparent; }"
+        "QComboBox { background: %3; color: %2; border: 1px solid %4; border-radius: 4px; padding: 3px 8px; font-size: 11px; }"
+    ).arg(bgPanel, textMain, bgCard, borderCol));
+
+    auto* root = new QVBoxLayout(dlg);
+    root->setContentsMargins(10, 10, 10, 10);
+    root->setSpacing(8);
+
+    // Top control bar
+    auto* ctrl = new QHBoxLayout();
+    ctrl->setSpacing(8);
+    auto* titleLbl = new QLabel("<b>.meas vs. .step Parametric Curve</b>", dlg);
+    titleLbl->setStyleSheet("font-size: 12px; color: #38bdf8;");
+    ctrl->addWidget(titleLbl);
+    ctrl->addStretch();
+
+    ctrl->addWidget(new QLabel("Signal:", dlg));
+    auto* sigCombo = new QComboBox(dlg);
+    for (const QString& b : baseSignals) sigCombo->addItem(b, b);
+    ctrl->addWidget(sigCombo);
+
+    enum MetricId { M_NONE = 0, M_EFF, M_THD, M_RMS, M_MEAN, M_VPP, M_RISE, M_FALL, M_FREQ, M_DUTY };
+    auto populateMetricCombo = [](QComboBox* cb, bool includeNone) {
+        if (includeNone) cb->addItem("None", M_NONE);
+        cb->addItem("Efficiency %", M_EFF);
+        cb->addItem("THD %", M_THD);
+        cb->addItem("RMS", M_RMS);
+        cb->addItem("Mean", M_MEAN);
+        cb->addItem("Pk-Pk", M_VPP);
+        cb->addItem("Rise (10–90%)", M_RISE);
+        cb->addItem("Fall (90–10%)", M_FALL);
+        cb->addItem("Frequency", M_FREQ);
+        cb->addItem("Duty %", M_DUTY);
+    };
+
+    ctrl->addWidget(new QLabel("Y1:", dlg));
+    auto* y1Combo = new QComboBox(dlg);
+    populateMetricCombo(y1Combo, false);
+    if (anyEff) y1Combo->setCurrentIndex(y1Combo->findData(M_EFF));
+    else if (anyThd) y1Combo->setCurrentIndex(y1Combo->findData(M_THD));
+    else y1Combo->setCurrentIndex(y1Combo->findData(M_RMS));
+    ctrl->addWidget(y1Combo);
+
+    ctrl->addWidget(new QLabel("Y2 Overlay:", dlg));
+    auto* y2Combo = new QComboBox(dlg);
+    populateMetricCombo(y2Combo, true);
+    if (anyEff && anyThd) y2Combo->setCurrentIndex(y2Combo->findData(M_THD));
+    else y2Combo->setCurrentIndex(0);
+    ctrl->addWidget(y2Combo);
+    root->addLayout(ctrl);
+
+    // KPI summary cards
+    auto* kpiRow = new QHBoxLayout();
+    kpiRow->setSpacing(8);
+    auto makeCard = [&](const QString& cap, QLabel*& valOut) {
+        auto* c = new QFrame(dlg);
+        c->setStyleSheet(QString("QFrame { background: %1; border: 1px solid %2; border-radius: 5px; }").arg(bgCard, borderCol));
+        auto* cl = new QVBoxLayout(c);
+        cl->setContentsMargins(10, 5, 10, 5);
+        cl->setSpacing(1);
+        auto* clbl = new QLabel(cap, c);
+        clbl->setStyleSheet(QString("font-size: 9px; font-weight: 700; color: %1; border: none;").arg(textMuted));
+        valOut = new QLabel("---", c);
+        valOut->setStyleSheet(QString("font-family: monospace; font-size: 12px; font-weight: 700; color: %1; border: none;").arg(textMain));
+        cl->addWidget(clbl);
+        cl->addWidget(valOut);
+        kpiRow->addWidget(c, 1);
+    };
+    QLabel *kpiOpt1 = nullptr, *kpiWorst1 = nullptr, *kpiOpt2 = nullptr;
+    makeCard("OPTIMAL OPERATING POINT (Y1)", kpiOpt1);
+    makeCard("EXTREME / WORST (Y1)", kpiWorst1);
+    makeCard("OVERLAY OPTIMAL (Y2)", kpiOpt2);
+    root->addLayout(kpiRow);
+
+    auto* chart = new QChart();
+    chart->setTheme(isDark ? QChart::ChartThemeDark : QChart::ChartThemeLight);
+    chart->setBackgroundBrush(QBrush(QColor(bgPanel)));
+    chart->setPlotAreaBackgroundBrush(QBrush(isDark ? QColor("#0c0e12") : QColor("#f8fafc")));
+    chart->setPlotAreaBackgroundVisible(true);
+    chart->setMargins(QMargins(6, 6, 10, 6));
+    chart->legend()->setVisible(true);
+    chart->legend()->setAlignment(Qt::AlignBottom);
+    chart->legend()->setLabelColor(QColor(textMain));
+
+    auto* curveView = new MeasCurveView(chart, dlg);
+    curveView->setMinimumHeight(340);
+    root->addWidget(curveView, 1);
+
+    const QColor axisText = isDark ? QColor("#cbd5e1") : QColor("#334155");
+    const QColor gridCol = isDark ? QColor("#1f2430") : QColor("#e2e8f0");
+
+    auto extractMetric = [](const MeasRow& r, int mId, double& val, QString& unit, bool& lowerIsBetter) -> bool {
+        lowerIsBetter = false;
+        switch (mId) {
+        case M_EFF:  val = r.effPct;  unit = "%";      return r.hasEff;
+        case M_THD:  val = r.thdPct;  unit = "%";      lowerIsBetter = true; return r.hasThd;
+        case M_RMS:  val = r.rms;     unit = r.unit;   return true;
+        case M_MEAN: val = r.mean;    unit = r.unit;   return true;
+        case M_VPP:  val = r.vpp;     unit = r.unit;   return true;
+        case M_RISE: val = r.riseT;   unit = "s";      lowerIsBetter = true; return r.hasRise;
+        case M_FALL: val = r.fallT;   unit = "s";      lowerIsBetter = true; return r.hasFall;
+        case M_FREQ: val = r.freqHz;  unit = "Hz";     return r.freqHz > 0.0;
+        case M_DUTY: val = r.dutyPct; unit = "%";      return r.hasDuty;
+        default: return false;
+        }
+    };
+
+    auto fmtMetric = [](double val, const QString& unit) -> QString {
+        if (unit == "%") return QString("%1%").arg(val, 0, 'f', 2);
+        return SiFormatter::format(val, unit);
+    };
+
+    auto rebuildCurve = [=]() {
+        const QString selBase = sigCombo->currentData().toString();
+        const int m1 = y1Combo->currentData().toInt();
+        const int m2 = y2Combo->currentData().toInt();
+
+        QVector<MeasRow> filtered;
+        QString paramName = "Step Index";
+        for (const auto& r : rowsSnapshot) {
+            if (r.baseName.compare(selBase, Qt::CaseInsensitive) == 0) {
+                filtered.append(r);
+                if (r.hasParamValue && !r.paramName.isEmpty()) paramName = r.paramName;
+            }
+        }
+        // Sort ascending by numeric step parameter when available
+        std::sort(filtered.begin(), filtered.end(), [](const MeasRow& a, const MeasRow& b) {
+            if (a.hasParamValue && b.hasParamValue) return a.paramValue < b.paramValue;
+            return a.stepLabel < b.stepLabel;
+        });
+
+        chart->removeAllSeries();
+        for (QAbstractAxis* ax : chart->axes()) {
+            chart->removeAxis(ax);
+            delete ax;
+        }
+
+        struct Pt { double x; double y; QString stepLbl; };
+        QVector<Pt> pts1, pts2;
+        QString u1, u2;
+        bool low1 = false, low2 = false;
+        for (int i = 0; i < filtered.size(); ++i) {
+            const auto& r = filtered[i];
+            const double xv = r.hasParamValue ? r.paramValue : static_cast<double>(i + 1);
+            const QString sLbl = r.stepLabel.isEmpty() ? QString("#%1").arg(i + 1) : r.stepLabel;
+            double v1 = 0.0, v2 = 0.0;
+            if (extractMetric(r, m1, v1, u1, low1)) pts1.append({xv, v1, sLbl});
+            if (m2 != M_NONE && m2 != m1 && extractMetric(r, m2, v2, u2, low2)) pts2.append({xv, v2, sLbl});
+        }
+        if (pts1.isEmpty()) {
+            kpiOpt1->setText("No valid points");
+            kpiWorst1->setText("---");
+            kpiOpt2->setText("---");
+            curveView->setOverlay({}, QString());
+            return;
+        }
+
+        double xMin = pts1.first().x, xMax = pts1.last().x;
+        if (xMax <= xMin) { xMin -= 1.0; xMax += 1.0; }
+        const double xPad = (xMax - xMin) * 0.08;
+
+        auto* ax = new QCategoryAxis();
+        ax->setTitleText(paramName);
+        ax->setTitleBrush(QBrush(axisText));
+        ax->setLabelsColor(axisText);
+        ax->setGridLinePen(QPen(gridCol, 1, Qt::DotLine));
+        ax->setRange(xMin - xPad, xMax + xPad);
+        chart->addAxis(ax, Qt::AlignBottom);
+        updateCategoryAxis(ax, xMin - xPad, xMax + xPad, "");
+
+        auto addCurveSeries = [&](const QVector<Pt>& pts, const QString& title, const QString& unit,
+                                  const QColor& col, Qt::PenStyle penStyle, Qt::Alignment yAlign) -> QLineSeries* {
+            auto* ser = new QLineSeries();
+            ser->setName(title);
+            ser->setPen(QPen(col, 2.2, penStyle));
+            double yMin = 1e30, yMax = -1e30;
+            for (const auto& p : pts) {
+                ser->append(p.x, p.y);
+                yMin = std::min(yMin, p.y);
+                yMax = std::max(yMax, p.y);
+            }
+            const double ySpan = std::max(1e-6, yMax - yMin);
+            const double yPad = ySpan * 0.16;
+            chart->addSeries(ser);
+            ser->attachAxis(ax);
+
+            auto* ay = new QCategoryAxis();
+            ay->setTitleText(title);
+            ay->setTitleBrush(QBrush(col));
+            ay->setLabelsColor(col);
+            ay->setGridLinePen(QPen(gridCol, 1, Qt::DotLine));
+            ay->setGridLineVisible(yAlign == Qt::AlignLeft);
+            ay->setRange(yMin - yPad, yMax + yPad);
+            chart->addAxis(ay, yAlign);
+            ser->attachAxis(ay);
+            updateCategoryAxis(ay, yMin - yPad, yMax + yPad, unit);
+            return ser;
+        };
+
+        const QColor col1("#34d399");
+        const QColor col2("#fbbf24");
+        QLineSeries* ser1 = addCurveSeries(pts1, y1Combo->currentText(), u1, col1, Qt::SolidLine, Qt::AlignLeft);
+        QLineSeries* ser2 = pts2.isEmpty() ? nullptr
+            : addCurveSeries(pts2, y2Combo->currentText(), u2, col2, Qt::DashLine, Qt::AlignRight);
+
+        // Find optimal & extreme points for Y1 (and Y2)
+        int opt1Idx = 0, worst1Idx = 0;
+        for (int i = 1; i < pts1.size(); ++i) {
+            if (low1 ? (pts1[i].y < pts1[opt1Idx].y) : (pts1[i].y > pts1[opt1Idx].y)) opt1Idx = i;
+            if (low1 ? (pts1[i].y > pts1[worst1Idx].y) : (pts1[i].y < pts1[worst1Idx].y)) worst1Idx = i;
+        }
+        const QString opt1Verb = low1 ? "Min" : "Peak";
+        const QString worst1Verb = low1 ? "Max" : "Min";
+        kpiOpt1->setText(QString("%1 %2  @ %3").arg(opt1Verb, fmtMetric(pts1[opt1Idx].y, u1), pts1[opt1Idx].stepLbl));
+        kpiOpt1->setStyleSheet("font-family: monospace; font-size: 12px; font-weight: 700; color: #34d399; border: none;");
+        kpiWorst1->setText(QString("%1 %2  @ %3").arg(worst1Verb, fmtMetric(pts1[worst1Idx].y, u1), pts1[worst1Idx].stepLbl));
+
+        QVector<MeasCurveView::PointMarker> markers;
+        for (int i = 0; i < pts1.size(); ++i) {
+            const bool isOpt = (i == opt1Idx);
+            const QString lbl = isOpt
+                ? QString("%1 %2 @ %3").arg(opt1Verb, fmtMetric(pts1[i].y, u1), pts1[i].stepLbl)
+                : QString();
+            markers.append({pts1[i].x, pts1[i].y, lbl, col1, ser1, isOpt});
+        }
+
+        QString hud = QString("%1: %2 %3 @ %4").arg(selBase, opt1Verb, fmtMetric(pts1[opt1Idx].y, u1), pts1[opt1Idx].stepLbl);
+        if (!pts2.isEmpty() && ser2) {
+            int opt2Idx = 0;
+            for (int i = 1; i < pts2.size(); ++i) {
+                if (low2 ? (pts2[i].y < pts2[opt2Idx].y) : (pts2[i].y > pts2[opt2Idx].y)) opt2Idx = i;
+            }
+            const QString opt2Verb = low2 ? "Min" : "Peak";
+            kpiOpt2->setText(QString("%1 %2  @ %3").arg(opt2Verb, fmtMetric(pts2[opt2Idx].y, u2), pts2[opt2Idx].stepLbl));
+            kpiOpt2->setStyleSheet("font-family: monospace; font-size: 12px; font-weight: 700; color: #fbbf24; border: none;");
+            hud += QString("  |  %1 %2 @ %3").arg(y2Combo->currentText(), fmtMetric(pts2[opt2Idx].y, u2), pts2[opt2Idx].stepLbl);
+
+            for (int i = 0; i < pts2.size(); ++i) {
+                const bool isOpt = (i == opt2Idx);
+                const QString lbl = isOpt
+                    ? QString("%1 %2 @ %3").arg(opt2Verb, fmtMetric(pts2[i].y, u2), pts2[i].stepLbl)
+                    : QString();
+                markers.append({pts2[i].x, pts2[i].y, lbl, col2, ser2, isOpt});
+            }
+        } else {
+            kpiOpt2->setText("None selected");
+            kpiOpt2->setStyleSheet(QString("font-family: monospace; font-size: 12px; font-weight: 700; color: %1; border: none;").arg(textMuted));
+        }
+
+        curveView->setOverlay(markers, hud);
+    };
+
+    connect(sigCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg, rebuildCurve);
+    connect(y1Combo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg, rebuildCurve);
+    connect(y2Combo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg, rebuildCurve);
+
+    rebuildCurve();
+    dlg->resize(860, 520);
+    dlg->show();
 }
