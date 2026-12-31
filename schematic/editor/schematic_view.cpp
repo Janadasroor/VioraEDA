@@ -652,7 +652,7 @@ void SchematicView::mousePressEvent(QMouseEvent *event) {
 
     m_probeClickActive = false;
 
-    if (event->button() == Qt::LeftButton && m_currentTool && m_currentTool->name() == "Select") {
+    if (event->button() == Qt::LeftButton && (!m_currentTool || m_currentTool->name() == "Select")) {
         QPointF scenePos = mapToScene(event->pos());
         
         // Do not intercept clicks for interactive components! Let them handle their own interaction.
@@ -670,6 +670,22 @@ void SchematicView::mousePressEvent(QMouseEvent *event) {
         bool toolIsInstrument = m_currentTool && (m_currentTool->name().contains("meter", Qt::CaseInsensitive) || m_currentTool->name().contains("probe", Qt::CaseInsensitive));
         if (!toolIsInstrument && (m_simulationRunning || m_probingEnabled)) {
             m_probeClickActive = true;
+
+            // Alt+Click (LTspice standard) or Shift+Click on a component body probes instantaneous power P(ref)
+            // directly, taking priority over nearby wire/pin net detection.
+            const bool powerHeldEarly = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
+            if (powerHeldEarly) {
+                SchematicItem* powerComp = findProbeableComponentAt(this, event->pos(), scenePos);
+                if (powerComp) {
+                    const QString ref = powerComp->reference().trimmed();
+                    if (!ref.isEmpty()) {
+                        Q_EMIT netProbed(QString("P(%1)").arg(ref));
+                        setProbeCursorOverlay(SchematicProbeTool::ProbeKind::Power, scenePos);
+                        event->accept();
+                        return;
+                    }
+                }
+            }
 
             // Detect wire/label under cursor
             bool isWireOrLabel = false;
@@ -746,7 +762,7 @@ void SchematicView::mousePressEvent(QMouseEvent *event) {
                 }
                 compItem = findProbeableComponentAt(this, event->pos(), scenePos);
 
-                const bool powerHeld = event->modifiers() & Qt::ShiftModifier;
+                const bool powerHeld = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
                 const bool ctrlHeld = event->modifiers() & Qt::ControlModifier;
 
                 // Try voltage probe first (but not when Shift held = power probe intent)
@@ -908,6 +924,18 @@ void SchematicView::mouseMoveEvent(QMouseEvent *event) {
 
         // Probe cursor when simulation/probing is active
         if (m_simulationRunning || m_probingEnabled) {
+            const bool powerHeld = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
+            if (powerHeld) {
+                SchematicItem* powerComp = findProbeableComponentAt(this, event->pos(), scenePos);
+                if (!powerComp && isProbeableSchematicComponent(sItem)) {
+                    powerComp = sItem;
+                }
+                if (powerComp && !powerComp->reference().trimmed().isEmpty()) {
+                    setProbeCursorOverlay(SchematicProbeTool::ProbeKind::Power, mapToScene(event->pos()));
+                    probeCursorActive = true;
+                }
+            }
+
             bool isWireOrLabel = false;
             
             QRect searchRect(event->pos().x() - 2, event->pos().y() - 2, 5, 5);
@@ -949,7 +977,9 @@ void SchematicView::mouseMoveEvent(QMouseEvent *event) {
                 }
             }
 
-            if (isWireOrLabel) {
+            if (probeCursorActive) {
+                // Already showing Power probe cursor over component while Alt/Shift is held
+            } else if (isWireOrLabel) {
                 // If differential mode is armed (Ctrl+Click waiting for second net),
                 // show the differential-voltage probe to indicate second-net capture mode.
                 if (!m_probeStartNet.isEmpty()) {
@@ -967,7 +997,7 @@ void SchematicView::mouseMoveEvent(QMouseEvent *event) {
             } else {
                 // Not over a wire, check for component body (Current Probe)
                 if (hoveredComponent && !hoveredComponent->reference().trimmed().isEmpty()) {
-                    const bool powerHeld = event->modifiers() & Qt::ShiftModifier;
+                    const bool powerHeld = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
                     setProbeCursorOverlay(powerHeld ? SchematicProbeTool::ProbeKind::Power
                                                     : SchematicProbeTool::ProbeKind::Current,
                                           mapToScene(event->pos()));
@@ -1289,6 +1319,19 @@ void SchematicView::keyPressEvent(QKeyEvent *event) {
         if (event->isAccepted()) return;
     }
 
+    if ((event->key() == Qt::Key_Alt || event->key() == Qt::Key_Shift) && !event->isAutoRepeat()
+        && (m_simulationRunning || m_probingEnabled)
+        && (!m_currentTool || m_currentTool->name() == "Select")) {
+        const QPoint vpPos = viewport()->mapFromGlobal(QCursor::pos());
+        if (viewport()->rect().contains(vpPos)) {
+            const QPointF sp = mapToScene(vpPos);
+            SchematicItem* powerComp = findProbeableComponentAt(this, vpPos, sp);
+            if (powerComp && !powerComp->reference().trimmed().isEmpty()) {
+                setProbeCursorOverlay(SchematicProbeTool::ProbeKind::Power, sp);
+            }
+        }
+    }
+
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         m_spacePressed = true;
         setDragMode(QGraphicsView::ScrollHandDrag);
@@ -1422,6 +1465,21 @@ void SchematicView::keyPressEvent(QKeyEvent *event) {
 }
 
 void SchematicView::keyReleaseEvent(QKeyEvent *event) {
+    if ((event->key() == Qt::Key_Alt || event->key() == Qt::Key_Shift) && !event->isAutoRepeat()
+        && (m_simulationRunning || m_probingEnabled)
+        && (!m_currentTool || m_currentTool->name() == "Select")) {
+        const QPoint vpPos = viewport()->mapFromGlobal(QCursor::pos());
+        if (viewport()->rect().contains(vpPos)) {
+            const QPointF sp = mapToScene(vpPos);
+            const bool stillPower = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
+            SchematicItem* comp = findProbeableComponentAt(this, vpPos, sp);
+            if (comp && !comp->reference().trimmed().isEmpty()) {
+                setProbeCursorOverlay(stillPower ? SchematicProbeTool::ProbeKind::Power
+                                                 : SchematicProbeTool::ProbeKind::Current,
+                                      sp);
+            }
+        }
+    }
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         m_spacePressed = false;
         m_isPanning = false;

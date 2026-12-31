@@ -545,6 +545,7 @@ void SimulationPanel::addProbe(const QString& signalName) {
                 for (size_t i = 0; i < w->yData.size(); ++i) values.append(w->yData[i]);
                 m_waveformViewer->addSignal(matchedName, time, values);
                 m_waveformViewer->setSignalChecked(matchedName, true);
+                m_waveformViewer->setSignalChecked(matchedName, true);
             } else {
                 // No data for this signal, add empty
                 QVector<double> emptyTime, emptyValues;
@@ -607,7 +608,9 @@ void SimulationPanel::addProbe(const QString& signalName) {
         for (const auto& w : m_lastResults.waveforms) {
             QString wName = QString::fromStdString(w.name);
             if (signalMatches(wName, matchedName)) {
-                addWaveform(&w, matchedName);
+                const QString displayLabel = wName.contains(" [") ? wName : matchedName;
+                addWaveform(&w, displayLabel);
+                m_waveformViewer->setSignalChecked(displayLabel, true);
                 found = true;
             }
         }

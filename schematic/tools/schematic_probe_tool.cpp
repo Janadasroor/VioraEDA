@@ -275,6 +275,22 @@ void SchematicProbeTool::mousePressEvent(QMouseEvent* event) {
     }
 
     if (event->button() == Qt::LeftButton) {
+        const bool powerModHeld = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
+        const bool wantComponentPower = (m_kind == ProbeKind::Power) || powerModHeld;
+        const bool wantComponentCurrent = (m_kind == ProbeKind::Current) && !powerModHeld;
+
+        if (wantComponentPower || wantComponentCurrent) {
+            if (SchematicItem* compItem = findProbeableComponentAt(view(), event->pos(), scenePos)) {
+                const QString ref = compItem->reference().trimmed();
+                if (!ref.isEmpty()) {
+                    const QString kindTag = wantComponentPower ? "P" : "I";
+                    Q_EMIT signalProbed(signalNameFor(ref, kindTag));
+                    event->accept();
+                    return;
+                }
+            }
+        }
+
         if (!netName.isEmpty()) {
             if (m_kind == ProbeKind::Voltage) {
                 // Potential start of differential probe
@@ -282,7 +298,7 @@ void SchematicProbeTool::mousePressEvent(QMouseEvent* event) {
                 m_startNetName = netName;
                 // We don't place a marker yet, wait for release to decide if single or diff
             } else {
-                // Current/Power probe - single point
+                // Current/Power probe fallback on net
                 QString kindTag = (m_kind == ProbeKind::Current) ? "I" : "P";
                 const QString signalName = signalNameFor(netName, kindTag);
 
@@ -290,15 +306,6 @@ void SchematicProbeTool::mousePressEvent(QMouseEvent* event) {
                 placeProbeMarker(view()->scene(), scenePos, netName, kindTag);
             }
             event->accept();
-        } else if (m_kind == ProbeKind::Current || m_kind == ProbeKind::Power) {
-            if (SchematicItem* compItem = findProbeableComponentAt(view(), event->pos(), scenePos)) {
-                const QString ref = compItem->reference().trimmed();
-                if (!ref.isEmpty()) {
-                    const QString kindTag = (m_kind == ProbeKind::Current) ? "I" : "P";
-                    Q_EMIT signalProbed(signalNameFor(ref, kindTag));
-                    event->accept();
-                }
-            }
         }
     }
 }

@@ -140,6 +140,44 @@ QStringList SimulationAnalyzer::connectedNetsForItem(SchematicItem* item, QGraph
     return nets;
 }
 
+namespace {
+
+bool isGroundNetName(const QString& netName) {
+    const QString u = netName.trimmed().toUpper();
+    return u == "0" || u == "GND" || u == "V(0)" || u == "V(GND)";
+}
+
+double parseResistanceOhms(const QString& rawVal) {
+    QString s = rawVal.trimmed();
+    if (s.isEmpty()) return 0.0;
+    s.remove(QChar(0x03A9)); // Ω
+    s.remove("ohm", Qt::CaseInsensitive);
+    s = s.trimmed();
+
+    int idx = 0;
+    while (idx < s.size() && (s[idx].isDigit() || s[idx] == '.' || s[idx] == '+' || s[idx] == '-' || s[idx] == 'e' || s[idx] == 'E')) {
+        ++idx;
+    }
+    bool ok = false;
+    const double base = s.left(idx).toDouble(&ok);
+    if (!ok || base <= 0.0) return 0.0;
+
+    const QString suffix = s.mid(idx).trimmed().toLower();
+    double mult = 1.0;
+    if (suffix.startsWith("meg")) mult = 1e6;
+    else if (suffix.startsWith("k")) mult = 1e3;
+    else if (suffix.startsWith("g")) mult = 1e9;
+    else if (suffix.startsWith("t")) mult = 1e12;
+    else if (suffix.startsWith("m")) mult = 1e-3;
+    else if (suffix.startsWith("u") || suffix.startsWith(QChar(0x00B5)) || suffix.startsWith(QChar(0x03BC))) mult = 1e-6;
+    else if (suffix.startsWith("n")) mult = 1e-9;
+    else if (suffix.startsWith("p")) mult = 1e-12;
+    else if (suffix.startsWith("f")) mult = 1e-15;
+    return base * mult;
+}
+
+} // namespace
+
 bool SimulationAnalyzer::buildDerivedPowerWaveform(
     const QString& signalName, 
     QVector<double>& time, 
@@ -149,6 +187,21 @@ bool SimulationAnalyzer::buildDerivedPowerWaveform(
     const std::vector<SimWaveform>& waveforms) 
 {
     if (!signalName.startsWith("P(", Qt::CaseInsensitive) || !signalName.endsWith(")")) return false;
+
+    // 1. Check if the simulator already emitted P(ref) or @ref[p] directly
+    if (const SimWaveform* direct = findWaveByNetAliases(waveforms, signalName)) {
+        const size_t n = std::min(direct->xData.size(), direct->yData.size());
+        if (n > 0) {
+            time.reserve(static_cast<int>(n));
+            values.reserve(static_cast<int>(n));
+            for (size_t i = 0; i < n; ++i) {
+                time.append(direct->xData[i]);
+                values.append(direct->yData[i]);
+            }
+            return true;
+        }
+    }
+
     if (!scene) { qWarning() << "buildDerivedPowerWaveform: no scene"; return false; }
 
     const QString ref = signalName.mid(2, signalName.length() - 3).trimmed();
@@ -165,38 +218,68 @@ bool SimulationAnalyzer::buildDerivedPowerWaveform(
     }
     if (!targetItem) { qWarning() << "buildDerivedPowerWaveform: no item with ref" << ref; return false; }
 
-    const QStringList nets = connectedNetsForItem(targetItem, scene, netManager, false);
+    QStringList nets = connectedNetsForItem(targetItem, scene, netManager, false);
+    if (nets.size() < 2 && netManager) {
+        nets = connectedNetsForItem(targetItem, scene, netManager, true);
+    }
     if (nets.size() < 2) { qWarning() << "buildDerivedPowerWaveform:" << ref << "has" << nets.size() << "nets, need >= 2"; return false; }
 
-    const SimWaveform* currentWave = nullptr;
     const QString currentName = QString("I(%1)").arg(ref);
-    const QString posName = QString("V(%1)").arg(nets.value(0));
-    const QString negName = QString("V(%1)").arg(nets.value(1));
+    const SimWaveform* currentWave = findWaveByNetAliases(waveforms, currentName);
 
-    for (const auto& w : waveforms) {
-        const QString wName = QString::fromStdString(w.name);
-        if (!currentWave && wName.compare(currentName, Qt::CaseInsensitive) == 0) currentWave = &w;
-    }
-    const SimWaveform* posWave = findWaveByNetAliases(waveforms, nets.value(0));
-    const SimWaveform* negWave = findWaveByNetAliases(waveforms, nets.value(1));
-    if (!currentWave || !posWave || !negWave) {
-        qWarning() << "buildDerivedPowerWaveform:" << ref
-                   << "current=" << (currentWave ? "OK" : "MISSING")
-                   << "pos=" << (posWave ? "OK" : "MISSING") << "(" << posName << ")"
-                   << "neg=" << (negWave ? "OK" : "MISSING") << "(" << negName << ")";
-        return false;
+    const bool posIsGnd = isGroundNetName(nets.value(0));
+    const bool negIsGnd = isGroundNetName(nets.value(1));
+    const SimWaveform* posWave = posIsGnd ? nullptr : findWaveByNetAliases(waveforms, nets.value(0));
+    const SimWaveform* negWave = negIsGnd ? nullptr : findWaveByNetAliases(waveforms, nets.value(1));
+
+    const bool posOk = posIsGnd || (posWave != nullptr);
+    const bool negOk = negIsGnd || (negWave != nullptr);
+
+    if (currentWave && posOk && negOk) {
+        size_t count = std::min(currentWave->xData.size(), currentWave->yData.size());
+        if (posWave) count = std::min(count, posWave->yData.size());
+        if (negWave) count = std::min(count, negWave->yData.size());
+        if (count == 0) return false;
+
+        time.reserve(static_cast<int>(count));
+        values.reserve(static_cast<int>(count));
+        for (size_t i = 0; i < count; ++i) {
+            const double vPos = posWave ? posWave->yData[i] : 0.0;
+            const double vNeg = negWave ? negWave->yData[i] : 0.0;
+            time.append(currentWave->xData[i]);
+            values.append((vPos - vNeg) * currentWave->yData[i]);
+        }
+        return true;
     }
 
-    const size_t count = std::min({currentWave->xData.size(), currentWave->yData.size(), posWave->yData.size(), negWave->yData.size()});
-    if (count == 0) return false;
-
-    time.reserve(static_cast<int>(count));
-    values.reserve(static_cast<int>(count));
-    for (size_t i = 0; i < count; ++i) {
-        time.append(currentWave->xData[i]);
-        values.append((posWave->yData[i] - negWave->yData[i]) * currentWave->yData[i]);
+    // Fallback for resistors when no I(R) branch current vector was saved: P(R) = (Vpos - Vneg)^2 / R
+    if (!currentWave && posOk && negOk && (posWave || negWave) && ref.startsWith('R', Qt::CaseInsensitive)) {
+        const double rOhms = parseResistanceOhms(targetItem->value());
+        if (rOhms > 0.0) {
+            const SimWaveform* timeRef = posWave ? posWave : negWave;
+            size_t count = std::min(timeRef->xData.size(), timeRef->yData.size());
+            if (posWave) count = std::min(count, posWave->yData.size());
+            if (negWave) count = std::min(count, negWave->yData.size());
+            if (count > 0) {
+                time.reserve(static_cast<int>(count));
+                values.reserve(static_cast<int>(count));
+                for (size_t i = 0; i < count; ++i) {
+                    const double vPos = posWave ? posWave->yData[i] : 0.0;
+                    const double vNeg = negWave ? negWave->yData[i] : 0.0;
+                    const double dv = vPos - vNeg;
+                    time.append(timeRef->xData[i]);
+                    values.append((dv * dv) / rOhms);
+                }
+                return true;
+            }
+        }
     }
-    return true;
+
+    qWarning() << "buildDerivedPowerWaveform:" << ref
+               << "current=" << (currentWave ? "OK" : "MISSING")
+               << "pos=" << (posOk ? (posIsGnd ? "GND" : "OK") : "MISSING") << "(" << nets.value(0) << ")"
+               << "neg=" << (negOk ? (negIsGnd ? "GND" : "OK") : "MISSING") << "(" << nets.value(1) << ")";
+    return false;
 }
 
 void SimulationAnalyzer::appendDerivedPowerWaveforms(SimResults& results, QGraphicsScene* scene, NetManager* netManager) {
@@ -219,9 +302,13 @@ void SimulationAnalyzer::appendDerivedPowerWaveforms(SimResults& results, QGraph
         const QStringList nets = connectedNetsForItem(item, scene, netManager, false);
         if (nets.size() < 2) continue;
 
+        const bool posIsGnd = isGroundNetName(nets[0]);
+        const bool negIsGnd = isGroundNetName(nets[1]);
+
         const QString baseCurrentName = QString("I(%1)").arg(ref);
         const QString basePowerName = QString("P(%1)").arg(ref);
 
+        bool emittedAnyForItem = false;
         for (const auto& w : results.waveforms) {
             QString wName = QString::fromStdString(w.name);
             if (!signalMatches(wName, baseCurrentName)) continue;
@@ -233,30 +320,33 @@ void SimulationAnalyzer::appendDerivedPowerWaveforms(SimResults& results, QGraph
             }
 
             const QString powerName = basePowerName + stepSuffix;
-            if (existing.contains(powerName.toUpper())) continue;
+            if (existing.contains(powerName.toUpper())) {
+                emittedAnyForItem = true;
+                continue;
+            }
 
             const SimWaveform* posWave = nullptr;
             const SimWaveform* negWave = nullptr;
 
             for (const auto& vw : results.waveforms) {
                 QString vwName = QString::fromStdString(vw.name);
-                
-                if (signalMatches(vwName, nets[0])) {
-                    int vBracketIdx = vwName.indexOf(" [");
-                    QString vSuffix = (vBracketIdx > 0) ? vwName.mid(vBracketIdx) : "";
-                    if (vSuffix == stepSuffix) posWave = &vw;
+                int vBracketIdx = vwName.indexOf(" [");
+                QString vSuffix = (vBracketIdx > 0) ? vwName.mid(vBracketIdx) : "";
+                if (vSuffix != stepSuffix) continue;
+
+                if (!posIsGnd && !posWave && signalMatches(vwName, nets[0])) {
+                    posWave = &vw;
                 }
-                
-                if (signalMatches(vwName, nets[1])) {
-                    int vBracketIdx = vwName.indexOf(" [");
-                    QString vSuffix = (vBracketIdx > 0) ? vwName.mid(vBracketIdx) : "";
-                    if (vSuffix == stepSuffix) negWave = &vw;
+                if (!negIsGnd && !negWave && signalMatches(vwName, nets[1])) {
+                    negWave = &vw;
                 }
             }
 
-            if (!posWave || !negWave) continue;
+            if ((!posWave && !posIsGnd) || (!negWave && !negIsGnd)) continue;
 
-            const size_t count = std::min({w.xData.size(), w.yData.size(), posWave->yData.size(), negWave->yData.size()});
+            size_t count = std::min(w.xData.size(), w.yData.size());
+            if (posWave) count = std::min(count, posWave->yData.size());
+            if (negWave) count = std::min(count, negWave->yData.size());
             if (count == 0) continue;
 
             SimWaveform pWave;
@@ -264,10 +354,66 @@ void SimulationAnalyzer::appendDerivedPowerWaveforms(SimResults& results, QGraph
             pWave.xData.reserve(count);
             pWave.yData.reserve(count);
             for (size_t i = 0; i < count; ++i) {
+                const double vPos = posWave ? posWave->yData[i] : 0.0;
+                const double vNeg = negWave ? negWave->yData[i] : 0.0;
                 pWave.xData.push_back(w.xData[i]);
-                pWave.yData.push_back((posWave->yData[i] - negWave->yData[i]) * w.yData[i]);
+                pWave.yData.push_back((vPos - vNeg) * w.yData[i]);
             }
+            existing.insert(powerName.toUpper());
             powerWaves.push_back(std::move(pWave));
+            emittedAnyForItem = true;
+        }
+
+        // Resistor fallback: P(R) = (Vpos - Vneg)^2 / R when I(R) was not saved by SPICE
+        if (!emittedAnyForItem && ref.startsWith('R', Qt::CaseInsensitive)) {
+            const double rOhms = parseResistanceOhms(item->value());
+            if (rOhms > 0.0 && !(posIsGnd && negIsGnd)) {
+                const QString& anchorNet = posIsGnd ? nets[1] : nets[0];
+                for (const auto& anchorW : results.waveforms) {
+                    QString aName = QString::fromStdString(anchorW.name);
+                    if (!signalMatches(aName, anchorNet)) continue;
+
+                    int aBracketIdx = aName.indexOf(" [");
+                    QString stepSuffix = (aBracketIdx > 0) ? aName.mid(aBracketIdx) : "";
+                    const QString powerName = basePowerName + stepSuffix;
+                    if (existing.contains(powerName.toUpper())) continue;
+
+                    const SimWaveform* posWave = posIsGnd ? nullptr : &anchorW;
+                    const SimWaveform* negWave = negIsGnd ? nullptr : (posIsGnd ? &anchorW : nullptr);
+
+                    if (!posIsGnd && !negIsGnd) {
+                        for (const auto& vw : results.waveforms) {
+                            QString vwName = QString::fromStdString(vw.name);
+                            int vBracketIdx = vwName.indexOf(" [");
+                            QString vSuffix = (vBracketIdx > 0) ? vwName.mid(vBracketIdx) : "";
+                            if (vSuffix == stepSuffix && signalMatches(vwName, nets[1])) {
+                                negWave = &vw;
+                                break;
+                            }
+                        }
+                        if (!negWave) continue;
+                    }
+
+                    size_t count = std::min(anchorW.xData.size(), anchorW.yData.size());
+                    if (posWave) count = std::min(count, posWave->yData.size());
+                    if (negWave) count = std::min(count, negWave->yData.size());
+                    if (count == 0) continue;
+
+                    SimWaveform pWave;
+                    pWave.name = powerName.toStdString();
+                    pWave.xData.reserve(count);
+                    pWave.yData.reserve(count);
+                    for (size_t i = 0; i < count; ++i) {
+                        const double vPos = posWave ? posWave->yData[i] : 0.0;
+                        const double vNeg = negWave ? negWave->yData[i] : 0.0;
+                        const double dv = vPos - vNeg;
+                        pWave.xData.push_back(anchorW.xData[i]);
+                        pWave.yData.push_back((dv * dv) / rOhms);
+                    }
+                    existing.insert(powerName.toUpper());
+                    powerWaves.push_back(std::move(pWave));
+                }
+            }
         }
     }
     
