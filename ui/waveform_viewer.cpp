@@ -1618,6 +1618,13 @@ void WaveformViewer::setupStyle() {
             p->axisY->setTitleBrush(QBrush(titleColor));
             p->axisY->setGridLineColor(gridColor);
         }
+        if (p->axisY2) {
+            QColor y2Col = isDark ? QColor("#34d399") : QColor("#059669");
+            if (p->secondaryType == SignalType::CURRENT) y2Col = isDark ? QColor("#fbbf24") : QColor("#b45309");
+            else if (p->secondaryType == SignalType::VOLTAGE) y2Col = isDark ? QColor("#38bdf8") : QColor("#0284c7");
+            p->axisY2->setLabelsColor(y2Col);
+            p->axisY2->setGridLineVisible(false);
+        }
         if (p->axisPhaseY) {
             p->axisPhaseY->setLabelsColor(isDark ? QColor("#a78bfa") : QColor("#6d28d9"));
             p->axisPhaseY->setGridLineVisible(false);
@@ -2532,6 +2539,7 @@ void WaveformViewer::updatePlot(bool autoScale) {
 
     struct PaneStats {
         double minY = 1e30, maxY = -1e30;
+        QMap<SignalType, QPair<double, double>> typeMinMax;
         double minPhase = 1e30, maxPhase = -1e30;
         bool hasData = false;
         bool hasPhase = false;
@@ -2581,10 +2589,16 @@ void WaveformViewer::updatePlot(bool autoScale) {
                 globalMinX = std::min(globalMinX, sMinX);
                 globalMaxX = std::max(globalMaxX, sMaxX);
                 
+                if (!stats.typeMinMax.contains(sig.type)) {
+                    stats.typeMinMax.insert(sig.type, {1e30, -1e30});
+                }
+                auto& tRange = stats.typeMinMax[sig.type];
                 for (double v : sig.values) {
                     double tv = m_acMode ? toDb(v) : v;
                     stats.minY = std::min(stats.minY, tv);
                     stats.maxY = std::max(stats.maxY, tv);
+                    tRange.first = std::min(tRange.first, tv);
+                    tRange.second = std::max(tRange.second, tv);
                 }
                 if (m_acMode && !sig.phase.isEmpty() && sig.phase.size() == sig.time.size()) {
                     for (double ph : sig.phase) {
@@ -2603,13 +2617,37 @@ void WaveformViewer::updatePlot(bool autoScale) {
         globalMinX = 0; globalMaxX = 1;
     }
 
+    auto unitForType = [](SignalType t) -> QString {
+        switch (t) {
+        case SignalType::VOLTAGE: return "V";
+        case SignalType::CURRENT: return "A";
+        case SignalType::POWER:   return "W";
+        case SignalType::OTHER:
+        default:                  return "";
+        }
+    };
+
+    const bool isDarkTheme = (ThemeManager::theme() && ThemeManager::theme()->type() != PCBTheme::Light);
+
     for (auto* pane : m_panes) {
+        pane->secondaryType = SignalType::OTHER;
         if (paneSignalTypes.contains(pane)) {
             const QSet<SignalType>& types = paneSignalTypes[pane];
             if (types.size() == 1) {
                 pane->type = *types.constBegin();
-            } else if (types.isEmpty()) {
-                pane->type = SignalType::OTHER;
+            } else if (!m_acMode && types.size() == 2 && !types.contains(SignalType::OTHER)) {
+                // Dual-unit pane: assign primary unit (V > A > W) to Left Y-axis and secondary unit to Right Y-axis
+                static const SignalType kOrder[] = {SignalType::VOLTAGE, SignalType::CURRENT, SignalType::POWER};
+                QList<SignalType> ordered;
+                for (SignalType t : kOrder) {
+                    if (types.contains(t)) ordered.append(t);
+                }
+                if (ordered.size() == 2) {
+                    pane->type = ordered[0];
+                    pane->secondaryType = ordered[1];
+                } else {
+                    pane->type = SignalType::OTHER;
+                }
             } else {
                 pane->type = SignalType::OTHER;
             }
@@ -2624,23 +2662,47 @@ void WaveformViewer::updatePlot(bool autoScale) {
         }
         pane->axisX->setTitleVisible(false);
         pane->axisY->setTitleVisible(false);
-        
+
+        const bool useDualY = !m_acMode && pane->axisY2 && pane->secondaryType != SignalType::OTHER;
         if (autoScale && paneStats.contains(pane)) {
             auto& stats = paneStats[pane];
-            double pad = (stats.maxY - stats.minY) * 0.1;
+            double yMin = stats.minY;
+            double yMax = stats.maxY;
+            if (useDualY && stats.typeMinMax.contains(pane->type)) {
+                yMin = stats.typeMinMax[pane->type].first;
+                yMax = stats.typeMinMax[pane->type].second;
+            }
+            double pad = (yMax - yMin) * 0.1;
             if (pad == 0) pad = 0.5;
-            pane->axisY->setRange(stats.minY - pad, stats.maxY + pad);
+            pane->axisY->setRange(yMin - pad, yMax + pad);
+
+            if (useDualY && stats.typeMinMax.contains(pane->secondaryType)) {
+                const double y2Min = stats.typeMinMax[pane->secondaryType].first;
+                const double y2Max = stats.typeMinMax[pane->secondaryType].second;
+                double pad2 = (y2Max - y2Min) * 0.1;
+                if (pad2 == 0) pad2 = 0.5;
+                pane->axisY2->setRange(y2Min - pad2, y2Max + pad2);
+            }
         }
 
-        QString yUnit = m_acMode ? "dB" : 
-            (pane->type == SignalType::VOLTAGE ? "V" : 
-             pane->type == SignalType::CURRENT ? "A" : "");
+        const QString yUnit = m_acMode ? "dB" : unitForType(pane->type);
         if (m_acMode) {
             updateLogFreqAxis(pane->axisX, pane->axisX->min(), pane->axisX->max());
         } else {
             updateCategoryAxis(pane->axisX, pane->axisX->min(), pane->axisX->max(), "s");
         }
         updateCategoryAxis(pane->axisY, pane->axisY->min(), pane->axisY->max(), yUnit);
+
+        if (pane->axisY2) {
+            pane->axisY2->setVisible(useDualY);
+            if (useDualY) {
+                QColor y2Col = isDarkTheme ? QColor("#34d399") : QColor("#059669");
+                if (pane->secondaryType == SignalType::CURRENT) y2Col = isDarkTheme ? QColor("#fbbf24") : QColor("#b45309");
+                else if (pane->secondaryType == SignalType::VOLTAGE) y2Col = isDarkTheme ? QColor("#38bdf8") : QColor("#0284c7");
+                pane->axisY2->setLabelsBrush(QBrush(y2Col));
+                updateCategoryAxis(pane->axisY2, pane->axisY2->min(), pane->axisY2->max(), unitForType(pane->secondaryType));
+            }
+        }
 
         if (pane->axisPhaseY) {
             const bool showPhase = m_acMode && paneStats.contains(pane) && paneStats[pane].hasPhase;
@@ -2744,7 +2806,11 @@ void WaveformViewer::updatePlot(bool autoScale) {
 
                     pane->chart->addSeries(series);
                     series->attachAxis(pane->axisX);
-                    series->attachAxis(pane->axisY);
+                    if (pane->axisY2 && pane->secondaryType != SignalType::OTHER && data.type == pane->secondaryType) {
+                        series->attachAxis(pane->axisY2);
+                    } else {
+                        series->attachAxis(pane->axisY);
+                    }
                 }
             }
         }
@@ -2980,6 +3046,15 @@ WaveformViewer::ChartPane* WaveformViewer::createPane(WaveformViewer::SignalType
     pane->axisY->setGridLinePen(QPen(gridCol, 1, Qt::DotLine));
     pane->axisY->setTitleVisible(false);
 
+    auto* catY2 = new QCategoryAxis();
+    catY2->setLabelsPosition(QCategoryAxis::AxisLabelsPositionOnValue);
+    pane->axisY2 = catY2;
+    pane->axisY2->setLabelsFont(axisFont);
+    pane->axisY2->setLabelsBrush(QBrush(isDark ? QColor("#34d399") : QColor("#059669")));
+    pane->axisY2->setGridLineVisible(false);
+    pane->axisY2->setTitleVisible(false);
+    pane->axisY2->setVisible(false);
+
     auto* catPhaseY = new QCategoryAxis();
     catPhaseY->setLabelsPosition(QCategoryAxis::AxisLabelsPositionOnValue);
     pane->axisPhaseY = catPhaseY;
@@ -2991,6 +3066,7 @@ WaveformViewer::ChartPane* WaveformViewer::createPane(WaveformViewer::SignalType
 
     pane->chart->addAxis(pane->axisX, Qt::AlignBottom);
     pane->chart->addAxis(pane->axisY, Qt::AlignLeft);
+    pane->chart->addAxis(pane->axisY2, Qt::AlignRight);
     pane->chart->addAxis(pane->axisPhaseY, Qt::AlignRight);
 
     m_panes.append(pane);
@@ -3008,8 +3084,16 @@ WaveformViewer::ChartPane* WaveformViewer::createPane(WaveformViewer::SignalType
     connect(pane->axisY, &QValueAxis::rangeChanged, this, [this, pane](qreal min, qreal max){
         const QString unit = m_acMode ? "dB" :
             (pane->type == SignalType::VOLTAGE ? "V" :
-             pane->type == SignalType::CURRENT ? "A" : "");
+             pane->type == SignalType::CURRENT ? "A" :
+             pane->type == SignalType::POWER ? "W" : "");
         updateCategoryAxis(pane->axisY, min, max, unit);
+    });
+
+    connect(pane->axisY2, &QValueAxis::rangeChanged, this, [this, pane](qreal min, qreal max){
+        const QString unit = (pane->secondaryType == SignalType::VOLTAGE ? "V" :
+                              pane->secondaryType == SignalType::CURRENT ? "A" :
+                              pane->secondaryType == SignalType::POWER ? "W" : "");
+        updateCategoryAxis(pane->axisY2, min, max, unit);
     });
     
     connect(pane->view, &VioChartView::mouseMoved, this, &WaveformViewer::onMouseMoved);

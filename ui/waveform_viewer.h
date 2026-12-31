@@ -242,7 +242,9 @@ private:
         VioChartView* view = nullptr;
         QChart* chart = nullptr;
         SignalType type = SignalType::OTHER;
+        SignalType secondaryType = SignalType::OTHER;
         QValueAxis* axisY = nullptr;
+        QValueAxis* axisY2 = nullptr;
         QValueAxis* axisPhaseY = nullptr;
         QValueAxis* axisX = nullptr;
     };
