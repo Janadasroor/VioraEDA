@@ -13,6 +13,8 @@
 #include <QFile>
 #include <QTextStream>
 #include <QHeaderView>
+#include <QTableWidget>
+#include <QFrame>
 #include <QMessageBox>
 #include <limits>
 #include <QtCharts/QLineSeries>
@@ -3193,6 +3195,105 @@ void WaveformViewer::onSubtractRequested() {
     updatePlot(true);
 }
 
+namespace {
+
+class FftSpectrumView : public QChartView {
+public:
+    struct Marker {
+        double x = 0.0;      // Hz (linear) or log10(Hz) (log mode)
+        double yDb = -120.0;
+        QString label;
+        QColor color;
+        bool isFundamental = false;
+    };
+
+    explicit FftSpectrumView(QChart* chart, QWidget* parent = nullptr)
+        : QChartView(chart, parent) {
+        setRenderHint(QPainter::Antialiasing, true);
+    }
+
+    void setHarmonicOverlay(const QVector<Marker>& markers, const QString& hudText) {
+        m_markers = markers;
+        m_hudText = hudText;
+        viewport()->update();
+    }
+
+protected:
+    void drawForeground(QPainter* painter, const QRectF& rect) override {
+        QChartView::drawForeground(painter, rect);
+        if (!chart() || chart()->series().isEmpty()) return;
+        const QRectF pa = chart()->plotArea();
+        if (!pa.isValid()) return;
+
+        painter->save();
+        painter->setClipRect(pa);
+        QFont tagFont("Monospace");
+        tagFont.setPixelSize(10);
+        tagFont.setBold(true);
+        painter->setFont(tagFont);
+        const QFontMetrics fm(tagFont);
+
+        QAbstractSeries* refSeries = chart()->series().first();
+        QVector<QRectF> placedLabels;
+        for (const auto& m : m_markers) {
+            const QPointF pt = chart()->mapToPosition(QPointF(m.x, m.yDb), refSeries);
+            if (pt.x() < pa.left() + 2.0 || pt.x() > pa.right() - 2.0) continue;
+            const qreal py = std::clamp(pt.y(), pa.top() + 6.0, pa.bottom() - 2.0);
+
+            // Subtle vertical harmonic drop-line
+            QColor stemCol = m.color;
+            stemCol.setAlpha(m.isFundamental ? 150 : 95);
+            painter->setPen(QPen(stemCol, m.isFundamental ? 1.5 : 1.0, Qt::DashLine));
+            painter->drawLine(QPointF(pt.x(), py), QPointF(pt.x(), pa.bottom()));
+
+            // Glowing peak dot
+            painter->setPen(QPen(QColor("#090b0f"), 1.2));
+            painter->setBrush(m.color);
+            const qreal r = m.isFundamental ? 4.5 : 3.5;
+            painter->drawEllipse(QPointF(pt.x(), py), r, r);
+
+            // Non-overlapping callout badge above peak
+            const qreal tw = fm.horizontalAdvance(m.label) + 10.0;
+            const qreal th = 16.0;
+            qreal lx = std::clamp(pt.x() - tw * 0.5, pa.left() + 4.0, pa.right() - tw - 4.0);
+            qreal ly = std::max(pa.top() + 4.0, py - th - 6.0);
+            QRectF badge(lx, ly, tw, th);
+            for (const QRectF& prev : placedLabels) {
+                if (badge.intersects(prev.adjusted(-2, -2, 2, 2))) {
+                    badge.moveTop(std::max(pa.top() + 4.0, prev.top() - th - 3.0));
+                }
+            }
+            placedLabels.append(badge);
+
+            painter->setPen(QPen(m.color, 1.0));
+            painter->setBrush(QColor(12, 16, 23, 225));
+            painter->drawRoundedRect(badge, 3.0, 3.0);
+            painter->setPen(m.color);
+            painter->drawText(badge, Qt::AlignCenter, m.label);
+        }
+
+        // Top-right glassmorphic summary HUD pill
+        if (!m_hudText.isEmpty()) {
+            const qreal hw = std::min(pa.width() - 16.0, fm.horizontalAdvance(m_hudText) + 20.0);
+            const qreal hh = 22.0;
+            const QRectF hudRect(pa.right() - hw - 8.0, pa.top() + 8.0, hw, hh);
+            painter->setPen(QPen(QColor(52, 211, 153, 140), 1.0));
+            painter->setBrush(QColor(12, 16, 23, 232));
+            painter->drawRoundedRect(hudRect, 5.0, 5.0);
+            painter->setPen(QColor("#e2e8f0"));
+            painter->drawText(hudRect.adjusted(8, 0, -8, 0), Qt::AlignCenter,
+                              fm.elidedText(m_hudText, Qt::ElideRight, static_cast<int>(hw - 16)));
+        }
+        painter->restore();
+    }
+
+private:
+    QVector<Marker> m_markers;
+    QString m_hudText;
+};
+
+} // namespace
+
 void WaveformViewer::onFftRequested() {
     QString targetName = m_activeSeriesName;
     if ((targetName.isEmpty() || !m_signals.contains(targetName)) && m_nodeList) {
@@ -3206,54 +3307,279 @@ void WaveformViewer::onFftRequested() {
     if (targetName.isEmpty() || !m_signals.contains(targetName)) return;
 
     const auto& sig = m_signals[targetName];
-    auto res = viospice::FftAnalyzer::compute(
-        std::vector<double>(sig.time.begin(), sig.time.end()),
-        std::vector<double>(sig.values.begin(), sig.values.end()));
+    const QVector<double> fullTime = sig.time;
+    const QVector<double> fullVals = sig.values;
+    if (fullTime.size() < 4 || fullVals.size() < 4) return;
+
+    const QString sigUnit = targetName.startsWith("I(", Qt::CaseInsensitive) ? "A"
+                          : (targetName.startsWith("P(", Qt::CaseInsensitive) ? "W" : "V");
+    const QString dbUnit = "dB" + sigUnit;
+    const bool hasCursorGate = m_cursorsEnabled && std::abs(m_cursor2X - m_cursor1X) > 1e-15;
+    const double gateLo = std::min(m_cursor1X, m_cursor2X);
+    const double gateHi = std::max(m_cursor1X, m_cursor2X);
 
     auto* dlg = new QDialog(this);
+    dlg->setObjectName("fftSpectrumDialog");
     dlg->setAttribute(Qt::WA_DeleteOnClose);
-    dlg->setWindowTitle("FFT Spectrum — " + targetName);
+    dlg->setWindowTitle("Harmonic FFT & THD Analyzer — " + targetName);
     PCBTheme* theme = ThemeManager::theme();
     const bool isDark = !theme || theme->type() != PCBTheme::Light;
-    if (theme) dlg->setStyleSheet(theme->widgetStylesheet());
+    const QString bgPanel = isDark ? "#14161b" : "#ffffff";
+    const QString bgCard = isDark ? "#1b1f27" : "#f1f5f9";
+    const QString borderCol = isDark ? "#2d3340" : "#cbd5e1";
+    const QString textMain = isDark ? "#f1f5f9" : "#0f172a";
+    const QString textMuted = isDark ? "#94a3b8" : "#475569";
 
-    auto* l = new QVBoxLayout(dlg);
+    dlg->setStyleSheet(QString(
+        "QDialog { background: %1; color: %2; }"
+        "QLabel { color: %2; background: transparent; }"
+        "QComboBox { background: %3; color: %2; border: 1px solid %4; border-radius: 4px; padding: 3px 8px; font-size: 11px; }"
+        "QTableWidget { background: %1; color: %2; gridline-color: %4; border: 1px solid %4; font-family: monospace; font-size: 11px; }"
+        "QHeaderView::section { background: %3; color: %5; border: none; border-bottom: 1px solid %4; padding: 4px 6px; font-weight: 700; font-size: 10px; }"
+    ).arg(bgPanel, textMain, bgCard, borderCol, textMuted));
+
+    auto* rootLayout = new QVBoxLayout(dlg);
+    rootLayout->setContentsMargins(10, 10, 10, 10);
+    rootLayout->setSpacing(8);
+
+    // Top control bar
+    auto* ctrlRow = new QHBoxLayout();
+    ctrlRow->setSpacing(8);
+    auto* titleLbl = new QLabel(QString("<b>%1</b>").arg(targetName), dlg);
+    titleLbl->setStyleSheet(QString("font-size: 12px; color: %1;").arg(stableSignalColor(targetName).name()));
+    ctrlRow->addWidget(titleLbl);
+    ctrlRow->addStretch();
+
+    ctrlRow->addWidget(new QLabel("Window:", dlg));
+    auto* winCombo = new QComboBox(dlg);
+    winCombo->addItem("Blackman-Harris", static_cast<int>(viospice::FftWindow::BlackmanHarris));
+    winCombo->addItem("Hann", static_cast<int>(viospice::FftWindow::Hann));
+    winCombo->addItem("Rectangular", static_cast<int>(viospice::FftWindow::Rectangular));
+    ctrlRow->addWidget(winCombo);
+
+    ctrlRow->addWidget(new QLabel("Span:", dlg));
+    auto* spanCombo = new QComboBox(dlg);
+    spanCombo->addItem("Harmonics (12×f1)", 0);
+    spanCombo->addItem("Log Frequency", 1);
+    spanCombo->addItem("Full Nyquist", 2);
+    ctrlRow->addWidget(spanCombo);
+
+    auto* rangeCombo = new QComboBox(dlg);
+    rangeCombo->addItem("Full Trace", 0);
+    if (hasCursorGate) {
+        rangeCombo->addItem("Cursors [C1–C2]", 1);
+        rangeCombo->setCurrentIndex(1);
+    }
+    ctrlRow->addWidget(rangeCombo);
+    rootLayout->addLayout(ctrlRow);
+
+    // KPI metric cards row
+    auto* kpiRow = new QHBoxLayout();
+    kpiRow->setSpacing(8);
+    auto makeKpiCard = [&](const QString& caption, QLabel*& valOut) {
+        auto* card = new QFrame(dlg);
+        card->setStyleSheet(QString("QFrame { background: %1; border: 1px solid %2; border-radius: 5px; }").arg(bgCard, borderCol));
+        auto* cl = new QVBoxLayout(card);
+        cl->setContentsMargins(10, 5, 10, 5);
+        cl->setSpacing(1);
+        auto* cap = new QLabel(caption, card);
+        cap->setStyleSheet(QString("font-size: 9px; font-weight: 700; color: %1; border: none;").arg(textMuted));
+        valOut = new QLabel("---", card);
+        valOut->setStyleSheet(QString("font-family: monospace; font-size: 12px; font-weight: 700; color: %1; border: none;").arg(textMain));
+        cl->addWidget(cap);
+        cl->addWidget(valOut);
+        kpiRow->addWidget(card, 1);
+    };
+    QLabel *kpiFund = nullptr, *kpiThd = nullptr, *kpiSfdr = nullptr, *kpiDc = nullptr;
+    makeKpiCard("FUNDAMENTAL (H1)", kpiFund);
+    makeKpiCard("TOTAL HARMONIC DISTORTION (THD)", kpiThd);
+    makeKpiCard("SFDR", kpiSfdr);
+    makeKpiCard("DC OFFSET / FFT", kpiDc);
+    rootLayout->addLayout(kpiRow);
+
+    // Spectrum chart
     auto* chart = new QChart();
     chart->setTheme(isDark ? QChart::ChartThemeDark : QChart::ChartThemeLight);
-    chart->setBackgroundBrush(QBrush(isDark ? QColor("#14161b") : QColor("#ffffff")));
+    chart->setBackgroundBrush(QBrush(QColor(bgPanel)));
     chart->setPlotAreaBackgroundBrush(QBrush(isDark ? QColor("#0c0e12") : QColor("#f8fafc")));
     chart->setPlotAreaBackgroundVisible(true);
+    chart->setMargins(QMargins(4, 4, 8, 4));
     chart->legend()->hide();
 
-    auto* series = new QLineSeries();
-    series->setPen(QPen(stableSignalColor(targetName), 1.6));
-    for (size_t i = 0; i < res.frequencies.size(); ++i) {
-        series->append(res.frequencies[i], res.magnitudes[i]);
-    }
-    chart->addSeries(series);
+    auto* spectrumView = new FftSpectrumView(chart, dlg);
+    spectrumView->setMinimumHeight(310);
+    rootLayout->addWidget(spectrumView, 3);
 
+    // Compact dominant harmonics table
+    auto* harmTable = new QTableWidget(0, 6, dlg);
+    harmTable->setHorizontalHeaderLabels({"Harmonic", "Frequency", "Peak Amp", "Level (" + dbUnit + ")", "Rel. (dBc)", "Phase"});
+    harmTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    harmTable->verticalHeader()->setVisible(false);
+    harmTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    harmTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    harmTable->setFixedHeight(168);
+    rootLayout->addWidget(harmTable, 1);
+
+    const QColor traceCol = stableSignalColor(targetName);
     const QColor axisText = isDark ? QColor("#cbd5e1") : QColor("#334155");
     const QColor gridCol = isDark ? QColor("#1f2430") : QColor("#e2e8f0");
-    auto* ax = new QValueAxis();
-    ax->setTitleText("Frequency (Hz)");
-    ax->setTitleBrush(QBrush(axisText));
-    ax->setLabelsColor(axisText);
-    ax->setGridLinePen(QPen(gridCol, 1, Qt::DotLine));
-    chart->addAxis(ax, Qt::AlignBottom);
-    series->attachAxis(ax);
 
-    auto* ay = new QValueAxis();
-    ay->setTitleText("Magnitude (dBV)");
-    ay->setTitleBrush(QBrush(axisText));
-    ay->setLabelsColor(axisText);
-    ay->setGridLinePen(QPen(gridCol, 1, Qt::DotLine));
-    chart->addAxis(ay, Qt::AlignLeft);
-    series->attachAxis(ay);
+    auto rebuildSpectrum = [=]() {
+        // Slice time/values if [C1-C2] cursor gate is selected
+        std::vector<double> tVec, vVec;
+        const int nAll = std::min(fullTime.size(), fullVals.size());
+        const bool useGate = (rangeCombo->currentData().toInt() == 1) && hasCursorGate;
+        tVec.reserve(static_cast<size_t>(nAll));
+        vVec.reserve(static_cast<size_t>(nAll));
+        for (int i = 0; i < nAll; ++i) {
+            if (useGate && (fullTime[i] < gateLo || fullTime[i] > gateHi)) continue;
+            tVec.push_back(fullTime[i]);
+            vVec.push_back(fullVals[i]);
+        }
+        if (tVec.size() < 4) {
+            tVec.assign(fullTime.begin(), fullTime.begin() + nAll);
+            vVec.assign(fullVals.begin(), fullVals.begin() + nAll);
+        }
 
-    auto* view = new QChartView(chart);
-    view->setRenderHint(QPainter::Antialiasing, true);
-    l->addWidget(view);
-    dlg->resize(680, 420);
+        const auto winType = static_cast<viospice::FftWindow>(winCombo->currentData().toInt());
+        const int spanMode = spanCombo->currentData().toInt();
+        const bool logFreq = (spanMode == 1);
+
+        const auto res = viospice::FftAnalyzer::compute(tVec, vVec, winType, 12);
+        const auto& ha = res.analysis;
+
+        // Clear old series & axes
+        chart->removeAllSeries();
+        for (QAbstractAxis* oldAx : chart->axes()) {
+            chart->removeAxis(oldAx);
+            delete oldAx;
+        }
+
+        if (res.frequencies.size() < 2) return;
+
+        const double nyquist = res.frequencies.back();
+        double xMin = 0.0, xMax = nyquist;
+        if (spanMode == 0 && ha.valid && ha.fundamentalFreqHz > 0.0) {
+            xMax = std::min(nyquist, ha.fundamentalFreqHz * 12.5);
+        } else if (logFreq) {
+            const double fStart = std::max(res.frequencies[1], ha.valid ? ha.fundamentalFreqHz * 0.2 : res.frequencies[1]);
+            xMin = std::log10(std::max(fStart, 1e-3));
+            xMax = std::log10(std::max(nyquist, fStart * 10.0));
+        }
+
+        double yMax = ha.valid ? (ha.fundamentalDb + 12.0) : 10.0;
+        double yMin = ha.valid ? std::max(-140.0, ha.fundamentalDb - 105.0) : -120.0;
+
+        auto* series = new QLineSeries();
+        series->setPen(QPen(traceCol, 1.5));
+        const size_t nBins = res.frequencies.size();
+        for (size_t i = 1; i < nBins; ++i) {
+            const double f = res.frequencies[i];
+            if (f <= 0.0) continue;
+            const double xv = logFreq ? std::log10(f) : f;
+            if (xv < xMin || xv > xMax) continue;
+            const double yv = std::clamp(res.magnitudes[i], yMin, yMax);
+            series->append(xv, yv);
+        }
+        chart->addSeries(series);
+
+        auto* ax = new QCategoryAxis();
+        ax->setLabelsColor(axisText);
+        ax->setGridLinePen(QPen(gridCol, 1, Qt::DotLine));
+        ax->setRange(xMin, xMax);
+        chart->addAxis(ax, Qt::AlignBottom);
+        series->attachAxis(ax);
+        if (logFreq) {
+            updateLogFreqAxis(ax, xMin, xMax);
+        } else {
+            updateCategoryAxis(ax, xMin, xMax, "Hz");
+        }
+
+        auto* ay = new QCategoryAxis();
+        ay->setLabelsColor(axisText);
+        ay->setGridLinePen(QPen(gridCol, 1, Qt::DotLine));
+        ay->setRange(yMin, yMax);
+        chart->addAxis(ay, Qt::AlignLeft);
+        series->attachAxis(ay);
+        updateCategoryAxis(ay, yMin, yMax, "dB");
+
+        // Update KPI cards, harmonic overlay markers & table
+        QVector<FftSpectrumView::Marker> markers;
+        harmTable->setRowCount(0);
+        if (ha.valid) {
+            kpiFund->setText(QString("%1  (%2)")
+                .arg(SiFormatter::format(ha.fundamentalFreqHz, "Hz"),
+                     SiFormatter::format(ha.fundamentalMag, sigUnit + "pk")));
+            kpiFund->setStyleSheet("font-family: monospace; font-size: 12px; font-weight: 700; color: #34d399; border: none;");
+
+            const QString thdColor = (ha.thdPercent > 8.0) ? "#f43f5e"
+                                   : ((ha.thdPercent > 3.0) ? "#fbbf24" : "#34d399");
+            kpiThd->setText(QString("%1%  (%2 dB)")
+                .arg(ha.thdPercent, 0, 'f', 2)
+                .arg(ha.thdDb, 0, 'f', 1));
+            kpiThd->setStyleSheet(QString("font-family: monospace; font-size: 12px; font-weight: 700; color: %1; border: none;").arg(thdColor));
+
+            kpiSfdr->setText(QString("%1 dB").arg(ha.sfdrDb, 0, 'f', 1));
+            kpiDc->setText(QString("%1  |  %2 pts")
+                .arg(SiFormatter::format(ha.dcComponent, sigUnit))
+                .arg(ha.fftSize));
+
+            // Populate markers (H1 + dominant harmonics above -70 dBc)
+            int shownMarkers = 0;
+            for (const auto& pk : ha.harmonics) {
+                const bool isFund = (pk.order == 1);
+                if (isFund || (pk.relDb >= -65.0 && shownMarkers < 7)) {
+                    const double mx = logFreq ? std::log10(std::max(pk.freqHz, 1e-3)) : pk.freqHz;
+                    if (mx >= xMin && mx <= xMax) {
+                        QColor mc = isFund ? QColor("#34d399")
+                                           : (pk.relDb > -25.0 ? QColor("#f43f5e") : QColor("#fbbf24"));
+                        QString lbl = isFund
+                            ? QString("H1 %1").arg(SiFormatter::format(pk.freqHz, "Hz"))
+                            : QString("H%1 %2dBc").arg(pk.order).arg(pk.relDb, 0, 'f', 1);
+                        markers.append({mx, std::clamp(pk.magDb, yMin, yMax), lbl, mc, isFund});
+                        if (!isFund) ++shownMarkers;
+                    }
+                }
+
+                const int row = harmTable->rowCount();
+                harmTable->insertRow(row);
+                auto setCell = [&](int col, const QString& txt, const QColor& fg = QColor()) {
+                    auto* it = new QTableWidgetItem(txt);
+                    it->setTextAlignment(col == 0 ? (Qt::AlignLeft | Qt::AlignVCenter) : (Qt::AlignRight | Qt::AlignVCenter));
+                    if (fg.isValid()) it->setForeground(fg);
+                    harmTable->setItem(row, col, it);
+                };
+                setCell(0, isFund ? "H1 (Fund)" : QString("H%1").arg(pk.order),
+                        isFund ? QColor("#34d399") : QColor());
+                setCell(1, SiFormatter::format(pk.freqHz, "Hz"));
+                setCell(2, SiFormatter::format(pk.magLinear, sigUnit + "pk"));
+                setCell(3, QString::number(pk.magDb, 'f', 2));
+                setCell(4, isFund ? "0.00" : QString::number(pk.relDb, 'f', 2),
+                        (!isFund && pk.relDb > -25.0) ? QColor("#fbbf24") : QColor());
+                setCell(5, QString("%1°").arg(pk.phaseDeg, 0, 'f', 1));
+            }
+
+            const QString hud = QString("f1 %1  |  THD %2% (%3 dB)  |  SFDR %4 dB")
+                .arg(SiFormatter::format(ha.fundamentalFreqHz, "Hz"))
+                .arg(ha.thdPercent, 0, 'f', 2)
+                .arg(ha.thdDb, 0, 'f', 1)
+                .arg(ha.sfdrDb, 0, 'f', 1);
+            spectrumView->setHarmonicOverlay(markers, hud);
+        } else {
+            kpiFund->setText("No tone detected");
+            kpiThd->setText("---");
+            kpiSfdr->setText("---");
+            kpiDc->setText(SiFormatter::format(ha.dcComponent, sigUnit));
+            spectrumView->setHarmonicOverlay({}, QString());
+        }
+    };
+
+    connect(winCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg, rebuildSpectrum);
+    connect(spanCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg, rebuildSpectrum);
+    connect(rangeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg, rebuildSpectrum);
+
+    rebuildSpectrum();
+    dlg->resize(880, 620);
     dlg->show();
 }
 
