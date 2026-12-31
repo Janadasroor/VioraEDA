@@ -13,13 +13,14 @@
 
 SmartProbeOverlay::SmartProbeOverlay(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_TransparentForMouseEvents);
-    setFixedSize(320, 180);
+    setFixedSize(296, 148);
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
 
     QVBoxLayout* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(15, 12, 15, 12);
+    layout->setContentsMargins(14, 11, 14, 11);
+    layout->setSpacing(5);
     m_netLabel = new QLabel(this);
     layout->addWidget(m_netLabel);
 
@@ -61,19 +62,22 @@ SmartProbeOverlay::SmartProbeOverlay(QWidget* parent) : QWidget(parent) {
 
 void SmartProbeOverlay::refreshTheme() {
     PCBTheme* theme = ThemeManager::theme();
-    bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isLight = theme && (theme->type() == PCBTheme::Light);
+    const bool isEng = theme && (theme->type() == PCBTheme::Engineering);
 
-    QString primaryColor = isLight ? "#1e293b" : "#ffffff";
-    QString secondaryColor = isLight ? "#64748b" : "#aaaaaa";
-    QString accentColor = isLight ? "#7c3aed" : "#a78bfa";
-    QString sepColor = isLight ? "rgba(0, 0, 0, 20)" : "rgba(255, 255, 255, 40)";
+    const QString primaryColor = isLight ? "#0f172a" : "#f1f5f9";
+    const QString secondaryColor = isLight ? "#64748b" : "#94a3b8";
+    const QString accentColor = isEng ? "#38bdf8" : (isLight ? "#2563eb" : "#60a5fa");
+    const QString pillBg = isEng ? "rgba(56, 189, 248, 0.14)" : (isLight ? "rgba(37, 99, 235, 0.10)" : "rgba(59, 130, 246, 0.16)");
+    const QString pillBorder = isEng ? "rgba(56, 189, 248, 0.35)" : (isLight ? "rgba(37, 99, 235, 0.25)" : "rgba(96, 165, 250, 0.30)");
+    const QString sepColor = isEng ? "#1e3a5f" : (isLight ? "#e2e8f0" : "#2e3444");
 
-    m_netLabel->setStyleSheet(QString("color: %1; font-weight: bold; font-size: 14px;").arg(primaryColor));
-    m_instantLabel->setStyleSheet(QString("color: %1; font-family: 'Monospace'; font-weight: bold; font-size: 12px;").arg(accentColor));
-    m_contextLabel->setStyleSheet(QString("color: %1; font-size: 11px;").arg(secondaryColor));
-    m_separator->setStyleSheet(QString("background-color: %1; max-height: 1px;").arg(sepColor));
-    m_aiStatusLabel->setStyleSheet(QString("color: %1; font-style: italic; font-size: 10px;").arg(accentColor));
-    m_aiLabel->setStyleSheet(QString("color: %1; font-size: 11px; line-height: 1.4;").arg(primaryColor));
+    m_netLabel->setStyleSheet(QString("background: transparent; color: %1; font-weight: 700; font-size: 13px;").arg(primaryColor));
+    m_instantLabel->setStyleSheet(QString("background-color: %1; color: %2; border: 1px solid %3; border-radius: 5px; padding: 3px 7px; font-family: 'JetBrains Mono', 'Monospace'; font-weight: 700; font-size: 11px;").arg(pillBg, accentColor, pillBorder));
+    m_contextLabel->setStyleSheet(QString("background: transparent; color: %1; font-size: 10px;").arg(secondaryColor));
+    m_separator->setStyleSheet(QString("background-color: %1; border: none; max-height: 1px; min-height: 1px;").arg(sepColor));
+    m_aiStatusLabel->setStyleSheet(QString("background: transparent; color: %1; font-style: italic; font-size: 10px;").arg(accentColor));
+    m_aiLabel->setStyleSheet(QString("background: transparent; color: %1; font-size: 11px;").arg(primaryColor));
 }
 
 void SmartProbeOverlay::clearAIAnnotation() {
@@ -129,10 +133,13 @@ void SmartProbeOverlay::moveClipped(const QPoint& pos) {
 void SmartProbeOverlay::updateAIAnnotation(const QString& text) {
     m_aiLabel->setText(text);
     m_aiStatusLabel->clear();
+    m_aiStatusLabel->hide();
+    if (m_separator) m_separator->setVisible(!text.isEmpty());
 }
 
 void SmartProbeOverlay::setAIStatus(const QString& status) {
     m_aiStatusLabel->setText(status);
+    m_aiStatusLabel->setVisible(!status.isEmpty());
 }
 
 void SmartProbeOverlay::hideOverlay() {
@@ -158,12 +165,15 @@ void SmartProbeOverlay::paintEvent(QPaintEvent*) {
     painter.setOpacity(m_opacity);
 
     PCBTheme* theme = ThemeManager::theme();
-    bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isLight = theme && (theme->type() == PCBTheme::Light);
+    const bool isEng = theme && (theme->type() == PCBTheme::Engineering);
 
-    QColor bgColor = isLight ? QColor(255, 255, 255, 245) : QColor(20, 20, 30, 235);
-    QColor borderColor = isLight ? QColor(124, 58, 237, 80) : QColor(124, 58, 237, 100);
+    QColor bgColor = isLight ? QColor(255, 255, 255, 246)
+                             : (isEng ? QColor(11, 21, 38, 242) : QColor(20, 23, 31, 242));
+    QColor borderColor = isLight ? QColor(203, 213, 225, 230)
+                                 : (isEng ? QColor(56, 189, 248, 120) : QColor(59, 130, 246, 110));
 
     painter.setBrush(bgColor);
-    painter.setPen(QPen(borderColor, 1.5));
-    painter.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 12, 12);
+    painter.setPen(QPen(borderColor, 1.2));
+    painter.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 10, 10);
 }

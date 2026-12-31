@@ -2172,11 +2172,14 @@ void SchematicView::clearProbeCursorOverlay() {
 void SchematicView::showProbeStartMarker(const QPointF& scenePos) {
     if (!scene()) return;
     if (!m_probeStartMarker) {
-        m_probeStartMarker = new QGraphicsEllipseItem(-5, -5, 10, 10);
-        m_probeStartMarker->setPen(QPen(Qt::white, 1));
-        m_probeStartMarker->setBrush(QColor(31, 41, 55));
+        m_probeStartMarker = new QGraphicsEllipseItem(-7.5, -7.5, 15, 15);
+        m_probeStartMarker->setPen(QPen(QColor("#ef4444"), 1.5));
+        m_probeStartMarker->setBrush(QColor(239, 68, 68, 52));
         m_probeStartMarker->setZValue(1500);
         m_probeStartMarker->setAcceptedMouseButtons(Qt::NoButton);
+        auto* core = new QGraphicsEllipseItem(-2.8, -2.8, 5.6, 5.6, m_probeStartMarker);
+        core->setBrush(Qt::white);
+        core->setPen(QPen(QColor("#dc2626"), 1.1));
         scene()->addItem(m_probeStartMarker);
     }
     m_probeStartMarker->setPos(scenePos);
