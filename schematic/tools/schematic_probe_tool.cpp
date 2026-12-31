@@ -193,7 +193,7 @@ QString SchematicProbeTool::tooltip() const {
 #include <cmath>
 
 SchematicProbeTool::ProbeCursorArt SchematicProbeTool::createProbeCursorArt(ProbeKind kind) {
-    constexpr int kDrawSize = 40;   // Sleek precision logical cursor size
+    constexpr int kDrawSize = 54;   // Ergonomic bench-grade logical cursor size (2x HiDPI)
     constexpr int kPadding = 2;
     constexpr int kLogicalSize = kDrawSize + (kPadding * 2);
     constexpr int kDpr = 2;         // 2x HiDPI crisp rasterization

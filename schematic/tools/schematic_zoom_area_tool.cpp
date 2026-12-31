@@ -1,3 +1,5 @@
+#include <QPainter>
+#include <QSvgRenderer>
 /*
  * Copyright 2026 Janada Sroor
  * SPDX-License-Identifier: Apache-2.0
@@ -9,25 +11,55 @@
 #include <QPixmap>
 
 namespace {
-QPixmap tintToBlack(const QPixmap& src) {
+QPixmap tintPixmapColor(const QPixmap& src, const QColor& color) {
     QImage img = src.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const int r = color.red();
+    const int g = color.green();
+    const int b = color.blue();
     for (int y = 0; y < img.height(); ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
         for (int x = 0; x < img.width(); ++x) {
             const int a = qAlpha(line[x]);
             if (a == 0) continue;
-            line[x] = qRgba(0, 0, 0, a);
+            line[x] = qRgba((r * a) / 255, (g * a) / 255, (b * a) / 255, a);
         }
     }
-    return QPixmap::fromImage(img);
+    QPixmap out = QPixmap::fromImage(img);
+    out.setDevicePixelRatio(src.devicePixelRatio());
+    return out;
 }
 
 QCursor makeToolCursor(const QString& iconPath, const QCursor& fallback) {
-    QPixmap pm(iconPath);
-    if (!pm.isNull()) {
-        QPixmap scaled = pm.scaled(24, 24, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        QPixmap black = tintToBlack(scaled);
-        return QCursor(black, black.width() / 2, black.height() / 2);
+    constexpr int kLogicalSize = 32;
+    constexpr int kDpr = 2;
+    QSvgRenderer renderer(iconPath);
+    if (renderer.isValid()) {
+        QPixmap base(kLogicalSize * kDpr, kLogicalSize * kDpr);
+        base.fill(Qt::transparent);
+        base.setDevicePixelRatio(static_cast<qreal>(kDpr));
+        {
+            QPainter p(&base);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            renderer.render(&p, QRectF(2, 2, kLogicalSize - 4, kLogicalSize - 4));
+        }
+
+        // High-contrast light glyph with dark outline halo so it reads clearly on Dark and Light canvases
+        QPixmap halo = tintPixmapColor(base, QColor(15, 23, 42));
+        QPixmap fg   = tintPixmapColor(base, QColor(248, 250, 252));
+        QPixmap combined(kLogicalSize * kDpr, kLogicalSize * kDpr);
+        combined.fill(Qt::transparent);
+        combined.setDevicePixelRatio(static_cast<qreal>(kDpr));
+        {
+            QPainter p(&combined);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            static const QPointF offsets[] = {
+                {-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-0.75, -0.75}, {0.75, -0.75}, {-0.75, 0.75}, {0.75, 0.75}
+            };
+            for (const QPointF& off : offsets) p.drawPixmap(off, halo);
+            p.drawPixmap(QPointF(0, 0), fg);
+        }
+        return QCursor(combined, kLogicalSize / 2, kLogicalSize / 2);
     }
     return fallback;
 }

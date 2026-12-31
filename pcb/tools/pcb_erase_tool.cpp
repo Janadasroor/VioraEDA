@@ -9,15 +9,55 @@
 #include "pcb_commands.h"
 #include <QGraphicsScene>
 #include <QUndoStack>
+#include <QPainter>
+#include <QSvgRenderer>
 
 PCBEraseTool::PCBEraseTool(QObject* parent)
     : PCBTool("Erase", parent) {
 }
 
 QCursor PCBEraseTool::cursor() const {
-    // Cross cursor with a forbidden sign or custom eraser if possible
-    QPixmap pix(":/icons/tool_erase.svg");
-    return QCursor(pix.scaled(24, 24, Qt::KeepAspectRatio), 0, 24);
+    constexpr int kLogicalSize = 32;
+    constexpr int kDpr = 2;
+    QSvgRenderer renderer(QStringLiteral(":/icons/tool_erase.svg"));
+    if (renderer.isValid()) {
+        QPixmap base(kLogicalSize * kDpr, kLogicalSize * kDpr);
+        base.fill(Qt::transparent);
+        base.setDevicePixelRatio(static_cast<qreal>(kDpr));
+        {
+            QPainter painter(&base);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            renderer.render(&painter, QRectF(2, 2, kLogicalSize - 4, kLogicalSize - 4));
+        }
+
+        // Subtle light outer halo so dark-stroke SVGs stay legible on Dark canvas
+        QImage haloImg = base.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < haloImg.height(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(haloImg.scanLine(y));
+            for (int x = 0; x < haloImg.width(); ++x) {
+                const int a = (qAlpha(line[x]) * 200) / 255;
+                line[x] = a ? qRgba((248 * a) / 255, (250 * a) / 255, (252 * a) / 255, a) : 0;
+            }
+        }
+        QPixmap halo = QPixmap::fromImage(haloImg);
+        halo.setDevicePixelRatio(static_cast<qreal>(kDpr));
+
+        QPixmap combined(kLogicalSize * kDpr, kLogicalSize * kDpr);
+        combined.fill(Qt::transparent);
+        combined.setDevicePixelRatio(static_cast<qreal>(kDpr));
+        {
+            QPainter painter(&combined);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            static const QPointF offsets[] = {
+                {-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-0.75, -0.75}, {0.75, -0.75}, {-0.75, 0.75}, {0.75, 0.75}
+            };
+            for (const QPointF& off : offsets) painter.drawPixmap(off, halo);
+            painter.drawPixmap(QPointF(0, 0), base);
+        }
+        return QCursor(combined, 1, 30);
+    }
+    return QCursor(Qt::CrossCursor);
 }
 
 void PCBEraseTool::keyPressEvent(QKeyEvent* event) {
