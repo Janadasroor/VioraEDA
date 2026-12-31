@@ -35,6 +35,13 @@ void SchematicEditor::applyTheme() {
     for (auto it = m_toolActions.begin(); it != m_toolActions.end(); ++it) {
         if (it.value()) it.value()->setIcon(createComponentIcon(it.key()));
     }
+    for (QToolBar* tb : findChildren<QToolBar*>()) {
+        for (QAction* act : tb->actions()) {
+            if (!act) continue;
+            const QString key = act->data().toString();
+            if (!key.isEmpty()) act->setIcon(createComponentIcon(key));
+        }
+    }
 
     const QList<QAction*> actions = findChildren<QAction*>();
     for (QAction* action : actions) {
@@ -187,14 +194,42 @@ void SchematicEditor::applyTheme() {
             "QToolButton#MoreToolsButton:hover { background-color: %3; border-color: %4; }"
         ).arg(pillBg, border, moreHover, accent));
     }
+    const QString panelBg = theme->panelBackground().name();
+    const QString dockTitleBg = isLight ? "#f1f5f9" : (isEng ? "#0b1220" : "#161920");
+    const QString dockHoverBg = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#2d3340");
+
+    // 1px studio splitters + crisp dock tab strip across main window
+    QString mwExtra = QStringLiteral(
+        "QMainWindow::separator { background: @border; width: 1px; height: 1px; }"
+        "QMainWindow::separator:hover { background: @accent; }"
+        "QMainWindow > QTabBar::tab { background: @dockTitleBg; color: @muted; border: none; border-right: 1px solid @border; border-top: 1px solid @border; padding: 4px 8px; font-size: 10px; font-weight: 600; min-height: 20px; }"
+        "QMainWindow > QTabBar::tab:selected { background: @panelBg; color: @accent; border-bottom: 2px solid @accent; font-weight: 700; }"
+        "QMainWindow > QTabBar::tab:hover:!selected { color: @fg; }"
+    );
+    mwExtra.replace("@border", border).replace("@accent", accent).replace("@dockTitleBg", dockTitleBg)
+           .replace("@muted", muted).replace("@panelBg", panelBg).replace("@fg", fg);
+    setStyleSheet(styleSheet() + QStringLiteral("\n") + mwExtra);
+
+    QString studioDockCss = QStringLiteral(
+        "QDockWidget { background: @panelBg; border: none; color: @fg; }"
+        "QWidget#studioDockTitle { background: @dockTitleBg; border-bottom: 1px solid @border; min-height: 28px; max-height: 28px; }"
+        "QLabel#studioDockTitleLabel { background: transparent; color: @muted; font-size: 10px; font-weight: 700; letter-spacing: 0.9px; padding: 0; margin: 0; }"
+        "QToolButton#studioDockCloseBtn { background: transparent; border: none; border-radius: 3px; color: @muted; font-size: 14px; font-weight: 600; padding: 0; }"
+        "QToolButton#studioDockCloseBtn:hover { background: @dockHoverBg; color: @fg; }"
+        "QTreeWidget, QListWidget { border: none; }"
+    );
+    studioDockCss.replace("@panelBg", panelBg).replace("@dockTitleBg", dockTitleBg)
+                 .replace("@border", border).replace("@muted", muted)
+                 .replace("@dockHoverBg", dockHoverBg).replace("@fg", fg);
+
     for (auto dock : findChildren<QDockWidget*>()) {
-        dock->setStyleSheet(theme->dockStylesheet() + QStringLiteral(" QTreeWidget, QListWidget { border: none; }"));
+        dock->setStyleSheet(studioDockCss);
         
         // Find scroll areas inside docks and update them
         for (auto scroll : dock->findChildren<QScrollArea*>()) {
-            scroll->setStyleSheet(QString("QScrollArea { background-color: %1; border: none; }").arg(theme->panelBackground().name()));
+            scroll->setStyleSheet(QString("QScrollArea { background-color: %1; border: none; }").arg(panelBg));
             if (scroll->widget()) {
-                scroll->widget()->setStyleSheet(QString("background-color: %1; border: none;").arg(theme->panelBackground().name()));
+                scroll->widget()->setStyleSheet(QString("background-color: %1; border: none;").arg(panelBg));
             }
         }
     }

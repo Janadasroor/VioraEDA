@@ -103,9 +103,9 @@ QIcon SchematicEditor::getThemeIcon(const QString& path) {
     const bool isLight = theme && theme->type() == PCBTheme::Light;
     const QColor fgColor = theme ? theme->textColor() : QColor("#e2e8f0");
 
-    // Multi-color probe/instrument icons keep their native palette
+    // Multi-color instrument icons keep their native palette (studio probes & scissors use duotone tinting)
     static const QStringList multiColorIcons = {
-        "probe", "ammeter", "voltmeter", "power_meter", "scissor", "n-v-probe", "p-v-probe"
+        "ammeter", "voltmeter", "power_meter", "n-v-probe", "p-v-probe"
     };
     bool isNativeMulti = false;
     for (const auto& tag : multiColorIcons) {
@@ -259,7 +259,9 @@ QIcon SchematicEditor::createComponentIcon(const QString& name) {
     QPen pen(color, 2);
     painter.setPen(pen);
 
-    if (name == "Select") {
+    if (name == "Hand") {
+        return getThemeIcon(":/icons/tool_hand.svg");
+    } else if (name == "Select") {
         return getThemeIcon(":/icons/tool_select.svg");
     } else if (name == "Zoom Area") {
         return getThemeIcon(":/icons/tool_zoom_area.svg");
@@ -1427,10 +1429,39 @@ void SchematicEditor::createDockWidgets() {
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
     setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks | QMainWindow::AllowTabbedDocks | QMainWindow::GroupedDragging);
 
+    auto makeStudioDockTitle = [this](QDockWidget* dock, const QString& title, bool closable) {
+        auto* bar = new QWidget(dock);
+        bar->setObjectName("studioDockTitle");
+        bar->setMinimumHeight(28);
+        bar->setFixedHeight(28);
+        bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto* lay = new QHBoxLayout(bar);
+        lay->setContentsMargins(10, 4, 6, 4);
+        lay->setSpacing(4);
+        auto* lbl = new QLabel(title.toUpper(), bar);
+        lbl->setObjectName("studioDockTitleLabel");
+        lbl->setMinimumHeight(18);
+        lbl->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+        lay->addWidget(lbl);
+        lay->addStretch();
+        if (closable) {
+            auto* closeBtn = new QToolButton(bar);
+            closeBtn->setObjectName("studioDockCloseBtn");
+            closeBtn->setText(QString::fromUtf8("×"));
+            closeBtn->setFixedSize(18, 18);
+            closeBtn->setToolTip("Close panel");
+            closeBtn->setCursor(Qt::PointingHandCursor);
+            connect(closeBtn, &QToolButton::clicked, dock, &QDockWidget::close);
+            lay->addWidget(closeBtn);
+        }
+        dock->setTitleBarWidget(bar);
+    };
+
     // === Component Library Dock ===
-    m_componentDock = new QDockWidget("Components", this);
+    m_componentDock = new QDockWidget("Parts", this);
     m_componentDock->setObjectName("ComponentDock");
     m_componentDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    makeStudioDockTitle(m_componentDock, "Components", false);
 
     m_componentsPanel = new SchematicComponentsWidget(this);
 
@@ -1464,14 +1495,15 @@ void SchematicEditor::createDockWidgets() {
     connect(m_componentsPanel, &SchematicComponentsWidget::modelAssignmentRequested, this, &SchematicEditor::onAssignModel);
 
     m_componentDock->setWidget(m_componentsPanel);
-    m_componentDock->setMinimumWidth(260);
+    m_componentDock->setMinimumWidth(220);
     m_componentDock->setMaximumWidth(800);
     addDockWidget(Qt::LeftDockWidgetArea, m_componentDock);
 
     // === Project Explorer Dock ===
-    m_projectExplorerDock = new QDockWidget("Explorer", this);
+    m_projectExplorerDock = new QDockWidget("Files", this);
     m_projectExplorerDock->setObjectName("ProjectExplorerDock");
     m_projectExplorerDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    makeStudioDockTitle(m_projectExplorerDock, "Explorer", false);
     
     m_projectExplorer = new ProjectExplorerWidget(this);
     
@@ -1483,9 +1515,10 @@ void SchematicEditor::createDockWidgets() {
     m_projectExplorerDock->raise(); // Show explorer by default
 
     // === ERC Results Dock ===
-    m_ercDock = new QDockWidget("ERC Results", this);
+    m_ercDock = new QDockWidget("ERC", this);
     m_ercDock->setObjectName("ERCDock");
     m_ercDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_ercDock, "ERC Results", true);
     
     QWidget* ercContainer = new QWidget(this);
     QVBoxLayout* ercLayout = new QVBoxLayout(ercContainer);
@@ -1563,9 +1596,10 @@ void SchematicEditor::createDockWidgets() {
     connect(clearIgnoredBtn, &QPushButton::clicked, this, &SchematicEditor::onClearErcExclusions);
     
     // === Gemini AI Dock ===
-    m_geminiDock = new QDockWidget("viospice AI Co-Pilot", this);
+    m_geminiDock = new QDockWidget("AI", this);
     m_geminiDock->setObjectName("GeminiDock");
     m_geminiDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_geminiDock, "AI Co-Pilot", true);
     QScrollArea* geminiScroll = new QScrollArea(this);
     geminiScroll->setWidgetResizable(true);
     geminiScroll->setFrameShape(QFrame::NoFrame);
@@ -1594,9 +1628,10 @@ void SchematicEditor::createDockWidgets() {
     m_componentDock->raise();
 
     // === Sheet Hierarchy Dock ===
-    m_hierarchyDock = new QDockWidget("Sheet Hierarchy", this);
+    m_hierarchyDock = new QDockWidget("Sheets", this);
     m_hierarchyDock->setObjectName("HierarchyDock");
     m_hierarchyDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_hierarchyDock, "Hierarchy", true);
 
     QWidget* hierarchyContainer = new QWidget(this);
     QVBoxLayout* hierarchyLayout = new QVBoxLayout(hierarchyContainer);
@@ -1722,24 +1757,15 @@ void SchematicEditor::createDockWidgets() {
     m_componentDock->raise(); // Show components by default
 
     // === Source Control Dock ===
-    m_sourceControlDock = new QDockWidget("Source Control", this);
+    m_sourceControlDock = new QDockWidget("Git", this);
     m_sourceControlDock->setObjectName("SourceControlDock");
     m_sourceControlDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_sourceControlDock, "Source Control", true);
     m_sourceControlPanel = new SourceControlPanel(this);
     m_sourceControlDock->setWidget(m_sourceControlPanel);
     addDockWidget(Qt::RightDockWidgetArea, m_sourceControlDock);
     tabifyDockWidget(m_ercDock, m_sourceControlDock);
     m_sourceControlDock->raise();
-
-    if (ThemeManager::theme()) {
-        m_sourceControlDock->setStyleSheet(QString(
-            "QDockWidget { border: none; }"
-            "QDockWidget::title { background: %1; color: %2; padding: 6px; border-bottom: 1px solid %3; font-weight: bold; }"
-        ).arg(ThemeManager::theme()->panelBackground().name(),
-              ThemeManager::theme()->textColor().name(),
-              ThemeManager::theme()->panelBorder().name()));
-    }
-
 
     // Stack the left docks
     tabifyDockWidget(m_componentDock, m_hierarchyDock);
@@ -1751,17 +1777,7 @@ void SchematicEditor::createDockWidgets() {
     m_oscilloscopeDock->setObjectName("AnalogOscilloscopeDock");
     m_oscilloscopeDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     m_oscilloscopeDock->setAllowedAreas(Qt::AllDockWidgetAreas);
-
-    if (ThemeManager::theme()) {
-        m_oscilloscopeDock->setStyleSheet(QString(
-            "QDockWidget { border: 1px solid %3; }"
-            "QDockWidget::title { background: %1; color: %2; padding: 6px; border-bottom: 1px solid %3; font-weight: bold; }"
-            "QDockWidget::close-button, QDockWidget::float-button { border: none; background: transparent; padding: 2px; border-radius: 3px; }"
-            "QDockWidget::close-button:hover, QDockWidget::float-button:hover { background: rgba(255, 255, 255, 0.15); }"
-        ).arg(ThemeManager::theme()->panelBackground().name(), 
-              ThemeManager::theme()->textColor().name(),
-              ThemeManager::theme()->panelBorder().name()));
-    }
+    makeStudioDockTitle(m_oscilloscopeDock, "Waveforms", true);
     
     m_oscilloscopeDock->setMinimumHeight(200);
     m_oscilloscopeDock->setMinimumWidth(0);
@@ -3480,22 +3496,15 @@ void SchematicEditor::setupCanvasHud() {
     zInBtn->setCursor(Qt::PointingHandCursor);
     connect(zInBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomIn);
 
-    auto* ercBtn = new QPushButton("ERC", m_canvasHudBottom);
-    ercBtn->setToolTip("Run Electrical Rules Check");
-    ercBtn->setCursor(Qt::PointingHandCursor);
-    connect(ercBtn, &QPushButton::clicked, this, &SchematicEditor::onRunERC);
-
-    auto* runBtn = new QPushButton("▶ Run", m_canvasHudBottom);
-    runBtn->setObjectName("hudRunBtn");
-    runBtn->setToolTip("Run SPICE Simulation (F8)");
-    runBtn->setCursor(Qt::PointingHandCursor);
-    connect(runBtn, &QPushButton::clicked, this, &SchematicEditor::onRunSimulation);
+    auto* fitBtn = new QPushButton("Fit", m_canvasHudBottom);
+    fitBtn->setToolTip("Fit Sheet in View");
+    fitBtn->setCursor(Qt::PointingHandCursor);
+    connect(fitBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomFit);
 
     botLay->addWidget(zOutBtn);
     botLay->addWidget(zFitBtn);
     botLay->addWidget(zInBtn);
-    botLay->addWidget(ercBtn);
-    botLay->addWidget(runBtn);
+    botLay->addWidget(fitBtn);
     m_canvasHudBottom->adjustSize();
     m_canvasHudBottom->show();
 
@@ -3539,7 +3548,7 @@ void SchematicEditor::setupCanvasHud() {
     m_hudDistributeVBtn = makeAlignBtn(":/icons/tool_distribute_v.svg", "Distribute Vertically (3+ items)",   &SchematicEditor::onDistributeV);
 
     m_canvasHudAlign->adjustSize();
-    m_canvasHudAlign->show();
+    m_canvasHudAlign->hide();
 
     auto attachShadow = [](QWidget* w) {
         auto* fx = new QGraphicsDropShadowEffect(w);
@@ -3606,6 +3615,7 @@ void SchematicEditor::updateAlignHudState() {
     if (m_hudAlignBottomBtn) m_hudAlignBottomBtn->setEnabled(canAlign);
     if (m_hudDistributeHBtn) m_hudDistributeHBtn->setEnabled(canDist);
     if (m_hudDistributeVBtn) m_hudDistributeVBtn->setEnabled(canDist);
+    m_canvasHudAlign->setVisible(canAlign);
     repositionCanvasHud();
 }
 
@@ -3613,17 +3623,17 @@ void SchematicEditor::attachCanvasHudToActiveView() {
     if (!m_view || !m_view->viewport()) return;
     QWidget* vp = m_view->viewport();
     vp->installEventFilter(this);
-    auto reparentHud = [vp](QFrame* hud) {
+    auto reparentHud = [vp](QFrame* hud, bool showNow) {
         if (!hud) return;
         if (hud->parentWidget() != vp) {
             hud->setParent(vp);
         }
-        hud->show();
+        if (showNow) hud->show();
         hud->raise();
     };
-    reparentHud(m_canvasHudTop);
-    reparentHud(m_canvasHudBottom);
-    reparentHud(m_canvasHudAlign);
+    reparentHud(m_canvasHudTop, true);
+    reparentHud(m_canvasHudBottom, true);
+    reparentHud(m_canvasHudAlign, false);
     connect(m_view, &SchematicView::transformationChanged, this, &SchematicEditor::updateZoomHud, Qt::UniqueConnection);
     updateCanvasHudInfo();
     updateAlignHudState();
