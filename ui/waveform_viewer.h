@@ -17,6 +17,8 @@
 #include <QComboBox>
 class QTableWidget;
 class QFrame;
+class QToolButton;
+class QDialog;
 #include <QtCharts/QChart>
 #include <QStack>
 #include <QSplitter>
@@ -210,6 +212,7 @@ private Q_SLOTS:
     void refreshMeasurementsTable();
     void onExportMeasCsvRequested();
     void onCopyMeasTsvRequested();
+    void onToggleMeasPopOut();
     void exportImage();
     void onExpressionSubmitted(const QString &expression, const QColor &color = QColor(), const QString &targetName = QString());
     void onLegendCtrlClicked(const QString &seriesName);
@@ -239,6 +242,11 @@ private:
     QAction *m_stepFilterComboAction = nullptr;
     QString m_selectedStepFilter; // empty = All Steps
     void refreshStepFilterOptions();
+    QSplitter *m_measSplitter = nullptr;
+    QAction *m_measAction = nullptr;
+    QToolButton *m_measPopoutBtn = nullptr;
+    QDialog *m_measPopoutDialog = nullptr;
+    bool m_measPoppedOut = false;
     QFrame *m_measDock = nullptr;
     QTableWidget *m_measTable = nullptr;
     QComboBox *m_measSignalCombo = nullptr;

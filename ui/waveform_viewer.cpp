@@ -1179,9 +1179,9 @@ void WaveformViewer::setupUi() {
     toolbar->addAction("Diff", QKeySequence(), this, &WaveformViewer::onSubtractRequested);
     toolbar->addAction("RMS", QKeySequence(), this, &WaveformViewer::onAddRmsTraceRequested);
     toolbar->addAction("FFT", QKeySequence(), this, &WaveformViewer::onFftRequested);
-    auto *measAct = toolbar->addAction(".meas", QKeySequence(), this, &WaveformViewer::onToggleMeasDock);
-    measAct->setCheckable(true);
-    measAct->setToolTip("Toggle interactive .meas auto-measurement table across .step runs");
+    m_measAction = toolbar->addAction(".meas", QKeySequence(), this, &WaveformViewer::onToggleMeasDock);
+    m_measAction->setCheckable(true);
+    m_measAction->setToolTip("Toggle interactive .meas auto-measurement table across .step runs");
     toolbar->addAction("Save", QKeySequence(), this, &WaveformViewer::exportImage);
     toolbar->addSeparator();
     auto *cursorAct = toolbar->addAction("Cursors", QKeySequence(), this, &WaveformViewer::toggleCursors);
@@ -1221,6 +1221,16 @@ void WaveformViewer::setupUi() {
 
     layout->addWidget(toolbar);
 
+    m_measSplitter = new QSplitter(Qt::Vertical, this);
+    m_measSplitter->setObjectName("waveformMeasSplitter");
+    m_measSplitter->setHandleWidth(4);
+    m_measSplitter->setChildrenCollapsible(false);
+
+    auto *plotSection = new QWidget(m_measSplitter);
+    auto *plotSectionLayout = new QVBoxLayout(plotSection);
+    plotSectionLayout->setContentsMargins(0, 0, 0, 0);
+    plotSectionLayout->setSpacing(0);
+
     auto *mainArea = new QHBoxLayout();
     m_nodeList = new QListWidget(this);
     m_nodeList->setSelectionMode(QAbstractItemView::MultiSelection);
@@ -1253,7 +1263,7 @@ void WaveformViewer::setupUi() {
     m_splitter->setHandleWidth(1);
     mainArea->addWidget(m_splitter, 1);
 
-    layout->addLayout(mainArea);
+    plotSectionLayout->addLayout(mainArea, 1);
  
     // Wrap legend in a scroll area to prevent window growth
     QScrollArea* legendScroll = new QScrollArea(this);
@@ -1275,13 +1285,14 @@ void WaveformViewer::setupUi() {
     m_legendLayout->addStretch();
 
     legendScroll->setWidget(m_legendContainer);
-    layout->addWidget(legendScroll);
+    plotSectionLayout->addWidget(legendScroll);
+    m_measSplitter->addWidget(plotSection);
 
     // Collapsible SPICE .meas Auto-Measurement Table Dock
-    m_measDock = new QFrame(this);
+    m_measDock = new QFrame(m_measSplitter);
     m_measDock->setObjectName("waveformMeasDock");
     m_measDock->setFrameShape(QFrame::StyledPanel);
-    m_measDock->setFixedHeight(215);
+    m_measDock->setMinimumHeight(88);
     m_measDock->hide();
     auto *measLayout = new QVBoxLayout(m_measDock);
     measLayout->setContentsMargins(8, 5, 8, 5);
@@ -1342,6 +1353,13 @@ void WaveformViewer::setupUi() {
     connect(exportCsvBtn, &QToolButton::clicked, this, &WaveformViewer::onExportMeasCsvRequested);
     measHeader->addWidget(exportCsvBtn);
 
+    m_measPopoutBtn = new QToolButton(m_measDock);
+    m_measPopoutBtn->setObjectName("waveformMeasPopoutBtn");
+    m_measPopoutBtn->setText("Pop Out");
+    m_measPopoutBtn->setToolTip("Detach .meas table into a floating window to keep full waveform height");
+    connect(m_measPopoutBtn, &QToolButton::clicked, this, &WaveformViewer::onToggleMeasPopOut);
+    measHeader->addWidget(m_measPopoutBtn);
+
     measLayout->addLayout(measHeader);
 
     m_measTable = new QTableWidget(0, 13, m_measDock);
@@ -1369,7 +1387,10 @@ void WaveformViewer::setupUi() {
         }
     });
     measLayout->addWidget(m_measTable, 1);
-    layout->addWidget(m_measDock);
+    m_measSplitter->addWidget(m_measDock);
+    m_measSplitter->setStretchFactor(0, 4);
+    m_measSplitter->setStretchFactor(1, 1);
+    layout->addWidget(m_measSplitter, 1);
  
     auto *footer = new QHBoxLayout();
     m_coordLabel = new QLabel("Ready");
@@ -1392,6 +1413,12 @@ void WaveformViewer::setupStyle() {
     const QString accent = theme ? theme->accentColor().name() : "#2563eb";
     const QString hover = isDark ? "#333333" : "#e5e7eb";
 
+    if (m_measSplitter) {
+        m_measSplitter->setStyleSheet(QString(
+            "QSplitter#waveformMeasSplitter::handle { background: %1; }"
+            "QSplitter#waveformMeasSplitter::handle:hover { background: %2; }"
+        ).arg(border, accent));
+    }
     if (m_measDock) {
         const QString altRow = isDark ? "#1a1d24" : "#f8fafc";
         const QString hdrBg = isDark ? "#1e222b" : "#e2e8f0";
@@ -4550,10 +4577,89 @@ void WaveformViewer::onStepFilterChanged(int index) {
 
 void WaveformViewer::onToggleMeasDock(bool checked) {
     if (!m_measDock) return;
+    if (m_measPoppedOut && m_measPopoutDialog) {
+        m_measPopoutDialog->setVisible(checked);
+        m_measDock->setVisible(checked);
+        if (checked) {
+            m_measPopoutDialog->raise();
+            refreshMeasSelectors();
+            refreshMeasurementsTable();
+        }
+        return;
+    }
+
     m_measDock->setVisible(checked);
     if (checked) {
+        if (m_measSplitter) {
+            const int totalH = std::max(320, m_measSplitter->height() > 0 ? m_measSplitter->height() : height() - 64);
+            const int dockH = std::clamp(138, 96, totalH / 3);
+            m_measSplitter->setSizes({std::max(180, totalH - dockH), dockH});
+        }
         refreshMeasSelectors();
         refreshMeasurementsTable();
+    }
+}
+
+void WaveformViewer::onToggleMeasPopOut() {
+    if (!m_measDock || !m_measSplitter) return;
+
+    if (!m_measPoppedOut) {
+        // Detach m_measDock into a floating non-modal tool dialog so the waveform keeps 100% height
+        if (!m_measPopoutDialog) {
+            m_measPopoutDialog = new QDialog(this, Qt::Window);
+            m_measPopoutDialog->setObjectName("waveformMeasPopoutDialog");
+            m_measPopoutDialog->setWindowTitle("SPICE .meas Auto-Measurement Table");
+            auto *dl = new QVBoxLayout(m_measPopoutDialog);
+            dl->setContentsMargins(0, 0, 0, 0);
+            dl->setSpacing(0);
+            connect(m_measPopoutDialog, &QDialog::finished, this, [this](int) {
+                if (m_measPoppedOut) {
+                    // Re-dock cleanly when floating dialog is closed and uncheck toolbar toggle
+                    m_measPoppedOut = false;
+                    m_measDock->setParent(m_measSplitter);
+                    m_measSplitter->addWidget(m_measDock);
+                    m_measDock->hide();
+                    if (m_measPopoutBtn) {
+                        m_measPopoutBtn->setText("Pop Out");
+                        m_measPopoutBtn->setToolTip("Detach .meas table into a floating window to keep full waveform height");
+                    }
+                    if (m_measAction) {
+                        m_measAction->blockSignals(true);
+                        m_measAction->setChecked(false);
+                        m_measAction->blockSignals(false);
+                    }
+                }
+            });
+        }
+        m_measPoppedOut = true;
+        m_measDock->setParent(m_measPopoutDialog);
+        if (auto *dl = m_measPopoutDialog->layout()) {
+            dl->addWidget(m_measDock);
+        }
+        m_measDock->show();
+        if (m_measPopoutBtn) {
+            m_measPopoutBtn->setText("Dock");
+            m_measPopoutBtn->setToolTip("Re-dock .meas table below the waveform");
+        }
+        m_measPopoutDialog->resize(1040, 260);
+        m_measPopoutDialog->show();
+        m_measPopoutDialog->raise();
+    } else {
+        // Re-dock into m_measSplitter
+        m_measPoppedOut = false;
+        if (m_measPopoutDialog) {
+            m_measPopoutDialog->hide();
+        }
+        m_measDock->setParent(m_measSplitter);
+        m_measSplitter->addWidget(m_measDock);
+        m_measDock->show();
+        if (m_measPopoutBtn) {
+            m_measPopoutBtn->setText("Pop Out");
+            m_measPopoutBtn->setToolTip("Detach .meas table into a floating window to keep full waveform height");
+        }
+        const int totalH = std::max(320, m_measSplitter->height() > 0 ? m_measSplitter->height() : height() - 64);
+        const int dockH = std::clamp(138, 96, totalH / 3);
+        m_measSplitter->setSizes({std::max(180, totalH - dockH), dockH});
     }
 }
 
