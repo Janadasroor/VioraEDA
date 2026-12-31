@@ -206,8 +206,6 @@ void SimulationPanel::plotBuiltinResults(const SimResults& results) {
     m_signalList->blockSignals(true);
     m_signalList->clear();
     if (m_measurementsTable) m_measurementsTable->setRowCount(0);
-    if (m_efficiencyTable) m_efficiencyTable->setRowCount(0);
-    if (m_efficiencySummaryLabel) m_efficiencySummaryLabel->setText("No efficiency summary available for this run.");
 
     if (results.waveforms.empty()) {
         if (m_designExplorerPanel) m_designExplorerPanel->updateResults(results);
@@ -479,36 +477,34 @@ void SimulationPanel::plotBuiltinResults(const SimResults& results) {
             avgVal = sum / static_cast<double>(wave.yData.size());
         }
 
-        // Spectrum needs a usable time base: gate on the common prefix length
-        // (ragged waves must not index past either axis) and require a
-        // positive span — otherwise sampleRate divides by zero or back() on
-        // an empty/singleton x is UB.
-        const size_t specN = std::min(wave.xData.size(), wave.yData.size());
-        if (buildSpectrumChart && !showSteppedMeasurementPlot && results.analysisType == SimAnalysisType::Transient &&
-            specN >= 64 && wave.xData[specN - 1] > wave.xData.front()) {
-            int nfft = 1024;
-            std::vector<double> resampled = SimMath::resample(wave.xData, wave.yData, nfft);
-            std::vector<std::complex<double>> complexIn(nfft);
-            for(int i=0; i<nfft; ++i) complexIn[i] = resampled[i];
-            auto complexOut = SimMath::fft(complexIn);
-            QLineSeries* specSeries = new QLineSeries();
-            specSeries->setUseOpenGL(shouldUseOpenGLRendering());
-            specSeries->setName(waveName);
-            specSeries->setPen(QPen(waveColor, 1.5));
-            double sampleRate = (double)(nfft - 1) / (wave.xData[specN - 1] - wave.xData.front());
-            for (int i = 0; i < nfft / 2; ++i) {
-                double freq = i * sampleRate / nfft;
-                double mag = 2.0 * std::abs(complexOut[i]) / nfft;
-                if (i == 0) mag /= 2.0;
-                specSeries->append(freq, 20.0 * std::log10(std::max(mag, 1e-9)));
-            }
-            m_spectrumChart->addSeries(specSeries);
-        }
+
 
 
         if (m_measurementsTable) {
             addMeasurementTableRow(waveName, waveColor, wave, results.analysisType,
                                    minVal, maxVal, avgVal);
+        }
+    }
+
+    // Overlay previous run traces onto WaveformViewer when enabled
+    if (m_overlayPreviousRun && m_overlayPreviousRun->isChecked() && m_hasPreviousResults && m_waveformViewer) {
+        for (const auto& wave : m_previousResults.waveforms) {
+            const QString rawPrev = QString::fromStdString(wave.name);
+            const QString prevName = resolveLiveSignalName(m_signalList, rawPrev);
+            bool isCheckedNow = false;
+            for (const QString& s : m_persistentCheckedSignals) {
+                if (signalMatches(s, prevName) || signalMatches(prevName, s)) {
+                    isCheckedNow = true;
+                    break;
+                }
+            }
+            if (!isCheckedNow) continue;
+            const QString label = "Prev: " + prevName;
+            m_waveformViewer->addSignal(label,
+                                        QVector<double>(wave.xData.begin(), wave.xData.end()),
+                                        QVector<double>(wave.yData.begin(), wave.yData.end()),
+                                        QColor("#94a3b8"));
+            m_waveformViewer->setSignalChecked(label, true);
         }
     }
 
@@ -521,33 +517,14 @@ void SimulationPanel::plotBuiltinResults(const SimResults& results) {
         m_waveformViewer->endBatchUpdate();
     }
 
-    if (buildStandardChart && m_overlayPreviousRun && m_overlayPreviousRun->isChecked() && m_hasPreviousResults) {
-        for (const auto& wave : m_previousResults.waveforms) {
-            const QString prevName = QString::fromStdString(wave.name);
-            if (currentWaveNames.contains(prevName)) {
-                QLineSeries* prevSeries = new QLineSeries();
-                prevSeries->setName("Prev: " + prevName);
-                prevSeries->setPen(QPen(QColor("#94a3b8"), 1.1, Qt::DashLine));
-                prevSeries->replace(decimateMinMaxBuckets(wave.xData, wave.yData, 3000));
-                m_chart->addSeries(prevSeries);
-                prevSeries->attachAxis(axisX);
-                prevSeries->attachAxis(axisYBase);
-            }
-        }
+    if (m_signalFilterEdit && !m_signalFilterEdit->text().isEmpty()) {
+        filterSignalList(m_signalFilterEdit->text());
     }
 
     if (m_designExplorerPanel) m_designExplorerPanel->updateResults(results);
-    if (buildSpectrumChart && showSteppedMeasurementPlot) {
-        // Stepped measurement plot is now handled by the design explorer panel
-    } else if (buildSpectrumChart && !m_spectrumChart->series().isEmpty()) {
-        QValueAxis* axisFreq = new QValueAxis();
-        axisFreq->setTitleText("Frequency (Hz)");
-        m_spectrumChart->addAxis(axisFreq, Qt::AlignBottom);
-        for(auto* s : m_spectrumChart->series()) s->attachAxis(axisFreq);
-        QValueAxis* axisMag = new QValueAxis();
-        axisMag->setTitleText("Magnitude (dB)");
-        m_spectrumChart->addAxis(axisMag, Qt::AlignLeft);
-        for(auto* s : m_spectrumChart->series()) s->attachAxis(axisMag);
+    m_spectrumDirty = true;
+    if (buildSpectrumChart && !showSteppedMeasurementPlot) {
+        rebuildSpectrumChart(results);
     }
 
     if (m_measurementsTable && !results.measurements.empty()) {
@@ -568,8 +545,9 @@ void SimulationPanel::plotBuiltinResults(const SimResults& results) {
             m_measurementsTable->setItem(row, 1, new QTableWidgetItem(formatMeasuredNumber(results, entry.fullName, entry.baseName, entry.value)));
             m_measurementsTable->setItem(row, 2, new QTableWidgetItem("-"));
             m_measurementsTable->setItem(row, 3, new QTableWidgetItem("-"));
-            m_measurementsTable->setItem(row, 4, new QTableWidgetItem(entry.stepLabel.isEmpty() ? "-" : entry.stepLabel));
-            m_measurementsTable->setItem(row, 5, new QTableWidgetItem("-"));
+            m_measurementsTable->setItem(row, 4, new QTableWidgetItem("-"));
+            m_measurementsTable->setItem(row, 5, new QTableWidgetItem(entry.stepLabel.isEmpty() ? "-" : entry.stepLabel));
+            m_measurementsTable->setItem(row, 6, new QTableWidgetItem("-"));
         }
     }
 
@@ -725,6 +703,10 @@ QWidget* SimulationPanel::getOscilloscopeContainer() const {
 
 void SimulationPanel::detachOscilloscopeContainerForDock() {
     if (!m_scopeContainer || !m_viewTabs) return;
+    if (m_waveformViewer) {
+        m_waveformViewer->setNodeListVisible(true);
+        m_waveformViewer->setSourceLabelVisible(true);
+    }
     const int idx = m_viewTabs->indexOf(m_scopeContainer);
     if (idx >= 0) {
         m_viewTabs->removeTab(idx);
@@ -733,8 +715,102 @@ void SimulationPanel::detachOscilloscopeContainerForDock() {
 
 void SimulationPanel::reclaimOscilloscopeContainer() {
     if (!m_scopeContainer || !m_viewTabs) return;
+    if (m_waveformViewer) {
+        m_waveformViewer->setNodeListVisible(false);
+        m_waveformViewer->setSourceLabelVisible(false);
+    }
     if (m_viewTabs->indexOf(m_scopeContainer) >= 0) return;
     m_viewTabs->insertTab(0, m_scopeContainer, QStringLiteral("Waves"));
+}
+
+void SimulationPanel::rebuildSpectrumChart(const SimResults& results) {
+    m_spectrumDirty = false;
+    if (!m_spectrumChart) return;
+    if (hasPlottableSteppedMeasurements(results.measurements)) return;
+
+    const auto oldSeries = m_spectrumChart->series();
+    for (auto* s : oldSeries) {
+        m_spectrumChart->removeSeries(s);
+        s->deleteLater();
+    }
+    const auto oldAxes = m_spectrumChart->axes();
+    for (auto* a : oldAxes) {
+        m_spectrumChart->removeAxis(a);
+        a->deleteLater();
+    }
+
+    if (results.analysisType != SimAnalysisType::Transient || results.waveforms.empty()) return;
+
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QColor axisText = isLight ? QColor("#334155") : QColor("#cbd5e1");
+    const QColor gridColor = isLight ? QColor("#e2e8f0") : QColor("#1f2430");
+
+    // Prefer checked signals; fall back to first 4 if none checked
+    QVector<const SimWaveform*> selected;
+    for (const auto& wave : results.waveforms) {
+        const QString wName = QString::fromStdString(wave.name);
+        for (const QString& checked : m_persistentCheckedSignals) {
+            if (signalMatches(checked, wName) || signalMatches(wName, checked)) {
+                selected.append(&wave);
+                break;
+            }
+        }
+    }
+    if (selected.isEmpty()) {
+        for (size_t i = 0; i < std::min<size_t>(4, results.waveforms.size()); ++i) {
+            selected.append(&results.waveforms[i]);
+        }
+    }
+
+    constexpr double kTwoPi = 6.28318530717958647692;
+    for (const SimWaveform* wave : selected) {
+        const size_t specN = std::min(wave->xData.size(), wave->yData.size());
+        if (specN < 64 || wave->xData[specN - 1] <= wave->xData.front()) continue;
+
+        const int nfft = 1024;
+        std::vector<double> resampled = SimMath::resample(wave->xData, wave->yData, nfft);
+        // Apply Hann window with coherent gain compensation (2.0x) to suppress spectral leakage
+        std::vector<std::complex<double>> complexIn(nfft);
+        for (int i = 0; i < nfft; ++i) {
+            const double w = 0.5 * (1.0 - std::cos(kTwoPi * i / (nfft - 1)));
+            complexIn[i] = resampled[i] * w;
+        }
+        auto complexOut = SimMath::fft(complexIn);
+
+        const QString waveName = QString::fromStdString(wave->name);
+        auto* specSeries = new QLineSeries();
+        specSeries->setUseOpenGL(shouldUseOpenGLRendering());
+        specSeries->setName(waveName);
+        specSeries->setPen(QPen(WaveformViewer::stableSignalColor(waveName), 1.6));
+
+        const double sampleRate = static_cast<double>(nfft - 1) / (wave->xData[specN - 1] - wave->xData.front());
+        for (int i = 0; i < nfft / 2; ++i) {
+            const double freq = i * sampleRate / nfft;
+            double mag = 4.0 * std::abs(complexOut[i]) / nfft; // 2x single-sided * 2x Hann gain
+            if (i == 0) mag *= 0.5;
+            specSeries->append(freq, 20.0 * std::log10(std::max(mag, 1e-9)));
+        }
+        m_spectrumChart->addSeries(specSeries);
+    }
+
+    if (!m_spectrumChart->series().isEmpty()) {
+        auto* axisFreq = new QValueAxis();
+        axisFreq->setTitleText("Frequency (Hz)");
+        axisFreq->setTitleBrush(QBrush(axisText));
+        axisFreq->setLabelsColor(axisText);
+        axisFreq->setGridLinePen(QPen(gridColor, 1, Qt::DotLine));
+        m_spectrumChart->addAxis(axisFreq, Qt::AlignBottom);
+        for (auto* s : m_spectrumChart->series()) s->attachAxis(axisFreq);
+
+        auto* axisMag = new QValueAxis();
+        axisMag->setTitleText("Magnitude (dB, Hann)");
+        axisMag->setTitleBrush(QBrush(axisText));
+        axisMag->setLabelsColor(axisText);
+        axisMag->setGridLinePen(QPen(gridColor, 1, Qt::DotLine));
+        m_spectrumChart->addAxis(axisMag, Qt::AlignLeft);
+        for (auto* s : m_spectrumChart->series()) s->attachAxis(axisMag);
+    }
 }
 
 QString SimulationPanel::formatFrequency(double freq) const {
@@ -742,4 +818,22 @@ QString SimulationPanel::formatFrequency(double freq) const {
     if (freq >= 1e6) return QString::number(freq / 1e6, 'g', 4) + " MHz";
     if (freq >= 1e3) return QString::number(freq / 1e3, 'g', 4) + " kHz";
     return QString::number(freq, 'g', 4) + " Hz";
+}
+
+QString SimulationPanel::formatSIWithUnit(double val, const QString& unit) const {
+    if (!std::isfinite(val)) return QString("-");
+    const double a = std::abs(val);
+    if (a < 1e-18) return QString("0") + (unit.isEmpty() ? QString() : " " + unit);
+    static const struct { double scale; const char* sym; } kUnits[] = {
+        {1e12, "T"}, {1e9, "G"}, {1e6, "M"}, {1e3, "k"},
+        {1.0, ""},
+        {1e-3, "m"}, {1e-6, "µ"}, {1e-9, "n"}, {1e-12, "p"}, {1e-15, "f"}
+    };
+    for (const auto& u : kUnits) {
+        if (a >= u.scale * 0.999) {
+            QString num = QString::number(val / u.scale, 'g', 4);
+            return num + " " + QString::fromUtf8(u.sym) + unit;
+        }
+    }
+    return QString::number(val, 'g', 3) + (unit.isEmpty() ? QString() : " " + unit);
 }

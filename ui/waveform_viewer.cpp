@@ -2111,8 +2111,10 @@ void WaveformViewer::updateLegend() {
     // Clear everything except the title and the stretch
     while (m_legendLayout->count() > 2) {
         QLayoutItem* item = m_legendLayout->takeAt(1);
-        if (item->widget()) {
-            item->widget()->deleteLater();
+        if (QWidget* w = item->widget()) {
+            w->hide();
+            w->setParent(nullptr);
+            w->deleteLater();
         }
         delete item;
     }

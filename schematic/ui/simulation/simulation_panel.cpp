@@ -104,9 +104,11 @@ SimulationPanel::SimulationPanel(QGraphicsScene* scene, NetManager* netManager, 
                 m_acceptRealTimeStream = true;
                 m_liveBatchCount = 0;
             }
+            setSimStatus("RUNNING", "#10b981");
         });
         connect(&builtin, &SimManager::simulationStopped, this, [this]() {
             m_acceptRealTimeStream = false;
+            setSimStatus("IDLE", "#64748b");
         });
         connect(&builtin, &SimManager::logMessage, this, &SimulationPanel::onLogReceived);
         connect(&builtin, &SimManager::simulationFinished, this, &SimulationPanel::onSimResultsReady);
@@ -182,23 +184,24 @@ void SimulationPanel::refreshEfficiencyReport(const SimResults& results) {
         QString("Transient steady-state efficiency estimate: %1%")
             .arg(QString::number(etaIt->second, 'f', 2)));
 
+    const double lossW = std::max(0.0, inIt->second - outIt->second);
     const struct RowDef {
         QString label;
-        double value;
-        QString unit;
+        QString formatted;
     } rows[] = {
-        {"Input Power", inIt->second, "W"},
-        {"Output Power", outIt->second, "W"},
-        {"Efficiency", etaIt->second, "%"}
+        {"Input Power", formatSIWithUnit(inIt->second, "W")},
+        {"Output Power", formatSIWithUnit(outIt->second, "W")},
+        {"Power Loss", formatSIWithUnit(lossW, "W")},
+        {"Efficiency", QString::number(etaIt->second, 'f', 2) + " %"}
     };
 
     for (const RowDef& rowDef : rows) {
         const int row = m_efficiencyTable->rowCount();
         m_efficiencyTable->insertRow(row);
         m_efficiencyTable->setItem(row, 0, new QTableWidgetItem(rowDef.label));
-        m_efficiencyTable->setItem(row, 1, new QTableWidgetItem(QString("%1 %2")
-            .arg(QString::number(rowDef.value, 'f', rowDef.unit == "%" ? 2 : 6))
-            .arg(rowDef.unit)));
+        auto* valItem = new QTableWidgetItem(rowDef.formatted);
+        valItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_efficiencyTable->setItem(row, 1, valItem);
     }
 }
 
@@ -1220,7 +1223,7 @@ void SimulationPanel::setTargetScene(QGraphicsScene* scene, NetManager* netManag
         // Tab switch: the old tab's state was saved above; drop the model as
         // well so the incoming tab can never replay it.
         clearAllProbes(ProbeClearScope::ViewsAndModel);
-        if (m_issueList) m_issueList->clear();
+        if (m_issueList) { m_issueList->clear(); updateIssueHeaderBadge(); }
         if (m_chart) m_chart->removeAllSeries();
         if (m_spectrumChart) m_spectrumChart->removeAllSeries();
         m_previousResults = SimResults();
@@ -1399,10 +1402,15 @@ void SimulationPanel::syncFromSchematic() {
     for (QGraphicsItem* item : m_scene->items()) {
         if (auto* directive = dynamic_cast<SchematicSpiceDirectiveItem*>(item)) {
             QString text = directive->text().trimmed();
-            if (text.startsWith(".") && !text.contains(".model") && !text.contains(".subckt") && !text.contains(".include") && !text.contains(".options")) {
-                if (text.startsWith(".tran") || text.startsWith(".ac") || text.startsWith(".sp") || 
-                    text.startsWith(".dc") || text.startsWith(".op") || text.startsWith(".net") ||
-                    text.startsWith(".interactive")) {
+            if (text.startsWith(".") &&
+                !text.contains(".model", Qt::CaseInsensitive) &&
+                !text.contains(".subckt", Qt::CaseInsensitive) &&
+                !text.contains(".include", Qt::CaseInsensitive) &&
+                !text.contains(".options", Qt::CaseInsensitive)) {
+                if (text.startsWith(".tran", Qt::CaseInsensitive) || text.startsWith(".ac", Qt::CaseInsensitive) ||
+                    text.startsWith(".sp", Qt::CaseInsensitive) || text.startsWith(".dc", Qt::CaseInsensitive) ||
+                    text.startsWith(".op", Qt::CaseInsensitive) || text.startsWith(".net", Qt::CaseInsensitive) ||
+                    text.startsWith(".interactive", Qt::CaseInsensitive)) {
                     cmd = text;
                     break;
                 }
@@ -2091,6 +2099,7 @@ void SimulationPanel::onRunSimulation() {
     }
 
     m_buildInProgress = true;
+    setSimStatus("BUILDING", "#f59e0b");
     m_logOutput->append("Building netlist in background...");
 
     const double tStop = parseValue(m_param2->text(), 10e-3);
@@ -2129,6 +2138,7 @@ void SimulationPanel::onRunSimulation() {
             m_logOutput->append(msg);
             appendIssueItem(msg);
             clearResults(); // Ensure stale data is cleared if build fails
+            setSimStatus("ERROR", "#ef4444");
             return;
         }
 
@@ -2248,6 +2258,7 @@ void SimulationPanel::onRunSimulation() {
                 // Has errors - user cannot proceed
                 dlg.exec();
                 m_logOutput->append("Simulation aborted due to preflight errors");
+                setSimStatus("ERROR", "#ef4444");
                 return;
             }
 
@@ -2255,6 +2266,7 @@ void SimulationPanel::onRunSimulation() {
             dlg.exec();
             if (!dlg.shouldProceed()) {
                 m_logOutput->append("Simulation aborted by user");
+                setSimStatus("IDLE", "#64748b");
                 return;
             }
         }
@@ -2272,17 +2284,6 @@ void SimulationPanel::onRunSimulation() {
             return result;
         }
 
-
-        // Snapshots carry no sheet-pin state (pins are rebuilt from child
-        // files on file load, not from JSON). Restore them so parent nets
-        // stitch to PORT nets during hierarchical netlisting.
-        if (!projectDir.isEmpty()) {
-            for (QGraphicsItem* gi : tempScene.items()) {
-                if (auto* sheet = dynamic_cast<SchematicSheetItem*>(gi)) {
-                    sheet->updatePorts(projectDir);
-                }
-            }
-        }
 
         // Snapshots carry no sheet-pin state (pins are rebuilt from child
         // files on file load, not from JSON). Restore them so parent nets
@@ -2394,6 +2395,7 @@ void SimulationPanel::onLogReceived(const QString& msg) {
 }
 
 void SimulationPanel::onSimulationError(const QString& error) {
+    setSimStatus("ERROR", "#ef4444");
     onLogReceived(error);
     QMessageBox::critical(this, "Simulation Error",
         QString("The simulation run failed with the following error:\n\n%1").arg(error));
@@ -2432,15 +2434,18 @@ void SimulationPanel::appendIssueItem(const QString& msg) {
         item->setToolTip(QString("Navigate to %1: %2").arg(targetType, target.id));
     }
 
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
     if (msg.contains("Error", Qt::CaseInsensitive) || msg.contains("[error]", Qt::CaseInsensitive)) {
-        item->setForeground(QColor("#ff3333"));
+        item->setForeground(QColor(isLight ? "#dc2626" : "#f87171"));
     } else if (msg.contains("Warn", Qt::CaseInsensitive) || msg.contains("[warn]", Qt::CaseInsensitive)) {
-        item->setForeground(QColor("#ffcc00"));
+        item->setForeground(QColor(isLight ? "#b45309" : "#fbbf24"));
     } else {
-        item->setForeground(QColor("#cccccc"));
+        item->setForeground(QColor(isLight ? "#334155" : "#cbd5e1"));
     }
 
     m_issueList->addItem(item);
+    updateIssueHeaderBadge();
 }
 
 void SimulationPanel::onSimulationFinished() {
@@ -2537,32 +2542,73 @@ void SimulationPanel::addMeasurementTableRow(const QString& waveName, const QCol
                                               const SimWaveform& wave, SimAnalysisType analysisType,
                                               double minVal, double maxVal, double avgVal) {
     if (!m_measurementsTable) return;
-    int row = m_measurementsTable->rowCount();
+
+    QString unit = "V";
+    if (waveName.startsWith("I(", Qt::CaseInsensitive)) unit = "A";
+    else if (waveName.startsWith("P(", Qt::CaseInsensitive)) unit = "W";
+    else if (analysisType == SimAnalysisType::AC) unit = "";
+
+    // Trapezoidal time-weighted Mean and RMS for adaptive-step SPICE transient data
+    double meanVal = avgVal;
+    double rmsVal = 0.0;
+    const size_t n = std::min(wave.xData.size(), wave.yData.size());
+    if (analysisType == SimAnalysisType::Transient && n >= 2 && wave.xData[n - 1] > wave.xData.front()) {
+        double area = 0.0;
+        double areaSq = 0.0;
+        double totalDt = 0.0;
+        for (size_t i = 1; i < n; ++i) {
+            const double dt = wave.xData[i] - wave.xData[i - 1];
+            if (dt <= 0.0) continue;
+            const double y0 = wave.yData[i - 1];
+            const double y1 = wave.yData[i];
+            area += 0.5 * (y0 + y1) * dt;
+            areaSq += ((y0 * y0 + y0 * y1 + y1 * y1) / 3.0) * dt;
+            totalDt += dt;
+        }
+        if (totalDt > 0.0) {
+            meanVal = area / totalDt;
+            rmsVal = std::sqrt(std::max(0.0, areaSq / totalDt));
+        }
+    } else if (!wave.yData.empty()) {
+        double sumSq = 0.0;
+        for (double v : wave.yData) sumSq += v * v;
+        rmsVal = std::sqrt(sumSq / static_cast<double>(wave.yData.size()));
+    }
+
+    auto makeCell = [](const QString& text, Qt::Alignment align = Qt::AlignRight | Qt::AlignVCenter) {
+        auto* item = new QTableWidgetItem(text);
+        item->setTextAlignment(align);
+        return item;
+    };
+
+    const int row = m_measurementsTable->rowCount();
     m_measurementsTable->insertRow(row);
-    m_measurementsTable->setItem(row, 0, new QTableWidgetItem(waveName));
-    m_measurementsTable->item(row, 0)->setForeground(waveColor);
-    m_measurementsTable->setItem(row, 1, new QTableWidgetItem(QString::number(maxVal - minVal, 'f', 3)));
-    m_measurementsTable->setItem(row, 2, new QTableWidgetItem(QString::number(avgVal, 'f', 3)));
-    double sumSq = 0.0;
-    for (double v : wave.yData) sumSq += v * v;
-    const double rmsVal = wave.yData.empty() ? 0.0 : std::sqrt(sumSq / static_cast<double>(wave.yData.size()));
-    m_measurementsTable->setItem(row, 3, new QTableWidgetItem(QString::number(rmsVal, 'f', 3)));
+    auto* nameItem = makeCell(waveName, Qt::AlignLeft | Qt::AlignVCenter);
+    nameItem->setForeground(waveColor);
+    m_measurementsTable->setItem(row, 0, nameItem);
+    m_measurementsTable->setItem(row, 1, makeCell(formatSIWithUnit(maxVal - minVal, unit)));
+    m_measurementsTable->setItem(row, 2, makeCell(formatSIWithUnit(meanVal, unit)));
+    m_measurementsTable->setItem(row, 3, makeCell(formatSIWithUnit(rmsVal, unit)));
+    m_measurementsTable->setItem(row, 4, makeCell(
+        QString("%1 / %2").arg(formatSIWithUnit(minVal, unit), formatSIWithUnit(maxVal, unit))));
+
     const double freqHz = estimateFrequency(wave);
-    QString freqStr = (freqHz > 0.0) ? QString("%1 Hz").arg(QString::number(freqHz, 'g', 4)) : "-";
+    QString freqStr = (freqHz > 0.0) ? formatFrequency(freqHz) : "-";
     if (analysisType == SimAnalysisType::Transient) {
         const double fftPeak = estimateFftPeakHz(wave);
-        if (fftPeak > 0.0) freqStr = QString("%1 (FFT %2)").arg(freqStr == "-" ? QString("~") : freqStr).arg(QString::number(fftPeak, 'g', 4));
+        if (fftPeak > 0.0) freqStr = QString("%1 (FFT %2)").arg(freqStr == "-" ? QString("~") : freqStr, formatFrequency(fftPeak));
     }
-    m_measurementsTable->setItem(row, 4, new QTableWidgetItem(freqStr));
+    m_measurementsTable->setItem(row, 5, makeCell(freqStr));
+
     QString deltaStr = "-";
-    if (wave.xData.size() >= 2 && wave.yData.size() >= 2) {
+    if (n >= 2) {
         const double x0 = wave.xData.front();
-        const double x1 = wave.xData.back();
+        const double x1 = wave.xData[n - 1];
         const double xa = x0 + (x1 - x0) * m_cursorAFrac;
         const double xb = x0 + (x1 - x0) * m_cursorBFrac;
-        deltaStr = QString::number(sampleAtX(wave, xb) - sampleAtX(wave, xa), 'f', 3);
+        deltaStr = formatSIWithUnit(sampleAtX(wave, xb) - sampleAtX(wave, xa), unit);
     }
-    m_measurementsTable->setItem(row, 5, new QTableWidgetItem(deltaStr));
+    m_measurementsTable->setItem(row, 6, makeCell(deltaStr));
 }
 
 void SimulationPanel::initTimelineControls(const SimResults& results) {
@@ -2574,20 +2620,19 @@ void SimulationPanel::initTimelineControls(const SimResults& results) {
     m_timelineSlider->setEnabled(isTransient || isSParam);
 
     if (isTransient) {
-        if (m_timelineIcon) m_timelineIcon->setText("🕒");
+        if (m_timelineIcon) m_timelineIcon->setText("TIME");
         m_timelineSlider->blockSignals(true);
         m_timelineSlider->setRange(0, 1000);
         m_timelineSlider->setValue(1000); // Start at end
         m_timelineSlider->blockSignals(false);
 
         if (!results.waveforms.empty() && !results.waveforms.front().xData.empty()) {
-            m_timelineLabel->setText(QString::number(results.waveforms.front().xData.back(), 'g', 4) + " s");
+            m_timelineLabel->setText(formatSIWithUnit(results.waveforms.front().xData.back(), "s"));
         }
     } else if (isSParam) {
-        if (m_timelineIcon) m_timelineIcon->setText("📶");
+        if (m_timelineIcon) m_timelineIcon->setText("FREQ");
         m_timelineSlider->blockSignals(true);
         int points = static_cast<int>(results.sParameterResults.size());
-        qDebug() << "[SimPanel] S-Parameter results found, points:" << points;
         m_timelineSlider->setRange(0, std::max(0, points - 1));
         m_timelineSlider->setValue(0);
         m_timelineSlider->blockSignals(false);
@@ -2598,8 +2643,8 @@ void SimulationPanel::initTimelineControls(const SimResults& results) {
             m_timelineLabel->setText(formatFrequency(freq));
         }
     } else {
-        if (m_timelineIcon) m_timelineIcon->setText("🕒");
-        m_timelineLabel->setText("--- s");
+        if (m_timelineIcon) m_timelineIcon->setText("TIME");
+        m_timelineLabel->setText("---");
     }
 }
 
@@ -2638,11 +2683,11 @@ void SimulationPanel::onSimResultsReady(const SimResults& results) {
     SimResults effectiveResults = results;
     appendDerivedPowerWaveforms(effectiveResults);
     appendEfficiencySummary(effectiveResults);
-    refreshEfficiencyReport(effectiveResults);
     updateTransientNetTableOverlay(effectiveResults);
 
     if (m_hasLastResults) {
         m_previousResults = std::move(m_lastResults);
+        m_hasPreviousResults = true;
     }
     m_lastResults = effectiveResults;
     m_hasLastResults = true;
@@ -2663,7 +2708,9 @@ void SimulationPanel::onSimResultsReady(const SimResults& results) {
     appendMeasurementLogBlock(m_logOutput, effectiveResults);
 
     plotBuiltinResults(effectiveResults);
+    refreshEfficiencyReport(effectiveResults);
     evaluateMeasStatements(effectiveResults);
+    setSimStatus(shouldResumeLiveStream ? "RUNNING" : "DONE", shouldResumeLiveStream ? "#10b981" : "#3b82f6");
 
     // --- RF / Smith Chart Update ---
     if (effectiveResults.analysisType == SimAnalysisType::SParameter && m_smithChart && !effectiveResults.sParameterResults.empty()) {

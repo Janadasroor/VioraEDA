@@ -109,6 +109,8 @@ public:
     void setPlotQuality(PlotQuality quality);
     PlotQuality plotQuality() const { return m_plotQuality; }
     void setSourceSchematicName(const QString& name);
+    void setNodeListVisible(bool visible) { if (m_nodeList) m_nodeList->setVisible(visible); }
+    void setSourceLabelVisible(bool visible) { if (m_sourceLabel) m_sourceLabel->setVisible(visible); }
     void setWindowTime(double seconds) { m_windowTime = seconds; }
     int maxDataSize() const { return m_maxDataSize; }
     void setMaxDataSize(int points) { m_maxDataSize = points; }
