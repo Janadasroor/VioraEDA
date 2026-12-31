@@ -61,13 +61,36 @@ private:
     bool m_zoomRectActive = false;
     QPoint m_zoomRectStart;
     QRubberBand *m_rubberBand = nullptr;
+public:
+    struct BodeMarker {
+        double logFreq = 0.0;
+        double gainDb = 0.0;
+        QString label;
+        QColor color;
+    };
+
+private:
     QString m_cursorHudText;
+    QString m_bodeHudText;
+    QVector<BodeMarker> m_bodeMarkers;
 
 public:
     void setCursorsEnabled(bool enabled) { m_showCursors = enabled; viewport()->update(); }
     void setCrosshairEnabled(bool enabled) { m_crosshairEnabled = enabled; viewport()->update(); }
     void setCursorPositions(double c1x, double c1y, double c2x, double c2y, QLineSeries *series = nullptr);
     void setCursorHudText(const QString& text) { m_cursorHudText = text; viewport()->update(); }
+    void setBodeOverlay(const QString& summaryHud, const QVector<BodeMarker>& markers) {
+        m_bodeHudText = summaryHud;
+        m_bodeMarkers = markers;
+        viewport()->update();
+    }
+    void clearBodeOverlay() {
+        if (!m_bodeHudText.isEmpty() || !m_bodeMarkers.isEmpty()) {
+            m_bodeHudText.clear();
+            m_bodeMarkers.clear();
+            viewport()->update();
+        }
+    }
     double snapToSeries(double x, QLineSeries *series);
     bool isCrosshairEnabled() const { return m_crosshairEnabled; }
     double cursor1X() const { return m_c1x; }
@@ -181,6 +204,7 @@ private:
         QChart* chart = nullptr;
         SignalType type = SignalType::OTHER;
         QValueAxis* axisY = nullptr;
+        QValueAxis* axisPhaseY = nullptr;
         QValueAxis* axisX = nullptr;
     };
 

@@ -185,6 +185,170 @@ void updateCategoryAxis(QValueAxis* axisVal, double minVal, double maxVal, const
     axis->setLabelsVisible(true);
 }
 
+void updateLogFreqAxis(QValueAxis* axisVal, double minLog, double maxLog) {
+    auto* axis = qobject_cast<QCategoryAxis*>(axisVal);
+    if (!axis) return;
+
+    axis->blockSignals(true);
+    const QStringList labels = axis->categoriesLabels();
+    for (const QString& lbl : labels) axis->remove(lbl);
+
+    if (!(maxLog > minLog)) {
+        minLog = 0.0;
+        maxLog = 6.0;
+    }
+
+    const double spanDecades = maxLog - minLog;
+    const int dMin = static_cast<int>(std::floor(minLog));
+    const int dMax = static_cast<int>(std::ceil(maxLog));
+    const bool showSubDecades = (spanDecades < 2.2);
+    const int decadeStep = (spanDecades > 8.0) ? 2 : 1;
+
+    int appended = 0;
+    for (int d = dMin; d <= dMax && appended < 14; d += decadeStep) {
+        const double mults[3] = {1.0, 2.0, 5.0};
+        const int nMult = showSubDecades ? 3 : 1;
+        for (int m = 0; m < nMult && appended < 14; ++m) {
+            const double logPos = static_cast<double>(d) + std::log10(mults[m]);
+            if (logPos < minLog - 1e-6 || logPos > maxLog + 1e-6) continue;
+            const double freq = std::pow(10.0, logPos);
+            QString lbl = SiFormatter::format(freq, "Hz");
+            while (axis->categoriesLabels().contains(lbl)) lbl += "\u200B";
+            axis->append(lbl, logPos);
+            ++appended;
+        }
+    }
+    if (appended < 2) {
+        axis->append(SiFormatter::format(std::pow(10.0, minLog), "Hz"), minLog);
+        axis->append(SiFormatter::format(std::pow(10.0, maxLog), "Hz"), maxLog);
+    }
+
+    axis->blockSignals(false);
+    axis->setLabelsVisible(false);
+    axis->setLabelsVisible(true);
+}
+
+void updatePhaseAxis(QValueAxis* axisVal, double minDeg, double maxDeg) {
+    auto* axis = qobject_cast<QCategoryAxis*>(axisVal);
+    if (!axis) return;
+
+    axis->blockSignals(true);
+    const QStringList labels = axis->categoriesLabels();
+    for (const QString& lbl : labels) axis->remove(lbl);
+
+    if (!(maxDeg > minDeg)) {
+        minDeg = -180.0;
+        maxDeg = 90.0;
+    }
+
+    const double span = maxDeg - minDeg;
+    const double step = (span <= 180.0) ? 45.0 : (span <= 360.0 ? 90.0 : 180.0);
+    const double firstTick = std::ceil(minDeg / step - 1e-9) * step;
+    int appended = 0;
+    for (double v = firstTick; v <= maxDeg + step * 1e-6 && appended < 10; v += step, ++appended) {
+        const double cleanV = (std::abs(v) < 1e-6) ? 0.0 : v;
+        QString lbl = QString::number(cleanV, 'f', 0) + QString::fromUtf8("\xC2\xB0");
+        while (axis->categoriesLabels().contains(lbl)) lbl += "\u200B";
+        axis->append(lbl, cleanV);
+    }
+
+    axis->blockSignals(false);
+    axis->setLabelsVisible(false);
+    axis->setLabelsVisible(true);
+}
+
+struct BodeMetrics {
+    double passbandDb = 0.0;
+    bool hasF3dB = false;
+    double f3dB = 0.0;
+    double gainAtF3dB = 0.0;
+    bool hasUgb = false;
+    double fUgb = 0.0;
+    bool hasPhaseMargin = false;
+    double phaseMarginDeg = 0.0;
+    bool hasF180 = false;
+    double f180 = 0.0;
+    double gainAtF180 = 0.0;
+    bool hasGainMargin = false;
+    double gainMarginDb = 0.0;
+};
+
+BodeMetrics computeBodeMetrics(const QVector<double>& freq,
+                               const QVector<double>& mag,
+                               const QVector<double>& phase) {
+    BodeMetrics m;
+    const int n = std::min(freq.size(), mag.size());
+    if (n < 2) return m;
+
+    const bool hasPhase = (phase.size() == n);
+    auto dbAt = [&](int i) { return toDb(mag[i]); };
+    auto logF = [&](int i) { return std::log10(std::max(freq[i], 1e-12)); };
+
+    double peakDb = -1e9;
+    int peakIdx = 0;
+    for (int i = 0; i < n; ++i) {
+        const double d = dbAt(i);
+        if (d > peakDb) { peakDb = d; peakIdx = i; }
+    }
+    const double dcDb = dbAt(0);
+    m.passbandDb = (peakDb - dcDb > 6.0) ? peakDb : dcDb;
+    const int startSearch = (peakDb - dcDb > 6.0) ? peakIdx : 0;
+
+    // 1. -3 dB cutoff frequency
+    const double target3dB = m.passbandDb - 3.0;
+    for (int i = startSearch; i < n - 1; ++i) {
+        const double d0 = dbAt(i);
+        const double d1 = dbAt(i + 1);
+        if (d0 >= target3dB && d1 < target3dB && std::abs(d1 - d0) > 1e-12) {
+            const double frac = (target3dB - d0) / (d1 - d0);
+            const double lf = logF(i) + frac * (logF(i + 1) - logF(i));
+            m.hasF3dB = true;
+            m.f3dB = std::pow(10.0, lf);
+            m.gainAtF3dB = target3dB;
+            break;
+        }
+    }
+
+    // 2. 0 dB unity-gain crossover & Phase Margin
+    for (int i = 0; i < n - 1; ++i) {
+        const double d0 = dbAt(i);
+        const double d1 = dbAt(i + 1);
+        if (d0 >= 0.0 && d1 < 0.0 && std::abs(d1 - d0) > 1e-12) {
+            const double frac = (0.0 - d0) / (d1 - d0);
+            const double lf = logF(i) + frac * (logF(i + 1) - logF(i));
+            m.hasUgb = true;
+            m.fUgb = std::pow(10.0, lf);
+            if (hasPhase) {
+                const double ph = phase[i] + frac * (phase[i + 1] - phase[i]);
+                m.hasPhaseMargin = true;
+                m.phaseMarginDeg = 180.0 + ph;
+            }
+            break;
+        }
+    }
+
+    // 3. -180 deg phase crossover & Gain Margin
+    if (hasPhase) {
+        for (int i = 0; i < n - 1; ++i) {
+            const double p0 = phase[i];
+            const double p1 = phase[i + 1];
+            if ((p0 >= -180.0 && p1 < -180.0) || (p0 <= -180.0 && p1 > -180.0)) {
+                if (std::abs(p1 - p0) > 1e-12) {
+                    const double frac = (-180.0 - p0) / (p1 - p0);
+                    const double lf = logF(i) + frac * (logF(i + 1) - logF(i));
+                    m.hasF180 = true;
+                    m.f180 = std::pow(10.0, lf);
+                    m.gainAtF180 = dbAt(i) + frac * (dbAt(i + 1) - dbAt(i));
+                    m.hasGainMargin = true;
+                    m.gainMarginDb = -m.gainAtF180;
+                    break;
+                }
+            }
+        }
+    }
+    return m;
+}
+
 // Time-based M4 (First, Min, Max, Last) pixel-column decimator.
 // Unlike sample-index 2-point min/max bucketing (which merges sparse adaptive-timestep
 // SPICE plateaus with dense edges and draws slanted diagonal ramps across pulse corners),
@@ -571,6 +735,72 @@ void VioChartView::drawForeground(QPainter *painter, const QRectF &rect) {
         painter->drawLine(plot.left(), m_mousePos.y(), plot.right(), m_mousePos.y());
     }
 
+    // Draw Bode stability markers & top-right margin HUD (AC mode)
+    if (!m_bodeMarkers.isEmpty() || !m_bodeHudText.isEmpty()) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        QLineSeries* magSeries = nullptr;
+        for (auto* s : chart()->series()) {
+            if (!s->name().endsWith(" (Phase)")) {
+                magSeries = qobject_cast<QLineSeries*>(s);
+                if (magSeries) break;
+            }
+        }
+        if (magSeries) {
+            QFont tagFont = painter->font();
+            tagFont.setPixelSize(9);
+            tagFont.setBold(true);
+            painter->setFont(tagFont);
+            const QFontMetrics tfm(tagFont);
+            for (const auto& bm : m_bodeMarkers) {
+                const QPointF pt = chart()->mapToPosition(QPointF(bm.logFreq, bm.gainDb), magSeries);
+                if (!plot.contains(pt.x(), plot.center().y())) continue;
+                QColor lineCol = bm.color;
+                lineCol.setAlpha(155);
+                painter->setPen(QPen(lineCol, 1.1, Qt::DashLine));
+                painter->drawLine(QPointF(pt.x(), plot.top()), QPointF(pt.x(), plot.bottom()));
+                if (plot.contains(pt)) {
+                    QColor glow = bm.color;
+                    glow.setAlpha(70);
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(glow);
+                    painter->drawEllipse(pt, 6.5, 6.5);
+                    painter->setBrush(bm.color);
+                    painter->setPen(QPen(QColor("#0b0d11"), 1.3));
+                    painter->drawEllipse(pt, 3.4, 3.4);
+                }
+                const qreal tw = tfm.horizontalAdvance(bm.label) + 10.0;
+                const qreal bx = std::clamp(pt.x() - tw * 0.5, plot.left() + 4.0, plot.right() - tw - 4.0);
+                const QRectF badge(bx, plot.top() + 30.0, tw, 15.0);
+                QColor bg = bm.color;
+                bg.setAlpha(225);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(bg);
+                painter->drawRoundedRect(badge, 3.0, 3.0);
+                painter->setPen(QColor("#090b0f"));
+                painter->drawText(badge, Qt::AlignCenter, bm.label);
+            }
+        }
+        if (!m_bodeHudText.isEmpty()) {
+            QFont hudFont("Monospace");
+            hudFont.setPixelSize(10);
+            hudFont.setBold(true);
+            painter->setFont(hudFont);
+            const QFontMetrics hfm(hudFont);
+            const qreal pillW = std::min(plot.width() - 16.0, hfm.horizontalAdvance(m_bodeHudText) + 20.0);
+            const qreal pillH = 22.0;
+            const QRectF pillRect(plot.right() - pillW - 8.0, plot.top() + 4.0, pillW, pillH);
+            PCBTheme* theme = ThemeManager::theme();
+            const bool isDark = !theme || theme->type() != PCBTheme::Light;
+            painter->setBrush(isDark ? QColor(12, 16, 24, 230) : QColor(255, 255, 255, 238));
+            painter->setPen(QPen(isDark ? QColor(56, 189, 248, 160) : QColor(37, 99, 235, 160), 1.0));
+            painter->drawRoundedRect(pillRect, 5.0, 5.0);
+            painter->setPen(isDark ? QColor("#e2e8f0") : QColor("#0f172a"));
+            painter->drawText(pillRect.adjusted(8, 0, -8, 0), Qt::AlignVCenter | Qt::AlignCenter, m_bodeHudText);
+        }
+        painter->restore();
+    }
+
     if (!m_showCursors) return;
 
     if (m_activeSeries) {
@@ -918,6 +1148,10 @@ void WaveformViewer::setupStyle() {
             p->axisY->setLabelsColor(labelColor);
             p->axisY->setTitleBrush(QBrush(titleColor));
             p->axisY->setGridLineColor(gridColor);
+        }
+        if (p->axisPhaseY) {
+            p->axisPhaseY->setLabelsColor(isDark ? QColor("#a78bfa") : QColor("#6d28d9"));
+            p->axisPhaseY->setGridLineVisible(false);
         }
     }
     
@@ -1422,8 +1656,9 @@ void WaveformViewer::onMouseMoved(const QPointF &value) {
     m_hasLastMouseValue = true;
 
     if (m_acMode) {
+        const double freqHz = std::pow(10.0, value.x());
         const QString coordStr = QString("Freq: %1 | Mag: %2")
-                                     .arg(SiFormatter::format(value.x(), "Hz"))
+                                     .arg(SiFormatter::format(freqHz, "Hz"))
                                      .arg(formatDb(value.y()));
         m_coordLabel->setText(coordStr);
         return;
@@ -1515,7 +1750,8 @@ void WaveformViewer::updateCursors() {
     m_cursor1X = m_panes.first()->view->cursor1X();
     m_cursor2X = m_panes.first()->view->cursor2X();
 
-    auto sampleSignalAt = [&](const QString& name, QLineSeries* fallbackSeries, double x) -> double {
+    auto sampleSignalAt = [&](const QString& name, QLineSeries* fallbackSeries, double xAxis) -> double {
+        const double x = m_acMode ? std::pow(10.0, xAxis) : xAxis;
         if (m_signals.contains(name)) {
             const auto& sig = m_signals[name];
             const int n = std::min(sig.time.size(), sig.values.size());
@@ -1627,14 +1863,27 @@ void WaveformViewer::updateCursors() {
             }
 
             const QString xUnit = m_acMode ? "Hz" : "s";
-            const QString dxStr = SiFormatter::format(dx, xUnit);
-            const QString freqStr = (!m_acMode && dx > 1e-15) ? SiFormatter::format(1.0 / dx, "Hz") : "---";
-            const QString hud = QString("%1  |  ΔX %2  |  1/ΔX %3  |  RMS %4  |  Mean %5  |  Vpp %6  |  ΔY %7")
-                .arg(sName, dxStr, freqStr,
-                     SiFormatter::format(rmsV, unit),
-                     SiFormatter::format(meanV, unit),
-                     SiFormatter::format(maxV - minV, unit),
-                     SiFormatter::format(dv, unit));
+            const double x1Real = m_acMode ? std::pow(10.0, m_cursor1X) : m_cursor1X;
+            const double x2Real = m_acMode ? std::pow(10.0, m_cursor2X) : m_cursor2X;
+            const double dxReal = std::abs(x2Real - x1Real);
+            const QString dxStr = SiFormatter::format(dxReal, xUnit);
+            const QString freqStr = (!m_acMode && dxReal > 1e-15) ? SiFormatter::format(1.0 / dxReal, "Hz") : "---";
+            QString hud;
+            if (m_acMode) {
+                const double decades = std::abs(m_cursor2X - m_cursor1X);
+                hud = QString("%1  |  C1 %2 (%3)  |  C2 %4 (%5)  |  Δf %6 (%7 dec)  |  ΔMag %8")
+                    .arg(sName,
+                         SiFormatter::format(x1Real, "Hz"), formatDb(v1),
+                         SiFormatter::format(x2Real, "Hz"), formatDb(v2),
+                         dxStr, QString::number(decades, 'f', 2), formatDb(dv));
+            } else {
+                hud = QString("%1  |  ΔX %2  |  1/ΔX %3  |  RMS %4  |  Mean %5  |  Vpp %6  |  ΔY %7")
+                    .arg(sName, dxStr, freqStr,
+                         SiFormatter::format(rmsV, unit),
+                         SiFormatter::format(meanV, unit),
+                         SiFormatter::format(maxV - minV, unit),
+                         SiFormatter::format(dv, unit));
+            }
             p->view->setCursorHudText(hud);
 
             if (m_activeSeriesName.isEmpty() || sName == m_activeSeriesName) {
@@ -1677,7 +1926,9 @@ void WaveformViewer::updatePlot(bool autoScale) {
 
     struct PaneStats {
         double minY = 1e30, maxY = -1e30;
+        double minPhase = 1e30, maxPhase = -1e30;
         bool hasData = false;
+        bool hasPhase = false;
     };
     QMap<ChartPane*, PaneStats> paneStats;
     QMap<ChartPane*, QSet<SignalType>> paneSignalTypes;
@@ -1712,6 +1963,10 @@ void WaveformViewer::updatePlot(bool autoScale) {
                 
                 double sMinX = *std::min_element(sig.time.begin(), sig.time.end());
                 double sMaxX = *std::max_element(sig.time.begin(), sig.time.end());
+                if (m_acMode) {
+                    sMinX = std::log10(std::max(sMinX, 1e-12));
+                    sMaxX = std::log10(std::max(sMaxX, 1e-12));
+                }
                 globalMinX = std::min(globalMinX, sMinX);
                 globalMaxX = std::max(globalMaxX, sMaxX);
                 
@@ -1719,6 +1974,13 @@ void WaveformViewer::updatePlot(bool autoScale) {
                     double tv = m_acMode ? toDb(v) : v;
                     stats.minY = std::min(stats.minY, tv);
                     stats.maxY = std::max(stats.maxY, tv);
+                }
+                if (m_acMode && !sig.phase.isEmpty() && sig.phase.size() == sig.time.size()) {
+                    for (double ph : sig.phase) {
+                        stats.minPhase = std::min(stats.minPhase, ph);
+                        stats.maxPhase = std::max(stats.maxPhase, ph);
+                    }
+                    stats.hasPhase = true;
                 }
                 stats.hasData = true;
                 hasAnyData = true;
@@ -1762,8 +2024,28 @@ void WaveformViewer::updatePlot(bool autoScale) {
         QString yUnit = m_acMode ? "dB" : 
             (pane->type == SignalType::VOLTAGE ? "V" : 
              pane->type == SignalType::CURRENT ? "A" : "");
-        updateCategoryAxis(pane->axisX, pane->axisX->min(), pane->axisX->max(), m_acMode ? "Hz" : "s");
+        if (m_acMode) {
+            updateLogFreqAxis(pane->axisX, pane->axisX->min(), pane->axisX->max());
+        } else {
+            updateCategoryAxis(pane->axisX, pane->axisX->min(), pane->axisX->max(), "s");
+        }
         updateCategoryAxis(pane->axisY, pane->axisY->min(), pane->axisY->max(), yUnit);
+
+        if (pane->axisPhaseY) {
+            const bool showPhase = m_acMode && paneStats.contains(pane) && paneStats[pane].hasPhase;
+            pane->axisPhaseY->setVisible(showPhase);
+            if (showPhase) {
+                const auto& st = paneStats[pane];
+                double pLo = std::floor(std::min(st.minPhase, -180.0) / 45.0) * 45.0;
+                double pHi = std::ceil(std::max(st.maxPhase, 0.0) / 45.0) * 45.0;
+                if (pHi - pLo < 90.0) { pLo -= 45.0; pHi += 45.0; }
+                pane->axisPhaseY->setRange(pLo, pHi);
+                updatePhaseAxis(pane->axisPhaseY, pLo, pHi);
+            }
+        }
+        if (!m_acMode && pane->view) {
+            pane->view->clearBodeOverlay();
+        }
     }
 
     m_preserveXRangeOnce = false;
@@ -1792,13 +2074,87 @@ void WaveformViewer::updatePlot(bool autoScale) {
                 const double minX = pane->axisX->min();
                 const double maxX = pane->axisX->max();
                 const int viewportWidth = pane->view ? std::max(64, pane->view->viewport()->width()) : 1200;
-                const QList<QPointF> visiblePoints = buildVisibleMinMaxSeries(
-                    data.time, data.values, minX, maxX, visiblePointBudget(viewportWidth), m_acMode);
-                series->append(visiblePoints);
+                if (m_acMode) {
+                    const int nPts = std::min(data.time.size(), data.values.size());
+                    QVector<double> logTime(nPts);
+                    for (int k = 0; k < nPts; ++k) {
+                        logTime[k] = std::log10(std::max(data.time[k], 1e-12));
+                    }
+                    const QList<QPointF> visiblePoints = buildVisibleMinMaxSeries(
+                        logTime, data.values, minX, maxX, visiblePointBudget(viewportWidth), true);
+                    series->append(visiblePoints);
 
-                pane->chart->addSeries(series);
-                series->attachAxis(pane->axisX);
-                series->attachAxis(pane->axisY);
+                    pane->chart->addSeries(series);
+                    series->attachAxis(pane->axisX);
+                    series->attachAxis(pane->axisY);
+
+                    if (pane->axisPhaseY && !data.phase.isEmpty() && data.phase.size() == nPts) {
+                        auto* phaseSeries = new QLineSeries();
+                        phaseSeries->setUseOpenGL(shouldUseOpenGL());
+                        phaseSeries->setName(name + " (Phase)");
+                        QColor pCol = data.customColor.isValid() ? data.customColor : item->foreground().color();
+                        pCol.setAlpha(195);
+                        phaseSeries->setPen(QPen(pCol, std::max(1.2, data.lineWidth * 0.8), Qt::DashLine));
+                        const QList<QPointF> phasePts = buildVisibleMinMaxSeries(
+                            logTime, data.phase, minX, maxX, visiblePointBudget(viewportWidth), false);
+                        phaseSeries->append(phasePts);
+                        pane->chart->addSeries(phaseSeries);
+                        phaseSeries->attachAxis(pane->axisX);
+                        phaseSeries->attachAxis(pane->axisPhaseY);
+                    }
+                } else {
+                    const QList<QPointF> visiblePoints = buildVisibleMinMaxSeries(
+                        data.time, data.values, minX, maxX, visiblePointBudget(viewportWidth), false);
+                    series->append(visiblePoints);
+
+                    pane->chart->addSeries(series);
+                    series->attachAxis(pane->axisX);
+                    series->attachAxis(pane->axisY);
+                }
+            }
+        }
+    }
+
+    if (m_acMode && !m_panes.isEmpty()) {
+        QString targetKey = findSignalKeyByAlias(m_signals.keys(), m_activeSeriesName);
+        if (targetKey.isEmpty()) {
+            for (int i = 0; i < m_nodeList->count(); ++i) {
+                if (m_nodeList->item(i)->checkState() == Qt::Checked) {
+                    targetKey = findSignalKeyByAlias(m_signals.keys(), m_nodeList->item(i)->text());
+                    if (!targetKey.isEmpty()) break;
+                }
+            }
+        }
+        if (!targetKey.isEmpty() && m_signals.contains(targetKey)) {
+            const auto& sig = m_signals[targetKey];
+            const BodeMetrics bm = computeBodeMetrics(sig.time, sig.values, sig.phase);
+            QStringList hudParts;
+            QVector<VioChartView::BodeMarker> markers;
+            if (bm.hasF3dB) {
+                hudParts << QString("f-3dB %1").arg(SiFormatter::format(bm.f3dB, "Hz"));
+                markers.append({std::log10(std::max(bm.f3dB, 1e-12)), bm.gainAtF3dB,
+                                QString("-3dB %1").arg(SiFormatter::format(bm.f3dB, "Hz")), QColor("#38bdf8")});
+            }
+            if (bm.hasUgb) {
+                hudParts << QString("f0dB %1").arg(SiFormatter::format(bm.fUgb, "Hz"));
+                QString lbl = bm.hasPhaseMargin
+                    ? QString("PM %1°").arg(bm.phaseMarginDeg, 0, 'f', 1)
+                    : QString("0dB %1").arg(SiFormatter::format(bm.fUgb, "Hz"));
+                markers.append({std::log10(std::max(bm.fUgb, 1e-12)), 0.0, lbl,
+                                (bm.hasPhaseMargin && bm.phaseMarginDeg < 30.0) ? QColor("#f43f5e") : QColor("#34d399")});
+            }
+            if (bm.hasPhaseMargin) {
+                hudParts << QString("PM %1°").arg(bm.phaseMarginDeg, 0, 'f', 1);
+            }
+            if (bm.hasGainMargin) {
+                hudParts << QString("GM %1 dB").arg(bm.gainMarginDb, 0, 'f', 1);
+                markers.append({std::log10(std::max(bm.f180, 1e-12)), bm.gainAtF180,
+                                QString("GM %1dB").arg(bm.gainMarginDb, 0, 'f', 1), QColor("#fbbf24")});
+            }
+            const QString hudStr = hudParts.join("  |  ");
+            m_panes.first()->view->setBodeOverlay(hudStr, markers);
+            if (!m_cursorsEnabled && m_statsLabel && !hudStr.isEmpty()) {
+                m_statsLabel->setText(QString("%1  Bode: %2").arg(targetKey, hudStr));
             }
         }
     }
@@ -1937,7 +2293,7 @@ void WaveformViewer::setAcMode(bool enabled) {
     if (m_measureDialog) {
         m_measureDialog->setAcMode(m_acMode);
     }
-    updatePlot(false);
+    updatePlot(true);
 }
 
 WaveformViewer::ChartPane* WaveformViewer::createPane(WaveformViewer::SignalType type) {
@@ -1984,14 +2340,28 @@ WaveformViewer::ChartPane* WaveformViewer::createPane(WaveformViewer::SignalType
     pane->axisY->setGridLinePen(QPen(gridCol, 1, Qt::DotLine));
     pane->axisY->setTitleVisible(false);
 
+    auto* catPhaseY = new QCategoryAxis();
+    catPhaseY->setLabelsPosition(QCategoryAxis::AxisLabelsPositionOnValue);
+    pane->axisPhaseY = catPhaseY;
+    pane->axisPhaseY->setLabelsFont(axisFont);
+    pane->axisPhaseY->setLabelsBrush(QBrush(isDark ? QColor("#a78bfa") : QColor("#6d28d9")));
+    pane->axisPhaseY->setGridLineVisible(false);
+    pane->axisPhaseY->setTitleVisible(false);
+    pane->axisPhaseY->setVisible(false);
+
     pane->chart->addAxis(pane->axisX, Qt::AlignBottom);
     pane->chart->addAxis(pane->axisY, Qt::AlignLeft);
+    pane->chart->addAxis(pane->axisPhaseY, Qt::AlignRight);
 
     m_panes.append(pane);
     m_splitter->addWidget(pane->view);
 
     connect(pane->axisX, &QValueAxis::rangeChanged, this, [this, pane](qreal min, qreal max){
-        updateCategoryAxis(pane->axisX, min, max, m_acMode ? "Hz" : "s");
+        if (m_acMode) {
+            updateLogFreqAxis(pane->axisX, min, max);
+        } else {
+            updateCategoryAxis(pane->axisX, min, max, "s");
+        }
         syncAxesX(pane->axisX);
     });
 
@@ -2325,7 +2695,7 @@ void WaveformViewer::updateLegend() {
 }
 
 void WaveformViewer::updateZoomAnalysis() {
-    if (m_cursorsEnabled) return; // Cursors own m_statsLabel with gated [C1-C2] stats
+    if (m_cursorsEnabled || m_acMode) return; // Cursors / Bode HUD own m_statsLabel
     if (m_activeSeriesName.isEmpty() || !m_signals.contains(m_activeSeriesName)) return;
     const auto& data = m_signals[m_activeSeriesName];
     const int n = std::min(data.time.size(), data.values.size());
