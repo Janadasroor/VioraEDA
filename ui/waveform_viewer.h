@@ -61,11 +61,13 @@ private:
     bool m_zoomRectActive = false;
     QPoint m_zoomRectStart;
     QRubberBand *m_rubberBand = nullptr;
+    QString m_cursorHudText;
 
 public:
     void setCursorsEnabled(bool enabled) { m_showCursors = enabled; viewport()->update(); }
     void setCrosshairEnabled(bool enabled) { m_crosshairEnabled = enabled; viewport()->update(); }
     void setCursorPositions(double c1x, double c1y, double c2x, double c2y, QLineSeries *series = nullptr);
+    void setCursorHudText(const QString& text) { m_cursorHudText = text; viewport()->update(); }
     double snapToSeries(double x, QLineSeries *series);
     bool isCrosshairEnabled() const { return m_crosshairEnabled; }
     double cursor1X() const { return m_c1x; }
