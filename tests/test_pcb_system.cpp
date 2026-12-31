@@ -30,6 +30,13 @@
 #include "../pcb/items/copper_pour_item.h"
 #include "../pcb/items/ratsnest_item.h"
 #include "../pcb/import/kicad_pcb_importer.h"
+#include "../pcb/export/kicad_pcb_exporter.h"
+#include "../pcb/gerber/gerber_exporter.h"
+#include "../pcb/gerber/nc_drill_exporter.h"
+#include "../pcb/gerber/gerber_parser.h"
+#include "../pcb/analysis/drc_engine.h"
+#include "../pcb/analysis/pcb_ratsnest_manager.h"
+#include "../pcb/analysis/pcb_tracks_cleaner.h"
 #include "../pcb/import/netlist_importer.h"
 #include "../pcb/editor/pcb_eco_resolver.h"
 #include "../footprints/footprint_library.h"
@@ -48,6 +55,16 @@
 #include "../pcb/analysis/signal_integrity_engine.h"
 #include "../pcb/analysis/length_match_manager.h"
 #include "../pcb/dialogs/layer_stackup_dialog.h"
+#include "../pcb/layers/pcb_layer_panel.h"
+#include <QMouseEvent>
+#include <QKeyEvent>
+#include "../pcb/tools/pcb_via_tool.h"
+#include "../pcb/tools/pcb_erase_tool.h"
+#include "../pcb/tools/pcb_rect_tool.h"
+#include "../pcb/tools/pcb_pour_tool.h"
+#include "../pcb/tools/pcb_trace_tool.h"
+#include "../pcb/ui/pcb_property_editor.h"
+#include "../pcb/dialogs/fanout_wizard_dialog.h"
 #include "../pcb/items/teardrop_item.h"
 #include "../core/design_rules/net_class.h"
 
@@ -2372,4 +2389,827 @@ void TestPCBSystem::testWaveWThemeDocksChromeAndDialogs() {
     PCBLayerManager::instance().syncColorsFromTheme(ThemeManager::theme());
 }
 
+
+void TestPCBSystem::testWaveABDRCConnectivityStubsAndEngine() {
+    // 1. PCBDRC::checkUnconnectedNets catches disconnected pads even with 0 RatsnestItems
+    {
+        QGraphicsScene scene;
+        auto* m1 = new Flux::Model::PadModel();
+        m1->setPos(QPointF(0, 0));
+        m1->setSize(QSizeF(1.0, 1.0));
+        m1->setNetName("SIG_OPEN");
+        auto* p1 = new PadItem(m1);
+        p1->setOwned(true);
+        p1->setLayer(PCBLayerManager::TopCopper);
+
+        auto* m2 = new Flux::Model::PadModel();
+        m2->setPos(QPointF(10, 0));
+        m2->setSize(QSizeF(1.0, 1.0));
+        m2->setNetName("SIG_OPEN");
+        auto* p2 = new PadItem(m2);
+        p2->setOwned(true);
+        p2->setLayer(PCBLayerManager::TopCopper);
+
+        scene.addItem(p1);
+        scene.addItem(p2);
+
+        PCBDRC drc;
+        drc.checkUnconnectedNets(&scene);
+        int unconn = 0;
+        for (const auto& v : drc.violations()) {
+            if (v.type() == DRCViolation::UnconnectedNet) ++unconn;
+        }
+        QCOMPARE(unconn, 1);
+
+        // Route the net -> 0 unconnected violations
+        auto* bridge = new TraceItem(QPointF(0, 0), QPointF(10, 0));
+        bridge->setWidth(0.25);
+        bridge->setLayer(PCBLayerManager::TopCopper);
+        bridge->setNetName("SIG_OPEN");
+        scene.addItem(bridge);
+
+        PCBDRC drc2;
+        drc2.checkUnconnectedNets(&scene);
+        int unconnAfter = 0;
+        for (const auto& v : drc2.violations()) {
+            if (v.type() == DRCViolation::UnconnectedNet) ++unconnAfter;
+        }
+        QCOMPARE(unconnAfter, 0);
+    }
+
+    // 2. PCBDRC::checkStubs rejects cross-net touches and accepts filled same-net copper pours
+    {
+        QGraphicsScene scene;
+        auto* mOther = new Flux::Model::PadModel();
+        mOther->setPos(QPointF(10, 0));
+        mOther->setSize(QSizeF(1.5, 1.5));
+        mOther->setNetName("NET_B");
+        auto* pOther = new PadItem(mOther);
+        pOther->setOwned(true);
+        pOther->setLayer(PCBLayerManager::TopCopper);
+        scene.addItem(pOther);
+
+        auto* stubTrace = new TraceItem(QPointF(0, 0), QPointF(10, 0));
+        stubTrace->setWidth(0.25);
+        stubTrace->setLayer(PCBLayerManager::TopCopper);
+        stubTrace->setNetName("NET_A");
+        scene.addItem(stubTrace);
+
+        PCBDRC drc;
+        drc.checkStubs(&scene);
+        int stubCount = 0;
+        for (const auto& v : drc.violations()) {
+            if (v.type() == DRCViolation::StubTrace) ++stubCount;
+        }
+        // Both endpoints are unconnected on NET_A (right end only touches NET_B)
+        QCOMPARE(stubCount, 2);
+
+        // Same-net trace terminating inside a filled CopperPourItem on same layer -> 0 stubs
+        QGraphicsScene pourScene;
+        auto* pour = new CopperPourItem();
+        pour->setLayer(PCBLayerManager::TopCopper);
+        pour->setNetName("GND");
+        pour->setFilled(true);
+        pour->setPolygon(QPolygonF({QPointF(-5, -5), QPointF(15, -5), QPointF(15, 5), QPointF(-5, 5)}));
+        pourScene.addItem(pour);
+        pour->rebuild();
+
+        auto* gndTrace = new TraceItem(QPointF(0, 0), QPointF(10, 0));
+        gndTrace->setWidth(0.25);
+        gndTrace->setLayer(PCBLayerManager::TopCopper);
+        gndTrace->setNetName("GND");
+        pourScene.addItem(gndTrace);
+
+        PCBDRC drcPour;
+        drcPour.checkStubs(&pourScene);
+        int pourStubs = 0;
+        for (const auto& v : drcPour.violations()) {
+            if (v.type() == DRCViolation::StubTrace) ++pourStubs;
+        }
+        QCOMPARE(pourStubs, 0);
+    }
+
+    // 3. Headless DRCEngine: null guard, mid-segment trace-via, trace-trace, layer filtering, pad-trace
+    {
+        DRCRules rules;
+        rules.setMinClearance(0.2);
+
+        auto nullRes = Flux::Analysis::DRCEngine::runFullCheck(nullptr, rules);
+        QCOMPARE(nullRes.errorCount, 0);
+
+        Flux::Model::BoardModel board;
+        auto* t1 = new Flux::Model::TraceModel();
+        t1->setStart(QPointF(0, 0));
+        t1->setEnd(QPointF(20, 0));
+        t1->setWidth(0.2);
+        t1->setLayer(PCBLayerManager::TopCopper);
+        t1->setNetName("NET1");
+        board.addTrace(t1);
+
+        // Via at midpoint (10, 0.3) -> distance 0.3 < (0.2 + 0.6)/2 + 0.2 = 0.6
+        auto* vMid = new Flux::Model::ViaModel();
+        vMid->setPos(QPointF(10, 0.3));
+        vMid->setDiameter(0.6);
+        vMid->setDrillSize(0.3);
+        vMid->setStartLayer(PCBLayerManager::TopCopper);
+        vMid->setEndLayer(PCBLayerManager::BottomCopper);
+        vMid->setNetName("NET2");
+        board.addVia(vMid);
+
+        // Parallel trace on same layer violating clearance
+        auto* t2 = new Flux::Model::TraceModel();
+        t2->setStart(QPointF(0, 0.3));
+        t2->setEnd(QPointF(20, 0.3));
+        t2->setWidth(0.2);
+        t2->setLayer(PCBLayerManager::TopCopper);
+        t2->setNetName("NET3");
+        board.addTrace(t2);
+
+        // Trace on BottomCopper directly below t1 -> should NOT violate against TopCopper t1/t2
+        auto* tBot = new Flux::Model::TraceModel();
+        tBot->setStart(QPointF(0, 0));
+        tBot->setEnd(QPointF(20, 0));
+        tBot->setWidth(0.2);
+        tBot->setLayer(PCBLayerManager::BottomCopper);
+        tBot->setNetName("NET4");
+        board.addTrace(tBot);
+
+        auto res = Flux::Analysis::DRCEngine::runFullCheck(&board, rules);
+        int clrViolations = 0;
+        for (const auto& v : res.violations) {
+            if (v.type() == DRCViolation::ClearanceViolation) ++clrViolations;
+        }
+        // Expect: (t1, vMid), (t2, vMid), (tBot, vMid), (t1, t2) = 4 clearance violations
+        QVERIFY2(clrViolations >= 4, qPrintable(QString("Expected >=4 clearance violations, got %1").arg(clrViolations)));
+    }
+}
+
+void TestPCBSystem::testWaveABCopperPourNetKeepoutsLayerAndHatch() {
+    QGraphicsScene scene;
+
+    // 1. Virtual PCBItem::netName() dispatch + empty-net keepout (no empty-net short)
+    auto* pour = new CopperPourItem();
+    pour->setLayer(PCBLayerManager::TopCopper);
+    pour->setClearance(0.3);
+    pour->setPolygon(QPolygonF({QPointF(0, 0), QPointF(20, 0), QPointF(20, 20), QPointF(0, 20)}));
+    scene.addItem(pour);
+
+    auto* emptyTrace = new TraceItem(QPointF(2, 5), QPointF(18, 5));
+    emptyTrace->setWidth(0.4);
+    emptyTrace->setLayer(PCBLayerManager::TopCopper);
+    // Both pour and trace have empty netName -> must still carve keepout!
+    scene.addItem(emptyTrace);
+    pour->rebuild();
+
+    QVERIFY2(!pour->shape().contains(QPointF(10, 5)),
+             "Empty-net copper pour must carve keepout around empty-net trace");
+
+    // Virtual netName() through PCBItem* base pointer
+    pour->setNetName("GND");
+    PCBItem* basePtr = pour;
+    QCOMPARE(basePtr->netName(), QString("GND"));
+
+    // 2. Rectangular TH pad keeps rectangular keepout corners (not forced ellipse)
+    auto* thModel = new Flux::Model::PadModel();
+    thModel->setPos(QPointF(10, 14));
+    thModel->setSize(QSizeF(2.0, 2.0));
+    thModel->setShape("Rect");
+    thModel->setDrillSize(0.8);
+    thModel->setNetName("VCC");
+    auto* thPad = new PadItem(thModel);
+    thPad->setOwned(true);
+    thPad->setLayer(PCBLayerManager::TopCopper);
+    scene.addItem(thPad);
+    pour->rebuild();
+
+    // Corner of expanded rect keepout: half-size = 1.0 + 0.3 = 1.3; (1.2, 1.2) is inside rect
+    // (|x|,|y| < 1.3) but outside circle of radius 1.3 (hypot(1.2,1.2)=1.697 > 1.3).
+    QVERIFY2(!pour->shape().contains(QPointF(11.2, 15.2)),
+             "Rectangular TH pad must carve rectangular keepout corners");
+
+    // 3. setLayer() triggers rebuild() so TopCopper trace keepout disappears on BottomCopper
+    pour->setLayer(PCBLayerManager::BottomCopper);
+    QVERIFY2(pour->shape().contains(QPointF(10, 5)),
+             "Moving pour to BottomCopper must rebuild and remove TopCopper trace keepout");
+
+    // 4. Hatch pour renders clipped hatch strokes without losing geometry
+    pour->setSolid(false);
+    pour->setHatchWidth(0.3);
+    QImage img(64, 64, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.scale(3.0, 3.0);
+    QStyleOptionGraphicsItem opt;
+    pour->paint(&p, &opt, nullptr);
+    p.end();
+    int nonTransparent = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            if (qAlpha(img.pixel(x, y)) > 0) ++nonTransparent;
+        }
+    }
+    QVERIFY2(nonTransparent > 50, "Hatch pour should paint visible copper/hatch pixels");
+}
+
+void TestPCBSystem::testWaveACGerberExcellonAndKiCadRoundTrip() {
+    auto& lm = PCBLayerManager::instance();
+    const int savedCopperCount = lm.copperLayerCount();
+    lm.setCopperLayerCount(4);
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    // Build a 4-layer test board with multi-segment Edge.Cuts, via, rotated component, and pour
+    QGraphicsScene scene;
+    auto addEdge = [&](QPointF a, QPointF b) {
+        auto* e = new TraceItem(a, b);
+        e->setWidth(0.15);
+        e->setLayer(PCBLayerManager::EdgeCuts);
+        scene.addItem(e);
+    };
+    addEdge(QPointF(0, 0), QPointF(20, 0));
+    addEdge(QPointF(20, 0), QPointF(20, 10));
+    addEdge(QPointF(20, 10), QPointF(0, 10));
+    addEdge(QPointF(0, 10), QPointF(0, 0));
+
+    auto* innerTrace = new TraceItem(QPointF(2, 2), QPointF(18, 2));
+    innerTrace->setWidth(0.25);
+    innerTrace->setLayer(101); // In1.Cu
+    innerTrace->setNetName("SIG_IN1");
+    scene.addItem(innerTrace);
+
+    auto* via = new ViaItem(QPointF(10, 5), 0.8);
+    via->setDrillSize(0.4);
+    via->setNetName("SIG_IN1");
+    scene.addItem(via);
+
+    auto* comp = new ComponentItem();
+    comp->setName("U1");
+    comp->setValue("TEST_IC");
+    comp->setPos(QPointF(6, 6));
+    comp->setRotation(90.0); // Qt CW +90 == KiCad CCW -90
+    comp->setLayer(PCBLayerManager::TopCopper);
+    auto* pm = new Flux::Model::PadModel();
+    pm->setPos(QPointF(1.0, 0.0));
+    pm->setSize(QSizeF(1.2, 0.6));
+    pm->setShape("RoundRect");
+    pm->setNumber("1");
+    pm->setNetName("SIG_IN1");
+    auto* pad = new PadItem(pm);
+    pad->setOwned(true);
+    pad->setLayer(PCBLayerManager::TopCopper);
+    pad->setParentItem(comp);
+    scene.addItem(comp);
+
+    auto* pour = new CopperPourItem();
+    pour->setLayer(PCBLayerManager::BottomCopper);
+    pour->setNetName("GND");
+    pour->setClearance(0.42);
+    pour->setMinWidth(0.28);
+    pour->setPolygon(QPolygonF({QPointF(1, 1), QPointF(19, 1), QPointF(19, 9), QPointF(1, 9)}));
+    scene.addItem(pour);
+
+    // 1. Gerber X2 inner & bottom layer FileFunction + G01* + multi-segment .gbrjob
+    const QString in1Path = tmpDir.filePath("board-In1_Cu.gbr");
+    const QString botPath = tmpDir.filePath("board-B_Cu.gbr");
+    GerberExportSettings gSettings;
+    QVERIFY(GerberExporter::exportLayer(&scene, 101, in1Path, gSettings));
+    QVERIFY(GerberExporter::exportLayer(&scene, PCBLayerManager::BottomCopper, botPath, gSettings));
+
+    QFile in1File(in1Path);
+    QVERIFY(in1File.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString in1Text = QString::fromUtf8(in1File.readAll());
+    QVERIFY(in1Text.contains("G01*"));
+    QVERIFY(in1Text.contains("%TF.FileFunction,Copper,L2,Inr*%"));
+
+    QFile botFile(botPath);
+    QVERIFY(botFile.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString botText = QString::fromUtf8(botFile.readAll());
+    QVERIFY(botText.contains("%TF.FileFunction,Copper,L4,Bot*%"));
+
+    QVERIFY(GerberExporter::exportGerberJobFile(&scene, tmpDir.path(), "board"));
+    QFile jobFile(tmpDir.filePath("board.gbrjob"));
+    QVERIFY(jobFile.open(QIODevice::ReadOnly));
+    const QJsonObject jobRoot = QJsonDocument::fromJson(jobFile.readAll()).object();
+    const QJsonObject genSpecs = jobRoot["GeneralSpecs"].toObject();
+    QCOMPARE(genSpecs["LayerNumber"].toInt(), 4);
+    const QJsonObject jobSize = genSpecs["Size"].toObject();
+    QVERIFY2(std::abs(jobSize["X"].toDouble() - 20.0) < 0.5, "Expected full unioned Edge.Cuts X width ~20mm");
+    QVERIFY2(std::abs(jobSize["Y"].toDouble() - 10.0) < 0.5, "Expected full unioned Edge.Cuts Y height ~10mm");
+
+    // 2. NCDrillExporter M48 first-line + GerberParser Excellon METRIC,LZ coordinate round-trip
+    NCDrillExporter::DrillOptions drillOpts;
+    auto drillRes = NCDrillExporter::exportDrills(&scene, tmpDir.path(), drillOpts);
+    QVERIFY(drillRes.success);
+    QFile drlFile(drillRes.pthFilePath);
+    QVERIFY(drlFile.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString drlText = QString::fromUtf8(drlFile.readAll());
+    QVERIFY2(drlText.startsWith("M48\n"), "Excellon drill file must start with M48");
+    QVERIFY2(!drlText.trimmed().endsWith("%"), "Excellon drill file must not emit trailing % after M30");
+
+    std::unique_ptr<GerberLayer> parsedDrill(GerberParser::parse(drillRes.pthFilePath));
+    QVERIFY(parsedDrill != nullptr);
+    QCOMPARE(parsedDrill->primitives().size(), 1);
+    const QPointF parsedPos = parsedDrill->primitives().first().center;
+    QVERIFY2(std::abs(parsedPos.x() - 10.0) < 0.01 && std::abs(parsedPos.y() - (-5.0)) < 0.01,
+             qPrintable(QString("Expected parsed drill at (10,-5), got (%1,%2)").arg(parsedPos.x()).arg(parsedPos.y())));
+
+    // 3. KiCad export: CCW rotation, roundrect, gr_line for Edge.Cuts, actual pour clearance
+    const QString kicadOut = tmpDir.filePath("roundtrip.kicad_pcb");
+    auto expStats = KiCadPCBExporter::exportKiCadPCB(kicadOut, &scene);
+    QVERIFY(expStats.success);
+    QFile kFile(kicadOut);
+    QVERIFY(kFile.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString kText = QString::fromUtf8(kFile.readAll());
+    QVERIFY(kText.contains("(gr_line"));
+    QVERIFY(!kText.contains("(segment (start 0.0000 0.0000) (end 20.0000 0.0000) (width 0.1500) (layer \"Edge.Cuts\")"));
+    QVERIFY(kText.contains("(at 6.0000 6.0000 -90.0)"));
+    QVERIFY(kText.contains("roundrect"));
+    QVERIFY(kText.contains("(clearance 0.4200)"));
+
+    // 4. KiCad import: escaped quotes, closed gr_poly, and gr_circle on Edge.Cuts
+    QTemporaryFile kIn;
+    QVERIFY(kIn.open());
+    kIn.write(R"((kicad_pcb (version 20240108)
+      (net 0 "")
+      (gr_text "1/4\" Pitch" (at 5 5 0) (layer "F.SilkS"))
+      (gr_poly (pts (xy 0 0) (xy 10 0) (xy 5 8)) (layer "Edge.Cuts"))
+      (gr_circle (center 20 20) (end 25 20) (width 0.15) (layer "Edge.Cuts"))
+    ))");
+    kIn.flush();
+
+    QGraphicsScene impScene;
+    auto impStats = KiCadPCBImporter::importKiCadPCB(kIn.fileName(), &impScene);
+    QVERIFY(impStats.success);
+    // 3 closed gr_poly edges + 32 gr_circle edges = 35 Edge.Cuts segments
+    QCOMPARE(impStats.edgeCutsCount, 35);
+    bool foundEscapedText = false;
+    for (QGraphicsItem* gi : impScene.items()) {
+        if (auto* ti = dynamic_cast<QGraphicsTextItem*>(gi)) {
+            if (ti->toPlainText() == "1/4\" Pitch") foundEscapedText = true;
+        }
+    }
+    QVERIFY2(foundEscapedText, "KiCad S-expression parser should unescape \\\" inside quoted strings");
+
+    lm.setCopperLayerCount(savedCopperCount);
+}
+
+
+void TestPCBSystem::testWaveADManufacturingMCADAndAnalysis() {
+    auto& lm = PCBLayerManager::instance();
+    const int savedCopper = lm.copperLayerCount();
+    const auto savedStackup = lm.stackup();
+    lm.setCopperLayerCount(4);
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    // 1. Manufacturing: CSV escaping for comma values + multi-layer inner copper in exportManufacturingPackage
+    {
+        QGraphicsScene scene;
+        auto* comp = new ComponentItem();
+        comp->setName("R1");
+        comp->setValue("10k, 1%");
+        comp->setPos(QPointF(5, 5));
+        comp->setLayer(PCBLayerManager::BottomCopper);
+        scene.addItem(comp);
+
+        ManufacturingExporter::PickPlaceOptions pnpOpts;
+        QString err;
+        const QString csv = ManufacturingExporter::generatePickPlaceContent(&scene, pnpOpts, &err);
+        QVERIFY2(csv.contains("\"10k, 1%\""), "Pick-and-Place CSV must quote values containing commas");
+
+        ManufacturingExporter::ManufacturingPackageOptions pkgOpts;
+        pkgOpts.zipPackage = false;
+        const QString pkgDir = tmpDir.filePath("mfg_pkg");
+        QVERIFY(ManufacturingExporter::exportManufacturingPackage(&scene, pkgDir, pkgOpts, &err));
+        QVERIFY2(QFile::exists(pkgDir + "/In1.Cu.gbr"), "4-layer manufacturing package must export In1.Cu.gbr");
+        QVERIFY2(QFile::exists(pkgDir + "/In2.Cu.gbr"), "4-layer manufacturing package must export In2.Cu.gbr");
+    }
+
+    // 2. MCAD: VRML places BottomCopper component on -Z side + STL outward right-handed winding
+    {
+        QGraphicsScene scene;
+        auto* botComp = new ComponentItem();
+        botComp->setName("U_BOT");
+        botComp->setPos(QPointF(5, 5));
+        botComp->setSize(QSizeF(4, 4));
+        botComp->setHeight(2.0);
+        botComp->setLayer(PCBLayerManager::BottomCopper);
+        scene.addItem(botComp);
+
+        QString err;
+        const QString vrmlPath = tmpDir.filePath("board.wrl");
+        QVERIFY(MCADExporter::exportVRMLAssembly(&scene, vrmlPath, &err));
+        QFile vf(vrmlPath);
+        QVERIFY(vf.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString vrml = QString::fromUtf8(vf.readAll());
+        // Bottom component Z center = -(boardThick/2 + h/2) < 0
+        QVERIFY2(vrml.contains("translation 5.000000 -5.000000 -"),
+                 "VRML must place BottomCopper component on negative-Z bottom side");
+
+        const QString stlPath = tmpDir.filePath("board.stl");
+        QVERIFY(MCADExporter::exportSTL3D(&scene, stlPath, &err));
+        QFile sf(stlPath);
+        QVERIFY(sf.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QStringList stlLines = QString::fromUtf8(sf.readAll()).split('\n');
+        int facetsChecked = 0;
+        for (int i = 0; i + 5 < stlLines.size(); ++i) {
+            const QString ln = stlLines[i].trimmed();
+            if (!ln.startsWith("facet normal ")) continue;
+            const QStringList np = ln.mid(13).split(' ', Qt::SkipEmptyParts);
+            auto parseV = [&](int idx) -> QVector3D {
+                const QStringList vp = stlLines[idx].trimmed().mid(7).split(' ', Qt::SkipEmptyParts);
+                return QVector3D(vp[0].toFloat(), vp[1].toFloat(), vp[2].toFloat());
+            };
+            const QVector3D n(np[0].toFloat(), np[1].toFloat(), np[2].toFloat());
+            const QVector3D a = parseV(i + 2);
+            const QVector3D b = parseV(i + 3);
+            const QVector3D c = parseV(i + 4);
+            const QVector3D cross = QVector3D::crossProduct(b - a, c - a);
+            QVERIFY2(QVector3D::dotProduct(cross, n) > 0.0f,
+                     "STL facet winding must match declared outward facet normal");
+            ++facetsChecked;
+        }
+        QVERIFY(facetsChecked >= 24);
+    }
+
+    // 3. PCBRatsnestManager sets netName on airwires & recognizes filled same-net copper pours
+    {
+        QGraphicsScene scene;
+        auto* pm1 = new Flux::Model::PadModel();
+        pm1->setPos(QPointF(0, 0));
+        pm1->setNetName("NET_RN");
+        auto* p1 = new PadItem(pm1);
+        p1->setOwned(true);
+        p1->setLayer(PCBLayerManager::TopCopper);
+
+        auto* pm2 = new Flux::Model::PadModel();
+        pm2->setPos(QPointF(10, 0));
+        pm2->setNetName("NET_RN");
+        auto* p2 = new PadItem(pm2);
+        p2->setOwned(true);
+        p2->setLayer(PCBLayerManager::TopCopper);
+
+        scene.addItem(p1);
+        scene.addItem(p2);
+
+        auto& rm = PCBRatsnestManager::instance();
+        rm.setScene(&scene);
+        rm.update();
+        RatsnestItem* foundRats = nullptr;
+        for (QGraphicsItem* gi : scene.items()) {
+            if (auto* r = dynamic_cast<RatsnestItem*>(gi)) foundRats = r;
+        }
+        QVERIFY(foundRats != nullptr);
+        QCOMPARE(foundRats->netName(), QString("NET_RN"));
+
+        // Connect via filled same-net copper pour -> 0 airwires
+        auto* pour = new CopperPourItem();
+        pour->setLayer(PCBLayerManager::TopCopper);
+        pour->setNetName("NET_RN");
+        pour->setFilled(true);
+        pour->setPolygon(QPolygonF({QPointF(-2, -2), QPointF(12, -2), QPointF(12, 2), QPointF(-2, 2)}));
+        scene.addItem(pour);
+        pour->rebuild();
+
+        rm.update();
+        int ratsAfterPour = 0;
+        for (QGraphicsItem* gi : scene.items()) {
+            if (dynamic_cast<RatsnestItem*>(gi)) ++ratsAfterPour;
+        }
+        QCOMPARE(ratsAfterPour, 0);
+        rm.setScene(nullptr);
+    }
+
+    // 4. PCBTracksCleaner: preserves undo stack on collinear merge and respects net/pour connections
+    {
+        QGraphicsScene scene;
+        QUndoStack undoStack;
+
+        auto* t1 = new TraceItem(QPointF(0, 0), QPointF(5, 0), 0.25);
+        t1->setLayer(PCBLayerManager::TopCopper);
+        t1->setNetName("SIG");
+        auto* t2 = new TraceItem(QPointF(5, 0), QPointF(10, 0), 0.25);
+        t2->setLayer(PCBLayerManager::TopCopper);
+        t2->setNetName("SIG");
+        scene.addItem(t1);
+        scene.addItem(t2);
+
+        PCBTracksCleaner::Options opts;
+        opts.deleteDanglingTraces = false;
+        opts.deleteDanglingVias = false;
+        opts.mergeCollinearTraces = true;
+        auto rep = PCBTracksCleaner::cleanBoard(&scene, opts, &undoStack);
+        QCOMPARE(rep.collinearTracesMerged, 1);
+
+        int tracesAfterMerge = 0;
+        for (auto* gi : scene.items()) {
+            if (dynamic_cast<TraceItem*>(gi)) ++tracesAfterMerge;
+        }
+        QCOMPARE(tracesAfterMerge, 1);
+
+        // Undo restores both original segments cleanly!
+        undoStack.undo();
+        int tracesAfterUndo = 0;
+        for (auto* gi : scene.items()) {
+            if (dynamic_cast<TraceItem*>(gi)) ++tracesAfterUndo;
+        }
+        QCOMPARE(tracesAfterUndo, 2);
+    }
+
+    lm.setCopperLayerCount(savedCopper);
+    lm.setStackup(savedStackup);
+}
+
+void TestPCBSystem::testWaveAEEditorDialogsAndLayerPanel() {
+    auto& lm = PCBLayerManager::instance();
+    const int savedCopper = lm.copperLayerCount();
+    const auto savedStackup = lm.stackup();
+
+    // 1. LayerStackupDialog 6-layer generation produces exactly 6 copper layers (not 7)
+    {
+        LayerStackupDialog dlg;
+        auto combos = dlg.findChildren<QComboBox*>();
+        // Find the copper layer count combo (contains "6 Layers")
+        QComboBox* countCombo = nullptr;
+        for (QComboBox* cb : combos) {
+            if (cb->findText("6 Layers") >= 0) {
+                countCombo = cb;
+                break;
+            }
+        }
+        QVERIFY(countCombo != nullptr);
+        countCombo->setCurrentIndex(countCombo->findText("6 Layers"));
+        QCOMPARE(dlg.copperLayerCount(), 6);
+
+        // 8-layer generation produces exactly 8 copper layers
+        countCombo->setCurrentIndex(countCombo->findText("8 Layers"));
+        QCOMPARE(dlg.copperLayerCount(), 8);
+    }
+
+    // 2. FanoutWizardDialog default includeUnconnected matches FanoutOptions default (true)
+    {
+        FanoutWizardDialog dlg(nullptr);
+        QCOMPARE(dlg.options().includeUnconnected, true);
+    }
+
+    // 3. PCBPropertyEditor layer combo reflects active 2-layer PCBLayerManager (no forced In1..In4)
+    {
+        lm.setCopperLayerCount(2);
+        QGraphicsScene scene;
+        auto* trace = new TraceItem(QPointF(0, 0), QPointF(10, 0), 0.25);
+        trace->setLayer(PCBLayerManager::TopCopper);
+        scene.addItem(trace);
+
+        Flux::PCBPropertyEditor propEditor;
+        propEditor.setPCBItems({trace});
+
+        QComboBox* layerCombo = nullptr;
+        for (QComboBox* cb : propEditor.findChildren<QComboBox*>()) {
+            if (cb->findText("Top Copper") >= 0 || cb->findText("F.Cu", Qt::MatchContains) >= 0) {
+                layerCombo = cb;
+                break;
+            }
+        }
+        QVERIFY(layerCombo != nullptr);
+        QCOMPARE(layerCombo->findText("In1.Cu", Qt::MatchContains), -1);
+    }
+
+    // 4. PCBLayerPanel syncs automatically when PCBLayerManager emits layerListChanged
+    {
+        lm.setCopperLayerCount(2);
+        PCBLayerPanel panel;
+        auto* tree = panel.findChild<QTreeWidget*>();
+        QVERIFY(tree != nullptr);
+
+        auto countLayers = [tree]() {
+            int total = tree->topLevelItemCount();
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                total += tree->topLevelItem(i)->childCount();
+            }
+            return total;
+        };
+        const int before = countLayers();
+        lm.setCopperLayerCount(4);
+        const int after = countLayers();
+        QVERIFY2(after > before, qPrintable(QString("Expected layer panel count to grow on 2->4 layers: before=%1 after=%2").arg(before).arg(after)));
+    }
+
+    lm.setCopperLayerCount(savedCopper);
+    lm.setStackup(savedStackup);
+}
+
+void TestPCBSystem::testWaveAFToolStateMachinesSnapAndVia() {
+    auto& lm = PCBLayerManager::instance();
+    const int savedCopper = lm.copperLayerCount();
+    lm.setCopperLayerCount(4);
+
+    // 1. PCBTraceTool ESC ignores when idle
+    {
+        QGraphicsScene scene;
+        PCBView view;
+        view.setScene(&scene);
+        PCBTraceTool tool;
+        tool.activate(&view);
+
+        QKeyEvent escIdle(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        escIdle.accept();
+        tool.keyPressEvent(&escIdle);
+        QCOMPARE(escIdle.isAccepted(), false);
+        tool.deactivate();
+    }
+
+    // 2. PCBPourTool & PCBRectTool & PCBEraseTool ESC ignores when idle
+    {
+        QGraphicsScene scene;
+        PCBView view;
+        view.setScene(&scene);
+
+        PCBPourTool pourTool;
+        pourTool.activate(&view);
+        QKeyEvent esc1(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        esc1.accept();
+        pourTool.keyPressEvent(&esc1);
+        QCOMPARE(esc1.isAccepted(), false);
+        pourTool.deactivate();
+
+        PCBRectTool rectTool;
+        rectTool.activate(&view);
+        QKeyEvent esc2(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        esc2.accept();
+        rectTool.keyPressEvent(&esc2);
+        QCOMPARE(esc2.isAccepted(), false);
+        rectTool.deactivate();
+
+        PCBEraseTool eraseTool;
+        eraseTool.activate(&view);
+        QKeyEvent esc3(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        esc3.accept();
+        eraseTool.keyPressEvent(&esc3);
+        QCOMPARE(esc3.isAccepted(), false);
+        eraseTool.deactivate();
+    }
+
+    // 3. PCBViaTool microvia mode enforces 0.35/0.15 cap over NetClass and clamps invalid startLayer
+    {
+        QGraphicsScene scene;
+        PCBView view;
+        view.setScene(&scene);
+        view.resize(400, 400);
+        view.setSceneRect(-50, -50, 100, 100);
+        view.centerOn(0, 0);
+
+        // Register a NetClass with large via (1.2 / 0.6 mm) and assign net "PWR_HV"
+        auto& ncm = NetClassManager::instance();
+        ncm.addClass(NetClass("HV_WAVE_AF", 0.5, 0.3, 1.2, 0.6));
+        ncm.assignNetToClass("PWR_HV", "HV_WAVE_AF");
+
+        auto* trace = new TraceItem(QPointF(-10, 0), QPointF(10, 0), 0.5);
+        trace->setLayer(PCBLayerManager::TopCopper);
+        trace->setNetName("PWR_HV");
+        scene.addItem(trace);
+
+        PCBViaTool viaTool;
+        viaTool.activate(&view);
+        viaTool.setToolProperty("Microvia", true);
+        viaTool.setToolProperty("Start Layer", 999); // invalid copper layer
+
+        QPoint vp = view.mapFromScene(QPointF(0, 0));
+        QMouseEvent click(QEvent::MouseButtonPress, QPointF(vp), QPointF(vp), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        viaTool.mousePressEvent(&click);
+
+        ViaItem* placed = nullptr;
+        for (QGraphicsItem* gi : scene.items()) {
+            if (auto* v = dynamic_cast<ViaItem*>(gi)) {
+                if (v->flags() & QGraphicsItem::ItemIsSelectable) {
+                    placed = v;
+                    break;
+                }
+            }
+        }
+        QVERIFY(placed != nullptr);
+        QVERIFY2(placed->diameter() <= 0.35 + 1e-6, qPrintable(QString("Expected microvia dia <= 0.35, got %1").arg(placed->diameter())));
+        QVERIFY2(placed->drillSize() <= 0.15 + 1e-6, qPrintable(QString("Expected microvia drill <= 0.15, got %1").arg(placed->drillSize())));
+        QCOMPARE(placed->startLayer(), static_cast<int>(PCBLayerManager::TopCopper));
+        QCOMPARE(placed->endLayer(), 101); // adjacent inner layer In1.Cu on 4-layer board
+
+        viaTool.deactivate();
+        ncm.removeClass("HV_WAVE_AF");
+    }
+
+    lm.setCopperLayerCount(savedCopper);
+}
+
+
+void TestPCBSystem::testMechanicalLayersE2E() {
+    auto& lm = PCBLayerManager::instance();
+
+    // 1. Standard mechanical & user layers registered with distinct colors and aliases
+    for (int id : {PCBLayerManager::Mechanical1, PCBLayerManager::Mechanical2,
+                   PCBLayerManager::Mechanical3, PCBLayerManager::Mechanical4}) {
+        PCBLayer* l = lm.layer(id);
+        QVERIFY2(l != nullptr, qPrintable(QString("Missing mechanical layer %1").arg(id)));
+        QVERIFY(l->isMechanicalLayer());
+        QVERIFY(!l->isCopperLayer());
+    }
+    QVERIFY(lm.layer("Mechanical 1") == lm.layer(PCBLayerManager::Mechanical1));
+    QVERIFY(lm.layer("gm2") == lm.layer(PCBLayerManager::Mechanical2));
+    QVERIFY(lm.layer("User.3") == lm.layer(PCBLayerManager::Mechanical3));
+    QVERIFY(lm.layer("M4") == lm.layer(PCBLayerManager::Mechanical4));
+    QVERIFY(lm.layer(PCBLayerManager::UserDrawings) != nullptr);
+    QVERIFY(lm.layer(PCBLayerManager::UserComments) != nullptr);
+    QVERIFY(lm.layer(PCBLayerManager::UserEco1) != nullptr);
+    QVERIFY(lm.layer(PCBLayerManager::UserEco2) != nullptr);
+
+    // Theme color sync updates mechanical layers cleanly
+    ThemeManager::instance().setTheme(PCBTheme::Light);
+    lm.syncColorsFromTheme(ThemeManager::theme());
+    const QColor m1Light = lm.layer(PCBLayerManager::Mechanical1)->color();
+    ThemeManager::instance().setTheme(PCBTheme::Dark);
+    lm.syncColorsFromTheme(ThemeManager::theme());
+    const QColor m1Dark = lm.layer(PCBLayerManager::Mechanical1)->color();
+    QVERIFY(m1Light != m1Dark);
+
+    // 2. Build a scene with mechanical shapes & lines across Mech.1..Mech.4
+    QGraphicsScene scene;
+    auto* m1Rect = new PCBShapeItem(PCBShapeItem::ShapeKind::Circle, QSizeF(12.0, 12.0));
+    m1Rect->setPos(20.0, 12.5);
+    m1Rect->setLayer(PCBLayerManager::Mechanical1);
+    m1Rect->setStrokeWidth(0.2);
+    scene.addItem(m1Rect);
+
+    auto* m2Line = new TraceItem(QPointF(2, 2), QPointF(38, 23), 0.15);
+    m2Line->setLayer(PCBLayerManager::Mechanical2);
+    scene.addItem(m2Line);
+
+    auto* m2Cross = new TraceItem(QPointF(2, 23), QPointF(38, 2), 0.15);
+    m2Cross->setLayer(PCBLayerManager::Mechanical2);
+    scene.addItem(m2Cross);
+
+    auto* m3Rect = new PCBShapeItem(PCBShapeItem::ShapeKind::Arc, QSizeF(10.0, 10.0));
+    m3Rect->setPos(10.0, 10.0);
+    m3Rect->setLayer(PCBLayerManager::Mechanical3);
+    m3Rect->setStrokeWidth(0.15);
+    scene.addItem(m3Rect);
+
+    auto* m4Line = new TraceItem(QPointF(20, 4), QPointF(35, 4), 0.15);
+    m4Line->setLayer(PCBLayerManager::Mechanical4);
+    scene.addItem(m4Line);
+
+    // 3. DRC must NOT emit copper short-circuit or clearance errors for overlapping mechanical items
+    PCBDRC drc;
+    drc.runQuickCheck(&scene);
+    for (const DRCViolation& v : drc.violations()) {
+        QVERIFY2(v.type() != DRCViolation::ShortCircuit && v.type() != DRCViolation::ClearanceViolation,
+                 qPrintable(QString("Unexpected copper DRC error on mechanical layer: %1").arg(v.message())));
+    }
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    // 4. KiCad .kicad_pcb export + re-import round-trip preserves Mech.1..Mech.4
+    const QString kicadPath = tmp.filePath("mech_roundtrip.kicad_pcb");
+    const auto expStats = KiCadPCBExporter::exportKiCadPCB(kicadPath, &scene);
+    QVERIFY2(expStats.success, qPrintable(expStats.error));
+
+    QFile kf(kicadPath);
+    QVERIFY(kf.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString kicadText = QString::fromUtf8(kf.readAll());
+    QVERIFY(kicadText.contains("\"User.1\""));
+    QVERIFY(kicadText.contains("\"User.2\""));
+    QVERIFY(kicadText.contains("\"User.3\""));
+    QVERIFY(kicadText.contains("\"User.4\""));
+
+    QGraphicsScene reimported;
+    const auto impStats = KiCadPCBImporter::importKiCadPCB(kicadPath, &reimported);
+    QVERIFY(impStats.success);
+    QSet<int> reimportedMechLayers;
+    for (QGraphicsItem* gi : reimported.items()) {
+        if (auto* pi = dynamic_cast<PCBItem*>(gi)) {
+            if (PCBLayerManager::isMechanicalLayerId(pi->layer())) {
+                reimportedMechLayers.insert(pi->layer());
+            }
+        }
+    }
+    QVERIFY(reimportedMechLayers.contains(PCBLayerManager::Mechanical1));
+    QVERIFY(reimportedMechLayers.contains(PCBLayerManager::Mechanical2));
+    QVERIFY(reimportedMechLayers.contains(PCBLayerManager::Mechanical3));
+    QVERIFY(reimportedMechLayers.contains(PCBLayerManager::Mechanical4));
+
+    // 5. Gerber export generates valid X2 Mechanical L1..L4 files with geometry
+    for (int i = 0; i < 4; ++i) {
+        const int lid = PCBLayerManager::Mechanical1 + i;
+        const QString gbrPath = tmp.filePath(QString("board.gm%1").arg(i + 1));
+        QVERIFY(GerberExporter::exportLayer(&scene, lid, gbrPath, GerberExportSettings()));
+        QFile gf(gbrPath);
+        QVERIFY(gf.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString gbrText = QString::fromUtf8(gf.readAll());
+        QVERIFY(gbrText.contains(QString("%TF.FileFunction,Mechanical,L%1*%").arg(i + 1)));
+        QVERIFY(gbrText.contains("D01*"));
+    }
+}
+
 QTEST_MAIN(TestPCBSystem)
+
+

@@ -123,14 +123,12 @@ void PCBPourTool::mouseDoubleClickEvent(QMouseEvent* event) {
 void PCBPourTool::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Escape) {
         if (m_isDrawing) {
-            if (m_currentPolygon.size() >= 3) {
-                finishPour();
-            } else {
-                cancelPour();
-            }
+            cancelPour();
             event->accept();
             return;
         }
+        event->ignore();
+        return;
     } else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
         if (m_isDrawing && m_currentPolygon.size() >= 3) {
             finishPour();
@@ -138,10 +136,14 @@ void PCBPourTool::keyPressEvent(QKeyEvent* event) {
             return;
         }
     } else if (event->key() == Qt::Key_Backspace) {
-        // Remove last point
-        if (m_isDrawing && m_currentPolygon.size() > 1) {
-            m_currentPolygon.removeLast();
-            updatePreview(m_currentPolygon.last());
+        // Remove last point (or cancel if only the first point remains)
+        if (m_isDrawing) {
+            if (m_currentPolygon.size() > 1) {
+                m_currentPolygon.removeLast();
+                updatePreview(m_currentPolygon.last());
+            } else {
+                cancelPour();
+            }
             event->accept();
             return;
         }

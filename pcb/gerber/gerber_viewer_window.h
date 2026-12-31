@@ -35,6 +35,7 @@ private slots:
 
 private:
     void setupUI();
+    void applyTheme();
     void addGerberFile(const QString& path);
     void applyBackgroundColor(const QColor& color);
     void ensure3DView();

@@ -1,3 +1,4 @@
+#include <QSignalBlocker>
 /*
  * Copyright 2026 Janada Sroor
  * SPDX-License-Identifier: Apache-2.0
@@ -25,6 +26,50 @@
 #include <QGraphicsDropShadowEffect>
 #include <cmath>
 
+namespace {
+QColor activeCanvasAccent() {
+    if (auto* theme = ThemeManager::theme()) {
+        if (theme->type() == PCBTheme::Engineering) return QColor("#06b6d4");
+        if (theme->type() == PCBTheme::Light)       return QColor("#2563eb");
+    }
+    return QColor("#3b82f6");
+}
+
+void drawItemStateHalo(QPainter* p, const QStyleOptionGraphicsItem* o, const QRectF& bounds, bool isGroup = false) {
+    if (!p || !o || bounds.isNull()) return;
+    const bool selected = (o->state & QStyle::State_Selected);
+    const bool hovered  = (o->state & QStyle::State_MouseOver);
+    if (!selected && !hovered) return;
+
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    const QColor accent = activeCanvasAccent();
+    const qreal pad = isGroup ? 3.0 : 4.0;
+    const QRectF haloRect = bounds.normalized().adjusted(-pad, -pad, pad, pad);
+
+    if (selected) {
+        QColor fill = accent;
+        fill.setAlpha(24);
+        QColor stroke = accent;
+        stroke.setAlpha(210);
+        QPen pen(stroke, 1.25, Qt::DashLine);
+        pen.setCosmetic(true);
+        p->setPen(pen);
+        p->setBrush(fill);
+        p->drawRoundedRect(haloRect, 4.0, 4.0);
+    } else if (hovered) {
+        QColor stroke = accent;
+        stroke.setAlpha(110);
+        QPen pen(stroke, 1.0, Qt::DotLine);
+        pen.setCosmetic(true);
+        p->setPen(pen);
+        p->setBrush(Qt::NoBrush);
+        p->drawRoundedRect(haloRect, 4.0, 4.0);
+    }
+    p->restore();
+}
+} // namespace
+
 // --- Helper classes to suppress default selection drawing ---
 class FilteredRectItem : public QGraphicsRectItem {
 public:
@@ -32,6 +77,7 @@ public:
     void paint(QPainter* p, const QStyleOptionGraphicsItem* o, QWidget* w) override {
         QStyleOptionGraphicsItem opt = *o; opt.state &= ~QStyle::State_Selected;
         QGraphicsRectItem::paint(p, &opt, w);
+        drawItemStateHalo(p, o, rect());
     }
     QPainterPath shape() const override {
         QPainterPathStroker stroker;
@@ -48,6 +94,7 @@ public:
     void paint(QPainter* p, const QStyleOptionGraphicsItem* o, QWidget* w) override {
         QStyleOptionGraphicsItem opt = *o; opt.state &= ~QStyle::State_Selected;
         QGraphicsEllipseItem::paint(p, &opt, w);
+        drawItemStateHalo(p, o, rect());
     }
     QPainterPath shape() const override {
         QPainterPathStroker stroker;
@@ -64,6 +111,7 @@ public:
     void paint(QPainter* p, const QStyleOptionGraphicsItem* o, QWidget* w) override {
         QStyleOptionGraphicsItem opt = *o; opt.state &= ~QStyle::State_Selected;
         QGraphicsLineItem::paint(p, &opt, w);
+        drawItemStateHalo(p, o, QRectF(line().p1(), line().p2()).normalized());
     }
     QPainterPath shape() const override {
         QPainterPathStroker stroker;
@@ -78,6 +126,7 @@ public:
     void paint(QPainter* p, const QStyleOptionGraphicsItem* o, QWidget* w) override {
         QStyleOptionGraphicsItem opt = *o; opt.state &= ~QStyle::State_Selected;
         QGraphicsPathItem::paint(p, &opt, w);
+        drawItemStateHalo(p, o, path().boundingRect());
     }
     QPainterPath shape() const override {
         QPainterPathStroker stroker;
@@ -92,6 +141,7 @@ public:
     void paint(QPainter* p, const QStyleOptionGraphicsItem* o, QWidget* w) override {
         QStyleOptionGraphicsItem opt = *o; opt.state &= ~QStyle::State_Selected;
         QGraphicsPolygonItem::paint(p, &opt, w);
+        drawItemStateHalo(p, o, polygon().boundingRect());
     }
     QPainterPath shape() const override {
         QPainterPathStroker stroker;
@@ -108,6 +158,7 @@ public:
     void paint(QPainter* p, const QStyleOptionGraphicsItem* o, QWidget* w) override {
         QStyleOptionGraphicsItem opt = *o; opt.state &= ~QStyle::State_Selected;
         QGraphicsItemGroup::paint(p, &opt, w);
+        drawItemStateHalo(p, o, childrenBoundingRect(), true);
     }
 };
 
@@ -117,6 +168,7 @@ public:
     void paint(QPainter* p, const QStyleOptionGraphicsItem* o, QWidget* w) override {
         QStyleOptionGraphicsItem opt = *o; opt.state &= ~QStyle::State_Selected;
         QGraphicsSimpleTextItem::paint(p, &opt, w);
+        drawItemStateHalo(p, o, boundingRect());
     }
 };
 
@@ -279,7 +331,19 @@ void SymbolCanvas::clearScene() {
         m_previewItem = nullptr;
     }
     m_polyPoints.clear();
+    m_penPoints.clear();
+    m_penPointMarkers.clear();
+    m_penHandleLines.clear();
+    m_penHandleDots.clear();
+    m_penMidpointDots.clear();
+    m_penPreviewItem = nullptr;
+    m_bezierEditMarkers.clear();
+    m_bezierEditLines.clear();
+    m_bezierEditPoints.clear();
+    m_editingBezierIndex = -1;
+    m_selectedBezierPoint = -1;
     if (m_scene) {
+        QSignalBlocker blocker(m_scene);
         m_scene->clear();
     }
 }
@@ -413,7 +477,8 @@ void SymbolCanvas::applyShapeStyle(QAbstractGraphicsShapeItem* shape, const Symb
         if (!fill.isValid()) fill = QColor(0, 122, 204, 50);
         shape->setBrush(fill);
     } else {
-        shape->setBrush(QColor(255, 255, 255, 15));
+        const bool isLightBg = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+        shape->setBrush(isLightBg ? QColor(15, 23, 42, 10) : QColor(255, 255, 255, 14));
     }
 }
 
@@ -583,7 +648,14 @@ QGraphicsItem* SymbolCanvas::buildVisual(const SymbolPrimitive& prim, int index)
         
         QColor c = textDefaultColor;
         if (prim.data.contains("color")) {
-            c = QColor(prim.data["color"].toString());
+            const QColor parsed(prim.data["color"].toString());
+            if (parsed.isValid()) {
+                const bool isLightTheme = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+                const qreal lum = (0.2126 * parsed.redF()) + (0.7152 * parsed.greenF()) + (0.0722 * parsed.blueF());
+                // Adapt legacy default pure-white text on Light backgrounds and pure-black on Dark/Engineering
+                const bool clashes = (isLightTheme && lum > 0.85) || (!isLightTheme && lum < 0.12);
+                c = clashes ? textDefaultColor : parsed;
+            }
         }
         item->setBrush(c);
 
@@ -677,10 +749,21 @@ QGraphicsItem* SymbolCanvas::buildVisual(const SymbolPrimitive& prim, int index)
             group->addToGroup(wedge);
         }
 
-        QColor dotBrush = ThemeManager::theme() ? ThemeManager::theme()->schematicComponent() : QColor(12, 12, 12);
-        auto* dot = new FilteredEllipseItem(px - 2.5, py - 2.5, 5.0, 5.0);
+        const bool isLightPin = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+        const QString elecLower = prim.data.value("electricalType").toString().trimmed().toLower();
+        const QString dirLower  = prim.data.value("signalDirection").toString().trimmed().toLower();
+        const QString pinKind   = (!elecLower.isEmpty() && elecLower != "passive" && elecLower != "unspecified") ? elecLower : (!dirLower.isEmpty() ? dirLower : elecLower);
+        QColor pinAccent = lineColor;
+        if (pinKind.contains("power"))                              pinAccent = isLightPin ? QColor("#dc2626") : QColor("#f87171");
+        else if (pinKind == "output")                               pinAccent = isLightPin ? QColor("#059669") : QColor("#34d399");
+        else if (pinKind == "input")                                pinAccent = isLightPin ? QColor("#2563eb") : QColor("#60a5fa");
+        else if (pinKind == "bidirectional" || pinKind == "tri-state") pinAccent = isLightPin ? QColor("#0891b2") : QColor("#22d3ee");
+        else if (pinKind.contains("open"))                          pinAccent = isLightPin ? QColor("#d97706") : QColor("#fbbf24");
+
+        QColor dotBrush = isLightPin ? QColor("#ffffff") : (ThemeManager::theme() ? ThemeManager::theme()->schematicComponent() : QColor(12, 12, 12));
+        auto* dot = new FilteredEllipseItem(px - 2.75, py - 2.75, 5.5, 5.5);
         dot->setBrush(dotBrush);
-        dot->setPen(QPen(lineColor, 2.0));
+        dot->setPen(QPen(pinAccent, 1.8));
         group->addToGroup(dot);
 
         QJsonValue numVal = prim.data["number"];
@@ -799,6 +882,7 @@ QGraphicsItem* SymbolCanvas::buildVisual(const SymbolPrimitive& prim, int index)
 
     if (visual) {
         visual->setFlag(QGraphicsItem::ItemIsSelectable);
+        visual->setAcceptHoverEvents(true);
         visual->setFlag(QGraphicsItem::ItemIsMovable);
         visual->setData(1, index);
         if (prim.type == SymbolPrimitive::Pin) {
@@ -855,7 +939,8 @@ QColor SymbolCanvas::themePinLabelColor() const {
     case 4: return QColor(220, 220, 220);  // Mono Print
     default: break;                        // Theme
     }
-    return theme ? theme->accentColor().lighter(120) : QColor(140, 190, 255);
+    if (!theme) return QColor(140, 190, 255);
+    return (theme->type() == PCBTheme::Light) ? theme->accentColor().darker(118) : theme->accentColor().lighter(120);
 }
 
 void SymbolCanvas::updatePinPreview(QPointF pos) {
@@ -934,6 +1019,9 @@ void SymbolCanvas::finalizePenPath() {
         return;
     }
     m_penFinalizing = true;
+    if (m_editor && m_editor->m_undoStack) {
+        m_editor->m_undoStack->beginMacro("Draw Pen Path");
+    }
     
     for (int i = 0; i < m_penPoints.size(); ++i) {
         PenPoint& p1 = m_penPoints[i];
@@ -962,6 +1050,9 @@ void SymbolCanvas::finalizePenPath() {
         }
     }
     
+    if (m_editor && m_editor->m_undoStack) {
+        m_editor->m_undoStack->endMacro();
+    }
     clearPenState();
 }
 
@@ -1289,6 +1380,13 @@ void SymbolCanvas::onSelectionChanged() {
 
 
 void SymbolCanvas::setCurrentTool(int tool) {
+    m_polyPoints.clear();
+    if (tool != 13 && !m_penPoints.isEmpty()) {
+        clearPenState();
+    }
+    if (tool != 0) {
+        clearResizeHandles();
+    }
     SymbolEditorView::setCurrentTool(tool);
     if (m_toolManager) {
         m_toolManager->setActiveTool(tool);

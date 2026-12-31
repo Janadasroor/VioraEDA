@@ -85,6 +85,13 @@ private slots:
     void testAutoRouterPathFinderAndVippo();
     void testBoardAreaThemeColorsOpacityAndDimming();
     void testWaveWThemeDocksChromeAndDialogs();
+    void testWaveABDRCConnectivityStubsAndEngine();
+    void testWaveABCopperPourNetKeepoutsLayerAndHatch();
+    void testWaveACGerberExcellonAndKiCadRoundTrip();
+    void testWaveADManufacturingMCADAndAnalysis();
+    void testWaveAEEditorDialogsAndLayerPanel();
+    void testWaveAFToolStateMachinesSnapAndVia();
+    void testMechanicalLayersE2E();
 };
 
 #endif // TEST_PCB_SYSTEM_H

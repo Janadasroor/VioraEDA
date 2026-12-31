@@ -34,6 +34,7 @@ CopperPourItem::CopperPourItem(CopperPourModel* model, QGraphicsItem* parent)
     setPos(0, 0); // Polygons are usually in scene coordinates
     setLayer(model->layer());
     setId(model->id());
+    PCBItem::setNetName(model->netName());
     setCacheMode(QGraphicsItem::DeviceCoordinateCache);
     updatePath();
 }
@@ -78,14 +79,24 @@ void CopperPourItem::recalculatePour() {
 }
 
 void CopperPourItem::updatePath() {
+    prepareGeometryChange();
     m_path = QPainterPath();
+    m_hatchPath = QPainterPath();
     if (m_model->polygon().isEmpty()) return;
     
     QPainterPath rawPath;
     rawPath.addPolygon(m_model->polygon());
+    if (m_model->polygon().size() >= 3) {
+        rawPath.closeSubpath();
+    }
 
     double clearanceVal = m_model->clearance();
     if (clearanceVal < 0.05) clearanceVal = 0.3;
+
+    const QString pourNet = netName();
+    auto isSameNet = [&pourNet](const QString& otherNet) -> bool {
+        return !pourNet.isEmpty() && otherNet == pourNet;
+    };
 
     if (scene()) {
         QPainterPath keepoutScenePath;
@@ -94,7 +105,7 @@ void CopperPourItem::updatePath() {
             if (!item || item == this) continue;
 
             if (auto* trace = dynamic_cast<TraceItem*>(item)) {
-                if (trace->layer() == layer() && trace->netName() != netName()) {
+                if (trace->layer() == layer() && !isSameNet(trace->netName())) {
                     QPainterPathStroker stroker;
                     stroker.setWidth(trace->width() + 2.0 * clearanceVal);
                     stroker.setCapStyle(Qt::RoundCap);
@@ -116,10 +127,12 @@ void CopperPourItem::updatePath() {
 
                     // Build pad keepout in pad-local coordinates and map via sceneTransform()
                     // so rotated pads and rotated parent components are handled accurately.
+                    const QString shapeLower = pad->padShape().toLower();
                     QPainterPath localPadKeepout;
-                    if (pad->padShape() == "Round" || pad->padShape() == "Circle" || pad->drillSize() > 0.001) {
+                    if (shapeLower == "round" || shapeLower == "circle") {
                         localPadKeepout.addEllipse(localBounds);
-                    } else if (pad->padShape() == "Oval" || pad->padShape() == "RoundRect") {
+                    } else if (shapeLower == "oval" || shapeLower == "oblong" ||
+                               shapeLower == "roundrect" || shapeLower == "roundedrect") {
                         const double rad = std::min(rW, rH);
                         localPadKeepout.addRoundedRect(localBounds, rad, rad);
                     } else {
@@ -129,7 +142,8 @@ void CopperPourItem::updatePath() {
                     const QTransform padSceneTf = pad->sceneTransform();
                     const QPainterPath padKeepout = padSceneTf.map(localPadKeepout);
 
-                    if (pad->netName() == netName() && !netName().isEmpty() && m_model->useThermalReliefs()) {
+                    const bool sameNet = isSameNet(pad->netName());
+                    if (sameNet && m_model->useThermalReliefs()) {
                         // KiCad 4-Spoke Thermal Relief Generation in pad-local space
                         double spokeW = m_model->thermalSpokeWidth() > 0.01 ? m_model->thermalSpokeWidth() : 0.5;
                         double baseAngleRad = m_model->thermalSpokeAngleDeg() * M_PI / 180.0;
@@ -157,12 +171,12 @@ void CopperPourItem::updatePath() {
                         // Thermal relief moat = pad keepout moat minus the spoke bridges
                         QPainterPath thermalMoat = padKeepout.subtracted(padSceneTf.map(localSpokesPath));
                         keepoutScenePath.addPath(thermalMoat);
-                    } else if (pad->netName() != netName()) {
+                    } else if (!sameNet) {
                         keepoutScenePath.addPath(padKeepout);
                     }
                 }
             } else if (auto* via = dynamic_cast<ViaItem*>(item)) {
-                if (via->spansLayer(layer()) && via->netName() != netName()) {
+                if (via->spansLayer(layer()) && !isSameNet(via->netName())) {
                     QPointF viaPos = via->scenePos();
                     double r = (via->diameter() > 0.01 ? via->diameter() : 0.8) / 2.0 + clearanceVal;
                     QRectF bounds(viaPos.x() - r, viaPos.y() - r, r * 2.0, r * 2.0);
@@ -191,7 +205,7 @@ void CopperPourItem::setLayer(int layer) {
         m_layer = layer;
         m_model->setLayer(layer);
         setZValue(-10 - m_layer);
-        update();
+        rebuild();
     }
 }
 
@@ -267,9 +281,14 @@ void CopperPourItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* op
     } else {
         painter->setBrush(m_model->filled() ? QBrush(fillColor) : Qt::NoBrush);
         painter->drawPath(m_path);
-        painter->setPen(QPen(baseColor, m_model->hatchWidth(), Qt::SolidLine));
-        painter->setBrush(Qt::NoBrush);
-        painter->drawPath(m_hatchPath);
+        if (m_model->filled() && !m_hatchPath.isEmpty()) {
+            painter->save();
+            painter->setClipPath(m_path, Qt::IntersectClip);
+            painter->setPen(QPen(baseColor, m_model->hatchWidth(), Qt::SolidLine));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawPath(m_hatchPath);
+            painter->restore();
+        }
     }
 
     if (option->state & QStyle::State_Selected) {
@@ -296,8 +315,6 @@ void CopperPourItem::generateHatchPattern() {
         m_hatchPath.moveTo(line.p1());
         m_hatchPath.lineTo(line.p2());
     }
-    
-    m_hatchPath = m_hatchPath.intersected(m_path);
 }
 
 QJsonObject CopperPourItem::toJson() const {
@@ -314,6 +331,7 @@ bool CopperPourItem::fromJson(const QJsonObject& json) {
     PCBItem::fromJson(json);
     m_model->fromJson(json);
     setId(m_model->id());
+    PCBItem::setNetName(m_model->netName());
     setName(json["name"].toString());
     setLayer(m_model->layer());
 

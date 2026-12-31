@@ -151,6 +151,7 @@ private:
     QIcon getThemeIcon(const QString& path);
     void ensureRightBottomDockTabs();
     void ensureGeminiPanelInitialized();
+    void refreshDesignExplorer();
 
     // UI Components
     QGraphicsScene *m_scene;
@@ -165,6 +166,13 @@ private:
     QDockWidget *m_libraryDock;
     QDockWidget *m_drcDock;
     QDockWidget *m_rulesDock = nullptr;
+    QDockWidget *m_explorerDock = nullptr;
+    class QTreeWidget *m_explorerNetsTree = nullptr;
+    class QTreeWidget *m_explorerPartsTree = nullptr;
+    class QLineEdit *m_explorerNetsSearch = nullptr;
+    class QLineEdit *m_explorerPartsSearch = nullptr;
+    QLabel *m_explorerSummaryLabel = nullptr;
+    class QTimer *m_explorerRefreshTimer = nullptr;
     
     // Panels
     PCBLayerPanel *m_layerPanel = nullptr;
@@ -191,6 +199,8 @@ private:
     QComboBox *m_layerCombo;
     QLabel *m_layerLabel;
     QLabel *m_selectionInfoLabel = nullptr;
+    QLabel *m_ratsnestLabel = nullptr;
+    class QPushButton *m_unitsBtn = nullptr;
 
     // Undo Stack
     QUndoStack *m_undoStack;

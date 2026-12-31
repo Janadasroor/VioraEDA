@@ -152,6 +152,9 @@ PCBTraceTool::PCBTraceTool(QObject* parent)
     , m_autoTeardrops(true)
     , m_previewLine(nullptr)
     , m_previewLine2(nullptr)
+    , m_clearanceHalo(nullptr)
+    , m_clearanceHalo2(nullptr)
+    , m_siRadarBg(nullptr)
     , m_siRadarText(nullptr) {
 }
 
@@ -166,7 +169,7 @@ QCursor PCBTraceTool::cursor() const {
 void PCBTraceTool::setTraceWidth(double width) {
     m_traceWidth = width;
     ConfigManager::instance().setToolProperty("trace_tool", "trace_width", m_traceWidth);
-    if (m_isRouting) updatePreview(view()->mapToScene(view()->mapFromGlobal(QCursor::pos())));
+    if (m_isRouting && view()) updatePreview(view()->mapToScene(view()->mapFromGlobal(QCursor::pos())));
 }
 
 void PCBTraceTool::setCurrentLayer(int layer) {
@@ -174,7 +177,7 @@ void PCBTraceTool::setCurrentLayer(int layer) {
         m_currentLayer = layer;
         PCBLayerManager::instance().setActiveLayer(layer);
         ConfigManager::instance().setToolProperty("pcb_editor", "active_layer", layer);
-        if (m_isRouting) updatePreview(view()->mapToScene(view()->mapFromGlobal(QCursor::pos())));
+        if (m_isRouting && view()) updatePreview(view()->mapToScene(view()->mapFromGlobal(QCursor::pos())));
     }
 }
 
@@ -213,17 +216,22 @@ void PCBTraceTool::mousePressEvent(QMouseEvent* event) {
 
     QPointF scenePos = view()->mapToScene(event->pos());
     
-    // Magnetic Pad & Via Center Snapping (4.0mm radius)
+    // Magnetic Pad & Via Center Snapping (4.0mm radius, nearest wins)
     QPointF snappedPos = view()->snapToGrid(scenePos);
     if (view()->scene()) {
         const double snapRadius = 4.0;
+        double minDist = snapRadius + 1e-6;
         QList<QGraphicsItem*> closeItems = view()->scene()->items(QRectF(scenePos.x() - snapRadius, scenePos.y() - snapRadius, snapRadius * 2, snapRadius * 2));
         for (auto* it : closeItems) {
             QGraphicsItem* parent = it;
             while (parent) {
                 if (auto* pcb = dynamic_cast<PCBItem*>(parent)) {
                     if (pcb->itemType() == PCBItem::PadType || pcb->itemType() == PCBItem::ViaType) {
-                        snappedPos = pcb->scenePos();
+                        const double d = QLineF(scenePos, pcb->scenePos()).length();
+                        if (d < minDist) {
+                            minDist = d;
+                            snappedPos = pcb->scenePos();
+                        }
                         break;
                     }
                 }
@@ -273,16 +281,21 @@ void PCBTraceTool::mouseMoveEvent(QMouseEvent* event) {
 
     QPointF snappedPos = view()->snapToGrid(scenePos);
     
-    // Magnetic Pad & Via Center Snapping
+    // Magnetic Pad & Via Center Snapping (nearest wins)
     if (view()->scene()) {
         const double snapRadius = 4.0;
+        double minDist = snapRadius + 1e-6;
         QList<QGraphicsItem*> closeItems = view()->scene()->items(QRectF(scenePos.x() - snapRadius, scenePos.y() - snapRadius, snapRadius * 2, snapRadius * 2));
         for (auto* it : closeItems) {
             QGraphicsItem* parent = it;
             while (parent) {
                 if (auto* pcb = dynamic_cast<PCBItem*>(parent)) {
                     if (pcb->itemType() == PCBItem::PadType || pcb->itemType() == PCBItem::ViaType) {
-                        snappedPos = pcb->scenePos();
+                        const double d = QLineF(scenePos, pcb->scenePos()).length();
+                        if (d < minDist) {
+                            minDist = d;
+                            snappedPos = pcb->scenePos();
+                        }
                         break;
                     }
                 }
@@ -311,11 +324,11 @@ void PCBTraceTool::mouseDoubleClickEvent(QMouseEvent* event) {
 void PCBTraceTool::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Escape) {
         if (m_isRouting) {
-            finishTrace();
+            cancelTrace();
+            event->accept();
         } else {
-            PCBTool::keyPressEvent(event);
+            event->ignore();
         }
-        event->accept();
     } else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
         finishTrace();
         event->accept();
@@ -433,11 +446,21 @@ void PCBTraceTool::startTrace(QPointF pos) {
     view()->scene()->addItem(m_clearanceHalo);
     view()->scene()->addItem(m_clearanceHalo2);
 
+    m_siRadarBg = new QGraphicsRectItem();
+    m_siRadarBg->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+    m_siRadarBg->setZValue(2099);
+    m_siRadarBg->hide();
+    view()->scene()->addItem(m_siRadarBg);
+
     m_siRadarText = new QGraphicsSimpleTextItem();
+    m_siRadarText->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
     m_siRadarText->setZValue(2100);
     PCBTheme* radarTheme = ThemeManager::theme();
     m_siRadarText->setBrush(radarTheme ? radarTheme->textColor() : QColor(255, 255, 255));
-    m_siRadarText->setFont(QFont("Inter", 8));
+    QFont radarFont("Inter", 8);
+    radarFont.setWeight(QFont::DemiBold);
+    m_siRadarText->setFont(radarFont);
+    m_siRadarText->hide();
     view()->scene()->addItem(m_siRadarText);
 
     updatePreview(pos);
@@ -871,13 +894,20 @@ void PCBTraceTool::updatePreview(QPointF pos) {
                 }
             }
 
-            QColor safeColor(0, 240, 255, 30);
-            QColor errorColor(255, 50, 50, 90);
+            const bool haloLight = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+            QColor safeColor = haloLight ? QColor(37, 99, 235, 36) : QColor(0, 240, 255, 30);
+            QColor errorColor(220, 38, 38, 90);
+            QColor safeEdge  = haloLight ? QColor(37, 99, 235, 120) : QColor(0, 200, 255, 95);
+            QColor errEdge(220, 38, 38, 195);
 
+            QPen haloPen1(collision1 ? errEdge : safeEdge, 1.0);
+            haloPen1.setCosmetic(true);
+            QPen haloPen2(collision2 ? errEdge : safeEdge, 1.0);
+            haloPen2.setCosmetic(true);
             m_clearanceHalo->setBrush(collision1 ? errorColor : safeColor);
-            m_clearanceHalo->setPen(QPen(collision1 ? QColor(255, 0, 0, 180) : QColor(0, 200, 255, 80), 0.05));
+            m_clearanceHalo->setPen(haloPen1);
             m_clearanceHalo2->setBrush(collision2 ? errorColor : safeColor);
-            m_clearanceHalo2->setPen(QPen(collision2 ? QColor(255, 0, 0, 180) : QColor(0, 200, 255, 80), 0.05));
+            m_clearanceHalo2->setPen(haloPen2);
             
             m_clearanceHalo->show();
             m_clearanceHalo2->show();
@@ -947,21 +977,34 @@ void PCBTraceTool::updateSIRadar(const QPointF& pos) {
                         .arg(results.characteristicImpedance, 0, 'f', 1)
                         .arg(results.propagationDelay, 0, 'f', 1);
         
+        PCBTheme* rt = ThemeManager::theme();
+        const bool isLight = (rt && rt->type() == PCBTheme::Light);
         if (results.crosstalkCoupling > 0.01) {
             QString couplingStr = QString::number(results.crosstalkCoupling * 100.0, 'f', 1);
             text += QString("\nCrosstalk: %1% to %2").arg(couplingStr, results.nearestVictimNet);
-            m_siRadarText->setBrush(results.crosstalkCoupling > 0.05 ? Qt::red : QColor(255, 165, 0));
+            const QColor errCol  = isLight ? QColor("#b91c1c") : QColor("#f87171");
+            const QColor warnCol = isLight ? QColor("#b45309") : QColor("#fbbf24");
+            m_siRadarText->setBrush(results.crosstalkCoupling > 0.05 ? errCol : warnCol);
         } else {
-            PCBTheme* rt = ThemeManager::theme();
-            const bool isLight = (rt && rt->type() == PCBTheme::Light);
-            m_siRadarText->setBrush(isLight ? QColor(14, 116, 144) : QColor(0, 255, 255));
+            m_siRadarText->setBrush(isLight ? QColor("#0e7490") : QColor("#38bdf8"));
         }
 
         m_siRadarText->setText(text);
-        m_siRadarText->setPos(pos + QPointF(10, -35));
+        const qreal viewScale = qMax(1e-4, static_cast<qreal>(view()->transform().m11()));
+        const QPointF anchor = pos + QPointF(14.0 / viewScale, -34.0 / viewScale);
+        m_siRadarText->setPos(anchor);
         m_siRadarText->show();
+        if (m_siRadarBg) {
+            const QRectF br = m_siRadarText->boundingRect().adjusted(-6, -4, 6, 4);
+            m_siRadarBg->setRect(br);
+            m_siRadarBg->setPos(anchor);
+            m_siRadarBg->setBrush(isLight ? QColor(255, 255, 255, 232) : QColor(15, 23, 42, 220));
+            m_siRadarBg->setPen(QPen(rt ? rt->panelBorder() : QColor(63, 63, 70), 1.0));
+            m_siRadarBg->show();
+        }
     } else {
         m_siRadarText->hide();
+        if (m_siRadarBg) m_siRadarBg->hide();
     }
 }
 
@@ -1209,14 +1252,17 @@ CopperPourItem* PCBTraceTool::buildTeardropAtEndpoint(TraceItem* trace, const QP
 }
 
 void PCBTraceTool::undoLastSegment() {
-    if (m_currentTraceItems.isEmpty()) return;
+    if (m_currentTraceItems.isEmpty() || !view() || !view()->scene()) return;
     PCBItem* last = m_currentTraceItems.takeLast();
-    view()->scene()->removeItem(last);
+    if (last->scene()) last->scene()->removeItem(last);
     if (TraceItem* t = dynamic_cast<TraceItem*>(last)) {
-        m_lastPoint = t->startPoint();
+        m_lastPoint = t->mapToScene(t->startPoint());
     } else if (ViaItem* v = dynamic_cast<ViaItem*>(last)) {
-        m_lastPoint = v->pos();
-        m_currentLayer = (m_currentLayer == 0) ? 1 : 0;
+        m_lastPoint = v->scenePos();
+        int prevLayer = (m_currentLayer == v->endLayer()) ? v->startLayer()
+                      : (m_currentLayer == v->startLayer()) ? v->endLayer()
+                      : (m_currentLayer == 0 ? 1 : 0);
+        setCurrentLayer(prevLayer);
     }
     delete last;
     updatePreview(m_lastPoint);
@@ -1236,20 +1282,25 @@ void PCBTraceTool::cancelTrace() {
 }
 
 void PCBTraceTool::cleanupPreview() {
-    if (!view() || !view()->scene()) return;
-    for (auto* h : m_netHighlights) { view()->scene()->removeItem(h); delete h; }
+    auto disposeItem = [](QGraphicsItem* gi) {
+        if (!gi) return;
+        if (gi->scene()) gi->scene()->removeItem(gi);
+        delete gi;
+    };
+    for (auto* h : m_netHighlights) disposeItem(h);
     m_netHighlights.clear();
-    for (auto* g : m_guideLines) { view()->scene()->removeItem(g); delete g; }
+    for (auto* g : m_guideLines) disposeItem(g);
     m_guideLines.clear();
-    for (auto* m : m_drcMarkers) { view()->scene()->removeItem(m); delete m; }
+    for (auto* m : m_drcMarkers) disposeItem(m);
     m_drcMarkers.clear();
-    if (m_previewLine) { view()->scene()->removeItem(m_previewLine); delete m_previewLine; }
-    if (m_previewLine2) { view()->scene()->removeItem(m_previewLine2); delete m_previewLine2; }
-    if (m_clearanceHalo) { view()->scene()->removeItem(m_clearanceHalo); delete m_clearanceHalo; }
-    if (m_clearanceHalo2) { view()->scene()->removeItem(m_clearanceHalo2); delete m_clearanceHalo2; }
-    if (m_siRadarText) { view()->scene()->removeItem(m_siRadarText); delete m_siRadarText; }
+    disposeItem(m_previewLine);
+    disposeItem(m_previewLine2);
+    disposeItem(m_clearanceHalo);
+    disposeItem(m_clearanceHalo2);
+    disposeItem(m_siRadarBg);
+    disposeItem(m_siRadarText);
     m_previewLine = nullptr; m_previewLine2 = nullptr; m_clearanceHalo = nullptr; m_clearanceHalo2 = nullptr;
-    m_siRadarText = nullptr;
+    m_siRadarBg = nullptr; m_siRadarText = nullptr;
     m_targetNet = ""; m_guideTargets.clear();
 }
 
@@ -1541,17 +1592,33 @@ void PCBTraceTool::revertShovedItems() {
 
 void PCBTraceTool::commitShovedItems() {
     if (m_shovedItems.isEmpty()) return;
-    QList<PCBItem*> items;
+    QList<PCBItem*> traceItems;
     QList<QPair<QPointF, QPointF>> oldGeoms, newGeoms;
+    QList<PCBItem*> movedVias;
+    QList<QPointF> oldViaPos, newViaPos;
     for (auto* item : m_shovedItems) {
         if (TraceItem* trace = dynamic_cast<TraceItem*>(item)) {
-            items.append(trace);
+            traceItems.append(trace);
             oldGeoms.append(m_originalGeometries[trace]);
             newGeoms.append({trace->startPoint(), trace->endPoint()});
+        } else if (ViaItem* via = dynamic_cast<ViaItem*>(item)) {
+            if (m_originalPositions.contains(via) && via->pos() != m_originalPositions[via]) {
+                movedVias.append(via);
+                oldViaPos.append(m_originalPositions[via]);
+                newViaPos.append(via->pos());
+            }
         }
     }
-    if (!items.isEmpty() && view()->undoStack()) {
-        view()->undoStack()->push(new PCBShoveTracesCommand(view()->scene(), items, oldGeoms, newGeoms));
+    if (view() && view()->undoStack() && (!traceItems.isEmpty() || !movedVias.isEmpty())) {
+        const bool needMacro = !traceItems.isEmpty() && !movedVias.isEmpty();
+        if (needMacro) view()->undoStack()->beginMacro("Shove Obstacles");
+        if (!traceItems.isEmpty()) {
+            view()->undoStack()->push(new PCBShoveTracesCommand(view()->scene(), traceItems, oldGeoms, newGeoms));
+        }
+        if (!movedVias.isEmpty()) {
+            view()->undoStack()->push(new PCBMoveItemCommand(view()->scene(), movedVias, oldViaPos, newViaPos));
+        }
+        if (needMacro) view()->undoStack()->endMacro();
     }
     m_shovedItems.clear();
     m_originalGeometries.clear();

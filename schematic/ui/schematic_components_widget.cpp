@@ -239,6 +239,7 @@ QWidget* SchematicComponentsWidget::createSectionHeader(const QString& title, bo
     QString fg = theme ? theme->textSecondary().name() : "#555";
 
     auto* header = new QWidget(this);
+    header->setObjectName("compSectionHeader");
     header->setFixedHeight(28);
     header->setStyleSheet(QString(
         "background-color: %1; border-bottom: 1px solid %2;"
@@ -261,6 +262,7 @@ QWidget* SchematicComponentsWidget::createSectionHeader(const QString& title, bo
     layout->addWidget(indicator);
 
     auto* label = new QLabel(title, header);
+    label->setObjectName("compSectionTitle");
     label->setStyleSheet(QString(
         "color: %1; font-size: 10px; font-weight: 700; background: transparent;"
     ).arg(fg));
@@ -433,52 +435,25 @@ SchematicComponentsWidget::SchematicComponentsWidget(QWidget *parent)
     setupFilterChips();
     symbolLayout->addWidget(m_filterCombo);
 
-    // ── Action Cards Container ──────────────────────────────────────────
+    // ── Compact Studio Quick-Action Row ─────────────────────────────────
     m_actionContainer = new QWidget(m_symbolTab);
-    QVBoxLayout* actionLayout = new QVBoxLayout(m_actionContainer);
-    actionLayout->setContentsMargins(0, 0, 0, 0);
-    actionLayout->setSpacing(0); 
+    QHBoxLayout* actionLayout = new QHBoxLayout(m_actionContainer);
+    actionLayout->setContentsMargins(8, 2, 8, 4);
+    actionLayout->setSpacing(6);
 
-    auto createActionCard = [this, actionLayout, theme, bg, fg, border](const QString& title, const QString& subTitle, const char* slot) {
-        QPushButton* btn = new QPushButton(m_symbolTab);
+    auto createQuickBtn = [this, actionLayout](const QString& label, const QString& tip, const char* slot) {
+        QPushButton* btn = new QPushButton(label, m_actionContainer);
+        btn->setObjectName("compQuickBtn");
         btn->setCursor(Qt::PointingHandCursor);
-        btn->setFixedHeight(65);
-        
-        QVBoxLayout* btnLayout = new QVBoxLayout(btn);
-        btnLayout->setContentsMargins(15, 0, 15, 0);
-        btnLayout->setSpacing(2);
-        
-        QLabel* titleLabel = new QLabel(title);
-        titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-        titleLabel->setStyleSheet(QString("color: %1; font-weight: 600; font-size: 13px; border: none; background: transparent;").arg(fg));
-        
-        QLabel* descLabel = new QLabel(subTitle);
-        descLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-        descLabel->setStyleSheet(QString("color: %1; font-size: 11px; border: none; background: transparent;").arg(theme ? theme->textSecondary().name() : "#888"));
-        
-        btnLayout->addWidget(titleLabel);
-        btnLayout->addWidget(descLabel);
-        
-        QString hoverBg = (theme && theme->type() == PCBTheme::Light) ? "#f8fafc" : "#2d2d2d";
-        btn->setStyleSheet(QString(
-            "QPushButton {"
-            "   background-color: %1;"
-            "   border: none;"
-            "   border-bottom: 1px solid %2;"
-            "   text-align: left;"
-            "}"
-            "QPushButton:hover {"
-            "   background-color: %3;"
-            "}"
-        ).arg(bg, border, hoverBg));
-        
+        btn->setToolTip(tip);
+        btn->setFixedHeight(26);
         connect(btn, SIGNAL(clicked()), this, slot);
-        actionLayout->addWidget(btn);
+        actionLayout->addWidget(btn, 1);
         return btn;
     };
 
-    createActionCard("Create Custom Symbol", "Open symbol editor to draw new parts", SLOT(onCreateSymbol()));
-    createActionCard("Browse Libraries", "Search millions of symbols and footprints", SLOT(onOpenLibraryBrowser()));
+    createQuickBtn("+ New Symbol", "Open symbol editor to draw new parts", SLOT(onCreateSymbol()));
+    createQuickBtn("Libraries", "Browse symbol and footprint libraries", SLOT(onOpenLibraryBrowser()));
 
     symbolLayout->addWidget(m_actionContainer);
 
@@ -567,6 +542,8 @@ SchematicComponentsWidget::SchematicComponentsWidget(QWidget *parent)
     m_actionContainer->setVisible(m_actionsVisible);
     if (m_compactMode) applyCompactMode(true);
 
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &SchematicComponentsWidget::applyTheme);
+    applyTheme();
     populate();
 }
 
@@ -1111,4 +1088,117 @@ void SchematicComponentsWidget::onOpenLibraryBrowser() {
         Q_EMIT toolSelected(symbol.name());
     });
     dialog.exec();
+}
+
+void SchematicComponentsWidget::applyTheme() {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const bool isEng = theme && theme->type() == PCBTheme::Engineering;
+
+    const QString bg = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#16181d");
+    const QString cardBg = isLight ? "#f8fafc" : (isEng ? "#0f1a2e" : "#1c1f26");
+    const QString cardHover = isLight ? "#eff6ff" : (isEng ? "#172554" : "#252a36");
+    const QString headerBg = isLight ? "#f1f5f9" : (isEng ? "#0f1a2e" : "#1c1f26");
+    const QString inputBg = isLight ? "#ffffff" : (isEng ? "#08101e" : "#111318");
+    const QString fg = isLight ? "#0f172a" : "#e2e8f0";
+    const QString muted = isLight ? "#475569" : "#94a3b8";
+    const QString border = isLight ? "#cbd5e1" : (isEng ? "#1e3a5f" : "#2e3340");
+    const QString accent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+    const QString treeHover = isLight ? "#f1f5f9" : (isEng ? "#172554" : "#252a36");
+    const QString selBg = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#2563eb");
+    const QString selFg = isLight ? "#0f172a" : "#ffffff";
+
+    QString rootCss = QStringLiteral(
+        "SchematicComponentsWidget { background-color: @bg; color: @fg; }"
+        "QWidget#compSectionHeader { background-color: @headerBg; border-top: 1px solid @border; border-bottom: 1px solid @border; }"
+        "QLabel#compSectionTitle { background: transparent; color: @accent; font-size: 10px; font-weight: 700; letter-spacing: 0.6px; }"
+        "QPushButton#compQuickBtn { background-color: @cardBg; color: @fg; border: 1px solid @border; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600; }"
+        "QPushButton#compQuickBtn:hover { background-color: @cardHover; border-color: @accent; color: @accent; }"
+    );
+    rootCss.replace("@bg", bg).replace("@headerBg", headerBg).replace("@border", border)
+           .replace("@accent", accent).replace("@cardBg", cardBg).replace("@cardHover", cardHover)
+           .replace("@fg", fg).replace("@muted", muted);
+    setStyleSheet(rootCss);
+    const QString titleCss = QString("QLabel#compCardTitle { background: transparent; color: %1; font-weight: 700; font-size: 12px; border: none; }").arg(fg);
+    const QString descCss = QString("QLabel#compCardDesc { background: transparent; color: %1; font-size: 11px; border: none; }").arg(muted);
+    for (auto* lbl : findChildren<QLabel*>("compCardTitle")) {
+        lbl->setStyleSheet(titleCss);
+        QPalette pal = lbl->palette();
+        pal.setColor(QPalette::WindowText, QColor(fg));
+        pal.setColor(QPalette::ButtonText, QColor(fg));
+        pal.setColor(QPalette::Text, QColor(fg));
+        lbl->setPalette(pal);
+    }
+    for (auto* lbl : findChildren<QLabel*>("compCardDesc")) {
+        lbl->setStyleSheet(descCss);
+        QPalette pal = lbl->palette();
+        pal.setColor(QPalette::WindowText, QColor(muted));
+        pal.setColor(QPalette::ButtonText, QColor(muted));
+        pal.setColor(QPalette::Text, QColor(muted));
+        lbl->setPalette(pal);
+    }
+    if (m_searchBox) {
+        QPalette pal = m_searchBox->palette();
+        pal.setColor(QPalette::PlaceholderText, QColor(muted));
+        pal.setColor(QPalette::Text, QColor(fg));
+        m_searchBox->setPalette(pal);
+    }
+
+    if (m_tabs) {
+        QString tabCss = QStringLiteral(
+            "QTabWidget::pane { border-top: 1px solid @border; background: @bg; }"
+            "QTabBar::tab { background: @headerBg; color: @muted; padding: 8px 14px; font-weight: 700; font-size: 10px; letter-spacing: 0.6px; border: none; }"
+            "QTabBar::tab:selected { background: @bg; color: @accent; border-bottom: 2px solid @accent; }"
+            "QTabBar::tab:hover:!selected { background: @cardHover; color: @fg; }"
+        );
+        tabCss.replace("@border", border).replace("@bg", bg).replace("@headerBg", headerBg)
+              .replace("@muted", muted).replace("@accent", accent).replace("@cardHover", cardHover).replace("@fg", fg);
+        m_tabs->setStyleSheet(tabCss);
+    }
+
+    if (m_searchBox) {
+        QString sCss = QStringLiteral(
+            "QLineEdit { background-color: @inputBg; color: @fg; border: 1px solid @border; border-radius: 6px; padding: 5px 8px; font-size: 12px; }"
+            "QLineEdit:focus { border-color: @accent; }"
+        );
+        sCss.replace("@inputBg", inputBg).replace("@fg", fg).replace("@border", border).replace("@accent", accent);
+        m_searchBox->setStyleSheet(sCss);
+    }
+
+    if (m_filterCombo) {
+        const QString arrowIcon = isLight ? ":/icons/arrow_down_dark.svg" : ":/icons/arrow_down.svg";
+        QString fCss = QStringLiteral(
+            "QComboBox { background-color: @inputBg; color: @fg; border: 1px solid @border; border-radius: 5px; padding: 4px 24px 4px 8px; font-size: 11px; font-weight: 600; }"
+            "QComboBox:focus, QComboBox:hover { border-color: @accent; }"
+            "QComboBox::drop-down { border: none; width: 20px; background: transparent; }"
+            "QComboBox::down-arrow { image: url(@arrowIcon); width: 10px; height: 10px; }"
+            "QComboBox QAbstractItemView { background-color: @inputBg; color: @fg; selection-background-color: @selBg; selection-color: @selFg; border: 1px solid @border; }"
+        );
+        fCss.replace("@inputBg", inputBg).replace("@fg", fg).replace("@border", border)
+            .replace("@accent", accent).replace("@selBg", selBg).replace("@selFg", selFg)
+            .replace("@arrowIcon", arrowIcon);
+        m_filterCombo->setStyleSheet(fCss);
+    }
+
+    if (m_componentList) {
+        QString tCss = QStringLiteral(
+            "QTreeView { background-color: @bg; color: @fg; border: none; outline: none; padding: 2px; font-size: 12px; }"
+            "QTreeView::item { padding: 4px 6px; border-radius: 4px; margin: 1px 4px; color: @fg; }"
+            "QTreeView::item:hover { background-color: @treeHover; }"
+            "QTreeView::item:selected { background-color: @selBg; color: @selFg; }"
+            "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
+            "QScrollBar::handle:vertical { background: @border; border-radius: 4px; min-height: 24px; }"
+            "QScrollBar::handle:vertical:hover { background: @accent; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        );
+        tCss.replace("@bg", bg).replace("@fg", fg).replace("@treeHover", treeHover)
+            .replace("@selBg", selBg).replace("@selFg", selFg).replace("@border", border).replace("@accent", accent);
+        m_componentList->setStyleSheet(tCss);
+    }
+
+    // Clear inline styles on action cards and section headers so rootCss takes effect cleanly
+    for (auto* b : findChildren<QPushButton*>("compActionCard")) b->setStyleSheet(QString());
+    for (auto* h : findChildren<QWidget*>("compSectionHeader")) h->setStyleSheet(QString());
+    for (auto* l : findChildren<QLabel*>("compSectionTitle")) l->setStyleSheet(QString());
+    if (m_recentHeader) m_recentHeader->setStyleSheet(QString("background-color: %1; border-bottom: 1px solid %2;").arg(headerBg, border));
 }

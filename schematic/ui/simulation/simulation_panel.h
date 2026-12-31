@@ -160,6 +160,7 @@ public:
     void cancelPendingRun();
     void prepareForRealTimeRun(int maxPts);
     void setCurrentlyHoveredNet(const QString& netName);
+    void focusCrossProbedNet(const QString& netName);
     bool isSParameterModeSelected() const {
         return m_analysisType && m_analysisType->currentIndex() == 5;
     }
@@ -231,7 +232,12 @@ private:
     int standardChartPointBudget() const;
     void syncSignalListFromWaveformViewer();
     QString formatFrequency(double freq) const;
+    QString formatSIWithUnit(double val, const QString& unit) const;
     void syncFromSchematic();
+    void setSimStatus(const QString& stateText, const QString& colorHex);
+    void rebuildSpectrumChart(const SimResults& results);
+    void updateIssueHeaderBadge();
+    void filterSignalList(const QString& pattern);
 
     // --- Members & State ---
     QGraphicsScene* m_scene = nullptr;
@@ -265,6 +271,11 @@ private:
     
     QTextEdit* m_logOutput = nullptr;
     QPushButton* m_runButton = nullptr;
+    QPushButton* m_stopButton = nullptr;
+    QLabel* m_statusBadge = nullptr;
+    QLineEdit* m_signalFilterEdit = nullptr;
+    QLabel* m_issueHeaderLabel = nullptr;
+    bool m_spectrumDirty = false;
     QTimer* m_logFlushTimer = nullptr;
     QStringList m_logBuffer;
     

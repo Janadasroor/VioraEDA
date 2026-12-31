@@ -34,6 +34,9 @@ class PCB3DView : public QOpenGLWidget, protected QOpenGLFunctions {
     Q_OBJECT
     friend class TestPCBSystem;
 public:
+    enum class SurfaceFinish { ENIGGold, HASLSilver, OSPCopper, ImmersionTin };
+    enum class EnvironmentPreset { StudioDark, CleanLight, Blueprint, WarmBench, Darkroom };
+
     explicit PCB3DView(QWidget* parent = nullptr);
     ~PCB3DView() override;
 
@@ -68,6 +71,25 @@ public:
     void setCopperTopColor(const QColor& color);
     void setCopperBottomColor(const QColor& color);
     void setComponentColor(const QColor& color);
+    void setSilkscreenColor(const QColor& color);
+    void setSurfaceFinish(SurfaceFinish finish);
+    SurfaceFinish surfaceFinish() const { return m_surfaceFinish; }
+    void setEnvironmentPreset(EnvironmentPreset preset);
+    EnvironmentPreset environmentPreset() const { return m_envPreset; }
+    void setLightAzimuth(float degrees);
+    void setLightElevation(float degrees);
+    void setExposure(float exposure);
+    void setBackdropEnabled(bool enabled);
+    void applyBoardFinishPreset(const QString& presetName);
+    QColor soldermaskColor() const { return m_soldermaskColor; }
+    QColor silkscreenColor() const { return m_silkscreenColor; }
+    QColor copperTopColor() const { return m_copperTopColor; }
+    QColor copperBottomColor() const { return m_copperBottomColor; }
+    QColor componentColor() const { return m_componentColor; }
+    float boardWidthMm() const { return std::max(0.0f, m_boundsMax.x() - m_boundsMin.x()); }
+    float boardHeightMm() const { return std::max(0.0f, m_boundsMax.y() - m_boundsMin.y()); }
+    int componentCount() const { return int(m_componentRefs.size()); }
+    int triangleCount() const { return m_totalTriangles; }
     void setComponentAlpha(float alpha);
     void setZoomDistance(float distance);
     float zoomDistance() const { return -m_zoom; }
@@ -193,6 +215,10 @@ private:
     void initShaders();
     void initPickShader();
     void initShadowMap();
+    void initBackdropShader();
+    void drawBackdrop();
+    void drawHudOverlay(QPainter& p);
+    QVector3D currentLightPosition() const;
     void ensurePickFbo();
     void rebuildSceneCache();
     void updateProjectionMatrix();
@@ -254,6 +280,7 @@ private:
     QOpenGLShaderProgram m_shader;
     QOpenGLShaderProgram m_pickShader;
     QOpenGLShaderProgram m_shadowShader;
+    QOpenGLShaderProgram m_bgShader;
     QOpenGLVertexArrayObject m_vao;
     QOpenGLBuffer m_staticVbo{QOpenGLBuffer::VertexBuffer};
     QOpenGLBuffer m_staticEbo{QOpenGLBuffer::IndexBuffer};
@@ -297,7 +324,7 @@ private:
     bool m_showGrid = false;
     bool m_showStats = false;
     bool m_selectedOnly = false;
-    bool m_enhancedLighting = false;
+    bool m_enhancedLighting = true;
     bool m_orthographic = false;
     float m_explodeAmount = 0.0f;
     QString m_netFilter;
@@ -308,6 +335,14 @@ private:
     QColor m_copperTopColor = QColor(212, 71, 51);
     QColor m_copperBottomColor = QColor(46, 107, 219);
     QColor m_componentColor = QColor(82, 86, 96);
+    QColor m_silkscreenColor = QColor(245, 245, 245);
+    SurfaceFinish m_surfaceFinish = SurfaceFinish::ENIGGold;
+    EnvironmentPreset m_envPreset = EnvironmentPreset::StudioDark;
+    float m_lightAzimuthDeg = 325.0f;
+    float m_lightElevationDeg = 55.0f;
+    float m_exposure = 1.08f;
+    bool m_backdropEnabled = true;
+    QString m_activeFinishLabel = QStringLiteral("Green ENIG");
     RenderMode m_renderMode = RenderMode::Full;
     int m_quality = 0;
     float m_frameEmaMs = 16.0f;

@@ -1,3 +1,5 @@
+#include <QPainter>
+#include <QSvgRenderer>
 /*
  * Copyright 2026 Janada Sroor
  * SPDX-License-Identifier: Apache-2.0
@@ -51,9 +53,18 @@ void SchematicWireTool::setToolProperty(const QString& name, const QVariant& val
 }
 
 QCursor SchematicWireTool::cursor() const {
-    QPixmap pixmap(":/icons/cursor_pencil.svg");
-    if (!pixmap.isNull()) {
-        return QCursor(pixmap.scaled(24, 24, Qt::KeepAspectRatio, Qt::SmoothTransformation), 0, 23);
+    constexpr int kLogicalSize = 32;
+    constexpr int kDpr = 2;
+    QSvgRenderer renderer(QStringLiteral(":/icons/cursor_pencil.svg"));
+    if (renderer.isValid()) {
+        QPixmap pixmap(kLogicalSize * kDpr, kLogicalSize * kDpr);
+        pixmap.fill(Qt::transparent);
+        pixmap.setDevicePixelRatio(static_cast<qreal>(kDpr));
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        renderer.render(&painter, QRectF(0, 0, kLogicalSize, kLogicalSize));
+        return QCursor(pixmap, 1, kLogicalSize - 2);
     }
     return QCursor(Qt::CrossCursor);
 }

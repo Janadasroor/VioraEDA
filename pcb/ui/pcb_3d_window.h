@@ -12,6 +12,13 @@
 #include <QUuid>
 #include "pcb_3d_view.h"
 
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QTimer;
+class QTreeWidget;
+
 class PCB3DWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -35,13 +42,26 @@ protected:
 private:
     void refreshNetList();
     void refreshComponentList();
+    void filterComponentTree(const QString& text);
+    void syncMaterialSwatches();
 
     PCB3DView* m_view = nullptr;
     QGraphicsScene* m_scene = nullptr;
-    class QComboBox* m_netCombo = nullptr;
-    class QComboBox* m_focusCombo = nullptr;
-    class QLabel* m_collisionLabel = nullptr;
-    class QLabel* m_measureLabel = nullptr;
+    QComboBox* m_netCombo = nullptr;
+    QComboBox* m_finishCombo = nullptr;
+    QComboBox* m_envCombo = nullptr;
+    QTreeWidget* m_compTree = nullptr;
+    QLineEdit* m_compSearch = nullptr;
+    QLabel* m_compCountLabel = nullptr;
+    QLabel* m_collisionLabel = nullptr;
+    QLabel* m_measureLabel = nullptr;
+    QPushButton* m_maskColorBtn = nullptr;
+    QPushButton* m_silkColorBtn = nullptr;
+    QPushButton* m_cuTopColorBtn = nullptr;
+    QPushButton* m_cuBotColorBtn = nullptr;
+    QPushButton* m_compColorBtn = nullptr;
+    QTimer* m_sceneRefreshTimer = nullptr;
+    bool m_userPickedEnv = false;
 };
 
 #endif // PCB_3D_WINDOW_H

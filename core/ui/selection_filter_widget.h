@@ -11,6 +11,8 @@
 #include <QMap>
 #include <QVBoxLayout>
 
+class QGridLayout;
+
 class SelectionFilterWidget : public QWidget {
     Q_OBJECT
 public:
@@ -18,6 +20,7 @@ public:
 
     bool isFilterEnabled(const QString& type) const;
     void setFilterEnabled(const QString& type, bool enabled);
+    void setPCBMode(bool pcbOnly);
     void applyTheme();
 
 Q_SIGNALS:
@@ -25,7 +28,10 @@ Q_SIGNALS:
 
 private:
     void setupUi();
+    void setAllVisibleFilters(bool enabled);
     QMap<QString, QCheckBox*> m_filters;
+    QGridLayout* m_grid = nullptr;
+    bool m_pcbMode = false;
 };
 
 #endif // SELECTION_FILTER_WIDGET_H

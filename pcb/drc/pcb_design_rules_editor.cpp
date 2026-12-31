@@ -30,7 +30,7 @@ void PCBDesignRulesEditor::setupUi() {
     // Header
     QWidget* header = new QWidget();
     header->setObjectName("RulesHeader");
-    header->setFixedHeight(60);
+    header->setFixedHeight(40);
     QHBoxLayout* headerLayout = new QHBoxLayout(header);
 
     QLabel* title = new QLabel("DESIGN RULES");
@@ -101,13 +101,13 @@ void PCBDesignRulesEditor::applyTheme() {
     const QString cClear = isLight ? "#2563eb" : "#3b82f6";
     const QString cTrace = isLight ? "#059669" : "#10b981";
     const QString cVia   = isLight ? "#b45309" : "#f59e0b";
-    const QString cMfg   = isLight ? "#be185d" : "#ec4899";
+    const QString cMfg   = isLight ? "#7e22ce" : "#c084fc";
 
     setStyleSheet(QString(
         "QWidget#PCBDesignRulesEditor, QWidget#RulesContent { background: %1; }"
         "QScrollArea#RulesScroll { background: transparent; }"
         "QWidget#RulesHeader { background: %2; border-bottom: 1px solid %3; }"
-        "QLabel#RulesTitle { color: %4; font-weight: 800; font-size: 12px; letter-spacing: 1.5px; background: transparent; }"
+        "QLabel#RulesTitle { color: %4; font-weight: 700; font-size: 12px; letter-spacing: 1px; background: transparent; }"
         "QGroupBox#RulesClearanceGroup { color: %7; font-weight: bold; border: 1px solid %3; border-radius: 6px; margin-top: 15px; padding-top: 15px; }"
         "QGroupBox#RulesTraceGroup { color: %8; font-weight: bold; border: 1px solid %3; border-radius: 6px; margin-top: 15px; padding-top: 15px; }"
         "QGroupBox#RulesViaGroup { color: %9; font-weight: bold; border: 1px solid %3; border-radius: 6px; margin-top: 15px; padding-top: 15px; }"
@@ -130,6 +130,7 @@ void PCBDesignRulesEditor::addRuleRow(QVBoxLayout* layout, const QString& label,
     spin->setObjectName("RuleSpinBox");
     spin->setRange(0.0, 100.0);
     spin->setDecimals(3);
+    spin->setSingleStep(0.05);
     spin->setSuffix(" mm");
     spin->setValue(value);
 

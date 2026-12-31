@@ -34,6 +34,9 @@ public:
 
     FanoutOptions options() const;
 
+public slots:
+    void accept() override;
+
 private:
     void setupUI();
     

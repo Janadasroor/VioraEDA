@@ -148,6 +148,7 @@ MainWindow::MainWindow(QWidget *parent)
     createToolBar();
     createDockWidgets();
     createStatusBar();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &MainWindow::applyTheme);
     applyTheme();
 
     connect(&SyncManager::instance(), &SyncManager::ecoAvailable, this, &MainWindow::handleIncomingECO);
@@ -223,6 +224,23 @@ MainWindow::MainWindow(QWidget *parent)
         if (!restoredState) {
             ensureRightBottomDockTabs();
         }
+        // Keep left Explorer tabified with Parts (avoid vertically crushing the Footprint tree)
+        if (m_libraryDock && m_explorerDock &&
+            dockWidgetArea(m_libraryDock) == Qt::LeftDockWidgetArea &&
+            dockWidgetArea(m_explorerDock) == Qt::LeftDockWidgetArea) {
+            tabifyDockWidget(m_libraryDock, m_explorerDock);
+            m_libraryDock->raise();
+        }
+        // Enforce balanced studio dock proportions so the PCB canvas owns >60% of the viewport
+        QList<QDockWidget*> hDocks;
+        QList<int> hSizes;
+        if (m_libraryDock && m_libraryDock->isVisible()) { hDocks << m_libraryDock; hSizes << 256; }
+        if (m_layerDock && m_layerDock->isVisible())     { hDocks << m_layerDock;   hSizes << 264; }
+        if (!hDocks.isEmpty()) resizeDocks(hDocks, hSizes, Qt::Horizontal);
+        for (QTabBar* tb : findChildren<QTabBar*>(QString(), Qt::FindDirectChildrenOnly)) {
+            tb->setElideMode(Qt::ElideNone);
+            tb->setUsesScrollButtons(false);
+        }
 
         // Restore last open file if no valid file was set by caller
         if (m_currentFilePath.isEmpty() || !QFile::exists(m_currentFilePath)) {
@@ -253,8 +271,17 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::updateCoordinates(QPointF pos) {
-    if (m_coordLabel)
-        m_coordLabel->setText(QString("X: %1mm  Y: %2mm").arg(pos.x(), 0, 'f', 2).arg(pos.y(), 0, 'f', 2));
+    if (!m_coordLabel) return;
+    if (m_view && m_view->displayMil()) {
+        const double kToMil = 1000.0 / 25.4;
+        m_coordLabel->setText(QString("X: %1mil  Y: %2mil")
+            .arg(pos.x() * kToMil, 0, 'f', 1)
+            .arg(pos.y() * kToMil, 0, 'f', 1));
+    } else {
+        m_coordLabel->setText(QString("X: %1mm  Y: %2mm")
+            .arg(pos.x(), 0, 'f', 2)
+            .arg(pos.y(), 0, 'f', 2));
+    }
 }
 
 void MainWindow::handleIncomingECO() {
@@ -294,6 +321,7 @@ void MainWindow::applyECO(const ECOPackage& package) {
 }
 
 void MainWindow::onPropertyChanged(const QString& name, const QVariant& value) {
+    if (!m_scene) return;
     QList<QGraphicsItem*> selected = m_scene->selectedItems();
     if (selected.isEmpty()) {
         // If no items are selected, check if we are editing tool properties
@@ -303,7 +331,7 @@ void MainWindow::onPropertyChanged(const QString& name, const QVariant& value) {
         return;
     }
     
-    m_undoStack->beginMacro(QString("Change PCB Property: %1").arg(name));
+    if (m_undoStack) m_undoStack->beginMacro(QString("Change PCB Property: %1").arg(name));
 
     for (QGraphicsItem* gItem : selected) {
         PCBItem* item = dynamic_cast<PCBItem*>(gItem);
@@ -746,7 +774,7 @@ void MainWindow::onPropertyChanged(const QString& name, const QVariant& value) {
         item->update();
     }
 
-    m_undoStack->endMacro();
+    if (m_undoStack) m_undoStack->endMacro();
 }
 
 void MainWindow::onSnippetGenerated(const QString& jsonSnippet) {

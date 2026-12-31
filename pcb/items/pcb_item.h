@@ -48,7 +48,7 @@ public:
     QString name() const { return m_name; }
     virtual void setName(const QString& name) { m_name = name; }
 
-    QString netName() const { return m_netName; }
+    virtual QString netName() const { return m_netName; }
     virtual void setNetName(const QString& net) { m_netName = net; }
 
     double height() const { return m_height; }

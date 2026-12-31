@@ -8,6 +8,8 @@
 
 #include <QWidget>
 #include <QTableWidget>
+#include <QStackedWidget>
+#include <QLabel>
 #include <QVariant>
 #include <QMap>
 
@@ -19,8 +21,6 @@ public:
     explicit PropertyEditor(QWidget *parent = nullptr);
     ~PropertyEditor();
 
-    
-
     // Clear the editor
     void clear();
 
@@ -29,6 +29,9 @@ public:
     void addSectionHeader(const QString& title);
     void beginUpdate();
     void endUpdate();
+    void applyTheme();
+    void setCustomEmptyWidget(QWidget* widget);
+    void setEmptyStateText(const QString& hint, const QString& shortcuts = QString());
 
 Q_SIGNALS:
     // Emitted when a property changes. 
@@ -41,6 +44,7 @@ private Q_SLOTS:
 
 private:
     void setupUi();
+    void updateEmptyState();
     
     // Helpers to create specific editors in the table
     void addStringProperty(int row, const QString& value);
@@ -50,7 +54,13 @@ private:
     void addEnumProperty(int row, const QStringList& options, const QString& current);
     void addFileProperty(int row, const QString& value, const QString& filter);
 
-    QTableWidget* m_table;
+    QStackedWidget* m_stack = nullptr;
+    QWidget* m_emptyState = nullptr;
+    QLabel* m_emptyBadge = nullptr;
+    QLabel* m_emptyTitle = nullptr;
+    QLabel* m_emptyHint = nullptr;
+    QLabel* m_emptyShortcuts = nullptr;
+    QTableWidget* m_table = nullptr;
     bool m_blockSignals = false;
 };
 

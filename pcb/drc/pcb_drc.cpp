@@ -479,10 +479,11 @@ void PCBDRC::checkTraceWidths(QGraphicsScene* scene) {
 }
 
 void PCBDRC::checkUnconnectedNets(QGraphicsScene* scene) {
-    // Collect all airwires (RatsnestItems)
-    // If an airwire exists in the scene, the net is not fully connected.
+    if (!scene) return;
+
+    // 1. Collect any explicit airwires (RatsnestItems) already present in the scene.
     QMap<QString, int> airwireCount;
-    
+
     for (QGraphicsItem* item : scene->items()) {
         if (RatsnestItem* rats = dynamic_cast<RatsnestItem*>(item)) {
             QString foundNet = rats->netName();
@@ -509,6 +510,211 @@ void PCBDRC::checkUnconnectedNets(QGraphicsScene* scene) {
             if (!foundNet.isEmpty() && foundNet != "No Net") {
                 airwireCount[foundNet]++;
             }
+        }
+    }
+
+    // 2. Independently verify copper connectivity per net so DRC catches
+    //    unconnected nets even when ratsnest items have not been rebuilt.
+    struct NetCopperGroup {
+        QList<PadItem*> pads;
+        QList<TraceItem*> traces;
+        QList<ViaItem*> vias;
+        QList<CopperPourItem*> pours;
+    };
+    QMap<QString, NetCopperGroup> netGroups;
+
+    for (QGraphicsItem* item : scene->items()) {
+        if (!item) continue;
+        if (auto* pad = dynamic_cast<PadItem*>(item)) {
+            const QString net = pad->netName();
+            if (!net.isEmpty() && net != "No Net") netGroups[net].pads.append(pad);
+        } else if (auto* trace = dynamic_cast<TraceItem*>(item)) {
+            const QString net = trace->netName();
+            if (!net.isEmpty() && net != "No Net") netGroups[net].traces.append(trace);
+        } else if (auto* via = dynamic_cast<ViaItem*>(item)) {
+            const QString net = via->netName();
+            if (!net.isEmpty() && net != "No Net") netGroups[net].vias.append(via);
+        } else if (auto* pour = dynamic_cast<CopperPourItem*>(item)) {
+            const QString net = pour->netName();
+            if (pour->filled() && !net.isEmpty() && net != "No Net") netGroups[net].pours.append(pour);
+        }
+    }
+
+    auto pointToSegDist = [](const QPointF& p, const QPointF& a, const QPointF& b) -> double {
+        const double dx = b.x() - a.x();
+        const double dy = b.y() - a.y();
+        const double lenSq = dx * dx + dy * dy;
+        if (lenSq < 1e-12) return QLineF(p, a).length();
+        const double t = qBound(0.0, ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / lenSq, 1.0);
+        return QLineF(p, QPointF(a.x() + t * dx, a.y() + t * dy)).length();
+    };
+
+    auto segToSegDist = [&pointToSegDist](const QPointF& a1, const QPointF& a2,
+                                          const QPointF& b1, const QPointF& b2) -> double {
+        QPointF inter;
+        if (QLineF(a1, a2).intersects(QLineF(b1, b2), &inter) == QLineF::BoundedIntersection) {
+            return 0.0;
+        }
+        return std::min({
+            pointToSegDist(a1, b1, b2),
+            pointToSegDist(a2, b1, b2),
+            pointToSegDist(b1, a1, a2),
+            pointToSegDist(b2, a1, a2)
+        });
+    };
+
+    auto viasOverlapLayers = [](const ViaItem* v1, const ViaItem* v2) -> bool {
+        const int a1 = copperLayerOrderIndex(v1->startLayer());
+        const int a2 = copperLayerOrderIndex(v1->endLayer());
+        const int b1 = copperLayerOrderIndex(v2->startLayer());
+        const int b2 = copperLayerOrderIndex(v2->endLayer());
+        if (a1 < 0 || a2 < 0 || b1 < 0 || b2 < 0) return true;
+        return std::max(std::min(a1, a2), std::min(b1, b2)) <=
+               std::min(std::max(a1, a2), std::max(b1, b2));
+    };
+
+    for (auto it = netGroups.begin(); it != netGroups.end(); ++it) {
+        const NetCopperGroup& g = it.value();
+        if (g.pads.size() < 2) continue;
+
+        const int nPads = g.pads.size();
+        const int nTraces = g.traces.size();
+        const int nVias = g.vias.size();
+        const int nPours = g.pours.size();
+        const int totalNodes = nPads + nTraces + nVias + nPours;
+        const int offTrace = nPads;
+        const int offVia = offTrace + nTraces;
+        const int offPour = offVia + nVias;
+
+        QVector<int> parent(totalNodes);
+        for (int i = 0; i < totalNodes; ++i) parent[i] = i;
+
+        std::function<int(int)> findRoot = [&](int x) -> int {
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        };
+        auto unite = [&](int a, int b) {
+            int ra = findRoot(a), rb = findRoot(b);
+            if (ra != rb) parent[ra] = rb;
+        };
+
+        const double tol = 0.05;
+
+        // Precompute scene geometry for pads and traces
+        QVector<QPointF> padPos(nPads);
+        QVector<double> padRad(nPads);
+        for (int i = 0; i < nPads; ++i) {
+            padPos[i] = g.pads[i]->scenePos();
+            const QSizeF sz = g.pads[i]->size();
+            padRad[i] = std::max(sz.width(), sz.height()) * 0.5;
+        }
+        QVector<QPointF> trA(nTraces), trB(nTraces);
+        for (int i = 0; i < nTraces; ++i) {
+            trA[i] = g.traces[i]->mapToScene(g.traces[i]->startPoint());
+            trB[i] = g.traces[i]->mapToScene(g.traces[i]->endPoint());
+        }
+
+        // Pad - Pad
+        for (int i = 0; i < nPads; ++i) {
+            for (int j = i + 1; j < nPads; ++j) {
+                const bool layerMatch = (g.pads[i]->layer() == g.pads[j]->layer()) ||
+                                        (g.pads[i]->drillSize() > 0.001) ||
+                                        (g.pads[j]->drillSize() > 0.001);
+                if (layerMatch && QLineF(padPos[i], padPos[j]).length() <= padRad[i] + padRad[j] + tol) {
+                    unite(i, j);
+                }
+            }
+        }
+        // Pad - Trace
+        for (int i = 0; i < nPads; ++i) {
+            for (int j = 0; j < nTraces; ++j) {
+                const bool layerMatch = (g.pads[i]->layer() == g.traces[j]->layer()) ||
+                                        (g.pads[i]->drillSize() > 0.001);
+                if (layerMatch && pointToSegDist(padPos[i], trA[j], trB[j]) <= padRad[i] + g.traces[j]->width() * 0.5 + tol) {
+                    unite(i, offTrace + j);
+                }
+            }
+        }
+        // Pad - Via
+        for (int i = 0; i < nPads; ++i) {
+            for (int j = 0; j < nVias; ++j) {
+                const bool layerMatch = (g.pads[i]->drillSize() > 0.001) ||
+                                        g.vias[j]->spansLayer(g.pads[i]->layer());
+                if (layerMatch && QLineF(padPos[i], g.vias[j]->scenePos()).length() <= padRad[i] + g.vias[j]->diameter() * 0.5 + tol) {
+                    unite(i, offVia + j);
+                }
+            }
+        }
+        // Trace - Trace
+        for (int i = 0; i < nTraces; ++i) {
+            for (int j = i + 1; j < nTraces; ++j) {
+                if (g.traces[i]->layer() == g.traces[j]->layer() &&
+                    segToSegDist(trA[i], trB[i], trA[j], trB[j]) <= (g.traces[i]->width() + g.traces[j]->width()) * 0.5 + tol) {
+                    unite(offTrace + i, offTrace + j);
+                }
+            }
+        }
+        // Trace - Via
+        for (int i = 0; i < nTraces; ++i) {
+            for (int j = 0; j < nVias; ++j) {
+                if (g.vias[j]->spansLayer(g.traces[i]->layer()) &&
+                    pointToSegDist(g.vias[j]->scenePos(), trA[i], trB[i]) <= g.traces[i]->width() * 0.5 + g.vias[j]->diameter() * 0.5 + tol) {
+                    unite(offTrace + i, offVia + j);
+                }
+            }
+        }
+        // Via - Via
+        for (int i = 0; i < nVias; ++i) {
+            for (int j = i + 1; j < nVias; ++j) {
+                if (viasOverlapLayers(g.vias[i], g.vias[j]) &&
+                    QLineF(g.vias[i]->scenePos(), g.vias[j]->scenePos()).length() <= (g.vias[i]->diameter() + g.vias[j]->diameter()) * 0.5 + tol) {
+                    unite(offVia + i, offVia + j);
+                }
+            }
+        }
+        // Pour - (Pad / Trace / Via)
+        for (int p = 0; p < nPours; ++p) {
+            CopperPourItem* pour = g.pours[p];
+            const QPainterPath pourShape = pour->shape();
+            for (int i = 0; i < nPads; ++i) {
+                const bool layerMatch = (g.pads[i]->layer() == pour->layer()) || (g.pads[i]->drillSize() > 0.001);
+                if (layerMatch) {
+                    const QPointF lp = pour->mapFromScene(padPos[i]);
+                    const double hitRad = std::max(0.25, padRad[i] + pour->clearance() + 0.1);
+                    const QRectF hitBox(lp.x() - hitRad, lp.y() - hitRad, hitRad * 2.0, hitRad * 2.0);
+                    if (pourShape.contains(lp) || pourShape.intersects(hitBox)) {
+                        unite(i, offPour + p);
+                    }
+                }
+            }
+            for (int i = 0; i < nTraces; ++i) {
+                if (g.traces[i]->layer() == pour->layer()) {
+                    const QPointF mid = (trA[i] + trB[i]) * 0.5;
+                    if (pourShape.contains(pour->mapFromScene(trA[i])) ||
+                        pourShape.contains(pour->mapFromScene(trB[i])) ||
+                        pourShape.contains(pour->mapFromScene(mid))) {
+                        unite(offTrace + i, offPour + p);
+                    }
+                }
+            }
+            for (int i = 0; i < nVias; ++i) {
+                if (g.vias[i]->spansLayer(pour->layer()) &&
+                    pourShape.contains(pour->mapFromScene(g.vias[i]->scenePos()))) {
+                    unite(offVia + i, offPour + p);
+                }
+            }
+        }
+
+        QSet<int> padRoots;
+        for (int i = 0; i < nPads; ++i) {
+            padRoots.insert(findRoot(i));
+        }
+        if (padRoots.size() > 1) {
+            const int missing = padRoots.size() - 1;
+            airwireCount[it.key()] = std::max(airwireCount.value(it.key(), 0), missing);
         }
     }
 
@@ -1260,13 +1466,19 @@ void PCBDRC::checkStubs(QGraphicsScene* scene) {
                 PCBItem* pcbItem = dynamic_cast<PCBItem*>(item);
                 if (!pcbItem || pcbItem == t1) continue;
 
+                // Different-net items cannot legally terminate a stub trace
+                if (!t1->netName().isEmpty() && !pcbItem->netName().isEmpty() &&
+                    pcbItem->netName() != t1->netName()) {
+                    continue;
+                }
+
                 // Traces must be on the same layer to be "connected" at an endpoint
                 if (pcbItem->itemType() == PCBItem::TraceType) {
                     if (pcbItem->layer() == t1->layer()) {
                         connected = true;
                         break;
                     }
-                } 
+                }
                 // Pads and Vias also connect
                 else if (pcbItem->itemType() == PCBItem::PadType || pcbItem->itemType() == PCBItem::ViaType) {
                     // For pads/vias, they connect if they exist on the trace's layer
@@ -1285,6 +1497,15 @@ void PCBDRC::checkStubs(QGraphicsScene* scene) {
                                 break;
                             }
                         }
+                    }
+                }
+                // Filled same-net copper pours on the trace's layer also terminate a trace
+                else if (pcbItem->itemType() == PCBItem::CopperPourType) {
+                    CopperPourItem* pour = dynamic_cast<CopperPourItem*>(pcbItem);
+                    if (pour && pour->filled() && pour->layer() == t1->layer() &&
+                        pour->shape().contains(pour->mapFromScene(pt))) {
+                        connected = true;
+                        break;
                     }
                 }
             }

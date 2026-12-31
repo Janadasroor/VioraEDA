@@ -9,9 +9,9 @@ import QtQuick.Layouts
 
 Rectangle {
     id: root
-    color: "#0f172a" // Slate 900
+    color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.panelBackground : "#0f172a"
     radius: 12
-    border.color: "#334155"
+    border.color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.borderColor : "#334155"
     border.width: 1
 
     ColumnLayout {
@@ -24,7 +24,7 @@ Rectangle {
             Layout.fillWidth: true
             Text {
                 text: "TOOL ACTIVITY AUDIT"
-                color: "#f8fafc"
+                color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#f8fafc"
                 font.bold: true
                 font.pixelSize: 14
                 Layout.fillWidth: true
@@ -41,7 +41,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             height: 30
-            color: "#1e293b"
+            color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.surfaceBackground : "#1e293b"
             radius: 4
             RowLayout {
                 anchors.fill: parent
@@ -67,7 +67,7 @@ Rectangle {
             delegate: Rectangle {
                 width: toolList.width
                 height: contentRow.implicitHeight + 16
-                color: modelData.status === "running" ? "#1e293b" : "transparent"
+                color: modelData.status === "running" ? ((typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.hoverBackground : "#1e293b") : "transparent"
                 radius: 4
 
                 RowLayout {
@@ -116,7 +116,7 @@ Rectangle {
                         spacing: 2
                         Text {
                             text: "ARGS: " + JSON.stringify(modelData.args)
-                            color: "#cbd5e1"
+                            color: (typeof geminiBridge !== "undefined" && geminiBridge) ? geminiBridge.textColor : "#cbd5e1"
                             font.family: "Monospace"
                             font.pixelSize: 10
                             elide: Text.ElideRight

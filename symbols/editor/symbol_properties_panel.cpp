@@ -7,6 +7,10 @@
 #include "../symbol_editor.h"
 #include "theme_manager.h"
 #include <QFileDialog>
+#include <QScrollArea>
+#include <QFrame>
+#include <QGridLayout>
+#include <QLabel>
 
 namespace {
 QString runThemedOpenFileDialog(QWidget* parent, const QString& title, const QString& filter) {
@@ -33,28 +37,169 @@ SymbolPropertiesPanel::SymbolPropertiesPanel(SymbolEditor* editor, QWidget* pare
 }
 
 void SymbolPropertiesPanel::setupUI() {
-    // 1. Tab Widget
+    // 1. Tab Widget (East vertical rail, crisp non-truncated labels)
     m_propsTabWidget = new QTabWidget(this);
     m_propsTabWidget->setTabPosition(QTabWidget::East);
     m_propsTabWidget->setDocumentMode(true);
     m_propsTabWidget->tabBar()->setExpanding(false);
     m_propsTabWidget->tabBar()->setUsesScrollButtons(true);
-    m_propsTabWidget->tabBar()->setElideMode(Qt::ElideRight);
-    m_propsTabWidget->tabBar()->setFixedWidth(28);
+    m_propsTabWidget->tabBar()->setElideMode(Qt::ElideNone);
+    m_propsTabWidget->tabBar()->setFixedWidth(24);
 
     // Tab 1: Selection Properties
     m_propertyEditor = new PropertyEditor();
     connect(m_propertyEditor, &PropertyEditor::propertyChanged, m_editor, &SymbolEditor::onPropertyChanged);
-    m_propsTabWidget->addTab(m_propertyEditor, "Selection");
+    m_propsTabWidget->addTab(m_propertyEditor, "Inspect");
 
-    // Tab 2: Metadata (editable info container)
+    // Flat hairline-divided CAD Inspector overview shown when nothing is selected
+    auto* overviewScroll = new QScrollArea();
+    overviewScroll->setWidgetResizable(true);
+    overviewScroll->setFrameShape(QFrame::NoFrame);
+    overviewScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    auto* overviewRoot = new QWidget(overviewScroll);
+    auto* ovLayout = new QVBoxLayout(overviewRoot);
+    ovLayout->setContentsMargins(0, 0, 0, 0);
+    ovLayout->setSpacing(0);
+
+    auto makeSection = [](const QString& title, QWidget* parentW) -> std::pair<QFrame*, QVBoxLayout*> {
+        auto* sec = new QFrame(parentW);
+        sec->setObjectName("cadSection");
+        auto* lay = new QVBoxLayout(sec);
+        lay->setContentsMargins(10, 9, 10, 10);
+        lay->setSpacing(5);
+        if (!title.isEmpty()) {
+            auto* hdr = new QLabel(title.toUpper(), sec);
+            hdr->setObjectName("cadSectionHeader");
+            lay->addWidget(hdr);
+        }
+        return {sec, lay};
+    };
+
+    // Section 1: Symbol Properties Summary
+    auto [sumSec, sumLay] = makeSection("", overviewRoot);
+    auto* sumHdrRow = new QHBoxLayout();
+    sumHdrRow->setContentsMargins(0, 0, 0, 2);
+    sumHdrRow->setSpacing(6);
+    m_overviewName = new QLabel("Untitled Symbol", sumSec);
+    m_overviewName->setObjectName("ovTitle");
+    m_overviewName->setWordWrap(true);
+    m_overviewRef = new QLabel("U?", sumSec);
+    m_overviewRef->setObjectName("ovRefBadge");
+    sumHdrRow->addWidget(m_overviewName, 1);
+    sumHdrRow->addWidget(m_overviewRef, 0, Qt::AlignVCenter);
+    sumLay->addLayout(sumHdrRow);
+
+    m_overviewMeta = new QLabel("0 Pins  •  0 Primitives", sumSec);
+    m_overviewMeta->setObjectName("ovSubtle");
+    sumLay->addWidget(m_overviewMeta);
+
+    m_overviewFootprint = new QLabel("Footprint: Unassigned", sumSec);
+    m_overviewFootprint->setObjectName("ovMetaRow");
+    m_overviewFootprint->setWordWrap(true);
+    sumLay->addWidget(m_overviewFootprint);
+
+    m_overviewSpice = new QLabel("SPICE Model: None", sumSec);
+    m_overviewSpice->setObjectName("ovMetaRow");
+    m_overviewSpice->setWordWrap(true);
+    sumLay->addWidget(m_overviewSpice);
+    ovLayout->addWidget(sumSec);
+
+    // Section 2: Compact Pin Telemetry Strip
+    auto [pinSec, pinLay] = makeSection("Pins", overviewRoot);
+    auto* pinGrid = new QGridLayout();
+    pinGrid->setContentsMargins(0, 2, 0, 0);
+    pinGrid->setSpacing(4);
+    m_pinInBadge    = new QLabel("0 In", pinSec);    m_pinInBadge->setObjectName("pinBadgeIn");       m_pinInBadge->setAlignment(Qt::AlignCenter);
+    m_pinOutBadge   = new QLabel("0 Out", pinSec);   m_pinOutBadge->setObjectName("pinBadgeOut");     m_pinOutBadge->setAlignment(Qt::AlignCenter);
+    m_pinPwrBadge   = new QLabel("0 Pwr", pinSec);   m_pinPwrBadge->setObjectName("pinBadgePwr");     m_pinPwrBadge->setAlignment(Qt::AlignCenter);
+    m_pinOtherBadge = new QLabel("0 Oth", pinSec);   m_pinOtherBadge->setObjectName("pinBadgeOther"); m_pinOtherBadge->setAlignment(Qt::AlignCenter);
+    pinGrid->addWidget(m_pinInBadge,    0, 0);
+    pinGrid->addWidget(m_pinOutBadge,   0, 1);
+    pinGrid->addWidget(m_pinPwrBadge,   0, 2);
+    pinGrid->addWidget(m_pinOtherBadge, 0, 3);
+    pinLay->addLayout(pinGrid);
+    ovLayout->addWidget(pinSec);
+
+    // Section 3: Compact CAD Commands (no duplicate Center 0,0 or bloated CTA)
+    auto [qaSec, qaLay] = makeSection("Commands", overviewRoot);
+    auto* qaGrid = new QGridLayout();
+    qaGrid->setContentsMargins(0, 2, 0, 0);
+    qaGrid->setSpacing(4);
+
+    auto* qaAddPin = new QPushButton("Add Pin (P)", qaSec);
+    qaAddPin->setObjectName("cadToolBtn");
+    qaAddPin->setCursor(Qt::PointingHandCursor);
+    connect(qaAddPin, &QPushButton::clicked, m_editor, [this]() {
+        if (m_editor) { if (auto* act = m_editor->m_toolActions.value("Pin")) act->trigger(); }
+    });
+
+    auto* qaPinArray = new QPushButton("Pin Array...", qaSec);
+    qaPinArray->setObjectName("cadToolBtn");
+    qaPinArray->setToolTip("Pin Array / Bus Generator (Ctrl+Shift+P)");
+    qaPinArray->setCursor(Qt::PointingHandCursor);
+    connect(qaPinArray, &QPushButton::clicked, m_editor, &SymbolEditor::onPinArrayDialog);
+
+    auto* qaSrc = new QPushButton("Run SRC (F7)", qaSec);
+    qaSrc->setObjectName("cadToolBtn");
+    qaSrc->setCursor(Qt::PointingHandCursor);
+    connect(qaSrc, &QPushButton::clicked, m_editor, &SymbolEditor::onRunSRC);
+
+    auto* qaPlace = new QPushButton("Place in Sch", qaSec);
+    qaPlace->setObjectName("cadToolBtn");
+    qaPlace->setCursor(Qt::PointingHandCursor);
+    connect(qaPlace, &QPushButton::clicked, m_editor, &SymbolEditor::onPlaceInSchematic);
+
+    qaGrid->addWidget(qaAddPin,   0, 0);
+    qaGrid->addWidget(qaPinArray, 0, 1);
+    qaGrid->addWidget(qaSrc,      1, 0);
+    qaGrid->addWidget(qaPlace,    1, 1);
+    qaLay->addLayout(qaGrid);
+    ovLayout->addWidget(qaSec);
+
+    ovLayout->addStretch();
+
+    // Subtle borderless footer hint
+    auto* tipWrap = new QWidget(overviewRoot);
+    auto* tipLay = new QVBoxLayout(tipWrap);
+    tipLay->setContentsMargins(10, 8, 10, 10);
+    tipLay->setSpacing(2);
+    auto* tipTitle = new QLabel("Select a pin or primitive to inspect", tipWrap);
+    tipTitle->setObjectName("ovSubtle");
+    tipTitle->setWordWrap(true);
+    auto* tipKeys = new QLabel("P Pin · L Line · R Rect · C Circle · T Text", tipWrap);
+    tipKeys->setObjectName("ovShortcuts");
+    tipKeys->setWordWrap(true);
+    tipLay->addWidget(tipTitle);
+    tipLay->addWidget(tipKeys);
+    ovLayout->addWidget(tipWrap);
+
+    overviewScroll->setWidget(overviewRoot);
+    m_propertyEditor->setCustomEmptyWidget(overviewScroll);
+
+    // Tab 2: Metadata (flat hairline-divided CAD sections)
     auto* infoContainer = new QWidget();
     auto* infoLayout = new QVBoxLayout(infoContainer);
+    infoLayout->setContentsMargins(0, 0, 0, 0);
+    infoLayout->setSpacing(0);
 
-    // Identity groupbox
-    auto* infoGroup = new QGroupBox("Identity");
-    auto* infoForm = new QFormLayout(infoGroup);
-    
+    auto makeCard = [](const QString& title, QWidget* parentW) -> std::pair<QFrame*, QVBoxLayout*> {
+        auto* card = new QFrame(parentW);
+        card->setObjectName("cadSection");
+        auto* lay = new QVBoxLayout(card);
+        lay->setContentsMargins(10, 8, 10, 10);
+        lay->setSpacing(5);
+        auto* hdr = new QLabel(title.toUpper(), card);
+        hdr->setObjectName("cadSectionHeader");
+        lay->addWidget(hdr);
+        return {card, lay};
+    };
+
+    // Identity card
+    auto [infoCard, infoCardLayout] = makeCard("Identity", infoContainer);
+    auto* infoForm = new QFormLayout();
+    infoForm->setSpacing(6);
+
     m_nameEdit        = new QLineEdit();
     m_prefixEdit      = new QLineEdit("U");
     m_categoryCombo   = new QComboBox();
@@ -62,19 +207,21 @@ void SymbolPropertiesPanel::setupUI() {
     m_descriptionEdit = new QLineEdit();
 
     m_nameEdit->setPlaceholderText("Enter symbol name");
-    m_descriptionEdit->setPlaceholderText("Description");
+    m_descriptionEdit->setPlaceholderText("Short description");
     m_categoryCombo->setEditable(true);
     m_categoryCombo->addItems({"Passives", "Semiconductors",
                                "Integrated Circuits", "Connectors",
                                "Power", "Other"});
-    m_prefixEdit->setMaximumWidth(50);
-    m_footprintEdit->setPlaceholderText("Associated Footprint");
+    m_prefixEdit->setMaximumWidth(64);
+    m_footprintEdit->setPlaceholderText("Associated footprint");
 
     infoForm->addRow("Name:", m_nameEdit);
     infoForm->addRow("Prefix:", m_prefixEdit);
     infoForm->addRow("Category:", m_categoryCombo);
 
     auto* fpLayout = new QHBoxLayout();
+    fpLayout->setContentsMargins(0, 0, 0, 0);
+    fpLayout->setSpacing(4);
     auto* fpBrowse = new QPushButton("...");
     fpBrowse->setFixedWidth(30);
     fpLayout->addWidget(m_footprintEdit);
@@ -83,11 +230,13 @@ void SymbolPropertiesPanel::setupUI() {
     connect(fpBrowse, &QPushButton::clicked, m_editor, &SymbolEditor::onBrowseFootprint);
 
     infoForm->addRow("Desc:", m_descriptionEdit);
-    infoLayout->addWidget(infoGroup);
+    infoCardLayout->addLayout(infoForm);
+    infoLayout->addWidget(infoCard);
 
-    // Model Binding groupbox
-    auto* modelGroup = new QGroupBox("Model Binding");
-    auto* modelForm = new QFormLayout(modelGroup);
+    // Model Binding card
+    auto [modelCard, modelCardLayout] = makeCard("SPICE Model Binding", infoContainer);
+    auto* modelForm = new QFormLayout();
+    modelForm->setSpacing(6);
 
     m_modelSourceCombo = new QComboBox();
     m_modelSourceCombo->addItem("None", "none");
@@ -97,9 +246,9 @@ void SymbolPropertiesPanel::setupUI() {
     m_modelSourceCombo->addItem("Embedded Subcircuit", "embedded");
 
     m_modelPathEdit = new QLineEdit();
-    m_modelPathEdit->setPlaceholderText("e.g. sub/my_model.lib or cmp/standard.cmp");
+    m_modelPathEdit->setPlaceholderText("e.g. sub/my_model.lib");
     m_modelNameEdit = new QLineEdit();
-    m_modelNameEdit->setPlaceholderText("Model/Subckt name (e.g. 2N3904)");
+    m_modelNameEdit->setPlaceholderText("Model/Subckt name");
 
     m_spiceSubcircuitEdit = new QPlainTextEdit();
     m_spiceSubcircuitEdit->setPlaceholderText(
@@ -107,38 +256,40 @@ void SymbolPropertiesPanel::setupUI() {
         "Example:\n"
         ".subckt MY_AMP IN OUT VCC VEE\n"
         "Q1 OUT IN VCC NPN\n"
-        "Q2 VEE OUT VEE PNP\n"
         ".ends MY_AMP");
-    m_spiceSubcircuitEdit->setMinimumHeight(160);
+    m_spiceSubcircuitEdit->setMinimumHeight(140);
 
     modelForm->addRow("Source:", m_modelSourceCombo);
 
-    m_modelFileRow = new QWidget(modelGroup);
+    m_modelFileRow = new QWidget(modelCard);
     auto* modelPathLayout = new QHBoxLayout(m_modelFileRow);
     modelPathLayout->setContentsMargins(0, 0, 0, 0);
+    modelPathLayout->setSpacing(4);
     auto* modelBrowse = new QPushButton("...");
     modelBrowse->setFixedWidth(30);
     modelPathLayout->addWidget(m_modelPathEdit);
     modelPathLayout->addWidget(modelBrowse);
-    modelForm->addRow("Model File:", m_modelFileRow);
+    modelForm->addRow("File:", m_modelFileRow);
 
-    m_modelNameRow = new QWidget(modelGroup);
+    m_modelNameRow = new QWidget(modelCard);
     auto* modelNameLayout = new QHBoxLayout(m_modelNameRow);
     modelNameLayout->setContentsMargins(0, 0, 0, 0);
-    auto* pickSubckt = new QPushButton("Pick...");
+    modelNameLayout->setSpacing(4);
+    auto* pickSubckt = new QPushButton("Pick");
+    pickSubckt->setFixedWidth(48);
     modelNameLayout->addWidget(m_modelNameEdit);
     modelNameLayout->addWidget(pickSubckt);
-    modelForm->addRow("Model Name:", m_modelNameRow);
+    modelForm->addRow("Model:", m_modelNameRow);
 
     m_embeddedCodeWidget = new QWidget();
     auto* embeddedLayout = new QVBoxLayout(m_embeddedCodeWidget);
     embeddedLayout->setContentsMargins(0, 0, 0, 0);
     embeddedLayout->addWidget(m_spiceSubcircuitEdit);
-    modelForm->addRow("Subcircuit Code:", m_embeddedCodeWidget);
+    modelForm->addRow("Code:", m_embeddedCodeWidget);
 
-    infoLayout->addWidget(modelGroup);
+    modelCardLayout->addLayout(modelForm);
+    infoLayout->addWidget(modelCard);
 
-    // Connections for Model Binding buttons
     connect(modelBrowse, &QPushButton::clicked, this, [this]() {
         QString path = runThemedOpenFileDialog(this, "Select Model File", "SPICE Models (*.lib *.sub *.cmp *.cir *.sp *.txt);;All Files (*)");
         if (!path.isEmpty()) {
@@ -149,23 +300,37 @@ void SymbolPropertiesPanel::setupUI() {
     connect(pickSubckt, &QPushButton::clicked, m_editor, &SymbolEditor::openSubcircuitPicker);
     connect(m_modelSourceCombo, &QComboBox::currentIndexChanged, this, &SymbolPropertiesPanel::updateModelPathState);
 
-    // Component Actions groupbox
-    auto* actionGroup = new QGroupBox("Component Actions");
-    auto* actionLayout = new QVBoxLayout(actionGroup);
+    // Component Actions card
+    auto [actionCard, actionCardLayout] = makeCard("Component Actions", infoContainer);
 
-    auto* placeBtn = new QPushButton("Place in Schematic");
-    auto* importSubcktBtn = new QPushButton("Import SPICE Subcircuit");
-    auto* imgBtn = new QPushButton("Import Image");
-    auto* fieldsBtn = new QPushButton("Custom Fields");
+    auto* placeBtn = new QPushButton("Place in Schematic", actionCard);
+    placeBtn->setObjectName("primaryBtn");
+    placeBtn->setCursor(Qt::PointingHandCursor);
+    placeBtn->setMinimumHeight(32);
+    actionCardLayout->addWidget(placeBtn);
 
-    actionLayout->addWidget(placeBtn);
-    actionLayout->addWidget(importSubcktBtn);
-    actionLayout->addWidget(imgBtn);
-    actionLayout->addWidget(fieldsBtn);
-    infoLayout->addWidget(actionGroup);
+    auto* actGrid = new QGridLayout();
+    actGrid->setSpacing(6);
+    auto* importSubcktBtn = new QPushButton("Import SPICE", actionCard);
+    auto* imgBtn = new QPushButton("Import Image", actionCard);
+    auto* fieldsBtn = new QPushButton("Custom Fields", actionCard);
+    importSubcktBtn->setCursor(Qt::PointingHandCursor);
+    imgBtn->setCursor(Qt::PointingHandCursor);
+    fieldsBtn->setCursor(Qt::PointingHandCursor);
+
+    actGrid->addWidget(importSubcktBtn, 0, 0);
+    actGrid->addWidget(imgBtn,          0, 1);
+    actGrid->addWidget(fieldsBtn,       1, 0, 1, 2);
+    actionCardLayout->addLayout(actGrid);
+    infoLayout->addWidget(actionCard);
 
     infoLayout->addStretch();
-    m_propsTabWidget->addTab(infoContainer, "Metadata");
+    auto* infoScroll = new QScrollArea();
+    infoScroll->setWidgetResizable(true);
+    infoScroll->setFrameShape(QFrame::NoFrame);
+    infoScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    infoScroll->setWidget(infoContainer);
+    m_propsTabWidget->addTab(infoScroll, "Metadata");
 
     connect(placeBtn, &QPushButton::clicked, m_editor, &SymbolEditor::onPlaceInSchematic);
     connect(importSubcktBtn, &QPushButton::clicked, m_editor, &SymbolEditor::onImportSpiceSubcircuit);
@@ -190,11 +355,11 @@ void SymbolPropertiesPanel::setupUI() {
     m_aiPanel->setMode("symbol");
     connect(m_aiPanel, &GeminiPanel::symbolJsonGenerated, m_editor, &SymbolEditor::onAiSymbolGenerated);
     aiLayout->addWidget(m_aiPanel);
-    m_propsTabWidget->addTab(aiWidget, "Gemini AI");
+    m_propsTabWidget->addTab(aiWidget, "AI");
 
     // Tab 4: Live Preview
     m_livePreview = new SymbolPreviewWidget();
-    m_propsTabWidget->addTab(m_livePreview, "Live Preview");
+    m_propsTabWidget->addTab(m_livePreview, "Preview");
 
     // Layout
     auto* mainLayout = new QVBoxLayout(this);
@@ -219,87 +384,88 @@ void SymbolPropertiesPanel::applyTheme() {
     PCBTheme* theme = ThemeManager::theme();
     if (!theme) return;
 
-    bool isLightTheme = (theme->type() == PCBTheme::Light);
-    QString tabStyle;
-    if (isLightTheme) {
-        tabStyle = R"(
-            QTabWidget::pane { border: 1px solid #cbd5e1; border-right: none; background-color: #ffffff; }
-            QTabBar::tab {
-                background-color: #f1f5f9;
-                color: #64748b;
-                border: 1px solid #cbd5e1;
-                border-left: none;
-                border-top-right-radius: 4px;
-                border-bottom-right-radius: 4px;
-                padding: 2px 2px;
-                min-width: 24px;
-                min-height: 64px;
-                font-weight: 600;
-                margin: 0;
-            }
-            QTabBar::tab:selected {
-                background-color: #ffffff;
-                color: #1f2937;
-                border-right: 3px solid #10b981;
-            }
-            QTabBar::tab:hover:!selected {
-                background-color: #e2e8f0;
-            }
-        )";
-    } else {
-        tabStyle = R"(
-            QTabWidget::pane { border: 1px solid #3f3f46; border-right: none; background-color: #1e1e1e; }
-            QTabBar::tab {
-                background-color: #2d2d2d;
-                color: #9ca3af;
-                border: 1px solid #3f3f46;
-                border-left: none;
-                border-top-right-radius: 4px;
-                border-bottom-right-radius: 4px;
-                padding: 2px 2px;
-                min-width: 24px;
-                min-height: 64px;
-                font-weight: 600;
-                margin: 0;
-            }
-            QTabBar::tab:selected {
-                background-color: #1e1e1e;
-                color: #e5e7eb;
-                border-right: 3px solid #10b981;
-            }
-            QTabBar::tab:hover:!selected {
-                background-color: #3f3f46;
-            }
-        )";
-    }
+    const bool isLightTheme = (theme->type() == PCBTheme::Light);
+    const bool isEngTheme = (theme->type() == PCBTheme::Engineering);
+    const QString paneBg = isLightTheme ? "#ffffff" : (isEngTheme ? "#0b1220" : "#16181d");
+    const QString tabBg = isLightTheme ? "#f1f5f9" : (isEngTheme ? "#0f172a" : "#1e2128");
+    const QString tabBorder = isLightTheme ? "#cbd5e1" : (isEngTheme ? "#1e3a5f" : "#2e3340");
+    const QString tabSelFg = isLightTheme ? "#0f172a" : "#f8fafc";
+    const QString tabIdleFg = isLightTheme ? "#64748b" : "#94a3b8";
+    const QString tabHover = isLightTheme ? "#e2e8f0" : (isEngTheme ? "#1e293b" : "#282c36");
+    const QString tabAccent = isEngTheme ? "#06b6d4" : (isLightTheme ? "#2563eb" : "#3b82f6");
+
+    const QString tabStyle = QString(
+        "QTabWidget::pane { border: none; border-right: 1px solid %1; background-color: %2; }"
+        "QTabBar::tab { background-color: %3; color: %4; border: none; border-bottom: 1px solid %1;"
+        "  padding: 6px 2px; min-width: 22px; min-height: 62px; font-size: 10px; font-weight: 600; margin: 0; }"
+        "QTabBar::tab:selected { background-color: %2; color: %5; border-right: 2px solid %6; font-weight: 700; }"
+        "QTabBar::tab:hover:!selected { background-color: %7; color: %5; }"
+    ).arg(tabBorder, paneBg, tabBg, tabIdleFg, tabSelFg, tabAccent, tabHover);
     m_propsTabWidget->setStyleSheet(tabStyle);
 
-    QString bg = theme->windowBackground().name();
-    QString panelBg = theme->panelBackground().name();
-    QString fg = theme->textColor().name();
-    QString textSec = theme->textSecondary().name();
-    QString border = theme->panelBorder().name();
-    QString accent = theme->accentColor().name();
-    QString focusColor = "#52525b";
-    QString inputBg = (theme->type() == PCBTheme::Light) ? "#ffffff" : "#121212";
-    QString btnBg = (theme->type() == PCBTheme::Light) ? "#f8fafc" : "#2d2d30";
-    QString btnHover = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3c3c3c";
-    QString selBg = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3c3c3c";
-    QString selText = (theme->type() == PCBTheme::Light) ? "#111111" : "#ffffff";
-    QString btnPressed = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3f3f46";
+    const QString bg = theme->windowBackground().name();
+    const QString cardBg = paneBg;
+    const QString fg = theme->textColor().name();
+    const QString border = tabBorder;
+    const QString accent = tabAccent;
+    const QString accentHover = isEngTheme ? "#0891b2" : (isLightTheme ? "#1d4ed8" : "#2563eb");
+    const QString inputBg = isLightTheme ? "#ffffff" : (isEngTheme ? "#0b1220" : "#111318");
+    const QString btnBg = isLightTheme ? "#f1f5f9" : (isEngTheme ? "#0f1a2e" : "#1e2128");
+    const QString btnHover = isLightTheme ? "#e2e8f0" : (isEngTheme ? "#1e3a5f" : "#282c36");
+    const QString selBg = isLightTheme ? "#dbeafe" : (isEngTheme ? "#0e7490" : "#2563eb");
+    const QString selText = isLightTheme ? "#0f172a" : "#ffffff";
+    const QString btnPressed = isLightTheme ? "#cbd5e1" : (isEngTheme ? "#0f172a" : "#1d2028");
 
-    setStyleSheet(QString(
-        "QWidget { selection-background-color: %10; selection-color: %11; }"
-        "QGroupBox { border: 1px solid %5; margin-top: 15px; padding-top: 15px; color: %13; font-size: 12px; font-weight: bold; border-radius: 4px; }"
-        "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
-        "QLineEdit, QComboBox, QPlainTextEdit { background-color: %7; border: 1px solid %5; padding: 4px 8px; color: %3; border-radius: 3px; }"
-        "QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: %13; }"
-        "QLineEdit::selection, QComboBox::selection, QPlainTextEdit::selection { background: %10; color: %11; }"
-        "QComboBox QAbstractItemView { background: %7; selection-background-color: %10; selection-color: %11; }"
-        "QPushButton { background-color: %8; border: 1px solid %5; padding: 6px 12px; color: %3; border-radius: 4px; }"
-        "QPushButton:hover { background-color: %9; border-color: %13; }"
-        "QPushButton:pressed { background-color: %12; color: %3; border-color: %5; }"
-    ).arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover, selBg, selText, btnPressed, focusColor));
+    const QString pinInFg  = isLightTheme ? "#1d4ed8" : "#60a5fa";
+    const QString pinOutFg = isLightTheme ? "#047857" : "#34d399";
+    const QString pinPwrFg = isLightTheme ? "#dc2626" : "#f87171";
+
+    QString propStyle = QStringLiteral(
+        "QWidget { selection-background-color: @selBg; selection-color: @selText; }"
+        "QScrollArea { background: transparent; border: none; }"
+        "QFrame#cadSection { background: transparent; border: none; border-bottom: 1px solid @border; border-radius: 0px; }"
+        "QLabel#cadSectionHeader { background: transparent; color: @mutedFg; font-size: 9px; font-weight: 700; letter-spacing: 0.9px; }"
+        "QLineEdit, QComboBox, QPlainTextEdit { background-color: @inputBg; border: 1px solid @border; padding: 3px 6px; color: @fg; border-radius: 3px; font-size: 11px; }"
+        "QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: @accent; }"
+        "QLineEdit::selection, QComboBox::selection, QPlainTextEdit::selection { background: @selBg; color: @selText; }"
+        "QComboBox QAbstractItemView { background: @inputBg; color: @fg; selection-background-color: @selBg; selection-color: @selText; }"
+        "QPushButton { background-color: @btnBg; border: 1px solid @border; padding: 4px 8px; color: @fg; border-radius: 3px; font-size: 11px; font-weight: 600; }"
+        "QPushButton:hover { background-color: @btnHover; border-color: @accent; }"
+        "QPushButton:pressed { background-color: @btnPressed; }"
+        "QPushButton#cadToolBtn { background-color: @btnBg; border: 1px solid @border; padding: 4px 6px; color: @fg; border-radius: 3px; font-size: 11px; font-weight: 600; min-height: 22px; }"
+        "QPushButton#cadToolBtn:hover { background-color: @btnHover; border-color: @accent; }"
+        "QPushButton#primaryBtn { background-color: @accent; color: #ffffff; border: none; border-radius: 4px; padding: 5px 10px; font-size: 11px; font-weight: 700; }"
+        "QPushButton#primaryBtn:hover { background-color: @accentHover; }"
+        "QLabel#ovTitle { background: transparent; color: @fg; font-size: 12px; font-weight: 700; }"
+        "QLabel#ovSubtle { background: transparent; color: @mutedFg; font-size: 10px; }"
+        "QLabel#ovMetaRow { background: transparent; color: @fg; font-size: 10px; }"
+        "QLabel#ovRefBadge { background-color: @btnBg; color: @mutedFg; border: 1px solid @border; border-radius: 3px; padding: 1px 6px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 700; }"
+        "QLabel#ovShortcuts { background: transparent; color: @mutedFg; font-family: 'JetBrains Mono', 'Monospace'; font-size: 9px; }"
+        "QLabel#pinBadgeIn { background-color: @btnBg; color: @pinInFg; border: 1px solid @border; border-radius: 3px; padding: 3px 2px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 700; }"
+        "QLabel#pinBadgeOut { background-color: @btnBg; color: @pinOutFg; border: 1px solid @border; border-radius: 3px; padding: 3px 2px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 700; }"
+        "QLabel#pinBadgePwr { background-color: @btnBg; color: @pinPwrFg; border: 1px solid @border; border-radius: 3px; padding: 3px 2px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 700; }"
+        "QLabel#pinBadgeOther { background-color: @btnBg; color: @mutedFg; border: 1px solid @border; border-radius: 3px; padding: 3px 2px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 600; }"
+    );
+    propStyle.replace("@cardBg", cardBg)
+             .replace("@border", border)
+             .replace("@accentHover", accentHover)
+             .replace("@accent", accent)
+             .replace("@inputBg", inputBg)
+             .replace("@btnHover", btnHover)
+             .replace("@btnPressed", btnPressed)
+             .replace("@btnBg", btnBg)
+             .replace("@selBg", selBg)
+             .replace("@selText", selText)
+             .replace("@mutedFg", tabIdleFg)
+             .replace("@pinInFg", pinInFg)
+             .replace("@pinOutFg", pinOutFg)
+             .replace("@pinPwrFg", pinPwrFg)
+             .replace("@fg", fg);
+    setStyleSheet(propStyle);
+
+    if (m_livePreview) {
+        m_livePreview->update();
+    }
 }
 
 void SymbolPropertiesPanel::loadFromDefinition(const SymbolDefinition& def) {
@@ -318,6 +484,48 @@ void SymbolPropertiesPanel::loadFromDefinition(const SymbolDefinition& def) {
     m_modelNameEdit->setText(def.modelName());
     if (m_spiceSubcircuitEdit)
         m_spiceSubcircuitEdit->setPlainText(def.spiceSubcircuitCode());
+    updateModelPathState();
+
+    // Update live Symbol Overview in Inspect tab
+    if (m_overviewName) m_overviewName->setText(def.name().isEmpty() ? "Untitled Symbol" : def.name());
+    if (m_overviewRef)  m_overviewRef->setText((def.referencePrefix().isEmpty() ? "U" : def.referencePrefix()) + "?");
+    if (m_overviewFootprint) {
+        const QString fp = def.defaultFootprint().trimmed();
+        m_overviewFootprint->setText(fp.isEmpty() ? "Footprint: Unassigned" : ("Footprint: " + fp));
+    }
+    if (m_overviewSpice) {
+        const QString ms = def.modelSource().trimmed();
+        const QString mn = def.modelName().trimmed();
+        if (ms.isEmpty() || ms == "none") m_overviewSpice->setText("SPICE Model: None");
+        else m_overviewSpice->setText(QString("SPICE: %1 (%2)").arg(mn.isEmpty() ? "Assigned" : mn, ms));
+    }
+
+    int inC = 0, outC = 0, pwrC = 0, otherC = 0, totalPins = 0;
+    for (const auto& pr : def.primitives()) {
+        if (pr.type != Flux::Model::SymbolPrimitive::Pin) continue;
+        ++totalPins;
+        const QString el = pr.data.value("electricalType").toString().trimmed().toLower();
+        const QString dir = pr.data.value("signalDirection").toString().trimmed().toLower();
+        const QString k = (!el.isEmpty() && el != "passive" && el != "unspecified") ? el : (!dir.isEmpty() ? dir : el);
+        if (k.contains("power")) ++pwrC;
+        else if (k == "output")  ++outC;
+        else if (k == "input")   ++inC;
+        else                     ++otherC;
+    }
+    const QRectF b = def.boundingRect();
+    if (m_overviewMeta) {
+        const QString cat = def.category().isEmpty() ? "Uncategorized" : def.category();
+        const QString unitPart = def.unitCount() > 1
+            ? QString("  •  %1 Units").arg(def.unitCount())
+            : QString();
+        m_overviewMeta->setText(QString("%1  •  %2 Pins%3  •  %4×%5 u")
+            .arg(cat).arg(totalPins).arg(unitPart)
+            .arg(qRound(b.width())).arg(qRound(b.height())));
+    }
+    if (m_pinInBadge)    m_pinInBadge->setText(QString("%1 IN").arg(inC));
+    if (m_pinOutBadge)   m_pinOutBadge->setText(QString("%1 OUT").arg(outC));
+    if (m_pinPwrBadge)   m_pinPwrBadge->setText(QString("%1 PWR").arg(pwrC));
+    if (m_pinOtherBadge) m_pinOtherBadge->setText(QString("%1 OTH").arg(otherC));
 }
 
 void SymbolPropertiesPanel::saveToDefinition(SymbolDefinition& def) const {
@@ -325,6 +533,7 @@ void SymbolPropertiesPanel::saveToDefinition(SymbolDefinition& def) const {
     def.setDescription(m_descriptionEdit->text());
     def.setCategory(m_categoryCombo->currentText());
     def.setReferencePrefix(m_prefixEdit->text());
+    if (m_footprintEdit) def.setDefaultFootprint(m_footprintEdit->text());
     def.setModelSource(m_modelSourceCombo->currentData().toString());
     def.setModelPath(m_modelPathEdit->text());
     def.setModelName(m_modelNameEdit->text());
@@ -335,6 +544,7 @@ void SymbolPropertiesPanel::saveToDefinition(SymbolDefinition& def) const {
 void SymbolPropertiesPanel::blockAllSignals(bool block) {
     m_nameEdit->blockSignals(block);
     m_descriptionEdit->blockSignals(block);
+    if (m_categoryCombo) m_categoryCombo->blockSignals(block);
     m_prefixEdit->blockSignals(block);
     m_footprintEdit->blockSignals(block);
     m_modelSourceCombo->blockSignals(block);

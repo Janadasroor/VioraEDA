@@ -652,7 +652,7 @@ void SchematicView::mousePressEvent(QMouseEvent *event) {
 
     m_probeClickActive = false;
 
-    if (event->button() == Qt::LeftButton && m_currentTool && m_currentTool->name() == "Select") {
+    if (event->button() == Qt::LeftButton && (!m_currentTool || m_currentTool->name() == "Select")) {
         QPointF scenePos = mapToScene(event->pos());
         
         // Do not intercept clicks for interactive components! Let them handle their own interaction.
@@ -670,6 +670,22 @@ void SchematicView::mousePressEvent(QMouseEvent *event) {
         bool toolIsInstrument = m_currentTool && (m_currentTool->name().contains("meter", Qt::CaseInsensitive) || m_currentTool->name().contains("probe", Qt::CaseInsensitive));
         if (!toolIsInstrument && (m_simulationRunning || m_probingEnabled)) {
             m_probeClickActive = true;
+
+            // Alt+Click (LTspice standard) or Shift+Click on a component body probes instantaneous power P(ref)
+            // directly, taking priority over nearby wire/pin net detection.
+            const bool powerHeldEarly = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
+            if (powerHeldEarly) {
+                SchematicItem* powerComp = findProbeableComponentAt(this, event->pos(), scenePos);
+                if (powerComp) {
+                    const QString ref = powerComp->reference().trimmed();
+                    if (!ref.isEmpty()) {
+                        Q_EMIT netProbed(QString("P(%1)").arg(ref));
+                        setProbeCursorOverlay(SchematicProbeTool::ProbeKind::Power, scenePos);
+                        event->accept();
+                        return;
+                    }
+                }
+            }
 
             // Detect wire/label under cursor
             bool isWireOrLabel = false;
@@ -746,7 +762,7 @@ void SchematicView::mousePressEvent(QMouseEvent *event) {
                 }
                 compItem = findProbeableComponentAt(this, event->pos(), scenePos);
 
-                const bool powerHeld = event->modifiers() & Qt::ShiftModifier;
+                const bool powerHeld = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
                 const bool ctrlHeld = event->modifiers() & Qt::ControlModifier;
 
                 // Try voltage probe first (but not when Shift held = power probe intent)
@@ -908,6 +924,18 @@ void SchematicView::mouseMoveEvent(QMouseEvent *event) {
 
         // Probe cursor when simulation/probing is active
         if (m_simulationRunning || m_probingEnabled) {
+            const bool powerHeld = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
+            if (powerHeld) {
+                SchematicItem* powerComp = findProbeableComponentAt(this, event->pos(), scenePos);
+                if (!powerComp && isProbeableSchematicComponent(sItem)) {
+                    powerComp = sItem;
+                }
+                if (powerComp && !powerComp->reference().trimmed().isEmpty()) {
+                    setProbeCursorOverlay(SchematicProbeTool::ProbeKind::Power, mapToScene(event->pos()));
+                    probeCursorActive = true;
+                }
+            }
+
             bool isWireOrLabel = false;
             
             QRect searchRect(event->pos().x() - 2, event->pos().y() - 2, 5, 5);
@@ -949,7 +977,9 @@ void SchematicView::mouseMoveEvent(QMouseEvent *event) {
                 }
             }
 
-            if (isWireOrLabel) {
+            if (probeCursorActive) {
+                // Already showing Power probe cursor over component while Alt/Shift is held
+            } else if (isWireOrLabel) {
                 // If differential mode is armed (Ctrl+Click waiting for second net),
                 // show the differential-voltage probe to indicate second-net capture mode.
                 if (!m_probeStartNet.isEmpty()) {
@@ -967,7 +997,7 @@ void SchematicView::mouseMoveEvent(QMouseEvent *event) {
             } else {
                 // Not over a wire, check for component body (Current Probe)
                 if (hoveredComponent && !hoveredComponent->reference().trimmed().isEmpty()) {
-                    const bool powerHeld = event->modifiers() & Qt::ShiftModifier;
+                    const bool powerHeld = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
                     setProbeCursorOverlay(powerHeld ? SchematicProbeTool::ProbeKind::Power
                                                     : SchematicProbeTool::ProbeKind::Current,
                                           mapToScene(event->pos()));
@@ -1289,6 +1319,19 @@ void SchematicView::keyPressEvent(QKeyEvent *event) {
         if (event->isAccepted()) return;
     }
 
+    if ((event->key() == Qt::Key_Alt || event->key() == Qt::Key_Shift) && !event->isAutoRepeat()
+        && (m_simulationRunning || m_probingEnabled)
+        && (!m_currentTool || m_currentTool->name() == "Select")) {
+        const QPoint vpPos = viewport()->mapFromGlobal(QCursor::pos());
+        if (viewport()->rect().contains(vpPos)) {
+            const QPointF sp = mapToScene(vpPos);
+            SchematicItem* powerComp = findProbeableComponentAt(this, vpPos, sp);
+            if (powerComp && !powerComp->reference().trimmed().isEmpty()) {
+                setProbeCursorOverlay(SchematicProbeTool::ProbeKind::Power, sp);
+            }
+        }
+    }
+
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         m_spacePressed = true;
         setDragMode(QGraphicsView::ScrollHandDrag);
@@ -1422,6 +1465,21 @@ void SchematicView::keyPressEvent(QKeyEvent *event) {
 }
 
 void SchematicView::keyReleaseEvent(QKeyEvent *event) {
+    if ((event->key() == Qt::Key_Alt || event->key() == Qt::Key_Shift) && !event->isAutoRepeat()
+        && (m_simulationRunning || m_probingEnabled)
+        && (!m_currentTool || m_currentTool->name() == "Select")) {
+        const QPoint vpPos = viewport()->mapFromGlobal(QCursor::pos());
+        if (viewport()->rect().contains(vpPos)) {
+            const QPointF sp = mapToScene(vpPos);
+            const bool stillPower = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
+            SchematicItem* comp = findProbeableComponentAt(this, vpPos, sp);
+            if (comp && !comp->reference().trimmed().isEmpty()) {
+                setProbeCursorOverlay(stillPower ? SchematicProbeTool::ProbeKind::Power
+                                                 : SchematicProbeTool::ProbeKind::Current,
+                                      sp);
+            }
+        }
+    }
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         m_spacePressed = false;
         m_isPanning = false;
@@ -1866,38 +1924,132 @@ void SchematicView::drawForeground(QPainter *painter, const QRectF &rect) {
         painter->restore();
     }
 
-    if (!m_showCrosshair) return;
+    if (m_showCrosshair) {
+        painter->save();
+        PCBTheme* theme = ThemeManager::theme();
+        QColor crossColor = theme ? theme->accentColor() : QColor(99, 102, 241);
+        crossColor.setAlpha(120);
+        QPen pen(crossColor, 0);
+        painter->setPen(pen);
+        painter->drawLine(QPointF(rect.left(), m_cursorScenePos.y()),
+                          QPointF(rect.right(), m_cursorScenePos.y()));
+        painter->drawLine(QPointF(m_cursorScenePos.x(), rect.top()),
+                          QPointF(m_cursorScenePos.x(), rect.bottom()));
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(crossColor);
+        QPolygonF diamond;
+        diamond << QPointF(m_cursorScenePos.x(), m_cursorScenePos.y() - 4.5)
+                << QPointF(m_cursorScenePos.x() + 4.5, m_cursorScenePos.y())
+                << QPointF(m_cursorScenePos.x(), m_cursorScenePos.y() + 4.5)
+                << QPointF(m_cursorScenePos.x() - 4.5, m_cursorScenePos.y());
+        painter->drawPolygon(diamond);
+        painter->restore();
+    }
 
-    painter->save();
-    
-    // Set up crosshair pen
-    PCBTheme* theme = ThemeManager::theme();
-    QColor crossColor = theme ? theme->accentColor() : QColor(99, 102, 241);
-    crossColor.setAlpha(120); // Semi-transparent
-    
-    // Use cosmetic pen so thickness doesn't change with zoom
-    QPen pen(crossColor, 0);
-    painter->setPen(pen);
-    
-    // Draw horizontal line
-    painter->drawLine(QPointF(rect.left(), m_cursorScenePos.y()), 
-                      QPointF(rect.right(), m_cursorScenePos.y()));
-    
-    // Draw vertical line
-    painter->drawLine(QPointF(m_cursorScenePos.x(), rect.top()), 
-                      QPointF(m_cursorScenePos.x(), rect.bottom()));
-    
-    // Draw combined cursor indicator at crosshair center — a small diamond
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(crossColor);
-    QPolygonF diamond;
-    diamond << QPointF(m_cursorScenePos.x(), m_cursorScenePos.y() - 4.5)
-            << QPointF(m_cursorScenePos.x() + 4.5, m_cursorScenePos.y())
-            << QPointF(m_cursorScenePos.x(), m_cursorScenePos.y() + 4.5)
-            << QPointF(m_cursorScenePos.x() - 4.5, m_cursorScenePos.y());
-    painter->drawPolygon(diamond);
-    
-    painter->restore();
+    // CAD Edge Rulers (20px top X ruler + 28px left Y ruler)
+    const int vw = viewport()->width();
+    const int vh = viewport()->height();
+    constexpr int kRulerTop = 20;
+    constexpr int kRulerLeft = 28;
+    if (vw > kRulerLeft + 40 && vh > kRulerTop + 40) {
+        PCBTheme* theme = ThemeManager::theme();
+        const bool isLight = theme && theme->type() == PCBTheme::Light;
+        const bool isEng = theme && theme->type() == PCBTheme::Engineering;
+        const QColor rulerBg     = isLight ? QColor("#f1f5f9") : (isEng ? QColor("#0b1220") : QColor("#16181d"));
+        const QColor cornerBg    = isLight ? QColor("#e2e8f0") : (isEng ? QColor("#0f1a2e") : QColor("#1c1f26"));
+        const QColor rulerBorder = isLight ? QColor("#cbd5e1") : (isEng ? QColor("#1e3a5f") : QColor("#2e3340"));
+        const QColor tickColor   = isLight ? QColor("#94a3b8") : (isEng ? QColor("#334155") : QColor("#4b5563"));
+        const QColor majorTick   = isLight ? QColor("#475569") : QColor("#94a3b8");
+        const QColor labelColor  = isLight ? QColor("#475569") : QColor("#94a3b8");
+        const QColor accentColor = isEng ? QColor("#06b6d4") : (isLight ? QColor("#2563eb") : QColor("#3b82f6"));
+
+        const QPointF topLeftScene = mapToScene(QPoint(kRulerLeft, kRulerTop));
+        const QPointF botRightScene = mapToScene(QPoint(vw, vh));
+        const double pxPerUnit = std::abs(transform().m11());
+        const QPointF cursorVp = mapFromScene(m_cursorScenePos);
+
+        static constexpr double kSteps[] = {10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0};
+        double majorStep = 1000.0;
+        for (double s : kSteps) {
+            if (s * pxPerUnit >= 54.0) { majorStep = s; break; }
+        }
+        double minorStep = majorStep / 5.0;
+        if (minorStep * pxPerUnit < 6.0) minorStep = majorStep / 2.0;
+
+        painter->save();
+        painter->resetTransform();
+        painter->setRenderHint(QPainter::Antialiasing, false);
+        painter->setRenderHint(QPainter::TextAntialiasing, true);
+
+        QFont rulerFont("Monospace", 7);
+        rulerFont.setStyleHint(QFont::TypeWriter);
+        painter->setFont(rulerFont);
+
+        painter->fillRect(QRect(kRulerLeft, 0, vw - kRulerLeft, kRulerTop), rulerBg);
+        painter->fillRect(QRect(0, kRulerTop, kRulerLeft, vh - kRulerTop), rulerBg);
+
+        const double xStart = std::floor(topLeftScene.x() / minorStep) * minorStep;
+        const double xEnd = botRightScene.x() + minorStep;
+        painter->save();
+        painter->setClipRect(QRect(kRulerLeft, 0, vw - kRulerLeft, kRulerTop));
+        for (double x = xStart; x <= xEnd; x += minorStep) {
+            const double vx = mapFromScene(QPointF(x, 0.0)).x();
+            if (vx < kRulerLeft - 2 || vx > vw + 2) continue;
+            const double rem = std::abs(std::fmod(x, majorStep));
+            const bool isMajor = (rem < minorStep * 0.25) || (std::abs(rem - majorStep) < minorStep * 0.25);
+            const int ix = qRound(vx);
+            painter->setPen(isMajor ? majorTick : tickColor);
+            painter->drawLine(ix, isMajor ? 10 : 14, ix, kRulerTop - 1);
+            if (isMajor) {
+                const double cleanX = (std::abs(x) < 1e-6) ? 0.0 : x;
+                painter->setPen(labelColor);
+                painter->drawText(ix + 3, 11, QString::number(qRound(cleanX)));
+            }
+        }
+        if (cursorVp.x() >= kRulerLeft && cursorVp.x() <= vw) {
+            const int cx = qRound(cursorVp.x());
+            painter->setPen(QPen(accentColor, 2));
+            painter->drawLine(cx, 0, cx, kRulerTop - 1);
+        }
+        painter->restore();
+
+        const double yStart = std::floor(topLeftScene.y() / minorStep) * minorStep;
+        const double yEnd = botRightScene.y() + minorStep;
+        painter->save();
+        painter->setClipRect(QRect(0, kRulerTop, kRulerLeft, vh - kRulerTop));
+        for (double y = yStart; y <= yEnd; y += minorStep) {
+            const double vy = mapFromScene(QPointF(0.0, y)).y();
+            if (vy < kRulerTop - 2 || vy > vh + 2) continue;
+            const double rem = std::abs(std::fmod(y, majorStep));
+            const bool isMajor = (rem < minorStep * 0.25) || (std::abs(rem - majorStep) < minorStep * 0.25);
+            const int iy = qRound(vy);
+            painter->setPen(isMajor ? majorTick : tickColor);
+            painter->drawLine(isMajor ? 18 : 22, iy, kRulerLeft - 1, iy);
+            if (isMajor) {
+                const double cleanY = (std::abs(y) < 1e-6) ? 0.0 : y;
+                painter->save();
+                painter->translate(12, iy - 3);
+                painter->rotate(-90);
+                painter->setPen(labelColor);
+                painter->drawText(0, 0, QString::number(qRound(cleanY)));
+                painter->restore();
+            }
+        }
+        if (cursorVp.y() >= kRulerTop && cursorVp.y() <= vh) {
+            const int cy = qRound(cursorVp.y());
+            painter->setPen(QPen(accentColor, 2));
+            painter->drawLine(0, cy, kRulerLeft - 1, cy);
+        }
+        painter->restore();
+
+        painter->fillRect(QRect(0, 0, kRulerLeft, kRulerTop), cornerBg);
+        painter->setPen(labelColor);
+        painter->drawText(QRect(0, 0, kRulerLeft, kRulerTop), Qt::AlignCenter, QStringLiteral("mil"));
+        painter->setPen(rulerBorder);
+        painter->drawLine(0, kRulerTop - 1, vw, kRulerTop - 1);
+        painter->drawLine(kRulerLeft - 1, 0, kRulerLeft - 1, vh);
+        painter->restore();
+    }
 }
 
 void SchematicView::updateHoverHighlight(SchematicItem* item) {
@@ -2078,11 +2230,14 @@ void SchematicView::clearProbeCursorOverlay() {
 void SchematicView::showProbeStartMarker(const QPointF& scenePos) {
     if (!scene()) return;
     if (!m_probeStartMarker) {
-        m_probeStartMarker = new QGraphicsEllipseItem(-5, -5, 10, 10);
-        m_probeStartMarker->setPen(QPen(Qt::white, 1));
-        m_probeStartMarker->setBrush(QColor(31, 41, 55));
+        m_probeStartMarker = new QGraphicsEllipseItem(-7.5, -7.5, 15, 15);
+        m_probeStartMarker->setPen(QPen(QColor("#ef4444"), 1.5));
+        m_probeStartMarker->setBrush(QColor(239, 68, 68, 52));
         m_probeStartMarker->setZValue(1500);
         m_probeStartMarker->setAcceptedMouseButtons(Qt::NoButton);
+        auto* core = new QGraphicsEllipseItem(-2.8, -2.8, 5.6, 5.6, m_probeStartMarker);
+        core->setBrush(Qt::white);
+        core->setPen(QPen(QColor("#dc2626"), 1.1));
         scene()->addItem(m_probeStartMarker);
     }
     m_probeStartMarker->setPos(scenePos);

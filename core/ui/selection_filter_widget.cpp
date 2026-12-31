@@ -8,6 +8,8 @@
 #include <QLabel>
 #include <QHBoxLayout>
 #include <QGridLayout>
+#include <QPushButton>
+#include <QSignalBlocker>
 
 SelectionFilterWidget::SelectionFilterWidget(QWidget *parent)
     : QWidget(parent) {
@@ -21,46 +23,113 @@ void SelectionFilterWidget::setupUi() {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    // Header label
-    QLabel* header = new QLabel("   SELECTION FILTER", this);
-    header->setObjectName("SelectionFilterHeader");
-    header->setFixedHeight(28);
-    layout->addWidget(header);
+    // Header bar with All / None quick toggles
+    QWidget* headerBar = new QWidget(this);
+    headerBar->setObjectName("SelectionFilterHeader");
+    headerBar->setFixedHeight(28);
+    QHBoxLayout* hdrLayout = new QHBoxLayout(headerBar);
+    hdrLayout->setContentsMargins(12, 0, 8, 0);
+    hdrLayout->setSpacing(4);
+
+    QLabel* header = new QLabel("SELECTION FILTER", headerBar);
+    header->setObjectName("SelectionFilterTitle");
+    hdrLayout->addWidget(header);
+    hdrLayout->addStretch();
+
+    QPushButton* allBtn = new QPushButton("All", headerBar);
+    allBtn->setObjectName("SelectionFilterQuickBtn");
+    allBtn->setCursor(Qt::PointingHandCursor);
+    connect(allBtn, &QPushButton::clicked, this, [this]() { setAllVisibleFilters(true); });
+    hdrLayout->addWidget(allBtn);
+
+    QPushButton* noneBtn = new QPushButton("None", headerBar);
+    noneBtn->setObjectName("SelectionFilterQuickBtn");
+    noneBtn->setCursor(Qt::PointingHandCursor);
+    connect(noneBtn, &QPushButton::clicked, this, [this]() { setAllVisibleFilters(false); });
+    hdrLayout->addWidget(noneBtn);
+
+    layout->addWidget(headerBar);
 
     QWidget* gridContainer = new QWidget(this);
     gridContainer->setObjectName("SelectionFilterGrid");
-    QGridLayout* grid = new QGridLayout(gridContainer);
-    grid->setContentsMargins(15, 12, 15, 12);
-    grid->setSpacing(10);
+    m_grid = new QGridLayout(gridContainer);
+    m_grid->setContentsMargins(12, 10, 12, 10);
+    m_grid->setHorizontalSpacing(10);
+    m_grid->setVerticalSpacing(8);
 
-    auto addFilter = [this, grid](const QString& label, int row, int col, bool checked = true) {
-        QCheckBox* check = new QCheckBox(label);
+    auto addFilter = [this](const QString& key, int row, int col, bool checked = true) {
+        QCheckBox* check = new QCheckBox(key);
         check->setChecked(checked);
-        grid->addWidget(check, row, col);
-        m_filters[label] = check;
+        m_grid->addWidget(check, row, col);
+        m_filters[key] = check;
         connect(check, &QCheckBox::toggled, this, &SelectionFilterWidget::filterChanged);
     };
 
-    // Row 1
+    // Default schematic + PCB layout
     addFilter("Symbols", 0, 0);
     addFilter("Wires", 0, 1);
-
-    // Row 2
     addFilter("Bus/Entry", 1, 0);
     addFilter("Labels", 1, 1);
-
-    // Row 3 (for PCB also)
     addFilter("Traces", 2, 0);
     addFilter("Pads/Vias", 2, 1);
-
-    // Row 4 (PCB-specific filters)
     addFilter("Pours", 3, 0);
     addFilter("Ratsnest", 3, 1);
-
-    // Row 5 (PCB layer selection filter)
     addFilter("Active Layer", 4, 0, false);
 
     layout->addWidget(gridContainer);
+}
+
+void SelectionFilterWidget::setPCBMode(bool pcbOnly) {
+    m_pcbMode = pcbOnly;
+    if (!m_grid) return;
+
+    // Remove all checkboxes from the grid before re-packing cleanly
+    for (QCheckBox* cb : m_filters) {
+        m_grid->removeWidget(cb);
+    }
+
+    if (pcbOnly) {
+        for (const QString& hiddenKey : {"Wires", "Bus/Entry", "Labels"}) {
+            if (m_filters.contains(hiddenKey)) {
+                m_filters[hiddenKey]->setVisible(false);
+            }
+        }
+        if (m_filters.contains("Symbols")) {
+            m_filters["Symbols"]->setText("Components");
+        }
+        const QStringList pcbOrder = {"Symbols", "Traces", "Pads/Vias", "Pours", "Ratsnest", "Active Layer"};
+        for (int i = 0; i < pcbOrder.size(); ++i) {
+            if (QCheckBox* cb = m_filters.value(pcbOrder[i], nullptr)) {
+                cb->setVisible(true);
+                m_grid->addWidget(cb, i / 2, i % 2);
+            }
+        }
+    } else {
+        if (m_filters.contains("Symbols")) {
+            m_filters["Symbols"]->setText("Symbols");
+        }
+        const QStringList fullOrder = {
+            "Symbols", "Wires", "Bus/Entry", "Labels",
+            "Traces", "Pads/Vias", "Pours", "Ratsnest", "Active Layer"
+        };
+        for (int i = 0; i < fullOrder.size(); ++i) {
+            if (QCheckBox* cb = m_filters.value(fullOrder[i], nullptr)) {
+                cb->setVisible(true);
+                m_grid->addWidget(cb, i / 2, i % 2);
+            }
+        }
+    }
+}
+
+void SelectionFilterWidget::setAllVisibleFilters(bool enabled) {
+    for (auto it = m_filters.begin(); it != m_filters.end(); ++it) {
+        if (it.key() == "Active Layer") continue;
+        if (it.value()->isVisible()) {
+            QSignalBlocker b(it.value());
+            it.value()->setChecked(enabled);
+        }
+    }
+    emit filterChanged();
 }
 
 void SelectionFilterWidget::applyTheme() {
@@ -69,27 +138,41 @@ void SelectionFilterWidget::applyTheme() {
     const QString panelBg = theme ? theme->panelBackground().name() : "#18181b";
     const QString winBg = theme ? theme->windowBackground().name() : "#141417";
     const QString border = theme ? theme->panelBorder().name() : "#27272a";
-    const QString text = theme ? theme->textColor().name() : "#f4f4f5";
+    const QString text = theme ? theme->textColor().name() : "#d8d8dc";
     const QString textSec = theme ? theme->textSecondary().name() : "#a1a1aa";
     const QString accent = theme ? theme->accentColor().name() : "#2563eb";
     const QString indBg = isLight ? "#ffffff" : winBg;
-    const QString indBorder = isLight ? "#94a3b8" : border;
+    const QString indBorder = isLight ? "#94a3b8" : (theme ? theme->panelBorder().lighter(140).name() : "#52525b");
 
     setStyleSheet(QString(
-        "QLabel#SelectionFilterHeader {"
+        "QWidget#SelectionFilterHeader {"
         "   background-color: %1;"
+        "   border-bottom: 1px solid %3;"
+        "   border-top: 1px solid %3;"
+        "}"
+        "QLabel#SelectionFilterTitle {"
         "   color: %5;"
         "   font-size: 10px;"
         "   font-weight: 700;"
         "   letter-spacing: 0.8px;"
-        "   border-bottom: 1px solid %3;"
-        "   border-top: 1px solid %3;"
+        "   background: transparent;"
+        "}"
+        "QPushButton#SelectionFilterQuickBtn {"
+        "   background: transparent;"
+        "   border: none;"
+        "   color: %5;"
+        "   font-size: 10px;"
+        "   font-weight: 600;"
+        "   padding: 2px 5px;"
+        "}"
+        "QPushButton#SelectionFilterQuickBtn:hover {"
+        "   color: %6;"
         "}"
         "QWidget#SelectionFilterGrid {"
         "   background-color: %2;"
         "}"
         "QWidget#SelectionFilterGrid QCheckBox {"
-        "   color: %5;"
+        "   color: %4;"
         "   font-size: 11px;"
         "   spacing: 8px;"
         "   background: transparent;"

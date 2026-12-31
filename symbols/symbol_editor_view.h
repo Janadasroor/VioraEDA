@@ -18,7 +18,7 @@ class SymbolEditorView : public QGraphicsView {
 public:
     explicit SymbolEditorView(QWidget* parent = nullptr);
     
-    void setCurrentTool(int tool);
+    virtual void setCurrentTool(int tool);
     int currentTool() const { return m_currentTool; }
     
     QPointF snapToGrid(QPointF pos) const;
@@ -34,6 +34,8 @@ public:
     GridStyle gridStyle() const { return m_gridStyle; }
     void setGridStyle(GridStyle style) { m_gridStyle = style; viewport()->update(); }
     void zoomByFactor(qreal factor);
+    double zoomPercent() const { return std::abs(transform().m11()) * 100.0; }
+    void notifyZoomChanged() { Q_EMIT zoomChanged(zoomPercent()); viewport()->update(); }
     bool snapCursorCrosshairEnabled() const { return m_snapCursorCrosshair; }
     void setSnapCursorCrosshairEnabled(bool enabled) { m_snapCursorCrosshair = enabled; viewport()->update(); }
     
@@ -64,6 +66,7 @@ Q_SIGNALS:
     void rectResizeStarted(const QString& corner, QPointF scenePos);
     void rectResizeUpdated(QPointF scenePos);
     void rectResizeFinished(QPointF scenePos);
+    void zoomChanged(double percent);
     
 protected:
     void mousePressEvent(QMouseEvent* event) override;

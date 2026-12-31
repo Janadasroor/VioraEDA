@@ -45,7 +45,50 @@ QString GeminiBridge::accentColor() const {
 
 QString GeminiBridge::backgroundColor() const {
     PCBTheme* theme = ThemeManager::theme();
-    return theme ? theme->windowBackground().name() : "#ffffff";
+    return theme ? theme->windowBackground().name() : "#141417";
+}
+
+bool GeminiBridge::isLightTheme() const {
+    PCBTheme* theme = ThemeManager::theme();
+    return theme && theme->type() == PCBTheme::Light;
+}
+
+QString GeminiBridge::panelBackground() const {
+    PCBTheme* theme = ThemeManager::theme();
+    return theme ? theme->panelBackground().name() : "#18181b";
+}
+
+QString GeminiBridge::surfaceBackground() const {
+    PCBTheme* theme = ThemeManager::theme();
+    if (!theme) return "#1e293b";
+    if (theme->type() == PCBTheme::Light) return "#ffffff";
+    if (theme->type() == PCBTheme::Engineering) return "#162033";
+    return "#222227";
+}
+
+QString GeminiBridge::borderColor() const {
+    PCBTheme* theme = ThemeManager::theme();
+    return theme ? theme->panelBorder().name() : "#334155";
+}
+
+QString GeminiBridge::accentForeground() const {
+    PCBTheme* theme = ThemeManager::theme();
+    return (theme && theme->type() == PCBTheme::Engineering) ? "#0b1120" : "#ffffff";
+}
+
+QString GeminiBridge::codeBackground() const {
+    PCBTheme* theme = ThemeManager::theme();
+    if (!theme) return "#0f172a";
+    if (theme->type() == PCBTheme::Light) return "#f1f5f9";
+    if (theme->type() == PCBTheme::Engineering) return "#090f1d";
+    return "#121215";
+}
+
+QString GeminiBridge::hoverBackground() const {
+    PCBTheme* theme = ThemeManager::theme();
+    if (!theme) return "#27272a";
+    if (theme->type() == PCBTheme::Light) return "#e2e8f0";
+    return theme->panelBorder().lighter(115).name();
 }
 
 QString GeminiBridge::glassBackground() const {

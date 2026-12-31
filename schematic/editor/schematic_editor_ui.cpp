@@ -1,3 +1,5 @@
+#include <QSvgRenderer>
+#include <QFile>
 /*
  * Copyright 2026 Janada Sroor
  * SPDX-License-Identifier: Apache-2.0
@@ -7,6 +9,7 @@
 // Menu bar, toolbar, dock widgets, status bar creation for SchematicEditor
 
 #include "schematic_editor.h"
+#include <QGraphicsDropShadowEffect>
 #include "schematic_file_io.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -96,34 +99,81 @@ void SchematicEditor::createMenuBar() {
 }
 
 QIcon SchematicEditor::getThemeIcon(const QString& path) {
-    QIcon icon(path);
-    if (!ThemeManager::theme()) return icon;
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QColor fgColor = theme ? theme->textColor() : QColor("#e2e8f0");
 
-    // List of icons that should keep their original multi-color design
+    // Multi-color instrument icons keep their native palette (studio probes & scissors use duotone tinting)
     static const QStringList multiColorIcons = {
-        "probe", "ammeter", "voltmeter", "power_meter", "scissor", "n-v-probe", "p-v-probe"
+        "ammeter", "voltmeter", "power_meter", "n-v-probe", "p-v-probe"
     };
-
-    bool isMultiColor = false;
+    bool isNativeMulti = false;
     for (const auto& tag : multiColorIcons) {
         if (path.contains(tag, Qt::CaseInsensitive)) {
-            isMultiColor = true;
+            isNativeMulti = true;
             break;
         }
     }
 
-    if (isMultiColor) {
-        return icon;
+    if (path.endsWith(".svg", Qt::CaseInsensitive)) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) {
+            QByteArray data = f.readAll();
+            if (!isNativeMulti) {
+                QString svgText = QString::fromUtf8(data);
+                const QString fgHex = fgColor.name();
+                svgText.replace("currentColor", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#e2e8f0", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#cbd5e1", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#ffffff", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#cccccc", fgHex, Qt::CaseInsensitive);
+                svgText.replace("#d4d4d4", fgHex, Qt::CaseInsensitive);
+                if (isLight) {
+                    // WCAG AA contrast accent remapping on light surfaces
+                    svgText.replace("#38bdf8", "#0284c7", Qt::CaseInsensitive);
+                    svgText.replace("#60a5fa", "#2563eb", Qt::CaseInsensitive);
+                    svgText.replace("#06b6d4", "#0284c7", Qt::CaseInsensitive);
+                    svgText.replace("#34d399", "#059669", Qt::CaseInsensitive);
+                    svgText.replace("#22c55e", "#16a34a", Qt::CaseInsensitive);
+                    svgText.replace("#facc15", "#ca8a04", Qt::CaseInsensitive);
+                    svgText.replace("#f59e0b", "#d97706", Qt::CaseInsensitive);
+                    svgText.replace("#fbbf24", "#d97706", Qt::CaseInsensitive);
+                    svgText.replace("#f87171", "#dc2626", Qt::CaseInsensitive);
+                    svgText.replace("#a78bfa", "#7c3aed", Qt::CaseInsensitive);
+                }
+                data = svgText.toUtf8();
+            }
+
+            QSvgRenderer renderer(data);
+            if (renderer.isValid()) {
+                auto renderState = [&](qreal opacity) {
+                    QPixmap px(64, 64);
+                    px.fill(Qt::transparent);
+                    px.setDevicePixelRatio(2.0);
+                    QPainter p(&px);
+                    p.setRenderHint(QPainter::Antialiasing, true);
+                    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                    p.setOpacity(opacity);
+                    renderer.render(&p, QRectF(0, 0, 32, 32));
+                    return px;
+                };
+                QIcon out;
+                out.addPixmap(renderState(1.0), QIcon::Normal, QIcon::Off);
+                out.addPixmap(renderState(1.0), QIcon::Normal, QIcon::On);
+                out.addPixmap(renderState(1.0), QIcon::Active, QIcon::Off);
+                out.addPixmap(renderState(0.38), QIcon::Disabled, QIcon::Off);
+                return out;
+            }
+        }
     }
 
-    // Tint monochrome icons for the active theme so they remain visible on both
-    // light and dark backgrounds.
+    QIcon icon(path);
+    if (isNativeMulti || !theme) return icon;
     QPixmap pixmap = icon.pixmap(QSize(32, 32));
     if (pixmap.isNull()) return icon;
-
     QPainter painter(&pixmap);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    painter.fillRect(pixmap.rect(), ThemeManager::theme()->textColor());
+    painter.fillRect(pixmap.rect(), fgColor);
     painter.end();
     return QIcon(pixmap);
 }
@@ -209,7 +259,9 @@ QIcon SchematicEditor::createComponentIcon(const QString& name) {
     QPen pen(color, 2);
     painter.setPen(pen);
 
-    if (name == "Select") {
+    if (name == "Hand") {
+        return getThemeIcon(":/icons/tool_hand.svg");
+    } else if (name == "Select") {
         return getThemeIcon(":/icons/tool_select.svg");
     } else if (name == "Zoom Area") {
         return getThemeIcon(":/icons/tool_zoom_area.svg");
@@ -892,10 +944,11 @@ void SchematicEditor::createToolBar() {
     bool isLight = theme && theme->type() == PCBTheme::Light;
     
     QLabel* filterLabel = new QLabel(" Filter: ");
-    filterLabel->setStyleSheet(QString("font-size: 11px; color: %1;").arg(theme ? theme->textSecondary().name() : "#6b7280"));
+    filterLabel->setObjectName("tbMetaLabel");
     mainToolbar->addWidget(filterLabel);
 
     QComboBox* filterCombo = new QComboBox();
+    filterCombo->setObjectName("tbPillCombo");
     filterCombo->addItems({"All", "Components Only", "Wires Only"});
     filterCombo->setToolTip("Selection Filter");
     filterCombo->setStyleSheet(QString(
@@ -1124,11 +1177,14 @@ void SchematicEditor::createToolBar() {
     
     // Add grid size to Main Toolbar
     mainToolbar->addSeparator();
-    mainToolbar->addWidget(new QLabel("  Grid: "));
+    auto* gridLabel = new QLabel(" Grid: ");
+    gridLabel->setObjectName("tbMetaLabel");
+    mainToolbar->addWidget(gridLabel);
     auto* gridCombo = new QComboBox();
+    gridCombo->setObjectName("tbPillCombo");
     gridCombo->addItems({"1.0", "2.5", "5.0", "10.0", "25.0", "50.0"});
     gridCombo->setCurrentText(QString::number(m_view ? m_view->gridSize() : 10.0, 'f', 1));
-    gridCombo->setFixedWidth(60);
+    gridCombo->setMinimumWidth(72);
     connect(gridCombo, &QComboBox::currentTextChanged, this, [this](const QString& text){
         if (m_view) {
             m_view->setGridSize(text.toDouble());
@@ -1249,20 +1305,7 @@ void SchematicEditor::createToolBar() {
         }
     });
     moreBtn->setMenu(moreMenu);
-    moreBtn->setStyleSheet(
-        "QToolButton {"
-        "  background-color: #2d2d30;"
-        "  border: 1px solid #6a6a6a;"
-        "  border-radius: 4px;"
-        "  min-height: 24px;"
-        "  min-width: 24px;"
-        "  padding: 4px;"
-        "}"
-        "QToolButton:hover {"
-        "  background-color: #3c3c3c;"
-        "  border-color: #8a8a8a;"
-        "}"
-    );
+    moreBtn->setFixedSize(28, 28);
     // Keep this button near the top so it stays visible on small screens.
     if (QAction* anchor = m_toolActions.value("Zoom Area", nullptr)) {
         schToolbar->insertWidget(anchor, moreBtn);
@@ -1386,10 +1429,39 @@ void SchematicEditor::createDockWidgets() {
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
     setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks | QMainWindow::AllowTabbedDocks | QMainWindow::GroupedDragging);
 
+    auto makeStudioDockTitle = [this](QDockWidget* dock, const QString& title, bool closable) {
+        auto* bar = new QWidget(dock);
+        bar->setObjectName("studioDockTitle");
+        bar->setMinimumHeight(28);
+        bar->setFixedHeight(28);
+        bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto* lay = new QHBoxLayout(bar);
+        lay->setContentsMargins(10, 4, 6, 4);
+        lay->setSpacing(4);
+        auto* lbl = new QLabel(title.toUpper(), bar);
+        lbl->setObjectName("studioDockTitleLabel");
+        lbl->setMinimumHeight(18);
+        lbl->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+        lay->addWidget(lbl);
+        lay->addStretch();
+        if (closable) {
+            auto* closeBtn = new QToolButton(bar);
+            closeBtn->setObjectName("studioDockCloseBtn");
+            closeBtn->setText(QString::fromUtf8("×"));
+            closeBtn->setFixedSize(18, 18);
+            closeBtn->setToolTip("Close panel");
+            closeBtn->setCursor(Qt::PointingHandCursor);
+            connect(closeBtn, &QToolButton::clicked, dock, &QDockWidget::close);
+            lay->addWidget(closeBtn);
+        }
+        dock->setTitleBarWidget(bar);
+    };
+
     // === Component Library Dock ===
-    m_componentDock = new QDockWidget("Components", this);
+    m_componentDock = new QDockWidget("Parts", this);
     m_componentDock->setObjectName("ComponentDock");
     m_componentDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    makeStudioDockTitle(m_componentDock, "Components", false);
 
     m_componentsPanel = new SchematicComponentsWidget(this);
 
@@ -1423,14 +1495,15 @@ void SchematicEditor::createDockWidgets() {
     connect(m_componentsPanel, &SchematicComponentsWidget::modelAssignmentRequested, this, &SchematicEditor::onAssignModel);
 
     m_componentDock->setWidget(m_componentsPanel);
-    m_componentDock->setMinimumWidth(260);
+    m_componentDock->setMinimumWidth(220);
     m_componentDock->setMaximumWidth(800);
     addDockWidget(Qt::LeftDockWidgetArea, m_componentDock);
 
     // === Project Explorer Dock ===
-    m_projectExplorerDock = new QDockWidget("Explorer", this);
+    m_projectExplorerDock = new QDockWidget("Files", this);
     m_projectExplorerDock->setObjectName("ProjectExplorerDock");
     m_projectExplorerDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    makeStudioDockTitle(m_projectExplorerDock, "Explorer", false);
     
     m_projectExplorer = new ProjectExplorerWidget(this);
     
@@ -1442,9 +1515,10 @@ void SchematicEditor::createDockWidgets() {
     m_projectExplorerDock->raise(); // Show explorer by default
 
     // === ERC Results Dock ===
-    m_ercDock = new QDockWidget("ERC Results", this);
+    m_ercDock = new QDockWidget("ERC", this);
     m_ercDock->setObjectName("ERCDock");
     m_ercDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_ercDock, "ERC Results", true);
     
     QWidget* ercContainer = new QWidget(this);
     QVBoxLayout* ercLayout = new QVBoxLayout(ercContainer);
@@ -1522,9 +1596,10 @@ void SchematicEditor::createDockWidgets() {
     connect(clearIgnoredBtn, &QPushButton::clicked, this, &SchematicEditor::onClearErcExclusions);
     
     // === Gemini AI Dock ===
-    m_geminiDock = new QDockWidget("viospice AI Co-Pilot", this);
+    m_geminiDock = new QDockWidget("AI", this);
     m_geminiDock->setObjectName("GeminiDock");
     m_geminiDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_geminiDock, "AI Co-Pilot", true);
     QScrollArea* geminiScroll = new QScrollArea(this);
     geminiScroll->setWidgetResizable(true);
     geminiScroll->setFrameShape(QFrame::NoFrame);
@@ -1553,9 +1628,10 @@ void SchematicEditor::createDockWidgets() {
     m_componentDock->raise();
 
     // === Sheet Hierarchy Dock ===
-    m_hierarchyDock = new QDockWidget("Sheet Hierarchy", this);
+    m_hierarchyDock = new QDockWidget("Sheets", this);
     m_hierarchyDock->setObjectName("HierarchyDock");
     m_hierarchyDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_hierarchyDock, "Hierarchy", true);
 
     QWidget* hierarchyContainer = new QWidget(this);
     QVBoxLayout* hierarchyLayout = new QVBoxLayout(hierarchyContainer);
@@ -1681,24 +1757,15 @@ void SchematicEditor::createDockWidgets() {
     m_componentDock->raise(); // Show components by default
 
     // === Source Control Dock ===
-    m_sourceControlDock = new QDockWidget("Source Control", this);
+    m_sourceControlDock = new QDockWidget("Git", this);
     m_sourceControlDock->setObjectName("SourceControlDock");
     m_sourceControlDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeStudioDockTitle(m_sourceControlDock, "Source Control", true);
     m_sourceControlPanel = new SourceControlPanel(this);
     m_sourceControlDock->setWidget(m_sourceControlPanel);
     addDockWidget(Qt::RightDockWidgetArea, m_sourceControlDock);
     tabifyDockWidget(m_ercDock, m_sourceControlDock);
     m_sourceControlDock->raise();
-
-    if (ThemeManager::theme()) {
-        m_sourceControlDock->setStyleSheet(QString(
-            "QDockWidget { border: none; }"
-            "QDockWidget::title { background: %1; color: %2; padding: 6px; border-bottom: 1px solid %3; font-weight: bold; }"
-        ).arg(ThemeManager::theme()->panelBackground().name(),
-              ThemeManager::theme()->textColor().name(),
-              ThemeManager::theme()->panelBorder().name()));
-    }
-
 
     // Stack the left docks
     tabifyDockWidget(m_componentDock, m_hierarchyDock);
@@ -1710,17 +1777,7 @@ void SchematicEditor::createDockWidgets() {
     m_oscilloscopeDock->setObjectName("AnalogOscilloscopeDock");
     m_oscilloscopeDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     m_oscilloscopeDock->setAllowedAreas(Qt::AllDockWidgetAreas);
-
-    if (ThemeManager::theme()) {
-        m_oscilloscopeDock->setStyleSheet(QString(
-            "QDockWidget { border: 1px solid %3; }"
-            "QDockWidget::title { background: %1; color: %2; padding: 6px; border-bottom: 1px solid %3; font-weight: bold; }"
-            "QDockWidget::close-button, QDockWidget::float-button { border: none; background: transparent; padding: 2px; border-radius: 3px; }"
-            "QDockWidget::close-button:hover, QDockWidget::float-button:hover { background: rgba(255, 255, 255, 0.15); }"
-        ).arg(ThemeManager::theme()->panelBackground().name(), 
-              ThemeManager::theme()->textColor().name(),
-              ThemeManager::theme()->panelBorder().name()));
-    }
+    makeStudioDockTitle(m_oscilloscopeDock, "Waveforms", true);
     
     m_oscilloscopeDock->setMinimumHeight(200);
     m_oscilloscopeDock->setMinimumWidth(0);
@@ -1857,15 +1914,16 @@ void SchematicEditor::createStatusBar() {
 
     // Coordinate display with icon
     m_coordLabel = new QLabel("X: 0.00  Y: 0.00 mm");
-    m_coordLabel->setMinimumWidth(200);
+    m_coordLabel->setObjectName("statusPill");
+    m_coordLabel->setMinimumWidth(160);
     statusBar()->addWidget(m_coordLabel);
 
     m_netLabel = new QLabel("Net: (none)");
-    m_netLabel->setMinimumWidth(150);
+    m_netLabel->setObjectName("statusPill");
     statusBar()->addWidget(m_netLabel);
 
     m_remoteLabel = new QLabel("Remote: Off");
-    m_remoteLabel->setMinimumWidth(180);
+    m_remoteLabel->setObjectName("statusMuted");
     m_remoteLabel->setStyleSheet("color: #6b7280;"); // Muted gray when off
     statusBar()->addWidget(m_remoteLabel);
 
@@ -1919,12 +1977,9 @@ void SchematicEditor::createStatusBar() {
 
     // Theme Switcher
     QPushButton* themeBtn = new QPushButton("Theme");
+    themeBtn->setObjectName("themeSwitchBtn");
     themeBtn->setFlat(true);
     themeBtn->setCursor(Qt::PointingHandCursor);
-    themeBtn->setStyleSheet(
-        "QPushButton { color: #8b949e; font-weight: 600; border: none; padding: 2px 8px; border-radius: 4px; background: #21262d; }"
-        "QPushButton:hover { color: #ffffff; background: #30363d; }"
-    );
     connect(themeBtn, &QPushButton::clicked, this, []() {
         auto& tm = ThemeManager::instance();
         if (tm.currentTheme()->type() == PCBTheme::Engineering) tm.setTheme(PCBTheme::Dark);
@@ -1935,7 +1990,7 @@ void SchematicEditor::createStatusBar() {
 
 
     // Ready message
-    statusBar()->showMessage("Ready - Select a component or tool to begin", 5000);
+    // Canvas HUD displays live Ready state; avoid overlapping permanent/left status widgets.
 }
 
 void SchematicEditor::createDrawingToolbar() {
@@ -2240,10 +2295,33 @@ void SchematicEditor::navigateToSimulationTarget(const QString& targetType, cons
     }
 
     if (targetType == "net") {
-        if (m_netManager) {
-            const auto conns = m_netManager->getConnections(targetId);
-            if (!conns.isEmpty()) {
-                m_view->centerOn(conns.first().connectionPoint);
+        if (m_scene) {
+            m_scene->clearSelection();
+            QList<QGraphicsItem*> matchedItems;
+            for (QGraphicsItem* item : m_scene->items()) {
+                if (auto* si = dynamic_cast<SchematicItem*>(item)) {
+                    if (si->itemType() == SchematicItem::LabelType
+                        && si->value().compare(targetId, Qt::CaseInsensitive) == 0) {
+                        si->setSelected(true);
+                        matchedItems.append(si);
+                    }
+                }
+            }
+            if (m_netManager) {
+                const auto conns = m_netManager->getConnections(targetId);
+                for (const auto& c : conns) {
+                    if (c.item) {
+                        c.item->setSelected(true);
+                        matchedItems.append(c.item);
+                    }
+                }
+                if (!conns.isEmpty() && m_view) {
+                    m_view->centerOn(conns.first().connectionPoint);
+                    return;
+                }
+            }
+            if (!matchedItems.isEmpty() && m_view) {
+                m_view->centerOn(matchedItems.first());
             }
         }
     }
@@ -3393,4 +3471,211 @@ void SchematicEditor::setupExtensionsMenu(QMenu* extensionsMenu) {
         action->setParent(this);
         extensionsMenu->addAction(action);
     }
+}
+
+void SchematicEditor::setupCanvasHud() {
+    if (!m_view || !m_view->viewport()) return;
+    m_view->viewport()->installEventFilter(this);
+
+    m_canvasHudTop = new QFrame(m_view->viewport());
+    m_canvasHudTop->setObjectName("canvasHudTop");
+    auto* topLay = new QHBoxLayout(m_canvasHudTop);
+    topLay->setContentsMargins(10, 5, 10, 5);
+    topLay->setSpacing(8);
+
+    m_hudSchTitle = new QLabel("Schematic 1", m_canvasHudTop);
+    m_hudSchTitle->setObjectName("hudSchTitle");
+    m_hudSchMeta = new QLabel("•  A4  •  Grid 10.0", m_canvasHudTop);
+    m_hudSchMeta->setObjectName("hudSchMeta");
+    m_hudErcBadge = new QLabel("✓ Ready", m_canvasHudTop);
+    m_hudErcBadge->setObjectName("hudErcOk");
+
+    topLay->addWidget(m_hudSchTitle);
+    topLay->addWidget(m_hudSchMeta);
+    topLay->addWidget(m_hudErcBadge);
+    m_canvasHudTop->adjustSize();
+    m_canvasHudTop->show();
+
+    m_canvasHudBottom = new QFrame(m_view->viewport());
+    m_canvasHudBottom->setObjectName("canvasHudBottom");
+    auto* botLay = new QHBoxLayout(m_canvasHudBottom);
+    botLay->setContentsMargins(6, 4, 6, 4);
+    botLay->setSpacing(2);
+
+    auto* zOutBtn = new QPushButton("-", m_canvasHudBottom);
+    zOutBtn->setToolTip("Zoom Out");
+    zOutBtn->setCursor(Qt::PointingHandCursor);
+    connect(zOutBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomOut);
+
+    m_hudZoomBtn = new QPushButton("100%", m_canvasHudBottom);
+    m_hudZoomBtn->setObjectName("hudZoomBtn");
+    m_hudZoomBtn->setToolTip("Zoom Level — Click to Fit Schematic");
+    m_hudZoomBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_hudZoomBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomFit);
+    auto* zFitBtn = m_hudZoomBtn;
+
+    auto* zInBtn = new QPushButton("+", m_canvasHudBottom);
+    zInBtn->setToolTip("Zoom In");
+    zInBtn->setCursor(Qt::PointingHandCursor);
+    connect(zInBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomIn);
+
+    auto* fitBtn = new QPushButton("Fit", m_canvasHudBottom);
+    fitBtn->setToolTip("Fit Sheet in View");
+    fitBtn->setCursor(Qt::PointingHandCursor);
+    connect(fitBtn, &QPushButton::clicked, this, &SchematicEditor::onZoomFit);
+
+    botLay->addWidget(zOutBtn);
+    botLay->addWidget(zFitBtn);
+    botLay->addWidget(zInBtn);
+    botLay->addWidget(fitBtn);
+    m_canvasHudBottom->adjustSize();
+    m_canvasHudBottom->show();
+
+    // Bottom-left floating Align & Distribute HUD strip
+    m_canvasHudAlign = new QFrame(m_view->viewport());
+    m_canvasHudAlign->setObjectName("canvasHudAlign");
+    auto* alignLay = new QHBoxLayout(m_canvasHudAlign);
+    alignLay->setContentsMargins(7, 4, 7, 4);
+    alignLay->setSpacing(2);
+
+    m_hudSelBadge = new QLabel("Align", m_canvasHudAlign);
+    m_hudSelBadge->setObjectName("hudSelBadge");
+    m_hudSelBadge->setProperty("active", false);
+    alignLay->addWidget(m_hudSelBadge);
+
+    auto makeAlignBtn = [&](const QString& iconPath, const QString& tip, auto slot) -> QToolButton* {
+        auto* btn = new QToolButton(m_canvasHudAlign);
+        btn->setIcon(getThemeIcon(iconPath));
+        btn->setIconSize(QSize(18, 18));
+        btn->setFixedSize(26, 26);
+        btn->setToolTip(tip);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setAutoRaise(true);
+        btn->setEnabled(false);
+        connect(btn, &QToolButton::clicked, this, slot);
+        alignLay->addWidget(btn);
+        return btn;
+    };
+
+    m_hudAlignLeftBtn   = makeAlignBtn(":/icons/tool_align_left.svg",   "Align Left (2+ items)",   &SchematicEditor::onAlignLeft);
+    m_hudAlignRightBtn  = makeAlignBtn(":/icons/tool_align_right.svg",  "Align Right (2+ items)",  &SchematicEditor::onAlignRight);
+    m_hudAlignTopBtn    = makeAlignBtn(":/icons/tool_align_top.svg",    "Align Top (2+ items)",    &SchematicEditor::onAlignTop);
+    m_hudAlignBottomBtn = makeAlignBtn(":/icons/tool_align_bottom.svg", "Align Bottom (2+ items)", &SchematicEditor::onAlignBottom);
+
+    auto* alignDiv = new QFrame(m_canvasHudAlign);
+    alignDiv->setObjectName("hudAlignDivider");
+    alignDiv->setFixedSize(1, 16);
+    alignLay->addWidget(alignDiv);
+
+    m_hudDistributeHBtn = makeAlignBtn(":/icons/tool_distribute_h.svg", "Distribute Horizontally (3+ items)", &SchematicEditor::onDistributeH);
+    m_hudDistributeVBtn = makeAlignBtn(":/icons/tool_distribute_v.svg", "Distribute Vertically (3+ items)",   &SchematicEditor::onDistributeV);
+
+    m_canvasHudAlign->adjustSize();
+    m_canvasHudAlign->hide();
+
+    auto attachShadow = [](QWidget* w) {
+        auto* fx = new QGraphicsDropShadowEffect(w);
+        fx->setBlurRadius(14);
+        fx->setOffset(0, 3);
+        fx->setColor(QColor(0, 0, 0, 68));
+        w->setGraphicsEffect(fx);
+    };
+    attachShadow(m_canvasHudTop);
+    attachShadow(m_canvasHudBottom);
+    attachShadow(m_canvasHudAlign);
+
+    connect(m_view, &SchematicView::transformationChanged, this, &SchematicEditor::updateZoomHud, Qt::UniqueConnection);
+    updateCanvasHudInfo();
+    updateAlignHudState();
+    updateZoomHud();
+    repositionCanvasHud();
+}
+
+void SchematicEditor::updateZoomHud() {
+    if (!m_hudZoomBtn || !m_view) return;
+    m_hudZoomBtn->setText(QString("%1%").arg(qMax(1, qRound(m_view->zoomPercent()))));
+    repositionCanvasHud();
+}
+
+void SchematicEditor::repositionCanvasHud() {
+    if (!m_view || !m_view->viewport()) return;
+    const QSize vp = m_view->viewport()->size();
+    if (m_canvasHudTop) {
+        m_canvasHudTop->adjustSize();
+        m_canvasHudTop->move(38, 30);
+        m_canvasHudTop->raise();
+    }
+    if (m_canvasHudBottom) {
+        m_canvasHudBottom->adjustSize();
+        m_canvasHudBottom->move(qMax(38, vp.width() - m_canvasHudBottom->width() - 12),
+                                qMax(30, vp.height() - m_canvasHudBottom->height() - 12));
+        m_canvasHudBottom->raise();
+    }
+    if (m_canvasHudAlign) {
+        m_canvasHudAlign->adjustSize();
+        m_canvasHudAlign->move(38, qMax(30, vp.height() - m_canvasHudAlign->height() - 12));
+        m_canvasHudAlign->raise();
+    }
+}
+
+void SchematicEditor::updateAlignHudState() {
+    if (!m_canvasHudAlign) return;
+    const int count = m_scene ? selectedSchematicItems().size() : 0;
+    const bool canAlign = count >= 2;
+    const bool canDist  = count >= 3;
+
+    if (m_hudSelBadge) {
+        m_hudSelBadge->setText(count > 0 ? QString("%1 sel").arg(count) : QStringLiteral("Align"));
+        if (m_hudSelBadge->property("active").toBool() != canAlign) {
+            m_hudSelBadge->setProperty("active", canAlign);
+            m_hudSelBadge->style()->unpolish(m_hudSelBadge);
+            m_hudSelBadge->style()->polish(m_hudSelBadge);
+        }
+    }
+    if (m_hudAlignLeftBtn)   m_hudAlignLeftBtn->setEnabled(canAlign);
+    if (m_hudAlignRightBtn)  m_hudAlignRightBtn->setEnabled(canAlign);
+    if (m_hudAlignTopBtn)    m_hudAlignTopBtn->setEnabled(canAlign);
+    if (m_hudAlignBottomBtn) m_hudAlignBottomBtn->setEnabled(canAlign);
+    if (m_hudDistributeHBtn) m_hudDistributeHBtn->setEnabled(canDist);
+    if (m_hudDistributeVBtn) m_hudDistributeVBtn->setEnabled(canDist);
+    m_canvasHudAlign->setVisible(canAlign);
+    repositionCanvasHud();
+}
+
+void SchematicEditor::attachCanvasHudToActiveView() {
+    if (!m_view || !m_view->viewport()) return;
+    QWidget* vp = m_view->viewport();
+    vp->installEventFilter(this);
+    auto reparentHud = [vp](QFrame* hud, bool showNow) {
+        if (!hud) return;
+        if (hud->parentWidget() != vp) {
+            hud->setParent(vp);
+        }
+        if (showNow) hud->show();
+        hud->raise();
+    };
+    reparentHud(m_canvasHudTop, true);
+    reparentHud(m_canvasHudBottom, true);
+    reparentHud(m_canvasHudAlign, false);
+    connect(m_view, &SchematicView::transformationChanged, this, &SchematicEditor::updateZoomHud, Qt::UniqueConnection);
+    updateCanvasHudInfo();
+    updateAlignHudState();
+    updateZoomHud();
+    repositionCanvasHud();
+}
+
+void SchematicEditor::updateCanvasHudInfo() {
+    if (!m_canvasHudTop) return;
+    QString title = "Schematic 1";
+    if (m_workspaceTabs && m_workspaceTabs->currentIndex() >= 0) {
+        const QString t = m_workspaceTabs->tabText(m_workspaceTabs->currentIndex()).trimmed();
+        if (!t.isEmpty()) title = t;
+    }
+    if (m_hudSchTitle) m_hudSchTitle->setText(title);
+    if (m_hudSchMeta) {
+        const QString pg = m_currentPageSize.isEmpty() ? "A4" : m_currentPageSize;
+        const double gs = m_view ? m_view->gridSize() : 10.0;
+        m_hudSchMeta->setText(QString("•  %1  •  Grid %2").arg(pg).arg(gs, 0, 'f', 1));
+    }
+    repositionCanvasHud();
 }

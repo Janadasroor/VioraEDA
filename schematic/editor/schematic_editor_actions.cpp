@@ -932,6 +932,7 @@ void SchematicEditor::onSelectionChanged() {
             }
         }
     }
+    updateAlignHudState();
     syncWsState();
 }
 
@@ -2311,16 +2312,12 @@ void SchematicEditor::onImportSpiceSubcircuit() {
     const auto res = dlg.result();
     statusBar()->showMessage(QString("Saved subcircuit %1 to %2").arg(res.subcktName, res.relativeIncludePath), 5000);
 
-    if (!res.insertIncludeDirective) return;
-
-    auto* dirItem = new SchematicSpiceDirectiveItem(QString(".include \"%1\"").arg(res.relativeIncludePath));
-    if (m_view) {
-        dirItem->setPos(m_view->mapToScene(m_view->viewport()->rect().center()));
-    }
     if (res.insertIncludeDirective) {
+        auto* dirItem = new SchematicSpiceDirectiveItem(QString(".include \"%1\"").arg(res.relativeIncludePath));
+        if (m_view) {
+            dirItem->setPos(m_view->mapToScene(m_view->viewport()->rect().center()));
+        }
         m_undoStack->push(new AddItemCommand(m_scene, dirItem));
-    } else {
-        delete dirItem;
     }
 
     if (res.openSymbolEditor) {

@@ -101,6 +101,8 @@ public:
     bool hasSimResults() const { return true; }
     void setGridSize(double size);
     double gridSize() const { return m_gridSize; }
+    double zoomPercent() const { return std::abs(transform().m11()) * 100.0; }
+    void notifyZoomChanged() { Q_EMIT transformationChanged(); viewport()->update(); }
 
     void setGridVisible(bool visible);
     bool isGridVisible() const { return m_gridVisible; }

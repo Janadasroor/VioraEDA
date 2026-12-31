@@ -30,6 +30,13 @@ class GeminiBridge : public QObject {
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY themeChanged)
     Q_PROPERTY(QString backgroundColor READ backgroundColor NOTIFY themeChanged)
     Q_PROPERTY(QString glassBackground READ glassBackground NOTIFY themeChanged)
+    Q_PROPERTY(bool isLightTheme READ isLightTheme NOTIFY themeChanged)
+    Q_PROPERTY(QString panelBackground READ panelBackground NOTIFY themeChanged)
+    Q_PROPERTY(QString surfaceBackground READ surfaceBackground NOTIFY themeChanged)
+    Q_PROPERTY(QString borderColor READ borderColor NOTIFY themeChanged)
+    Q_PROPERTY(QString accentForeground READ accentForeground NOTIFY themeChanged)
+    Q_PROPERTY(QString codeBackground READ codeBackground NOTIFY themeChanged)
+    Q_PROPERTY(QString hoverBackground READ hoverBackground NOTIFY themeChanged)
     Q_PROPERTY(int tokenCount READ tokenCount NOTIFY tokenCountChanged)
     Q_PROPERTY(double usagePercentage READ usagePercentage NOTIFY usagePercentageChanged)
     Q_PROPERTY(double zoomFactor READ zoomFactor WRITE setZoomFactor NOTIFY zoomFactorChanged)
@@ -62,6 +69,13 @@ public:
     QString accentColor() const;
     QString backgroundColor() const;
     QString glassBackground() const;
+    bool isLightTheme() const;
+    QString panelBackground() const;
+    QString surfaceBackground() const;
+    QString borderColor() const;
+    QString accentForeground() const;
+    QString codeBackground() const;
+    QString hoverBackground() const;
 
     int tokenCount() const { return m_tokenCount; }
     double usagePercentage() const { return m_usagePercentage; }

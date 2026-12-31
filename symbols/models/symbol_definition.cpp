@@ -191,17 +191,22 @@ void SymbolDefinition::clearPrimitives() {
 QList<SymbolPrimitive> SymbolDefinition::effectivePrimitives() const {
     if (!isDerived()) return m_primitives;
 
-    QList<SymbolPrimitive> result;
-    // 1. Get parent primitives (recursive)
-    // We cast the return from SymbolLibraryManager since it might still return the old type
-    // but in reality we will update SymbolLibraryManager shortly.
-    SymbolDefinition* parent = dynamic_cast<SymbolDefinition*>(SymbolLibraryManager::instance().findSymbol(m_parentName, m_parentLibrary));
-    if (parent) {
-        result = parent->effectivePrimitives();
+    QSet<QString> visited;
+    QList<const SymbolDefinition*> chain;
+    const SymbolDefinition* cur = this;
+    while (cur) {
+        const QString key = cur->libraryPath() + "::" + cur->name();
+        if (visited.contains(key)) break;
+        visited.insert(key);
+        chain.prepend(cur);
+        if (!cur->isDerived()) break;
+        cur = SymbolLibraryManager::instance().findSymbol(cur->parentName(), cur->parentLibrary());
     }
 
-    // 2. Add local overrides/additions
-    result.append(m_primitives);
+    QList<SymbolPrimitive> result;
+    for (const SymbolDefinition* node : chain) {
+        result.append(node->primitives());
+    }
     return result;
 }
 
@@ -222,22 +227,32 @@ const SymbolPrimitive* SymbolDefinition::pinPrimitive(const QString& identifier)
     if (needle.isEmpty()) return nullptr;
 
     const QString upperNeedle = needle.toUpper();
-    for (const SymbolPrimitive& prim : m_primitives) {
-        if (prim.type != SymbolPrimitive::Pin) continue;
+    QSet<QString> visited;
+    const SymbolDefinition* cur = this;
+    while (cur) {
+        const QString key = cur->libraryPath() + "::" + cur->name();
+        if (visited.contains(key)) break;
+        visited.insert(key);
 
-        const QString number = QString::number(prim.data.value("number").toInt()).trimmed();
-        const QString name = prim.data.value("name").toString().trimmed();
-        if (number.compare(needle, Qt::CaseInsensitive) == 0 ||
-            name.compare(needle, Qt::CaseInsensitive) == 0 ||
-            name.toUpper() == upperNeedle) {
-            return &prim;
-        }
-    }
+        for (const SymbolPrimitive& prim : cur->primitives()) {
+            if (prim.type != SymbolPrimitive::Pin) continue;
 
-    if (isDerived()) {
-        if (SymbolDefinition* parent = dynamic_cast<SymbolDefinition*>(SymbolLibraryManager::instance().findSymbol(m_parentName, m_parentLibrary))) {
-            return parent->pinPrimitive(identifier);
+            const QJsonValue numVal = prim.data.value("number");
+            const QString number = numVal.isString()
+                ? numVal.toString().trimmed()
+                : (numVal.isDouble() ? QString::number(numVal.toInt()) : prim.data.value("num").toString().trimmed());
+            const QString altNum = prim.data.value("num").toString().trimmed();
+            const QString name = prim.data.value("name").toString().trimmed();
+            if ((!number.isEmpty() && number.compare(needle, Qt::CaseInsensitive) == 0) ||
+                (!altNum.isEmpty() && altNum.compare(needle, Qt::CaseInsensitive) == 0) ||
+                name.compare(needle, Qt::CaseInsensitive) == 0 ||
+                name.toUpper() == upperNeedle) {
+                return &prim;
+            }
         }
+
+        if (!cur->isDerived()) break;
+        cur = SymbolLibraryManager::instance().findSymbol(cur->parentName(), cur->parentLibrary());
     }
 
     return nullptr;
@@ -263,8 +278,11 @@ QString SymbolDefinition::pinSignalDirection(const QString& identifier) const {
         return direction.toLower();
     }
 
-    const QString electrical = pin->data.value("electricalType").toString().trimmed().toLower();
-    if (electrical == "input") return "input";
+    QString electrical = pin->data.value("electricalType").toString().trimmed().toLower();
+    electrical.remove(QLatin1Char(' '));
+    electrical.remove(QLatin1Char('-'));
+    electrical.remove(QLatin1Char('_'));
+    if (electrical == "input" || electrical == "powerinput") return "input";
     if (electrical == "output" || electrical == "poweroutput" || electrical == "opencollector" || electrical == "openemitter")
         return "output";
     if (electrical == "bidirectional" || electrical == "tristate")
@@ -274,11 +292,13 @@ QString SymbolDefinition::pinSignalDirection(const QString& identifier) const {
 }
 
 QRectF SymbolDefinition::boundingRect() const {
-    if (m_primitives.isEmpty()) return QRectF(-20, -20, 40, 40);
+    const QList<SymbolPrimitive> prims = effectivePrimitives();
+    if (prims.isEmpty()) return QRectF(-20, -20, 40, 40);
     
     qreal minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+    bool any = false;
     
-    for (const SymbolPrimitive& prim : m_primitives) {
+    for (const SymbolPrimitive& prim : prims) {
         switch (prim.type) {
             case SymbolPrimitive::Line:
                 minX = qMin(minX, qMin(prim.data["x1"].toDouble(), prim.data["x2"].toDouble()));
@@ -298,13 +318,14 @@ QRectF SymbolDefinition::boundingRect() const {
                 break;
             }
             case SymbolPrimitive::Circle: {
-                qreal cx = prim.data["cx"].toDouble();
-                qreal cy = prim.data["cy"].toDouble();
-                qreal r = prim.data["r"].toDouble();
+                qreal cx = prim.data.contains("centerX") ? prim.data["centerX"].toDouble() : prim.data["cx"].toDouble();
+                qreal cy = prim.data.contains("centerY") ? prim.data["centerY"].toDouble() : prim.data["cy"].toDouble();
+                qreal r = prim.data.contains("radius") ? prim.data["radius"].toDouble() : prim.data["r"].toDouble();
                 minX = qMin(minX, cx - r);
                 maxX = qMax(maxX, cx + r);
                 minY = qMin(minY, cy - r);
                 maxY = qMax(maxY, cy + r);
+                any = true;
                 break;
             }
             case SymbolPrimitive::Pin: {
@@ -373,11 +394,26 @@ QRectF SymbolDefinition::boundingRect() const {
                 maxY = qMax(maxY, y + h);
                 break;
             }
+            case SymbolPrimitive::Text: {
+                const qreal x = prim.data["x"].toDouble();
+                const qreal y = prim.data["y"].toDouble();
+                const qreal fontSize = qMax(6.0, prim.data.value("fontSize").toDouble(10.0));
+                const qreal textW = qMax(10.0, prim.data.value("text").toString().size() * fontSize * 0.6);
+                minX = qMin(minX, x);
+                maxX = qMax(maxX, x + textW);
+                minY = qMin(minY, y - fontSize);
+                maxY = qMax(maxY, y + fontSize * 0.35);
+                any = true;
+                break;
+            }
             default:
                 break;
         }
+        if (prim.type != SymbolPrimitive::Text && prim.type != SymbolPrimitive::Circle) {
+            any = true;
+        }
     }
-    
+    if (!any || minX > maxX || minY > maxY) return QRectF(-20, -20, 40, 40);
     return QRectF(minX, minY, maxX - minX, maxY - minY).adjusted(-5, -5, 5, 5);
 }
 
@@ -468,7 +504,7 @@ SymbolDefinition SymbolDefinition::fromJson(const QJsonObject& json) {
     def.m_modelPath = json["modelPath"].toString();
     def.m_modelName = json["modelName"].toString();
     def.m_spiceSubcircuitCode = json["spiceSubcircuitCode"].toString();
-    def.m_unitCount = json["unitCount"].toInt(1);
+    def.m_unitCount = qMax(1, json["unitCount"].toInt(1));
     def.m_unitsInterchangeable = json["unitsInterchangeable"].toBool(true);
     def.m_isPowerSymbol = json["isPowerSymbol"].toBool(false);
     
@@ -549,6 +585,8 @@ SymbolDefinition SymbolDefinition::clone() const {
     copy.m_namePos = m_namePos;
     copy.m_customFields = m_customFields;
     copy.m_primitives = m_primitives;
+    copy.m_isStub = m_isStub;
+    copy.m_libraryPath = m_libraryPath;
     return copy;
 }
 

@@ -4,6 +4,7 @@
  */
 
 #include "gemini_panel.h"
+#include "../../../core/visuals/theme_manager.h"
 #include "../dialogs/gemini_instructions_dialog.h"
 #include "../core/python_script_manager.h"
 #include "config_manager.h"
@@ -241,6 +242,9 @@ GeminiPanel::GeminiPanel(QGraphicsScene* scene, QWidget* parent)
         engine->rootContext()->setContextProperty("geminiBridge", m_bridge);
     }
     
+    if (PCBTheme* theme = ThemeManager::theme()) {
+        m_quickWidget->setClearColor(theme->windowBackground());
+    }
     mainLayout->addWidget(m_quickWidget);
 
     // Setup bridge connections
@@ -459,6 +463,17 @@ void GeminiPanel::onExportRequested() {
         appendSystemNote("Chat exported successfully to **" + QFileInfo(fileName).fileName() + "**");
     } else {
         reportError("Export Failed", "Could not open file for writing: " + file.errorString(), true);
+    }
+}
+
+void GeminiPanel::applyTheme() {
+    if (m_quickWidget) {
+        if (PCBTheme* theme = ThemeManager::theme()) {
+            m_quickWidget->setClearColor(theme->windowBackground());
+        }
+    }
+    if (m_bridge) {
+        m_bridge->notifyThemeChanged();
     }
 }
 
@@ -1206,9 +1221,6 @@ void GeminiPanel::onBridgeShowHistoryRequest() {
     }
     
     QMenu menu(this);
-    menu.setStyleSheet("QMenu { background-color: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 4px; } "
-                       "QMenu::item { padding: 4px 20px; border-radius: 4px; } "
-                       "QMenu::item:selected { background-color: #3b82f6; color: white; }");
     
     for (const QFileInfo& info : files) {
         QString title = info.baseName();

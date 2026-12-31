@@ -37,6 +37,10 @@ if(VIOSPICE_ENABLE_TESTS)
         SOURCES test_symbol_stub_resolution.cpp
         LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
+    vioraeda_add_test(test_symbol_editor_e2e
+        SOURCES test_symbol_editor_e2e.cpp test_symbol_editor_e2e.h ../resources/resources.qrc
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
+    )
     vioraeda_add_test(test_pcb_system
         SOURCES test_pcb_system.cpp test_pcb_system.h ../resources/resources.qrc
         LINK_LIBS ${_VIO_TEST_DAG_LIBS}

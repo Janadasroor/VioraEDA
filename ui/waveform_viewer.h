@@ -14,6 +14,11 @@
 #include <QVector>
 #include <vector>
 #include <QLabel>
+#include <QComboBox>
+class QTableWidget;
+class QFrame;
+class QToolButton;
+class QDialog;
 #include <QtCharts/QChart>
 #include <QStack>
 #include <QSplitter>
@@ -40,6 +45,7 @@ Q_SIGNALS:
     void contextMenuRequested(const QPoint &globalPos);
     void zoomRectCompleted(const QRectF &valueRect);
     void clicked();
+    void signalDropped(const QString& signalName);
 
 protected:
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -47,6 +53,10 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void drawForeground(QPainter *painter, const QRectF &rect) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
 
 private:
     int m_movingCursor = 0; // 0: none, 1: cursor1, 2: cursor2
@@ -61,12 +71,48 @@ private:
     bool m_zoomRectActive = false;
     QPoint m_zoomRectStart;
     QRubberBand *m_rubberBand = nullptr;
+public:
+    struct BodeMarker {
+        double logFreq = 0.0;
+        double gainDb = 0.0;
+        QString label;
+        QColor color;
+    };
+
+private:
+    bool m_dropHighlight = false;
+    QString m_cursorHudText;
+    QString m_bodeHudText;
+    QVector<BodeMarker> m_bodeMarkers;
+    QString m_crossProbeBadgeText;
+    QColor m_crossProbeBadgeColor = QColor("#38bdf8");
 
 public:
     void setCursorsEnabled(bool enabled) { m_showCursors = enabled; viewport()->update(); }
     void setCrosshairEnabled(bool enabled) { m_crosshairEnabled = enabled; viewport()->update(); }
     void setCursorPositions(double c1x, double c1y, double c2x, double c2y, QLineSeries *series = nullptr);
+    void setCursorHudText(const QString& text) { m_cursorHudText = text; viewport()->update(); }
+    void setBodeOverlay(const QString& summaryHud, const QVector<BodeMarker>& markers) {
+        m_bodeHudText = summaryHud;
+        m_bodeMarkers = markers;
+        viewport()->update();
+    }
+    void setCrossProbeBadge(const QString& text, const QColor& color = QColor("#38bdf8")) {
+        if (m_crossProbeBadgeText != text || m_crossProbeBadgeColor != color) {
+            m_crossProbeBadgeText = text;
+            m_crossProbeBadgeColor = color;
+            viewport()->update();
+        }
+    }
+    void clearBodeOverlay() {
+        if (!m_bodeHudText.isEmpty() || !m_bodeMarkers.isEmpty()) {
+            m_bodeHudText.clear();
+            m_bodeMarkers.clear();
+            viewport()->update();
+        }
+    }
     double snapToSeries(double x, QLineSeries *series);
+    double snapToFeature(double x, QLineSeries *series, QString* snappedTag = nullptr);
     bool isCrosshairEnabled() const { return m_crosshairEnabled; }
     double cursor1X() const { return m_c1x; }
     double cursor2X() const { return m_c2x; }
@@ -109,9 +155,12 @@ public:
     void setPlotQuality(PlotQuality quality);
     PlotQuality plotQuality() const { return m_plotQuality; }
     void setSourceSchematicName(const QString& name);
+    void setNodeListVisible(bool visible) { if (m_nodeList) m_nodeList->setVisible(visible); }
+    void setSourceLabelVisible(bool visible) { if (m_sourceLabel) m_sourceLabel->setVisible(visible); }
     void setWindowTime(double seconds) { m_windowTime = seconds; }
     int maxDataSize() const { return m_maxDataSize; }
     void setMaxDataSize(int points) { m_maxDataSize = points; }
+    void applyTheme() { setupStyle(); }
 
     struct SignalExport {
         QString name;
@@ -141,6 +190,13 @@ public:
     void setSignalPaneIndex(const QString& name, int paneIndex);
     void setCurrentSignal(const QString& name);
     QStringList getSignalsInPane(int index) const;
+    bool exportMeasurementsCsv(const QString& filePath = QString());
+    void setHighlightedSignal(const QString& netOrSignalName);
+    bool focusSignalByNet(const QString& netOrSignalName);
+    QString highlightedSignal() const { return m_highlightedNetOrSignal; }
+
+Q_SIGNALS:
+    void signalCrossProbeRequested(const QString& targetType, const QString& targetId);
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -161,7 +217,18 @@ private Q_SLOTS:
     void onNodeListContextMenuRequested(const QPoint &pos);
     void updateZoomAnalysis();
     void onSubtractRequested();
+    void onAddRmsTraceRequested();
+    void onAddPaneRequested();
+    void onStackCheckedSignals();
+    void onStepFilterChanged(int index);
+    void addRollingRmsTrace(const QString& sourceName);
     void onFftRequested();
+    void onToggleMeasDock(bool checked);
+    void refreshMeasurementsTable();
+    void onExportMeasCsvRequested();
+    void onCopyMeasTsvRequested();
+    void onToggleMeasPopOut();
+    void onPlotMeasCurveRequested();
     void exportImage();
     void onExpressionSubmitted(const QString &expression, const QColor &color = QColor(), const QString &targetName = QString());
     void onLegendCtrlClicked(const QString &seriesName);
@@ -175,7 +242,10 @@ private:
         VioChartView* view = nullptr;
         QChart* chart = nullptr;
         SignalType type = SignalType::OTHER;
+        SignalType secondaryType = SignalType::OTHER;
         QValueAxis* axisY = nullptr;
+        QValueAxis* axisY2 = nullptr;
+        QValueAxis* axisPhaseY = nullptr;
         QValueAxis* axisX = nullptr;
     };
 
@@ -184,6 +254,40 @@ private:
     QSplitter* m_splitter;
     QListWidget *m_nodeList;
     QLabel *m_sourceLabel;
+    QLabel *m_stepFilterLabel = nullptr;
+    QComboBox *m_stepFilterCombo = nullptr;
+    QAction *m_stepFilterLabelAction = nullptr;
+    QAction *m_stepFilterComboAction = nullptr;
+    QString m_selectedStepFilter; // empty = All Steps
+    QString m_highlightedNetOrSignal;
+    void emitCrossProbeForSignal(const QString& signalName);
+    void refreshStepFilterOptions();
+    QSplitter *m_measSplitter = nullptr;
+    QAction *m_measAction = nullptr;
+    QToolButton *m_measPopoutBtn = nullptr;
+    QDialog *m_measPopoutDialog = nullptr;
+    bool m_measPoppedOut = false;
+    QFrame *m_measDock = nullptr;
+    QTableWidget *m_measTable = nullptr;
+    QComboBox *m_measSignalCombo = nullptr;
+    QComboBox *m_measRangeCombo = nullptr;
+    QComboBox *m_measPinCombo = nullptr;
+    QComboBox *m_measPoutCombo = nullptr;
+    QLabel *m_measSummaryLabel = nullptr;
+    struct MeasRow {
+        QString signalKey;
+        QString baseName;
+        QString stepLabel;
+        QString unit;
+        QString paramName;
+        double paramValue = 0.0;
+        bool hasParamValue = false;
+        double rms = 0.0, mean = 0.0, minV = 0.0, maxV = 0.0, vpp = 0.0;
+        double riseT = 0.0, fallT = 0.0, freqHz = 0.0, dutyPct = 0.0, thdPct = 0.0, effPct = 0.0;
+        bool hasRise = false, hasFall = false, hasDuty = false, hasThd = false, hasEff = false;
+    };
+    QVector<MeasRow> m_lastMeasRows;
+    void refreshMeasSelectors();
     QLabel *m_coordLabel;
     QHBoxLayout *m_legendLayout;
     QLabel *m_xAxisTitleLabel;

@@ -53,6 +53,7 @@ void SelectTool::onSelectionChanged() {
         m_canvas->m_editingBezierIndex = selectedBezierIndex;
         m_canvas->updateBezierEditPreview();
     }
+    m_canvas->updateResizeHandles();
 }
 
 void SelectTool::onBezierEditPointClicked(QPointF pos) {
@@ -299,6 +300,8 @@ void SelectTool::onItemsMoved(QPointF delta) {
         shift("x",  localDx); shift("y",  localDy);
         shift("x1", localDx); shift("y1", localDy);
         shift("x2", localDx); shift("y2", localDy);
+        shift("x3", localDx); shift("y3", localDy);
+        shift("x4", localDx); shift("y4", localDy);
         shift("cx", localDx); shift("cy", localDy);
         shift("centerX", localDx); shift("centerY", localDy);
 
@@ -332,11 +335,18 @@ void DrawPinTool::deactivate() {
 
 void DrawPinTool::onPointClicked(QPointF pos) {
     pos = m_canvas->snapToGrid(pos);
-    int pinCount = 0;
+    int maxPinNum = 0;
     for (const auto& p : m_canvas->m_editor->m_symbol.primitives()) {
-        if (p.type == SymbolPrimitive::Pin) ++pinCount;
+        if (p.type == SymbolPrimitive::Pin) {
+            bool ok = false;
+            int n = p.data.value("number").isString()
+                ? p.data.value("number").toString().toInt(&ok)
+                : p.data.value("number").toInt();
+            if (!p.data.value("number").isString()) ok = true;
+            if (ok && n > maxPinNum) maxPinNum = n;
+        }
     }
-    int pinNum = pinCount + 1;
+    int pinNum = maxPinNum + 1;
     SymbolPrimitive prim = SymbolPrimitive::createPin(pos, pinNum,
                                                      QString::number(pinNum),
                                                      m_canvas->m_previewOrientation);
@@ -366,6 +376,8 @@ void DrawPinTool::rotatePin() {
 void DrawPinTool::flipPin() {
     if (m_canvas->m_previewOrientation == "Right") m_canvas->m_previewOrientation = "Left";
     else if (m_canvas->m_previewOrientation == "Left") m_canvas->m_previewOrientation = "Right";
+    else if (m_canvas->m_previewOrientation == "Up") m_canvas->m_previewOrientation = "Down";
+    else if (m_canvas->m_previewOrientation == "Down") m_canvas->m_previewOrientation = "Up";
     m_canvas->updatePinPreview(m_canvas->snapToGrid(m_canvas->mapToScene(m_canvas->mapFromGlobal(QCursor::pos()))));
     if (m_canvas->m_editor) {
         m_canvas->m_editor->statusBar()->showMessage("Pin orientation: " + m_canvas->m_previewOrientation, 1200);
@@ -718,6 +730,10 @@ void DrawShapeTool::onPenClicked(QPointF pos, int pointIndex, int handleIndex) {
         m_canvas->m_penPoints.append(newPoint);
         m_canvas->updatePenPreview();
     } else {
+        if (closestPoint == 0 && closestHandle == -1 && m_canvas->m_penPoints.size() >= 3) {
+            onPenPathClosed();
+            return;
+        }
         bool isAltPressed = (handleIndex == 1);
         
         if (closestHandle == -1) {

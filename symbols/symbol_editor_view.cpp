@@ -97,65 +97,55 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
     // Detect dark vs light theme by canvas luminance
     bool isDark = bgColor.lightnessF() < 0.5;
 
-    QColor subColor = theme ? theme->gridSecondary() : QColor(120, 120, 130);
-    QColor mainColor = theme ? theme->gridPrimary() : QColor(180, 180, 190);
-    if (isDark) {
-        // Stronger contrast for dark canvas
-        subColor = QColor(100, 108, 122);
-        mainColor = QColor(150, 162, 182);
-    } else {
-        // Darker grid tones for light canvas
-        subColor = QColor(170, 178, 192);
-        mainColor = QColor(118, 128, 146);
-    }
-    subColor.setAlpha(isDark ? 235 : 225);
-    mainColor.setAlpha(isDark ? 255 : 245);
+    QColor subColor = isDark ? QColor(115, 126, 146) : QColor(148, 163, 184);
+    QColor mainColor = isDark ? QColor(156, 168, 190) : QColor(100, 116, 139);
 
-    QColor dotColor = mainColor;
-    dotColor.setAlpha(isDark ? 255 : 255);
+    const qreal majorStartX = std::floor(rect.left() / majorGrid) * majorGrid;
+    const qreal majorStartY = std::floor(rect.top()  / majorGrid) * majorGrid;
 
-    QPen minorPen(subColor, 0.0);
-    QPen majorPen(mainColor, 0.0);
-    minorPen.setCosmetic(true);
-    majorPen.setCosmetic(true);
+    // ---- Minor & major grid lines (only when GridStyle::Lines) ----
+    if (m_gridStyle == GridStyle::Lines) {
+        QColor lineSub = subColor;
+        lineSub.setAlpha(isDark ? 34 : 52);
+        QColor lineMain = mainColor;
+        lineMain.setAlpha(isDark ? 68 : 92);
 
-    // ---- Minor grid lines ----
-    if (drawFine) {
-        painter->setPen(minorPen);
-        for (qreal y = startY; y < rect.bottom(); y += fineGrid) {
-            if (!qFuzzyIsNull(std::fmod(std::abs(y), majorGrid)))
-                painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
+        QPen minorPen(lineSub, 0.0);
+        minorPen.setCosmetic(true);
+        QPen majorPen(lineMain, 0.0);
+        majorPen.setCosmetic(true);
+
+        if (drawFine) {
+            painter->setPen(minorPen);
+            for (qreal y = startY; y < rect.bottom(); y += fineGrid) {
+                if (!qFuzzyIsNull(std::fmod(std::abs(y), majorGrid)))
+                    painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
+            }
+            for (qreal x = startX; x < rect.right(); x += fineGrid) {
+                if (!qFuzzyIsNull(std::fmod(std::abs(x), majorGrid)))
+                    painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
+            }
         }
-        for (qreal x = startX; x < rect.right(); x += fineGrid) {
-            if (!qFuzzyIsNull(std::fmod(std::abs(x), majorGrid)))
-                painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
-        }
+
+        painter->setPen(majorPen);
+        for (qreal y = majorStartY; y < rect.bottom(); y += majorGrid)
+            painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
+        for (qreal x = majorStartX; x < rect.right(); x += majorGrid)
+            painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
     }
 
-    // ---- Major grid lines (thicker, fully opaque) ----
-    QPen majorThickPen(mainColor, 0.0);
-    majorThickPen.setCosmetic(true);
-    painter->setPen(majorThickPen);
-    qreal majorStartX = std::floor(rect.left() / majorGrid) * majorGrid;
-    qreal majorStartY = std::floor(rect.top()  / majorGrid) * majorGrid;
-    for (qreal y = majorStartY; y < rect.bottom(); y += majorGrid)
-        painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
-    for (qreal x = majorStartX; x < rect.right(); x += majorGrid)
-        painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
-
-    // ---- Dots at every grid intersection ----
-    {
-        QPen dotPen(dotColor, 0);
-        dotPen.setCosmetic(true);
-        painter->setPen(dotPen);
+    // ---- Precision micro-dots at grid intersections (cosmetic pixel sizes) ----
+    if (m_gridStyle == GridStyle::Dots) {
         painter->setBrush(Qt::NoBrush);
-
         const qreal viewScale = std::abs(transform().m11());
         const qreal gridPixelSpacing = fineGrid * viewScale;
 
         if (gridPixelSpacing >= 10.0) {
-            // Draw dots at minor intersections
-            painter->setPen(QPen(subColor, 2.5, Qt::SolidLine, Qt::RoundCap));
+            QColor dotSub = subColor;
+            dotSub.setAlpha(isDark ? 66 : 96);
+            QPen minorDotPen(dotSub, 1.25, Qt::SolidLine, Qt::RoundCap);
+            minorDotPen.setCosmetic(true);
+            painter->setPen(minorDotPen);
             for (qreal x = startX; x < rect.right(); x += fineGrid) {
                 if (qFuzzyIsNull(std::fmod(std::abs(x), majorGrid))) continue;
                 for (qreal y = startY; y < rect.bottom(); y += fineGrid) {
@@ -163,8 +153,12 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
                     painter->drawPoint(QPointF(x, y));
                 }
             }
-            // Larger dots at major intersections
-            painter->setPen(QPen(mainColor, 4.0, Qt::SolidLine, Qt::RoundCap));
+
+            QColor dotMain = mainColor;
+            dotMain.setAlpha(isDark ? 128 : 168);
+            QPen majorDotPen(dotMain, 2.0, Qt::SolidLine, Qt::RoundCap);
+            majorDotPen.setCosmetic(true);
+            painter->setPen(majorDotPen);
             for (qreal x = majorStartX; x < rect.right(); x += majorGrid) {
                 for (qreal y = majorStartY; y < rect.bottom(); y += majorGrid) {
                     painter->drawPoint(QPointF(x, y));
@@ -173,26 +167,46 @@ void SymbolEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
         }
     }
 
-    // ---- Origin crosshair (bright, visible) ----
-    QColor originColor = theme ? theme->accentColor() : QColor(0, 200, 255);
-    originColor.setAlpha(isDark ? 220 : 200);
-    QPen originPen(originColor, 0);
+    // ---- Restrained precision CAD origin reticle ----
+    QColor originColor = theme ? theme->accentColor() : QColor(59, 130, 246);
+    originColor.setAlpha(isDark ? 120 : 135);
+    QPen originPen(originColor, 1.0);
     originPen.setCosmetic(true);
     painter->setPen(originPen);
+    painter->setBrush(Qt::NoBrush);
 
-    qreal crossSize = majorGrid * 0.75;
-    painter->drawLine(QLineF(-crossSize, 0, crossSize, 0));
-    painter->drawLine(QLineF(0, -crossSize, 0, crossSize));
+    const double pxScale = std::abs(transform().m11());
+    const qreal armLen = (pxScale > 1e-4) ? (18.0 / pxScale) : 14.0;
+    const qreal ringR  = (pxScale > 1e-4) ? (3.5 / pxScale) : 3.0;
+    painter->drawLine(QLineF(-armLen, 0, armLen, 0));
+    painter->drawLine(QLineF(0, -armLen, 0, armLen));
+    painter->drawEllipse(QPointF(0, 0), ringR, ringR);
 
-    // Circle at origin
-    QColor originFill = originColor;
-    originFill.setAlpha(isDark ? 120 : 80);
-    painter->setBrush(originFill);
-    painter->drawEllipse(QPointF(0, 0), fineGrid * 0.75, fineGrid * 0.75);
+    if (pxScale > 1e-4) {
+        QColor axisColor = originColor;
+        axisColor.setAlpha(isDark ? 145 : 160);
+        QFont axisFont("Inter", 7, QFont::DemiBold);
+        const qreal inv = 1.0 / pxScale;
+        painter->save();
+        painter->setPen(axisColor);
+        painter->setFont(axisFont);
+        painter->translate(armLen, 0);
+        painter->scale(inv, inv);
+        painter->drawText(QPointF(3, 3), QStringLiteral("X"));
+        painter->restore();
+
+        painter->save();
+        painter->setPen(axisColor);
+        painter->setFont(axisFont);
+        painter->translate(0, -armLen);
+        painter->scale(inv, inv);
+        painter->drawText(QPointF(3, -3), QStringLiteral("Y"));
+        painter->restore();
+    }
 }
 
 QPointF SymbolEditorView::snapToGrid(QPointF pos) const {
-    if (!m_snapToGrid) return pos;
+    if (!m_snapToGrid || m_gridSize <= 0.0) return pos;
     return QPointF(std::round(pos.x() / m_gridSize) * m_gridSize,
                    std::round(pos.y() / m_gridSize) * m_gridSize);
 }
@@ -345,7 +359,7 @@ void SymbolEditorView::mouseMoveEvent(QMouseEvent* event) {
  void SymbolEditorView::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::MiddleButton) {
         m_isPanning = false;
-        setCursor(Qt::ArrowCursor);
+        SymbolEditorView::setCurrentTool(m_currentTool);
         event->accept();
         return;
     }
@@ -360,9 +374,7 @@ void SymbolEditorView::mouseMoveEvent(QMouseEvent* event) {
 
         if (m_isDrawing) {
             if (m_currentTool == 13) { // Pen tool
-                QPointF releasePos = snapToGrid(mapToScene(event->pos()));
                 Q_EMIT penPointFinished();
-                Q_EMIT penPointAdded(m_penPressPos);
                 m_penIsDragging = false;
             } else {
                 clearPinAlignmentGuides();
@@ -404,6 +416,7 @@ bool SymbolEditorView::applyZoomFactor(qreal factor) {
     const qreal target = current * factor;
     if (target < m_minZoom || target > m_maxZoom) return false;
     scale(factor, factor);
+    notifyZoomChanged();
     return true;
 }
 
@@ -426,9 +439,8 @@ void SymbolEditorView::contextMenuEvent(QContextMenuEvent* event) {
 
 void SymbolEditorView::drawForeground(QPainter* painter, const QRectF& rect) {
     QGraphicsView::drawForeground(painter, rect);
-    if (!m_showVGuide && !m_showHGuide) return;
-
-    PCBTheme* theme = ThemeManager::theme();
+    const bool drawCrosshair = m_snapCursorCrosshair && m_hasMousePos;
+    if (m_showVGuide || m_showHGuide || drawCrosshair) {
     QColor guideColor = QColor(239, 68, 68); // Red for high visibility
     guideColor.setAlpha(220);
 
@@ -485,6 +497,112 @@ void SymbolEditorView::drawForeground(QPainter* painter, const QRectF& rect) {
         painter->setBrush(QColor(c.red(), c.green(), c.blue(), 90));
         const qreal r = qMax<qreal>(2.5, m_gridSize * 0.12);
         painter->drawEllipse(QPointF(x, y), r, r);
+    }
+    } // end guides/crosshair
+
+    // CAD Edge Rulers (20px top X ruler + 28px left Y ruler)
+    const int vw = viewport()->width();
+    const int vh = viewport()->height();
+    constexpr int kRulerTop = 20;
+    constexpr int kRulerLeft = 28;
+    if (vw > kRulerLeft + 40 && vh > kRulerTop + 40) {
+        PCBTheme* theme = ThemeManager::theme();
+        const bool isLight = theme && theme->type() == PCBTheme::Light;
+        const bool isEng = theme && theme->type() == PCBTheme::Engineering;
+        const QColor rulerBg     = isLight ? QColor("#f1f5f9") : (isEng ? QColor("#0b1220") : QColor("#16181d"));
+        const QColor cornerBg    = isLight ? QColor("#e2e8f0") : (isEng ? QColor("#0f1a2e") : QColor("#1c1f26"));
+        const QColor rulerBorder = isLight ? QColor("#cbd5e1") : (isEng ? QColor("#1e3a5f") : QColor("#2e3340"));
+        const QColor tickColor   = isLight ? QColor("#94a3b8") : (isEng ? QColor("#334155") : QColor("#4b5563"));
+        const QColor majorTick   = isLight ? QColor("#475569") : QColor("#94a3b8");
+        const QColor labelColor  = isLight ? QColor("#475569") : QColor("#94a3b8");
+        const QColor accentColor = isEng ? QColor("#06b6d4") : (isLight ? QColor("#2563eb") : QColor("#3b82f6"));
+
+        const QPointF topLeftScene = mapToScene(QPoint(kRulerLeft, kRulerTop));
+        const QPointF botRightScene = mapToScene(QPoint(vw, vh));
+        const double pxPerUnit = std::abs(transform().m11());
+        const QPointF cursorVp = mapFromScene(m_lastSnappedMousePos);
+
+        static constexpr double kSteps[] = {5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0};
+        double majorStep = 1000.0;
+        for (double s : kSteps) {
+            if (s * pxPerUnit >= 48.0) { majorStep = s; break; }
+        }
+        double minorStep = majorStep / 5.0;
+        if (minorStep * pxPerUnit < 6.0) minorStep = majorStep / 2.0;
+
+        painter->save();
+        painter->resetTransform();
+        painter->setRenderHint(QPainter::Antialiasing, false);
+        painter->setRenderHint(QPainter::TextAntialiasing, true);
+
+        QFont rulerFont("Monospace", 7);
+        rulerFont.setStyleHint(QFont::TypeWriter);
+        painter->setFont(rulerFont);
+
+        painter->fillRect(QRect(kRulerLeft, 0, vw - kRulerLeft, kRulerTop), rulerBg);
+        painter->fillRect(QRect(0, kRulerTop, kRulerLeft, vh - kRulerTop), rulerBg);
+
+        const double xStart = std::floor(topLeftScene.x() / minorStep) * minorStep;
+        const double xEnd = botRightScene.x() + minorStep;
+        painter->save();
+        painter->setClipRect(QRect(kRulerLeft, 0, vw - kRulerLeft, kRulerTop));
+        for (double x = xStart; x <= xEnd; x += minorStep) {
+            const double vx = mapFromScene(QPointF(x, 0.0)).x();
+            if (vx < kRulerLeft - 2 || vx > vw + 2) continue;
+            const double rem = std::abs(std::fmod(x, majorStep));
+            const bool isMajor = (rem < minorStep * 0.25) || (std::abs(rem - majorStep) < minorStep * 0.25);
+            const int ix = qRound(vx);
+            painter->setPen(isMajor ? majorTick : tickColor);
+            painter->drawLine(ix, isMajor ? 10 : 14, ix, kRulerTop - 1);
+            if (isMajor) {
+                const double cleanX = (std::abs(x) < 1e-6) ? 0.0 : x;
+                painter->setPen(labelColor);
+                painter->drawText(ix + 3, 11, QString::number(qRound(cleanX)));
+            }
+        }
+        if (m_hasMousePos && cursorVp.x() >= kRulerLeft && cursorVp.x() <= vw) {
+            const int cx = qRound(cursorVp.x());
+            painter->setPen(QPen(accentColor, 2));
+            painter->drawLine(cx, 0, cx, kRulerTop - 1);
+        }
+        painter->restore();
+
+        const double yStart = std::floor(topLeftScene.y() / minorStep) * minorStep;
+        const double yEnd = botRightScene.y() + minorStep;
+        painter->save();
+        painter->setClipRect(QRect(0, kRulerTop, kRulerLeft, vh - kRulerTop));
+        for (double y = yStart; y <= yEnd; y += minorStep) {
+            const double vy = mapFromScene(QPointF(0.0, y)).y();
+            if (vy < kRulerTop - 2 || vy > vh + 2) continue;
+            const double rem = std::abs(std::fmod(y, majorStep));
+            const bool isMajor = (rem < minorStep * 0.25) || (std::abs(rem - majorStep) < minorStep * 0.25);
+            const int iy = qRound(vy);
+            painter->setPen(isMajor ? majorTick : tickColor);
+            painter->drawLine(isMajor ? 18 : 22, iy, kRulerLeft - 1, iy);
+            if (isMajor) {
+                const double cleanY = (std::abs(y) < 1e-6) ? 0.0 : y;
+                painter->save();
+                painter->translate(12, iy - 3);
+                painter->rotate(-90);
+                painter->setPen(labelColor);
+                painter->drawText(0, 0, QString::number(qRound(cleanY)));
+                painter->restore();
+            }
+        }
+        if (m_hasMousePos && cursorVp.y() >= kRulerTop && cursorVp.y() <= vh) {
+            const int cy = qRound(cursorVp.y());
+            painter->setPen(QPen(accentColor, 2));
+            painter->drawLine(0, cy, kRulerLeft - 1, cy);
+        }
+        painter->restore();
+
+        painter->fillRect(QRect(0, 0, kRulerLeft, kRulerTop), cornerBg);
+        painter->setPen(labelColor);
+        painter->drawText(QRect(0, 0, kRulerLeft, kRulerTop), Qt::AlignCenter, QStringLiteral("mil"));
+        painter->setPen(rulerBorder);
+        painter->drawLine(0, kRulerTop - 1, vw, kRulerTop - 1);
+        painter->drawLine(kRulerLeft - 1, 0, kRulerLeft - 1, vh);
+        painter->restore();
     }
 }
 

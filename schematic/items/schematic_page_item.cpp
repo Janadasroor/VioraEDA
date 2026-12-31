@@ -130,17 +130,21 @@ void SchematicPageItem::paint(QPainter* painter,
     painter->setBrush(QColor(0, 0, 0, 60));
     painter->drawRect(pageRect.translated(10, 10));
 
-    // Paper background: keep translucent so scene grid remains visible through the page.
-    QColor bgColor = ThemeManager::theme()->canvasBackground();
-    QColor paperColor = bgColor;
-    paperColor.setAlpha(bgColor.lightness() > 128 ? 96 : 48);
+    // Paper background: subtle translucent sheet surface so the A4 page & grid read crisply.
+    PCBTheme* theme = ThemeManager::theme();
+    QColor bgColor = theme ? theme->canvasBackground() : QColor("#16181d");
+    const bool isLight = (bgColor.lightness() > 128);
+    const bool isEng = theme && theme->type() == PCBTheme::Engineering;
+    QColor paperColor = isLight ? QColor(255, 255, 255, 165)
+                                : (isEng ? QColor(10, 24, 48, 120) : QColor(28, 32, 42, 110));
     painter->setBrush(paperColor);
     painter->setPen(Qt::NoPen);
     painter->drawRect(pageRect);
 
-    bool  isLight    = (bgColor.lightness() > 128);
-    QColor contentColor = isLight ? Qt::black : QColor(200, 200, 200);
-    m_frameColor        = isLight ? QColor(20, 20, 20) : QColor(140, 140, 160);
+    QColor contentColor = isLight ? QColor(30, 41, 59)
+                                  : (isEng ? QColor(125, 211, 252) : QColor(186, 198, 214));
+    m_frameColor        = isLight ? QColor(51, 65, 85)
+                                  : (isEng ? QColor(56, 189, 248, 195) : QColor(115, 130, 155));
 
     drawBorder(painter);
     drawGridReferences(painter, contentColor);
@@ -220,12 +224,13 @@ void SchematicPageItem::drawGridReferences(QPainter* painter, QColor contentColo
 
 void SchematicPageItem::drawLogoCell(QPainter* painter, const QRectF& cell, bool isLight) {
     if (m_tb.logoPath.isEmpty() || !QFile::exists(m_tb.logoPath)) {
-        // Draw placeholder "FLUX" wordmark
+        // Draw clean VioraEDA engineering wordmark
         painter->save();
-        QFont f("Inter", 28, QFont::Bold);
+        QFont f("Inter", 24, QFont::Bold);
+        f.setLetterSpacing(QFont::AbsoluteSpacing, 2.0);
         painter->setFont(f);
-        painter->setPen(isLight ? QColor(40, 80, 200) : QColor(80, 140, 255));
-        painter->drawText(cell, Qt::AlignCenter, "⚡ FLUX");
+        painter->setPen(isLight ? QColor(37, 99, 235) : QColor(96, 165, 250));
+        painter->drawText(cell, Qt::AlignCenter, "VIORA EDA");
         painter->restore();
         return;
     }

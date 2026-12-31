@@ -130,25 +130,47 @@ void placeProbeMarker(QGraphicsScene* scene, const QPointF& pos, const QString& 
         return;
     }
 
-    // Place a colored dot
-    QColor dotColor(34, 197, 94); // V
-    if (kindTag == "I") dotColor = QColor(245, 158, 11);
-    else if (kindTag == "P") dotColor = QColor(239, 68, 68);
-    
-    QGraphicsEllipseItem* dot = new QGraphicsEllipseItem(-5, -5, 10, 10);
-    dot->setBrush(dotColor);
-    dot->setPen(QPen(Qt::white, 1));
-    dot->setZValue(1199);
-    dot->setPos(pos);
-    
-    QGraphicsEllipseItem* inner = new QGraphicsEllipseItem(-2, -2, 4, 4, dot);
-    inner->setBrush(Qt::white);
-    inner->setPen(Qt::NoPen);
+    // Precision CAD test-point pin + compact semantic flag badge (V / I / P)
+    QColor accent(16, 185, 129); // Emerald for Voltage
+    if (kindTag == "I") accent = QColor(245, 158, 11);      // Amber for Current
+    else if (kindTag == "P") accent = QColor(168, 85, 247); // Violet for Power
 
-    dot->setData(0, "probe_dot");
-    dot->setData(1, markerKey);
-    dot->setAcceptedMouseButtons(Qt::NoButton);
-    scene->addItem(dot);
+    // Outer translucent target halo anchored on the wire
+    auto* halo = new QGraphicsEllipseItem(-7.5, -7.5, 15, 15);
+    QColor haloFill = accent;
+    haloFill.setAlpha(48);
+    halo->setBrush(haloFill);
+    halo->setPen(QPen(accent, 1.2));
+    halo->setZValue(1199);
+    halo->setPos(pos);
+    halo->setData(0, "probe_dot");
+    halo->setData(1, markerKey);
+    halo->setAcceptedMouseButtons(Qt::NoButton);
+
+    // Crisp center contact core
+    auto* core = new QGraphicsEllipseItem(-2.6, -2.6, 5.2, 5.2, halo);
+    core->setBrush(Qt::white);
+    core->setPen(QPen(accent.darker(120), 1.0));
+
+    // Short angled pin stem to flag pill
+    auto* stem = new QGraphicsLineItem(3.5, -3.5, 10.5, -10.5, halo);
+    stem->setPen(QPen(accent, 1.5, Qt::SolidLine, Qt::RoundCap));
+
+    // Compact rounded badge pill (V / I / P)
+    QPainterPath pillPath;
+    pillPath.addRoundedRect(QRectF(9.5, -22.5, 17.0, 13.5), 4.0, 4.0);
+    auto* pill = new QGraphicsPathItem(pillPath, halo);
+    pill->setBrush(QColor(15, 23, 42, 230));
+    pill->setPen(QPen(accent, 1.2));
+
+    auto* badgeTxt = new QGraphicsSimpleTextItem(kindTag, pill);
+    QFont bf("Inter", 7, QFont::Bold);
+    badgeTxt->setFont(bf);
+    badgeTxt->setBrush(Qt::white);
+    const QRectF tb = badgeTxt->boundingRect();
+    badgeTxt->setPos(9.5 + (17.0 - tb.width()) * 0.5, -22.5 + (13.5 - tb.height()) * 0.5 - 0.5);
+
+    scene->addItem(halo);
 }
 
 } // namespace
@@ -171,93 +193,39 @@ QString SchematicProbeTool::tooltip() const {
 #include <cmath>
 
 SchematicProbeTool::ProbeCursorArt SchematicProbeTool::createProbeCursorArt(ProbeKind kind) {
-    constexpr int kBaseSize = 32;
-    constexpr int kDrawSize = 48;   // Visual size of probe
-    constexpr int kPadding = 4;     // Extra margin to avoid clipping at edges
-    constexpr int kCursorSize = kDrawSize + (kPadding * 2);
-    const qreal scale = static_cast<qreal>(kDrawSize) / static_cast<qreal>(kBaseSize);
-    const QPointF hotspotF(kPadding + (0.125 * kDrawSize),
-                           kPadding + (0.875 * kDrawSize)); // (4,28) scaled from 32 + padding
-    const QPoint hotspot(static_cast<int>(std::lround(hotspotF.x())),
-                         static_cast<int>(std::lround(hotspotF.y())));
+    constexpr int kDrawSize = 54;   // Ergonomic bench-grade logical cursor size (2x HiDPI)
+    constexpr int kPadding = 2;
+    constexpr int kLogicalSize = kDrawSize + (kPadding * 2);
+    constexpr int kDpr = 2;         // 2x HiDPI crisp rasterization
 
-    if (kind == ProbeKind::Voltage || kind == ProbeKind::DifferentialVoltage) {
-        QPixmap pixmap(kCursorSize, kCursorSize);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        painter.setRenderHint(QPainter::Antialiasing);
-        QString iconPath = (kind == ProbeKind::DifferentialVoltage)
-            ? ":/icons/n-v-probe.svg"
-            : ":/icons/p-v-probe.svg";
-        QSvgRenderer renderer(iconPath);
-        if (renderer.isValid()) {
-            renderer.render(&painter, QRectF(kPadding, kPadding, kDrawSize, kDrawSize));
-            return {pixmap, hotspot};
-        }
+    QString iconPath = ":/icons/p-v-probe.svg";
+    QPointF normHotspot(5.0 / 48.0, 43.0 / 48.0); // Exact needle tip
+    if (kind == ProbeKind::DifferentialVoltage) {
+        iconPath = ":/icons/n-v-probe.svg";
+    } else if (kind == ProbeKind::Current) {
+        iconPath = ":/icons/cursor_current_probe.svg";
+        normHotspot = QPointF(10.0 / 48.0, 38.0 / 48.0); // Hall-effect clamp jaw aperture
+    } else if (kind == ProbeKind::Power) {
+        iconPath = ":/icons/cursor_power_probe.svg";
     }
 
-    // Fallback or Current/Power probe kinds
-    QPixmap pix(kCursorSize, kCursorSize);
-    pix.fill(Qt::transparent);
-    QPainter p(&pix);
-    p.setRenderHint(QPainter::Antialiasing);
+    const QPoint hotspot(
+        static_cast<int>(std::lround(kPadding + normHotspot.x() * kDrawSize)),
+        static_cast<int>(std::lround(kPadding + normHotspot.y() * kDrawSize)));
 
-    // Color scheme
-    QColor tipColor = QColor(220, 38, 38);
-    if (kind == ProbeKind::DifferentialVoltage) tipColor = QColor(24, 24, 27);
-    else if (kind == ProbeKind::Current) tipColor = QColor(245, 158, 11);
-    else if (kind == ProbeKind::Power) tipColor = QColor(239, 68, 68);
-    QColor bodyColor = QColor(209, 213, 219); // Light Gray
-    QColor shadowColor = QColor(0, 0, 0, 100);
+    QPixmap pixmap(kLogicalSize * kDpr, kLogicalSize * kDpr);
+    pixmap.fill(Qt::transparent);
+    pixmap.setDevicePixelRatio(static_cast<qreal>(kDpr));
 
-    // Tip at (4, 28) scaled - hotspot
-    // The probe points from bottom-left towards top-right
-    
-    // Draw shadow for depth
-    p.setPen(Qt::NoPen);
-    p.setBrush(shadowColor);
-    QPolygonF shadow;
-    shadow << QPointF(5, 29) << QPointF(8, 20) << QPointF(29, 5) << QPointF(31, 7) << QPointF(10, 31);
-    for (QPointF& pt : shadow) pt = pt * scale + QPointF(kPadding, kPadding);
-    p.drawPolygon(shadow);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-    // Draw Probe Body (the stick)
-    p.setPen(QPen(Qt::black, 0.5 * scale));
-    QLinearGradient bodyGrad(8 * scale, 24 * scale, 28 * scale, 4 * scale);
-    bodyGrad.setColorAt(0, bodyColor);
-    bodyGrad.setColorAt(1, bodyColor.darker(110));
-    p.setBrush(bodyGrad);
-    
-    QPolygonF body;
-    body << QPointF(8, 22) << QPointF(26, 4) << QPointF(29, 7) << QPointF(11, 25);
-    for (QPointF& pt : body) pt = pt * scale + QPointF(kPadding, kPadding);
-    p.drawPolygon(body);
-
-    // Draw the active Tip (colored part)
-    p.setBrush(tipColor);
-    p.setPen(QPen(Qt::black, 0.5 * scale));
-    QPolygonF tip;
-    tip << QPointF(4, 28) << QPointF(8, 20) << QPointF(12, 24);
-    for (QPointF& pt : tip) pt = pt * scale + QPointF(kPadding, kPadding);
-    p.drawPolygon(tip);
-    
-    // Glossy overlay on tip
-    p.setBrush(QColor(255, 255, 255, 60));
-    QPolygonF gloss;
-    gloss << QPointF(5, 26) << QPointF(7, 21) << QPointF(9, 23);
-    for (QPointF& pt : gloss) pt = pt * scale + QPointF(kPadding, kPadding);
-    p.drawPolygon(gloss);
-
-    // Grip lines on handle
-    p.setPen(QPen(QColor(0, 0, 0, 80), 1 * scale));
-    p.drawLine(QPointF(15, 15) * scale + QPointF(kPadding, kPadding),
-               QPointF(18, 18) * scale + QPointF(kPadding, kPadding));
-    p.drawLine(QPointF(18, 12) * scale + QPointF(kPadding, kPadding),
-               QPointF(21, 15) * scale + QPointF(kPadding, kPadding));
-    p.drawLine(QPointF(21, 9) * scale + QPointF(kPadding, kPadding),
-               QPointF(24, 12) * scale + QPointF(kPadding, kPadding));
-
-    return {pix, hotspot};
+    QSvgRenderer renderer(iconPath);
+    if (renderer.isValid()) {
+        renderer.render(&painter, QRectF(kPadding, kPadding, kDrawSize, kDrawSize));
+    }
+    return {pixmap, hotspot};
 }
 
 QCursor SchematicProbeTool::createProbeCursor(ProbeKind kind) {
@@ -307,6 +275,22 @@ void SchematicProbeTool::mousePressEvent(QMouseEvent* event) {
     }
 
     if (event->button() == Qt::LeftButton) {
+        const bool powerModHeld = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
+        const bool wantComponentPower = (m_kind == ProbeKind::Power) || powerModHeld;
+        const bool wantComponentCurrent = (m_kind == ProbeKind::Current) && !powerModHeld;
+
+        if (wantComponentPower || wantComponentCurrent) {
+            if (SchematicItem* compItem = findProbeableComponentAt(view(), event->pos(), scenePos)) {
+                const QString ref = compItem->reference().trimmed();
+                if (!ref.isEmpty()) {
+                    const QString kindTag = wantComponentPower ? "P" : "I";
+                    Q_EMIT signalProbed(signalNameFor(ref, kindTag));
+                    event->accept();
+                    return;
+                }
+            }
+        }
+
         if (!netName.isEmpty()) {
             if (m_kind == ProbeKind::Voltage) {
                 // Potential start of differential probe
@@ -314,7 +298,7 @@ void SchematicProbeTool::mousePressEvent(QMouseEvent* event) {
                 m_startNetName = netName;
                 // We don't place a marker yet, wait for release to decide if single or diff
             } else {
-                // Current/Power probe - single point
+                // Current/Power probe fallback on net
                 QString kindTag = (m_kind == ProbeKind::Current) ? "I" : "P";
                 const QString signalName = signalNameFor(netName, kindTag);
 
@@ -322,15 +306,6 @@ void SchematicProbeTool::mousePressEvent(QMouseEvent* event) {
                 placeProbeMarker(view()->scene(), scenePos, netName, kindTag);
             }
             event->accept();
-        } else if (m_kind == ProbeKind::Current || m_kind == ProbeKind::Power) {
-            if (SchematicItem* compItem = findProbeableComponentAt(view(), event->pos(), scenePos)) {
-                const QString ref = compItem->reference().trimmed();
-                if (!ref.isEmpty()) {
-                    const QString kindTag = (m_kind == ProbeKind::Current) ? "I" : "P";
-                    Q_EMIT signalProbed(signalNameFor(ref, kindTag));
-                    event->accept();
-                }
-            }
         }
     }
 }

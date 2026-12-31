@@ -16,10 +16,9 @@
 
 class QDoubleSpinBox;
 class QComboBox;
-class QCheckBox;
 class QPushButton;
 class QLabel;
-class QGroupBox;
+class QFrame;
 class QVBoxLayout;
 class NetManager;
 
@@ -73,47 +72,73 @@ protected:
 private Q_SLOTS:
     void onChannelToggled(int ch, bool checked);
     void onFloatingToggled(int ch, bool checked);
+    void onCouplingCycled(int ch);
     void onTimebaseChanged(double value);
     void onVoltsDivChanged(int ch, double value);
     void onOffsetChanged(int ch, double value);
     void onTriggerSourceChanged(int index);
     void onTriggerLevelChanged(double value);
+    void onTriggerSlopeToggled(bool falling);
+    void onSingleClicked();
+    void onXyToggled(bool enabled);
+    void onMathModeChanged(int index);
     void onFreezeClicked();
     void onClearMemoriesClicked();
 
 private:
     void setupUI();
+    void applyBenchStyle();
     void rebuildChannelControls();
+    void updateTimebaseReadout();
+    void stepTimebase(int direction);
+    void stepChannelVoltsDiv(int ch, int direction);
+    void syncCursorButtons(MiniScopeWidget::CursorMode mode);
+    void syncScopeChannelTransforms();
+    void updateCursorTelemetry(const MiniScopeWidget::CursorMeasurements& m);
 
     QUuid m_itemId;
     QString m_itemName;
     OscilloscopeItem::Config m_config;
 
     // UI Components
-    MiniScopeWidget* m_scopeDisplay;
-    QVBoxLayout* m_channelsContainerLayout;
+    MiniScopeWidget* m_scopeDisplay = nullptr;
+    QVBoxLayout* m_channelsContainerLayout = nullptr;
     
     // Channel Controls
     struct ChannelUI {
-        QGroupBox* group = nullptr;
-        QCheckBox* enabled = nullptr;
-        QCheckBox* floating = nullptr;
+        QFrame* card = nullptr;
+        QPushButton* enabledBtn = nullptr;
+        QPushButton* floatingBtn = nullptr;
+        QPushButton* couplingBtn = nullptr;
         QDoubleSpinBox* voltsDiv = nullptr;
         QDoubleSpinBox* offset = nullptr;
     };
     QVector<ChannelUI> m_channelUIs;
 
-    QDoubleSpinBox* m_timebaseSpin;
-    QComboBox* m_triggerSourceCombo;
-    QDoubleSpinBox* m_triggerLevelSpin;
-    QPushButton* m_freezeBtn;
-    QPushButton* m_clearMemBtn;
+    QLabel* m_timebaseReadout = nullptr;
+    QComboBox* m_triggerSourceCombo = nullptr;
+    QDoubleSpinBox* m_triggerLevelSpin = nullptr;
+    QPushButton* m_triggerSlopeBtn = nullptr;
+    QComboBox* m_mathModeCombo = nullptr;
+    QPushButton* m_singleBtn = nullptr;
+    QPushButton* m_xyBtn = nullptr;
+    QPushButton* m_freezeBtn = nullptr;
+    QPushButton* m_clearMemBtn = nullptr;
+    bool m_singleArmed = false;
+    bool m_singleCaptured = false;
 
     // Cursors UI
-    QComboBox* m_cursorModeCombo = nullptr;
+    QComboBox* m_cursorChannelCombo = nullptr;
+    QPushButton* m_cursorBtns[4] = {nullptr, nullptr, nullptr, nullptr};
     QLabel* m_cursorDeltaTimeLabel = nullptr;
     QLabel* m_cursorFreqLabel = nullptr;
     QLabel* m_cursorDeltaVoltLabel = nullptr;
+    QLabel* m_cursorRmsLabel = nullptr;
+    QLabel* m_cursorMeanLabel = nullptr;
+    QLabel* m_cursorVppLabel = nullptr;
+    QLabel* m_cursorMinLabel = nullptr;
+    QLabel* m_cursorMaxLabel = nullptr;
+    QLabel* m_cursorDeltaAtXLabel = nullptr;
 
     void reprocessTraces();
 

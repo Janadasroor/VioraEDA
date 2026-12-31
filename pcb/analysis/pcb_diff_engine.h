@@ -69,15 +69,15 @@ struct DiffEntry {
     
     QString icon() const {
         switch (type) {
-            case DiffType::Added:    return "➕";
-            case DiffType::Removed:  return "➖";
+            case DiffType::Added:    return "+";
+            case DiffType::Removed:  return "-";
             case DiffType::Moved:    return "↔️";
-            case DiffType::Rotated:  return "🔄";
-            case DiffType::Resized:  return "📐";
-            case DiffType::NetChanged: return "🔗";
-            case DiffType::FootprintChanged: return "📦";
-            case DiffType::ValueChanged: return "🏷️";
-            case DiffType::LayerChanged: return "📑";
+            case DiffType::Rotated:  return "~";
+            case DiffType::Resized:  return "Resize";
+            case DiffType::NetChanged: return "Net";
+            case DiffType::FootprintChanged: return "Comp";
+            case DiffType::ValueChanged: return "Val";
+            case DiffType::LayerChanged: return "Layer";
             default: return "•";
         }
     }

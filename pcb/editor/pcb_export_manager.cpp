@@ -726,7 +726,8 @@ bool PCBExportManager::exportPDFHeadless(QGraphicsScene* scene,
         }
         for (const auto& l : PCBLayerManager::instance().layers()) {
             if (l.type() == PCBLayer::Silkscreen ||
-                l.type() == PCBLayer::Soldermask || l.type() == PCBLayer::EdgeCuts) {
+                l.type() == PCBLayer::Soldermask || l.type() == PCBLayer::EdgeCuts ||
+                l.type() == PCBLayer::Mechanical) {
                 layerList.append(l.id());
             }
         }

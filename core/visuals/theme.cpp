@@ -25,7 +25,7 @@ void PCBTheme::setupDarkTheme() {
     m_windowBackground = QColor(20, 20, 23);      // Deeper Zinc 950
     m_panelBackground = QColor(24, 24, 27);       // Zinc 900
     m_panelBorder = QColor(39, 39, 42);           // Zinc 800
-    m_textColor = QColor(244, 244, 245);          // Zinc 100
+    m_textColor = QColor(216, 216, 220);          // Softened Zinc 200 (calm ~12.4:1)
     m_textSecondary = QColor(161, 161, 170);      // Zinc 400
     m_accentColor = QColor(37, 99, 235);          // Blue 600
     m_accentHover = QColor(59, 130, 246);         // Blue 500
@@ -81,15 +81,15 @@ void PCBTheme::setupLightTheme() {
     m_windowBackground = QColor(255, 255, 255);   // Pure White
     m_panelBackground = QColor(248, 250, 252);    // Slate 50
     m_panelBorder = QColor(226, 232, 240);        // Slate 200
-    m_textColor = QColor(15, 23, 42);             // Slate 900
+    m_textColor = QColor(30, 41, 59);             // Softened Slate 800 (calm ~14.0:1)
     m_textSecondary = QColor(71, 85, 105);        // Slate 600
     m_accentColor = QColor(37, 99, 235);          // Blue 600
     m_accentHover = QColor(29, 78, 216);          // Blue 700
 
     // PCB View colors
-    m_canvasBackground = QColor(255, 255, 255);
-    m_gridPrimary = QColor(226, 232, 240);
-    m_gridSecondary = QColor(241, 245, 249);
+    m_canvasBackground = QColor(250, 251, 252);
+    m_gridPrimary = QColor(186, 198, 214);
+    m_gridSecondary = QColor(218, 226, 236);
 
     // PCB Layer colors
     m_topCopper = QColor(230, 50, 50);           // Vibrant Red
@@ -112,7 +112,7 @@ void PCBTheme::setupLightTheme() {
     m_componentFill = QColor(240, 240, 245, 150);
 
     // Selection colors
-    m_selectionBox = QColor(37, 99, 235, 60);
+    m_selectionBox = QColor(37, 99, 235);
     m_selectionHighlight = QColor(37, 99, 235, 100);
 
     // Schematic colors
@@ -146,8 +146,8 @@ void PCBTheme::setupEngineeringTheme() {
 
     // Canvas & grid
     m_canvasBackground = QColor(6, 11, 22);      // #060b16 Blueprint Black
-    m_gridPrimary = QColor(30, 58, 95);          // Subtle blueprint major grid
-    m_gridSecondary = QColor(17, 32, 54);        // Subtle blueprint minor grid
+    m_gridPrimary = QColor(44, 82, 130);         // Crisp blueprint major grid
+    m_gridSecondary = QColor(24, 46, 76);        // Legible blueprint minor grid
 
     // PCB Layer colors (Standard Professional)
     m_topCopper = QColor(220, 40, 40);           // Red for top (industry standard)
@@ -166,7 +166,7 @@ void PCBTheme::setupEngineeringTheme() {
     m_viaFill = QColor(200, 200, 200);
     m_viaStroke = QColor(150, 150, 150);
     m_trace = QColor(220, 40, 40);
-    m_componentOutline = QColor(0, 255, 0);   // Neon Green Silkscreen
+    m_componentOutline = QColor(52, 211, 153); // Calm Emerald Silkscreen
     m_componentFill = QColor(0, 0, 0, 0);     // Transparent body
 
     // Selection colors
@@ -209,6 +209,7 @@ QString PCBTheme::widgetStylesheet() const {
     QString indicatorDisabledBg = isDark ? m_panelBackground.lighter(120).name() : "#e2e8f0";
     QString indicatorDisabledBorder = isDark ? m_panelBorder.lighter(135).name() : "#cbd5e1";
     QString indicatorCheckedBg = m_accentColor.name();
+    QString accentText = (m_type == Engineering) ? "#0b1120" : "#ffffff";
 
     return QString(
         "QWidget {"
@@ -250,7 +251,24 @@ QString PCBTheme::widgetStylesheet() const {
         "}"
         "QMenu::item:selected {"
         "   background-color: %5;"
-        "   color: white;"
+        "   color: %6;"
+        "}"
+        "QMenu::item:disabled {"
+        "   color: %8;"
+        "   background-color: transparent;"
+        "}"
+        "QMenu::indicator {"
+        "   width: 14px;"
+        "   height: 14px;"
+        "   margin-left: 6px;"
+        "   border: 1px solid %18;"
+        "   border-radius: 3px;"
+        "   background-color: %17;"
+        "}"
+        "QMenu::indicator:checked {"
+        "   background-color: %24;"
+        "   border-color: %24;"
+        "   image: url(:/icons/check.svg);"
         "}"
         "QMenu::separator {"
         "   height: 1px;"
@@ -388,12 +406,13 @@ QString PCBTheme::widgetStylesheet() const {
         "QTabBar::tab {"
         "   background-color: %1;"
         "   color: %8;"
-        "   padding: 6px 14px;"
+        "   padding: 6px 10px;"
         "   border: 1px solid %4;"
         "   border-bottom: none;"
         "   border-top-left-radius: 4px;"
         "   border-top-right-radius: 4px;"
-        "   margin-right: 2px;"
+        "   margin-right: 1px;"
+        "   min-width: 0px;"
         "   font-size: 11px;"
         "   font-weight: 600;"
         "}"
@@ -411,7 +430,7 @@ QString PCBTheme::widgetStylesheet() const {
      .arg(m_panelBackground.name())       // 3
      .arg(m_panelBorder.name())           // 4
      .arg(m_accentColor.name())           // 5
-     .arg("#ffffff")                      // 6
+     .arg(accentText)                     // 6
      .arg(menuBg)                         // 7
      .arg(m_textSecondary.name())         // 8
      .arg(itemHover)                      // 9
@@ -488,8 +507,9 @@ QString PCBTheme::dockStylesheet() const {
         "QTabBar::tab {"
         "   background-color: transparent;"
         "   color: %3;"
-        "   padding: 10px 24px;"
+        "   padding: 6px 10px;"
         "   border: none;"
+        "   min-width: 0px;"
         "   font-size: 11px;"
         "   font-weight: 600;"
         "}"
@@ -497,7 +517,7 @@ QString PCBTheme::dockStylesheet() const {
         "   background-color: %6;"
         "   color: %5;"
         "   border-bottom: 2px solid %5;"
-        "   padding-bottom: 8px;"
+        "   padding-bottom: 4px;"
         "}"
     ).arg(m_panelBackground.name())
      .arg(titleBg)
@@ -532,6 +552,8 @@ void PCBTheme::applyToWidget(QWidget* widget) const {
     QPalette palette = widget->palette();
     palette.setColor(QPalette::Window, m_windowBackground);
     palette.setColor(QPalette::WindowText, m_textColor);
+    palette.setColor(QPalette::ButtonText, m_textColor);
+    palette.setColor(QPalette::PlaceholderText, m_textSecondary);
     QColor inputBgColor = (m_type == Light) ? Qt::white : m_panelBackground;
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);
@@ -559,6 +581,8 @@ void PCBTheme::applyToApplication() const {
     QPalette palette = qApp->palette();
     palette.setColor(QPalette::Window, m_windowBackground);
     palette.setColor(QPalette::WindowText, m_textColor);
+    palette.setColor(QPalette::ButtonText, m_textColor);
+    palette.setColor(QPalette::PlaceholderText, m_textSecondary);
     QColor inputBgColor = (m_type == Light) ? Qt::white : m_panelBackground;
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);

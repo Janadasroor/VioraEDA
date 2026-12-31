@@ -15,6 +15,8 @@
         <file>icons/viospice_logo.png</file>
         <file>icons/n-v-probe.svg</file>
         <file>icons/p-v-probe.svg</file>
+        <file>icons/cursor_current_probe.svg</file>
+        <file>icons/cursor_power_probe.svg</file>
         <file>icons/power-probe2.svg</file>
         <file>icons/tool_select.png</file>
         <file>icons/tool_line.png</file>
@@ -33,12 +35,18 @@
         <file>icons/tool_hand.svg</file>
         <file>icons/file_fluxscript.svg</file>
         <file>icons/arrow_down.svg</file>
+        <file>icons/arrow_down_dark.svg</file>
+        <file>icons/tool_array.svg</file>
+        <file>icons/tool_mirror_pair.svg</file>
         <file>icons/tool_select.svg</file>
         <file>icons/tool_wire.svg</file>
         <file>icons/tool_zoom_area.svg</file>
         <file>icons/tool_rotate.svg</file>
         <file>icons/tool_rotate_ccw.svg</file>
+        <file>icons/tool_ai_sparkle.svg</file>
+        <file>icons/tool_copy.svg</file>
         <file>icons/tool_duplicate.svg</file>
+        <file>icons/tool_paste.svg</file>
         <file>icons/tool_delete.svg</file>
         <file>icons/tool_stop.svg</file>
         <file>icons/tool_pause.svg</file>
@@ -101,6 +109,12 @@
         <file>icons/tool_oscilloscope.svg</file>
         <file>icons/flip_h.svg</file>
         <file>icons/flip_v.svg</file>
+        <file>icons/tool_align_left.svg</file>
+        <file>icons/tool_align_right.svg</file>
+        <file>icons/tool_align_top.svg</file>
+        <file>icons/tool_align_bottom.svg</file>
+        <file>icons/tool_distribute_h.svg</file>
+        <file>icons/tool_distribute_v.svg</file>
         <file>icons/nav_pcb.svg</file>
         <file>icons/check.svg</file>
         <file>icons/toolbar_new.png</file>
@@ -119,6 +133,7 @@
         <file>icons/ai_wizard.png</file>
         <file>icons/tool_run.png</file>
         <file>icons/tool_src.png</file>
+        <file>icons/tool_src.svg</file>
         <file>icons/tool_wizard.png</file>
         <file>icons/tool_drc.png</file>
         <file>icons/tool_3d.png</file>
@@ -179,6 +194,9 @@
         <file>icons/tool_reload.svg</file>
         <file>icons/tool_route.svg</file>
         <file>icons/tool_trace.svg</file>
+        <file>icons/tool_drc.svg</file>
+        <file>icons/tool_flip_layer.svg</file>
+        <file>icons/tool_more.svg</file>
         <file>icons/toolbar_erase.png</file>
         <file>icons/toolbar_netlist.png</file>
         <file>icons/view_cards.svg</file>

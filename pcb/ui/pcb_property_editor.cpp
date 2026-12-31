@@ -28,6 +28,7 @@
 #include <QPainter>
 #include <QStyleOption>
 #include <QSet>
+#include <QAction>
 
 namespace Flux {
 
@@ -107,10 +108,25 @@ PropertySection::PropertySection(const QString& title, QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
+    auto tintedChevron = [](bool expanded) {
+        QPixmap pix = QIcon(expanded ? ":/icons/chevron_down.svg" : ":/icons/chevron_right.svg").pixmap(QSize(24, 24));
+        if (!pix.isNull()) {
+            QPainter p(&pix);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(pix.rect(), ThemeManager::theme() ? ThemeManager::theme()->textSecondary() : QColor("#a1a1aa"));
+            p.end();
+            pix.setDevicePixelRatio(2.0);
+            return QIcon(pix);
+        }
+        return QIcon();
+    };
+
     m_headerBtn = new QPushButton(title.toUpper());
     m_headerBtn->setCheckable(true);
     m_headerBtn->setChecked(true);
     m_headerBtn->setObjectName("PropSectionHeader");
+    m_headerBtn->setIcon(tintedChevron(true));
+    m_headerBtn->setIconSize(QSize(12, 12));
 
     m_container = new QWidget();
     m_rowsLayout = new QVBoxLayout(m_container);
@@ -120,7 +136,10 @@ PropertySection::PropertySection(const QString& title, QWidget* parent)
     layout->addWidget(m_headerBtn);
     layout->addWidget(m_container);
 
-    connect(m_headerBtn, &QPushButton::toggled, m_container, &QWidget::setVisible);
+    connect(m_headerBtn, &QPushButton::toggled, this, [this, tintedChevron](bool checked) {
+        m_container->setVisible(checked);
+        m_headerBtn->setIcon(tintedChevron(checked));
+    });
 }
 
 void PropertySection::addRow(PropertyRow* row) {
@@ -180,14 +199,18 @@ void PCBPropertyEditor::setupUi() {
     m_searchEdit = new QLineEdit();
     m_searchEdit->setPlaceholderText("Search properties...");
     m_searchEdit->setObjectName("PropSearchEdit");
+    m_searchEdit->setClearButtonEnabled(true);
+    QAction* propSearchIcon = m_searchEdit->addAction(QIcon(":/icons/tool_search.svg"), QLineEdit::LeadingPosition);
+    propSearchIcon->setObjectName("PropSearchIconAction");
     connect(m_searchEdit, &QLineEdit::textChanged, this, &PCBPropertyEditor::onSearchChanged);
 
     headerLayout->addWidget(title);
     headerLayout->addWidget(m_searchEdit);
     layout->addWidget(header);
 
-    // Mini Preview Widget
+    // Mini Preview Widget (hidden when nothing is selected)
     m_previewWidget = new PreviewWidget();
+    m_previewWidget->setVisible(false);
     layout->addWidget(m_previewWidget);
 
     // Scroll Area
@@ -213,12 +236,16 @@ void PCBPropertyEditor::setPCBItems(const QList<PCBItem*>& items) {
     clear();
     
     if (items.isEmpty()) return;
-    
+
+    if (m_previewWidget) m_previewWidget->setVisible(true);
     populateProperties();
 }
 
 void PCBPropertyEditor::clear() {
-    m_previewWidget->setItem(nullptr);
+    if (m_previewWidget) {
+        m_previewWidget->setItem(nullptr);
+        m_previewWidget->setVisible(false);
+    }
     for (auto* section : m_sections) {
         section->deleteLater();
     }
@@ -316,7 +343,11 @@ void PCBPropertyEditor::populateProperties() {
         return combo;
     };
 
-    auto* item = m_items.first();
+    PCBItem* item = nullptr;
+    for (PCBItem* candidate : m_items) {
+        if (candidate) { item = candidate; break; }
+    }
+    if (!item) return;
     m_previewWidget->setItem(item);
 
     m_blockSignals = true;
@@ -331,17 +362,18 @@ void PCBPropertyEditor::populateProperties() {
             layerIds.append(id);
         };
 
-        addL(PCBLayerManager::TopCopper, "F.Cu (Top Copper)");
-        addL(PCBLayerManager::BottomCopper, "B.Cu (Bottom Copper)");
-        const int innerCount = qMax(4, PCBLayerManager::instance().copperLayerCount() - 2);
-        for (int i = 1; i <= innerCount && i <= 30; ++i) {
-            addL(100 + i, QString("In%1.Cu (Inner %1)").arg(i));
+        const int activeInnerCount = qMax(0, PCBLayerManager::instance().copperLayerCount() - 2);
+        for (const PCBLayer& l : PCBLayerManager::instance().layers()) {
+            if (l.id() >= 101 && l.id() <= 130 && (l.id() - 100) > activeInnerCount && l.id() != currentLayer) {
+                continue;
+            }
+            if (!layerIds.contains(l.id())) {
+                addL(l.id(), l.name());
+            }
         }
-        addL(PCBLayerManager::TopSilkscreen, "F.SilkS (Top Silk)");
-        addL(PCBLayerManager::BottomSilkscreen, "B.SilkS (Bottom Silk)");
-        addL(PCBLayerManager::TopSoldermask, "F.Mask (Top Mask)");
-        addL(PCBLayerManager::BottomSoldermask, "B.Mask (Bottom Mask)");
-        addL(PCBLayerManager::EdgeCuts, "Edge.Cuts (Board Outline)");
+        if (!layerIds.contains(currentLayer)) {
+            addL(currentLayer, QString("Layer %1").arg(currentLayer));
+        }
 
         combo->addItems(layerNames);
 
@@ -524,6 +556,17 @@ void PCBPropertyEditor::applyTheme() {
         "QWidget#PCBPropertyEditor QCheckBox::indicator:disabled { background: %2; border-color: %3; }"
     ).arg(winBg, panelBg, border, text, textSec, accent, inputBg, hoverBg));
 
+    if (auto* act = m_searchEdit ? m_searchEdit->findChild<QAction*>("PropSearchIconAction") : nullptr) {
+        QPixmap pix = QIcon(":/icons/tool_search.svg").pixmap(QSize(32, 32));
+        if (!pix.isNull()) {
+            QPainter p(&pix);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(pix.rect(), theme ? theme->textSecondary() : QColor("#a1a1aa"));
+            p.end();
+            pix.setDevicePixelRatio(2.0);
+            act->setIcon(QIcon(pix));
+        }
+    }
     if (m_previewWidget) m_previewWidget->update();
 }
 

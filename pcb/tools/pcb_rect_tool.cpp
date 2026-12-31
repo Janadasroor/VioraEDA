@@ -28,8 +28,8 @@ void PCBRectTool::activate(PCBView* view) {
 }
 
 void PCBRectTool::deactivate() {
-    if (m_previewRect && view() && view()->scene()) {
-        view()->scene()->removeItem(m_previewRect);
+    if (m_previewRect) {
+        if (m_previewRect->scene()) m_previewRect->scene()->removeItem(m_previewRect);
         delete m_previewRect;
         m_previewRect = nullptr;
     }
@@ -106,6 +106,20 @@ void PCBRectTool::mouseReleaseEvent(QMouseEvent* event) {
             event->accept();
         }
     }
+}
+
+void PCBRectTool::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Escape) {
+        if (m_isDrawing) {
+            m_isDrawing = false;
+            if (m_previewRect) m_previewRect->hide();
+            event->accept();
+            return;
+        }
+        event->ignore();
+        return;
+    }
+    PCBTool::keyPressEvent(event);
 }
 
 void PCBRectTool::updatePreview(const QPointF& pos) {

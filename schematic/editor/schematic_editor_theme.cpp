@@ -8,6 +8,8 @@
 
 #include "schematic_editor.h"
 #include "../ui/netlist_editor.h"
+#include "../ui/schematic_components_widget.h"
+#include "../../ui/waveform_viewer.h"
 #include "theme_manager.h"
 #include "schematic_page_item.h"
 #include <QToolButton>
@@ -15,6 +17,7 @@
 #include <QStatusBar>
 #include <QDate>
 #include <QFileInfo>
+#include <QGraphicsDropShadowEffect>
 
 void SchematicEditor::applyTheme() {
     PCBTheme* theme = ThemeManager::theme();
@@ -31,6 +34,13 @@ void SchematicEditor::applyTheme() {
 
     for (auto it = m_toolActions.begin(); it != m_toolActions.end(); ++it) {
         if (it.value()) it.value()->setIcon(createComponentIcon(it.key()));
+    }
+    for (QToolBar* tb : findChildren<QToolBar*>()) {
+        for (QAction* act : tb->actions()) {
+            if (!act) continue;
+            const QString key = act->data().toString();
+            if (!key.isEmpty()) act->setIcon(createComponentIcon(key));
+        }
     }
 
     const QList<QAction*> actions = findChildren<QAction*>();
@@ -96,43 +106,130 @@ void SchematicEditor::applyTheme() {
         statusBar()->setStyleSheet(theme->statusBarStylesheet());
     }
 
+    // Modern status bar + studio pills
+    const bool isLight = theme->type() == PCBTheme::Light;
+    const bool isEng = theme->type() == PCBTheme::Engineering;
+    const QString fg = theme->textColor().name();
+    const QString muted = isLight ? "#475569" : "#94a3b8";
+    const QString border = isLight ? "#cbd5e1" : (isEng ? "#1e3a5f" : "#2e3340");
+    const QString accent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+    const QString pillBg = isLight ? "#e2e8f0" : (isEng ? "#0f1a2e" : "#232730");
+    const QString inputBg = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#111318");
+    const QString statusBg = isLight ? "#f1f5f9" : (isEng ? "#080f1d" : "#14161b");
+
+    if (statusBar()) {
+        QString sbCss = QStringLiteral(
+            "QStatusBar { background-color: @statusBg; color: @fg; border-top: 1px solid @border; min-height: 26px; }"
+            "QStatusBar::item { border: none; }"
+            "QStatusBar QLabel { background: transparent; color: @fg; font-size: 11px; padding: 1px 6px; }"
+            "QLabel#statusPill { background-color: @pillBg; color: @fg; border-radius: 5px; padding: 2px 8px; margin: 2px 3px; font-weight: 600; }"
+            "QLabel#statusMuted { background: transparent; color: @muted; padding: 1px 6px; }"
+            "QPushButton#themeSwitchBtn { background-color: @pillBg; color: @fg; border: 1px solid @border; border-radius: 5px; padding: 2px 9px; font-size: 11px; font-weight: 600; }"
+            "QPushButton#themeSwitchBtn:hover { border-color: @accent; color: @accent; }"
+        );
+        sbCss.replace("@statusBg", statusBg).replace("@fg", fg).replace("@border", border)
+             .replace("@pillBg", pillBg).replace("@muted", muted).replace("@accent", accent);
+        statusBar()->setStyleSheet(sbCss);
+    }
+
     // Tab Widget styling (Central workspace)
     if (m_workspaceTabs) {
-        QString paneBg = theme->windowBackground().name();
-        bool isLight = theme->type() == PCBTheme::Light;
-        QString tabBg = isLight ? "#f1f3f5" : "#2d2d30";
-        QString tabSelectedBg = isLight ? "#cbd5e1" : "#1a1a1c"; // Much darker
-        QString tabText = theme->textSecondary().name();
-        QString tabSelectedText = theme->accentColor().name();
-        QString tabBorder = theme->panelBorder().name();
-
-        m_workspaceTabs->setStyleSheet(QString(
-            "QTabWidget::pane { border: none; background: %1; }"
-            "QTabBar::tab { background: %2; color: %3; padding: 4px 12px; border-right: 1px solid %4; font-size: 11px; font-weight: 600; min-height: 22px; }"
-            "QTabBar::tab:selected { "
-            "   background: %5; color: %6; "
-            "   border-top: 2px solid rgba(0,0,0,0.1); "
-            "   border-left: 1px solid rgba(0,0,0,0.05); "
-            "   border-bottom: none; "
-            "   padding-top: 7px; " // Subtle shift down
-            "}"
+        const QString paneBg = theme->windowBackground().name();
+        const QString tabBg = isLight ? "#f1f5f9" : (isEng ? "#0b1220" : "#1c1f26");
+        const QString tabSelBg = isLight ? "#ffffff" : (isEng ? "#0f1a2e" : "#16181d");
+        QString tabCss = QStringLiteral(
+            "QTabWidget::pane { border: none; background: @paneBg; }"
+            "QTabBar::tab { background: @tabBg; color: @muted; padding: 5px 12px; border-right: 1px solid @border; border-bottom: 1px solid @border; font-size: 11px; font-weight: 600; min-height: 22px; }"
+            "QTabBar::tab:selected { background: @tabSelBg; color: @accent; border-top: 2px solid @accent; border-bottom: none; font-weight: 700; }"
+            "QTabBar::tab:hover:!selected { color: @fg; }"
             "QTabBar::close-button { image: url(:/icons/tool_clear.svg); subcontrol-position: right; margin-right: 4px; }"
-            "QTabBar::close-button:hover { background: rgba(255,255,255,0.1); border-radius: 2px; }"
-        ).arg(paneBg, tabBg, tabText, tabBorder, tabSelectedBg, tabSelectedText));
+            "QTabBar::close-button:hover { background: rgba(148,163,184,0.22); border-radius: 3px; }"
+        );
+        tabCss.replace("@paneBg", paneBg).replace("@tabBg", tabBg).replace("@muted", muted)
+              .replace("@border", border).replace("@tabSelBg", tabSelBg).replace("@accent", accent).replace("@fg", fg);
+        m_workspaceTabs->setStyleSheet(tabCss);
     }
 
     // Apply specific toolbars and dock styling
+    QString tbPillExtra = QStringLiteral(
+        "QLabel#tbMetaLabel { background: transparent; color: @muted; font-size: 11px; font-weight: 600; padding: 0 4px; }"
+        "QComboBox#tbPillCombo { background-color: @inputBg; color: @fg; border: 1px solid @border; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600; min-height: 22px; }"
+        "QComboBox#tbPillCombo:hover, QComboBox#tbPillCombo:focus { border-color: @accent; }"
+        "QComboBox#tbPillCombo QAbstractItemView { background-color: @inputBg; color: @fg; selection-background-color: @accent; selection-color: #ffffff; border: 1px solid @border; }"
+    );
+    tbPillExtra.replace("@muted", muted).replace("@inputBg", inputBg).replace("@fg", fg)
+               .replace("@border", border).replace("@accent", accent);
     for (auto toolbar : findChildren<QToolBar*>()) {
-        toolbar->setStyleSheet(theme->toolbarStylesheet());
+        if (toolbar->objectName() == "waveformToolbar") continue;
+        toolbar->setStyleSheet(theme->toolbarStylesheet() + tbPillExtra);
     }
+    const QString metaLblCss = QString(
+        "QLabel#tbMetaLabel { background: transparent; color: %1; font-size: 11px; font-weight: 600; padding: 0 4px 0 8px; }"
+    ).arg(muted);
+    for (auto* lbl : findChildren<QLabel*>("tbMetaLabel")) {
+        lbl->setStyleSheet(metaLblCss);
+        QPalette pal = lbl->palette();
+        pal.setColor(QPalette::WindowText, QColor(muted));
+        pal.setColor(QPalette::ButtonText, QColor(muted));
+        pal.setColor(QPalette::Text, QColor(muted));
+        lbl->setPalette(pal);
+    }
+
+    const QString arrowIcon = isLight ? ":/icons/arrow_down_dark.svg" : ":/icons/arrow_down.svg";
+    QString pillCbCss = QStringLiteral(
+        "QComboBox#tbPillCombo { background-color: @inputBg; color: @fg; border: 1px solid @border; border-radius: 5px; padding: 2px 22px 2px 8px; min-height: 22px; font-size: 11px; font-weight: 600; }"
+        "QComboBox#tbPillCombo:hover, QComboBox#tbPillCombo:focus { border-color: @accent; }"
+        "QComboBox#tbPillCombo::drop-down { border: none; width: 20px; background: transparent; }"
+        "QComboBox#tbPillCombo::down-arrow { image: url(@arrowIcon); width: 10px; height: 10px; }"
+        "QComboBox#tbPillCombo QAbstractItemView { background-color: @inputBg; color: @fg; selection-background-color: @accent; selection-color: #ffffff; border: 1px solid @border; }"
+    );
+    pillCbCss.replace("@inputBg", inputBg).replace("@fg", fg).replace("@border", border)
+             .replace("@accent", accent).replace("@arrowIcon", arrowIcon);
+    for (auto* cb : findChildren<QComboBox*>("tbPillCombo")) cb->setStyleSheet(pillCbCss);
+
+    if (QToolButton* moreBtn = findChild<QToolButton*>("MoreToolsButton")) {
+        const QString moreHover = isLight ? "#dbeafe" : (isEng ? "#172554" : "#323a4c");
+        moreBtn->setStyleSheet(QString(
+            "QToolButton#MoreToolsButton { background-color: %1; border: 1px solid %2; border-radius: 5px; padding: 3px; }"
+            "QToolButton#MoreToolsButton:hover { background-color: %3; border-color: %4; }"
+        ).arg(pillBg, border, moreHover, accent));
+    }
+    const QString panelBg = theme->panelBackground().name();
+    const QString dockTitleBg = isLight ? "#f1f5f9" : (isEng ? "#0b1220" : "#161920");
+    const QString dockHoverBg = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#2d3340");
+
+    // 1px studio splitters + crisp dock tab strip across main window
+    QString mwExtra = QStringLiteral(
+        "QMainWindow::separator { background: @border; width: 1px; height: 1px; }"
+        "QMainWindow::separator:hover { background: @accent; }"
+        "QMainWindow > QTabBar::tab { background: @dockTitleBg; color: @muted; border: none; border-right: 1px solid @border; border-top: 1px solid @border; padding: 4px 8px; font-size: 10px; font-weight: 600; min-height: 20px; }"
+        "QMainWindow > QTabBar::tab:selected { background: @panelBg; color: @accent; border-bottom: 2px solid @accent; font-weight: 700; }"
+        "QMainWindow > QTabBar::tab:hover:!selected { color: @fg; }"
+    );
+    mwExtra.replace("@border", border).replace("@accent", accent).replace("@dockTitleBg", dockTitleBg)
+           .replace("@muted", muted).replace("@panelBg", panelBg).replace("@fg", fg);
+    setStyleSheet(styleSheet() + QStringLiteral("\n") + mwExtra);
+
+    QString studioDockCss = QStringLiteral(
+        "QDockWidget { background: @panelBg; border: none; color: @fg; }"
+        "QWidget#studioDockTitle { background: @dockTitleBg; border-bottom: 1px solid @border; min-height: 28px; max-height: 28px; }"
+        "QLabel#studioDockTitleLabel { background: transparent; color: @muted; font-size: 10px; font-weight: 700; letter-spacing: 0.9px; padding: 0; margin: 0; }"
+        "QToolButton#studioDockCloseBtn { background: transparent; border: none; border-radius: 3px; color: @muted; font-size: 14px; font-weight: 600; padding: 0; }"
+        "QToolButton#studioDockCloseBtn:hover { background: @dockHoverBg; color: @fg; }"
+        "QTreeWidget, QListWidget { border: none; }"
+    );
+    studioDockCss.replace("@panelBg", panelBg).replace("@dockTitleBg", dockTitleBg)
+                 .replace("@border", border).replace("@muted", muted)
+                 .replace("@dockHoverBg", dockHoverBg).replace("@fg", fg);
+
     for (auto dock : findChildren<QDockWidget*>()) {
-        dock->setStyleSheet(theme->dockStylesheet());
+        dock->setStyleSheet(studioDockCss);
         
         // Find scroll areas inside docks and update them
         for (auto scroll : dock->findChildren<QScrollArea*>()) {
-            scroll->setStyleSheet(QString("QScrollArea { background-color: %1; border: none; }").arg(theme->panelBackground().name()));
+            scroll->setStyleSheet(QString("QScrollArea { background-color: %1; border: none; }").arg(panelBg));
             if (scroll->widget()) {
-                scroll->widget()->setStyleSheet(QString("background-color: %1; border: none;").arg(theme->panelBackground().name()));
+                scroll->widget()->setStyleSheet(QString("background-color: %1; border: none;").arg(panelBg));
             }
         }
     }
@@ -156,6 +253,71 @@ void SchematicEditor::applyTheme() {
     // Update all netlist editors
     for (auto* netEd : findChildren<NetlistEditor*>()) {
         netEd->applyTheme();
+    }
+
+    for (auto* cw : findChildren<SchematicComponentsWidget*>()) {
+        cw->applyTheme();
+    }
+    for (auto* wv : findChildren<WaveformViewer*>()) {
+        wv->applyTheme();
+    }
+    if (m_canvasHudTop && m_canvasHudBottom) {
+        const QString hudBg = isLight ? "rgba(255, 255, 255, 232)" : (isEng ? "rgba(11, 18, 32, 224)" : "rgba(22, 24, 29, 224)");
+        const QString hudHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#323a4c");
+        QString topCss = QStringLiteral(
+            "QFrame#canvasHudTop { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
+            "QLabel#hudSchTitle { background: transparent; color: @fg; font-size: 11px; font-weight: 700; }"
+            "QLabel#hudSchMeta { background: transparent; color: @muted; font-size: 10px; font-weight: 600; }"
+            "QLabel#hudErcOk { background-color: rgba(16,185,129,0.16); color: #10b981; border: 1px solid rgba(16,185,129,0.45); border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; }"
+        );
+        topCss.replace("@hudBg", hudBg).replace("@border", border).replace("@fg", fg).replace("@muted", muted);
+        m_canvasHudTop->setStyleSheet(topCss);
+
+        QString botCss = QStringLiteral(
+            "QFrame#canvasHudBottom { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
+            "QPushButton { background: transparent; color: @fg; border: none; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+            "QPushButton#hudZoomBtn { font-family: 'JetBrains Mono', 'Monospace'; font-size: 11px; font-weight: 700; min-width: 44px; padding: 3px 6px; }"
+            "QPushButton:hover { background-color: @hudHover; color: @accent; }"
+            "QPushButton#hudRunBtn { background-color: @accent; color: #ffffff; border-radius: 5px; padding: 3px 9px; font-weight: 700; }"
+            "QPushButton#hudRunBtn:hover { opacity: 0.9; }"
+        );
+        botCss.replace("@hudBg", hudBg).replace("@border", border).replace("@fg", fg)
+              .replace("@hudHover", hudHover).replace("@accent", accent);
+        m_canvasHudBottom->setStyleSheet(botCss);
+
+        if (m_canvasHudAlign) {
+            const QString selActiveBg = isEng ? "rgba(6,182,212,0.18)" : (isLight ? "rgba(37,99,235,0.12)" : "rgba(59,130,246,0.20)");
+            QString alignCss = QStringLiteral(
+                "QFrame#canvasHudAlign { background-color: @hudBg; border: 1px solid @border; border-radius: 8px; }"
+                "QLabel#hudSelBadge { background: transparent; color: @muted; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px; }"
+                "QLabel#hudSelBadge[active=\"true\"] { background-color: @selActiveBg; color: @accent; }"
+                "QFrame#hudAlignDivider { background-color: @border; border: none; margin: 0 3px; }"
+                "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 2px; }"
+                "QToolButton:hover:enabled { background-color: @hudHover; border-color: @accent; }"
+                "QToolButton:pressed:enabled { background-color: @selActiveBg; }"
+                "QToolButton:disabled { background: transparent; border-color: transparent; }"
+            );
+            alignCss.replace("@hudBg", hudBg).replace("@border", border).replace("@muted", muted)
+                    .replace("@selActiveBg", selActiveBg).replace("@accent", accent).replace("@hudHover", hudHover);
+            m_canvasHudAlign->setStyleSheet(alignCss);
+            if (m_hudAlignLeftBtn)   m_hudAlignLeftBtn->setIcon(getThemeIcon(":/icons/tool_align_left.svg"));
+            if (m_hudAlignRightBtn)  m_hudAlignRightBtn->setIcon(getThemeIcon(":/icons/tool_align_right.svg"));
+            if (m_hudAlignTopBtn)    m_hudAlignTopBtn->setIcon(getThemeIcon(":/icons/tool_align_top.svg"));
+            if (m_hudAlignBottomBtn) m_hudAlignBottomBtn->setIcon(getThemeIcon(":/icons/tool_align_bottom.svg"));
+            if (m_hudDistributeHBtn) m_hudDistributeHBtn->setIcon(getThemeIcon(":/icons/tool_distribute_h.svg"));
+            if (m_hudDistributeVBtn) m_hudDistributeVBtn->setIcon(getThemeIcon(":/icons/tool_distribute_v.svg"));
+        }
+        const QColor shadowColor = isLight ? QColor(15, 23, 42, 34) : QColor(0, 0, 0, 88);
+        for (QWidget* hud : {static_cast<QWidget*>(m_canvasHudTop), static_cast<QWidget*>(m_canvasHudBottom), static_cast<QWidget*>(m_canvasHudAlign)}) {
+            if (hud) {
+                if (auto* fx = qobject_cast<QGraphicsDropShadowEffect*>(hud->graphicsEffect())) {
+                    fx->setColor(shadowColor);
+                }
+            }
+        }
+        updateCanvasHudInfo();
+        updateAlignHudState();
+        updateZoomHud();
     }
 
     updateGrid();

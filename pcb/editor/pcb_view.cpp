@@ -16,6 +16,7 @@
 #include <QKeyEvent>
 #include <QSet>
 #include "theme_manager.h"
+#include "pcb_layer.h"
 #include "pcb_item.h"
 #include "pcb_commands.h"
 #include "../items/component_item.h"
@@ -188,6 +189,13 @@ void PCBView::wheelEvent(QWheelEvent *event) {
 void PCBView::mousePressEvent(QMouseEvent *event) {
     setFocus(); // Ensure we have focus for key events
 
+    if (event->button() == Qt::LeftButton && m_showMinimap && minimapRect().contains(event->pos())) {
+        m_isMinimapDragging = true;
+        panToMinimapPos(event->pos());
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::MiddleButton) {
         m_isPanning = true;
         m_lastPanPoint = event->pos();
@@ -220,9 +228,19 @@ void PCBView::mousePressEvent(QMouseEvent *event) {
 }
 
 void PCBView::mouseMoveEvent(QMouseEvent *event) {
+    m_hasCursorPos = true;
+    m_cursorViewportPos = event->pos();
+    if (m_isMinimapDragging) {
+        panToMinimapPos(event->pos());
+        event->accept();
+        return;
+    }
     QPointF scenePos = mapToScene(event->pos());
     QPointF gridPos = snapToGrid(scenePos);
     emit coordinatesChanged(gridPos);
+    if (m_showRulers || m_showCrosshair) {
+        viewport()->update();
+    }
 
     if (m_isPanning) {
         QPoint delta = event->pos() - m_lastPanPoint;
@@ -252,7 +270,18 @@ void PCBView::mouseMoveEvent(QMouseEvent *event) {
     QGraphicsView::mouseMoveEvent(event);
 }
 
+void PCBView::leaveEvent(QEvent *event) {
+    m_hasCursorPos = false;
+    if (m_showRulers || m_showCrosshair) viewport()->update();
+    QGraphicsView::leaveEvent(event);
+}
+
 void PCBView::mouseReleaseEvent(QMouseEvent *event) {
+    if (event->button() == Qt::LeftButton && m_isMinimapDragging) {
+        m_isMinimapDragging = false;
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton) {
         stopAutoScroll();
     }
@@ -442,23 +471,31 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
 
     if (!pcbItem) {
         // ─── KiCad 8 Canvas Context Menu (Right click on empty canvas) ──────
-        QAction* routeAct = menu.addAction("Route Track [X]");
-        QAction* viaAct = menu.addAction("Place Via [V]");
+        QAction* routeAct = menu.addAction("Route Track");
+        routeAct->setShortcut(QKeySequence("X"));
+        QAction* viaAct = menu.addAction("Place Via");
+        viaAct->setShortcut(QKeySequence("V"));
         menu.addSeparator();
-        QAction* addCompAct = menu.addAction("Add Component... [Shift+A]");
-        QAction* addPourAct = menu.addAction("Add Copper Pour [Ctrl+Shift+Z]");
+        QAction* addCompAct = menu.addAction("Add Component...");
+        addCompAct->setShortcut(QKeySequence("Shift+A"));
+        QAction* addPourAct = menu.addAction("Add Copper Pour");
+        addPourAct->setShortcut(QKeySequence("Ctrl+Shift+Z"));
         menu.addSeparator();
-        QAction* fillZonesAct = menu.addAction("Fill All Zones [B]");
-        QAction* unfillZonesAct = menu.addAction("Unfill All Zones [Ctrl+B]");
+        QAction* fillZonesAct = menu.addAction("Fill All Zones");
+        fillZonesAct->setShortcut(QKeySequence("B"));
+        QAction* unfillZonesAct = menu.addAction("Unfill All Zones");
+        unfillZonesAct->setShortcut(QKeySequence("Ctrl+B"));
         menu.addSeparator();
-        QAction* zoomFitAct = menu.addAction("Zoom Fit [Home]");
-        QAction* selectAllAct = menu.addAction("Select All [Ctrl+A]");
+        QAction* zoomFitAct = menu.addAction("Zoom Fit");
+        zoomFitAct->setShortcut(QKeySequence("Home"));
+        QAction* selectAllAct = menu.addAction("Select All");
+        selectAllAct->setShortcut(QKeySequence("Ctrl+A"));
         
         QAction* selectedAct = menu.exec(event->globalPos());
         if (selectedAct == routeAct) setCurrentTool("Trace");
         else if (selectedAct == viaAct) setCurrentTool("Via");
         else if (selectedAct == addCompAct) setCurrentTool("Component");
-        else if (selectedAct == addPourAct) setCurrentTool("Copper Pour");
+        else if (selectedAct == addPourAct) setCurrentTool("Filled Zone");
         else if (selectedAct == fillZonesAct) {
             for (auto* it : scene()->items()) {
                 if (auto* pour = dynamic_cast<CopperPourItem*>(it)) pour->rebuild();
@@ -505,7 +542,7 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
     QAction* flipAct = menu.addAction("Flip (Switch Layer)");
     flipAct->setShortcut(QKeySequence("F"));
 
-    QAction* lockAct = menu.addAction("Lock");
+    QAction* lockAct = menu.addAction("Locked");
     lockAct->setCheckable(true);
     // Check if all selected items are locked
     bool allLocked = true;
@@ -516,10 +553,9 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
         }
     }
     lockAct->setChecked(allLocked);
-    lockAct->setText(allLocked ? "Unlock" : "Lock");
 
     menu.addSeparator();
-    QAction* zoomSelAct = menu.addAction(QIcon::fromTheme("zoom-in"), "Zoom to Selection");
+    QAction* zoomSelAct = menu.addAction("Zoom to Selection");
     
     menu.addSeparator();
     QAction* propsAct = menu.addAction("Properties...");
@@ -531,7 +567,7 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
         targetComp = dynamic_cast<ComponentItem*>(selectedPCBItems.first());
         if (targetComp) {
             menu.addSeparator();
-            fanoutAct = menu.addAction(QIcon(":/icons/tool_gear.svg"), "Fan-out Wizard...");
+            fanoutAct = menu.addAction("Fan-out Wizard...");
         }
     }
 
@@ -561,11 +597,15 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
         if (tuned > 0) emit statusMessage("Phase tuning applied: meanders added to match lengths.");
         else emit statusMessage("Phase tuning: lengths already matched within tolerance.");
     } else if (selectedAct == rotateAct) {
-        if (m_undoStack) {
-            m_undoStack->push(new PCBRotateItemCommand(scene(), selectedPCBItems, 90));
-        } else {
-            for (auto* it : selectedPCBItems) {
-                if (!it->isLocked()) it->setRotation(it->rotation() + 90);
+        QList<PCBItem*> unlocked;
+        for (auto* it : selectedPCBItems) {
+            if (it && !it->isLocked()) unlocked.append(it);
+        }
+        if (!unlocked.isEmpty()) {
+            if (m_undoStack) {
+                m_undoStack->push(new PCBRotateItemCommand(scene(), unlocked, 90));
+            } else {
+                for (auto* it : unlocked) it->setRotation(it->rotation() + 90);
             }
         }
     } else if (selectedAct == deleteAct) {
@@ -607,13 +647,15 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
             viewport()->update();
         }
     } else if (selectedAct == flipAct) {
-        if (m_undoStack) {
-            m_undoStack->push(new PCBFlipItemCommand(scene(), selectedPCBItems));
-        } else {
-            for (auto* it : selectedPCBItems) {
-                if (!it->isLocked()) {
-                    it->setLayer(it->layer() == 0 ? 1 : 0);
-                }
+        QList<PCBItem*> unlocked;
+        for (auto* it : selectedPCBItems) {
+            if (it && !it->isLocked()) unlocked.append(it);
+        }
+        if (!unlocked.isEmpty()) {
+            if (m_undoStack) {
+                m_undoStack->push(new PCBFlipItemCommand(scene(), unlocked));
+            } else {
+                for (auto* it : unlocked) it->setLayer(it->layer() == 0 ? 1 : 0);
             }
         }
     } else if (selectedAct == lockAct) {
@@ -626,9 +668,15 @@ void PCBView::contextMenuEvent(QContextMenuEvent *event) {
             }
         }
     } else if (selectedAct == zoomSelAct) {
-        fitInView(scene()->selectionArea().boundingRect(), Qt::KeepAspectRatio);
-        // Zoom out slightly for padding
-        scale(0.8, 0.8);
+        QRectF selBounds;
+        for (QGraphicsItem* it : scene()->selectedItems()) {
+            selBounds = selBounds.united(it->sceneBoundingRect());
+        }
+        if (!selBounds.isEmpty()) {
+            fitInView(selBounds, Qt::KeepAspectRatio);
+            // Zoom out slightly for padding
+            scale(0.8, 0.8);
+        }
     }
 }
 
@@ -654,13 +702,15 @@ void PCBView::drawBackground(QPainter *painter, const QRectF &rect) {
         painter->drawLine(QPointF(0.0, -arm), QPointF(0.0, arm));
     }
 
-    // Don't draw grid if it's too fine for the current zoom level (performance)
-    if (m_gridSize * viewScale < 5.0) {
+    // Step down gracefully when zoomed out: hide minor dots first, keep major dots visible
+    const double minorStepPx = m_gridSize * viewScale;
+    const double majorStepPx = 5.0 * minorStepPx;
+    if (majorStepPx < 5.0) {
         return;
     }
 
-    const qreal minorDotR = qMax(0.7, qMin(1.5, m_gridSize * viewScale * 0.04)) / viewScale;
-    const qreal majorDotR = qMax(1.25, qMin(2.4, m_gridSize * viewScale * 0.07)) / viewScale;
+    const qreal minorDotR = qMax(0.7, qMin(1.5, minorStepPx * 0.04)) / viewScale;
+    const qreal majorDotR = qMax(1.25, qMin(2.4, qMax(minorStepPx, 6.0) * 0.07)) / viewScale;
 
     const long long xIdxStart = static_cast<long long>(std::floor(rect.left() / m_gridSize));
     const long long xIdxEnd   = static_cast<long long>(std::ceil(rect.right() / m_gridSize));
@@ -668,25 +718,391 @@ void PCBView::drawBackground(QPainter *painter, const QRectF &rect) {
     const long long yIdxEnd   = static_cast<long long>(std::ceil(rect.bottom() / m_gridSize));
 
     painter->setPen(Qt::NoPen);
-    painter->setBrush(minorGridColor);
-    for (long long xi = xIdxStart; xi <= xIdxEnd; ++xi) {
-        const qreal x = xi * m_gridSize;
-        const bool xMaj = (xi % 5 == 0);
-        for (long long yi = yIdxStart; yi <= yIdxEnd; ++yi) {
-            if (xMaj && (yi % 5 == 0)) continue;
-            painter->drawEllipse(QPointF(x, yi * m_gridSize), minorDotR, minorDotR);
+    if (minorStepPx >= 5.0) {
+        painter->setBrush(minorGridColor);
+        for (long long xi = xIdxStart; xi <= xIdxEnd; ++xi) {
+            const qreal x = xi * m_gridSize;
+            const bool xMaj = (xi % 5 == 0);
+            for (long long yi = yIdxStart; yi <= yIdxEnd; ++yi) {
+                if (xMaj && (yi % 5 == 0)) continue;
+                painter->drawEllipse(QPointF(x, yi * m_gridSize), minorDotR, minorDotR);
+            }
         }
     }
 
     painter->setBrush(majorGridColor);
-    for (long long xi = xIdxStart; xi <= xIdxEnd; ++xi) {
-        if (xi % 5 != 0) continue;
+    const long long xMajStart = xIdxStart - ((xIdxStart % 5 + 5) % 5);
+    const long long yMajStart = yIdxStart - ((yIdxStart % 5 + 5) % 5);
+    for (long long xi = xMajStart; xi <= xIdxEnd; xi += 5) {
         const qreal x = xi * m_gridSize;
-        for (long long yi = yIdxStart; yi <= yIdxEnd; ++yi) {
-            if (yi % 5 != 0) continue;
+        for (long long yi = yMajStart; yi <= yIdxEnd; yi += 5) {
             painter->drawEllipse(QPointF(x, yi * m_gridSize), majorDotR, majorDotR);
         }
     }
+}
+
+QRectF PCBView::minimapRect() const {
+    if (!viewport()) return QRectF();
+    const int vw = viewport()->width();
+    const int vh = viewport()->height();
+    const int mw = 168;
+    const int mh = 108;
+    if (vw < 420 || vh < 260) return QRectF();
+    return QRectF(vw - mw - 14, vh - mh - 14, mw, mh);
+}
+
+void PCBView::ensureMinimapCache() {
+    if (!scene()) return;
+    const QList<QGraphicsItem*> items = scene()->items();
+    const int count = items.size();
+    if (!m_minimapDirty && count == m_minimapItemCount && !m_minimapCache.isNull()) {
+        return;
+    }
+    m_minimapItemCount = count;
+    m_minimapDirty = false;
+
+    QRectF bounds;
+    for (QGraphicsItem* it : items) {
+        if (!it->isVisible() || it->parentItem() != nullptr) continue;
+        if (dynamic_cast<PCBItem*>(it)) {
+            const QRectF r = it->sceneBoundingRect();
+            if (r.isValid() && r.width() < 5000.0 && r.height() < 5000.0) {
+                bounds = bounds.isNull() ? r : bounds.united(r);
+            }
+        }
+    }
+    if (bounds.isNull() || bounds.width() < 1.0 || bounds.height() < 1.0) {
+        m_minimapSceneBounds = QRectF();
+        m_minimapCache = QPixmap();
+        return;
+    }
+    const qreal pad = qMax(bounds.width(), bounds.height()) * 0.08;
+    m_minimapSceneBounds = bounds.adjusted(-pad, -pad, pad, pad);
+
+    const QSize cacheSz(168 * 2, 108 * 2);
+    m_minimapCache = QPixmap(cacheSz);
+    m_minimapCache.setDevicePixelRatio(2.0);
+    m_minimapCache.fill(Qt::transparent);
+
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    QPainter mp(&m_minimapCache);
+    mp.setRenderHint(QPainter::Antialiasing, true);
+
+    const QRectF inner(6, 6, 156, 96);
+    const qreal sx = inner.width() / qMax(1.0, m_minimapSceneBounds.width());
+    const qreal sy = inner.height() / qMax(1.0, m_minimapSceneBounds.height());
+    const qreal s = qMin(sx, sy);
+    const qreal ox = inner.left() + (inner.width() - m_minimapSceneBounds.width() * s) * 0.5;
+    const qreal oy = inner.top() + (inner.height() - m_minimapSceneBounds.height() * s) * 0.5;
+
+    auto toMini = [&](const QRectF& sr) {
+        return QRectF(
+            ox + (sr.left() - m_minimapSceneBounds.left()) * s,
+            oy + (sr.top() - m_minimapSceneBounds.top()) * s,
+            qMax(1.2, sr.width() * s),
+            qMax(1.2, sr.height() * s));
+    };
+
+    // Subtle board bounds silhouette
+    const QRectF boardRect = toMini(bounds);
+    mp.setPen(QPen(isLight ? QColor(100, 116, 139, 140) : QColor(148, 163, 184, 130), 1.0));
+    mp.setBrush(isLight ? QColor(226, 232, 240, 130) : QColor(30, 41, 59, 145));
+    mp.drawRoundedRect(boardRect, 2.0, 2.0);
+
+    // Sample up to 900 visible PCB items for fast crisp silhouette
+    const int step = qMax(1, count / 900);
+    for (int i = 0; i < count; i += step) {
+        QGraphicsItem* it = items[i];
+        if (!it->isVisible() || it->parentItem() != nullptr) continue;
+        auto* pcb = dynamic_cast<PCBItem*>(it);
+        if (!pcb) continue;
+        const QRectF r = it->sceneBoundingRect();
+        if (!r.isValid() || r.width() > 5000.0 || r.height() > 5000.0) continue;
+        QColor col;
+        if (pcb->itemType() == PCBItem::ComponentType) {
+            col = isLight ? QColor(37, 99, 235, 115) : QColor(96, 165, 250, 120);
+        } else if (pcb->itemType() == PCBItem::TraceType) {
+            col = (pcb->layer() == 0) ? QColor(239, 68, 68, 140) : QColor(59, 130, 246, 140);
+        } else if (pcb->itemType() == PCBItem::CopperPourType) {
+            col = isLight ? QColor(16, 185, 129, 70) : QColor(52, 211, 153, 65);
+        } else {
+            continue;
+        }
+        mp.setPen(Qt::NoPen);
+        mp.setBrush(col);
+        mp.drawRect(toMini(r));
+    }
+    mp.end();
+}
+
+bool PCBView::panToMinimapPos(const QPoint& vpPos) {
+    const QRectF mr = minimapRect();
+    if (mr.isEmpty() || m_minimapSceneBounds.isNull()) return false;
+    const QRectF inner = mr.adjusted(6, 6, -6, -6);
+    const qreal sx = inner.width() / qMax(1.0, m_minimapSceneBounds.width());
+    const qreal sy = inner.height() / qMax(1.0, m_minimapSceneBounds.height());
+    const qreal s = qMin(sx, sy);
+    const qreal ox = inner.left() + (inner.width() - m_minimapSceneBounds.width() * s) * 0.5;
+    const qreal oy = inner.top() + (inner.height() - m_minimapSceneBounds.height() * s) * 0.5;
+    const qreal sceneX = m_minimapSceneBounds.left() + (vpPos.x() - ox) / s;
+    const qreal sceneY = m_minimapSceneBounds.top() + (vpPos.y() - oy) / s;
+    centerOn(sceneX, sceneY);
+    viewport()->update();
+    return true;
+}
+
+void PCBView::drawForeground(QPainter *painter, const QRectF &rect) {
+    Q_UNUSED(rect);
+    const double viewScale = qMax(1e-4, static_cast<double>(transform().m11()));
+    const int vw = viewport()->width();
+    const int vh = viewport()->height();
+    if (vw < 180 || vh < 100) return;
+
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QColor pillBg = isLight ? QColor(255, 255, 255, 232) : QColor(15, 23, 42, 212);
+    const QColor pillBorder = theme ? theme->panelBorder() : QColor(63, 63, 70);
+    const QColor ink = theme ? theme->textSecondary() : QColor(161, 161, 170);
+    const QColor barInk = theme ? theme->textColor() : QColor(216, 216, 220);
+    const QColor accent = theme ? theme->accentColor() : QColor(59, 130, 246);
+
+    painter->save();
+    painter->resetTransform();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    const bool drawRulers = m_showRulers && vw >= 400 && vh >= 280;
+    const int rulerSz = drawRulers ? 18 : 0;
+
+    // 1. Optional Full-Viewport Precision Crosshair
+    if (m_showCrosshair && m_hasCursorPos) {
+        QColor chCol = accent;
+        chCol.setAlpha(isLight ? 110 : 125);
+        painter->setPen(QPen(chCol, 1.0, Qt::DashLine));
+        painter->drawLine(QPointF(rulerSz, m_cursorViewportPos.y()), QPointF(vw, m_cursorViewportPos.y()));
+        painter->drawLine(QPointF(m_cursorViewportPos.x(), rulerSz), QPointF(m_cursorViewportPos.x(), vh));
+    }
+
+    // 2. Live Millimeter / Mil Edge Rulers (Top & Left)
+    if (drawRulers) {
+        const QColor rulerBg = isLight ? QColor(244, 247, 251, 240) : QColor(18, 24, 34, 235);
+        QFont rf = painter->font();
+        rf.setPixelSize(9);
+        rf.setWeight(QFont::Medium);
+        painter->setFont(rf);
+
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(rulerBg);
+        painter->drawRect(0, 0, vw, rulerSz);
+        painter->drawRect(0, rulerSz, rulerSz, vh - rulerSz);
+
+        painter->setPen(QPen(pillBorder, 1.0));
+        painter->drawLine(0, rulerSz, vw, rulerSz);
+        painter->drawLine(rulerSz, 0, rulerSz, vh);
+
+        const double unitFactor = m_displayMil ? (1000.0 / 25.4) : 1.0; // scene mm -> display unit
+        const double pxPerUnit = viewScale / unitFactor;
+        static const double kRulerSteps[] = {0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0};
+        double majorUnit = 10.0;
+        for (double st : kRulerSteps) {
+            majorUnit = st;
+            if (st * pxPerUnit >= 54.0) break;
+        }
+        const double majorMm = majorUnit / unitFactor;
+        const double minorMm = majorMm / 5.0;
+
+        const QPointF topLeftScene = mapToScene(QPoint(rulerSz, rulerSz));
+        const QPointF botRightScene = mapToScene(QPoint(vw, vh));
+
+        // Top horizontal ruler ticks
+        const double startX = std::floor(topLeftScene.x() / minorMm) * minorMm;
+        for (double sx = startX; sx <= botRightScene.x() + minorMm; sx += minorMm) {
+            const double px = mapFromScene(QPointF(sx, 0.0)).x();
+            if (px < rulerSz || px > vw) continue;
+            const double uVal = sx * unitFactor;
+            const bool isMajor = std::abs(std::fmod(std::abs(uVal) + majorUnit * 0.001, majorUnit)) < majorUnit * 0.05;
+            painter->setPen(QPen(isMajor ? barInk : ink, 1.0));
+            painter->drawLine(QPointF(px, isMajor ? 5.0 : 12.0), QPointF(px, rulerSz));
+            if (isMajor) {
+                painter->setPen(ink);
+                painter->drawText(QPointF(px + 3.0, 11.0), QString::number(qRound(uVal)));
+            }
+        }
+
+        // Left vertical ruler ticks
+        const double startY = std::floor(topLeftScene.y() / minorMm) * minorMm;
+        for (double sy = startY; sy <= botRightScene.y() + minorMm; sy += minorMm) {
+            const double py = mapFromScene(QPointF(0.0, sy)).y();
+            if (py < rulerSz || py > vh) continue;
+            const double uVal = sy * unitFactor;
+            const bool isMajor = std::abs(std::fmod(std::abs(uVal) + majorUnit * 0.001, majorUnit)) < majorUnit * 0.05;
+            painter->setPen(QPen(isMajor ? barInk : ink, 1.0));
+            painter->drawLine(QPointF(isMajor ? 5.0 : 12.0, py), QPointF(rulerSz, py));
+            if (isMajor) {
+                painter->save();
+                painter->translate(11.0, py + 3.0);
+                painter->rotate(-90.0);
+                painter->setPen(ink);
+                painter->drawText(QPointF(0, 0), QString::number(qRound(uVal)));
+                painter->restore();
+            }
+        }
+
+        // Live cursor tracker tick on both rulers
+        if (m_hasCursorPos) {
+            painter->setPen(QPen(accent, 2.0));
+            if (m_cursorViewportPos.x() >= rulerSz) {
+                painter->drawLine(QPointF(m_cursorViewportPos.x(), 0), QPointF(m_cursorViewportPos.x(), rulerSz));
+            }
+            if (m_cursorViewportPos.y() >= rulerSz) {
+                painter->drawLine(QPointF(0, m_cursorViewportPos.y()), QPointF(rulerSz, m_cursorViewportPos.y()));
+            }
+        }
+
+        // Top-left corner unit badge
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(rulerBg);
+        painter->drawRect(0, 0, rulerSz, rulerSz);
+        painter->setPen(QPen(pillBorder, 1.0));
+        painter->drawLine(0, rulerSz, rulerSz, rulerSz);
+        painter->drawLine(rulerSz, 0, rulerSz, rulerSz);
+        painter->setPen(accent);
+        painter->drawText(QRectF(0, 0, rulerSz, rulerSz), Qt::AlignCenter, m_displayMil ? "mil" : "mm");
+    }
+
+    // 3. Bottom-Left Dynamic Viewport Scale Bar
+    const double unitFactor = m_displayMil ? (1000.0 / 25.4) : 1.0;
+    const double pxPerUnit = viewScale / unitFactor;
+    static const double kStepsMm[] = {0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0};
+    static const double kStepsMil[] = {5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0};
+    double chosenVal = 10.0;
+    if (m_displayMil) {
+        for (double step : kStepsMil) {
+            const double px = step * pxPerUnit;
+            chosenVal = step;
+            if (px >= 56.0 && px <= 145.0) break;
+            if (px > 145.0) break;
+        }
+    } else {
+        for (double step : kStepsMm) {
+            const double px = step * viewScale;
+            chosenVal = step;
+            if (px >= 56.0 && px <= 145.0) break;
+            if (px > 145.0) break;
+        }
+    }
+    const double barPx = qBound(42.0, chosenVal * pxPerUnit, 160.0);
+
+    QString scaleLabel;
+    if (m_displayMil) {
+        scaleLabel = (chosenVal >= 1000.0)
+            ? QString("%1 in").arg(chosenVal / 1000.0, 0, 'f', chosenVal == 1000.0 ? 0 : 1)
+            : QString("%1 mil").arg(qRound(chosenVal));
+    } else if (chosenVal < 1.0) {
+        scaleLabel = QString("%1 um").arg(qRound(chosenVal * 1000.0));
+    } else if (chosenVal == std::floor(chosenVal)) {
+        scaleLabel = QString("%1 mm").arg(static_cast<int>(chosenVal));
+    } else {
+        scaleLabel = QString("%1 mm").arg(chosenVal, 0, 'f', 1);
+    }
+
+    const int padX = 10;
+    const int pillW = static_cast<int>(barPx) + padX * 2;
+    const int pillH = 26;
+    const QRectF pillRect(rulerSz + 12, vh - pillH - 12, pillW, pillH);
+
+    painter->setPen(QPen(pillBorder, 1.0));
+    painter->setBrush(pillBg);
+    painter->drawRoundedRect(pillRect, 5.0, 5.0);
+
+    const qreal x0 = pillRect.left() + padX;
+    const qreal x1 = x0 + barPx;
+    const qreal yBar = pillRect.bottom() - 6.0;
+    painter->setPen(QPen(barInk, 1.4));
+    painter->drawLine(QPointF(x0, yBar), QPointF(x1, yBar));
+    painter->drawLine(QPointF(x0, yBar - 4.0), QPointF(x0, yBar + 1.0));
+    painter->drawLine(QPointF(x1, yBar - 4.0), QPointF(x1, yBar + 1.0));
+
+    QFont f = painter->font();
+    f.setPointSizeF(8.0);
+    f.setWeight(QFont::DemiBold);
+    painter->setFont(f);
+    painter->setPen(ink);
+    painter->drawText(QRectF(pillRect.left(), pillRect.top() + 1.0, pillRect.width(), 14.0),
+                      Qt::AlignCenter, scaleLabel);
+
+    // 4. Top-Right Live Telemetry HUD Pill
+    {
+        const int activeLayerId = PCBLayerManager::instance().activeLayerId();
+        PCBLayer* activeLyr = PCBLayerManager::instance().layer(activeLayerId);
+        const QString layerName = activeLyr ? activeLyr->name() : QStringLiteral("F.Cu");
+        const QColor layerCol = activeLyr ? activeLyr->color() : accent;
+        const QString toolName = m_currentTool ? m_currentTool->name() : QStringLiteral("Select");
+        const int zoomPct = qMax(1, qRound(viewScale * 10.0));
+        const QString hudText = QStringLiteral("%1  ·  %2  ·  %3%  ·  %4")
+            .arg(layerName, toolName)
+            .arg(zoomPct)
+            .arg(m_snapToGrid ? QStringLiteral("Snap") : QStringLiteral("Free"));
+
+        QFont hf = painter->font();
+        hf.setPixelSize(11);
+        hf.setWeight(QFont::Medium);
+        painter->setFont(hf);
+        const QRectF textBr = painter->fontMetrics().boundingRect(hudText);
+        const qreal hudW = textBr.width() + 34.0;
+        const qreal hudH = 24.0;
+        const QRectF hudRect(vw - hudW - 12.0, rulerSz + 10.0, hudW, hudH);
+
+        painter->setPen(QPen(pillBorder, 1.0));
+        painter->setBrush(pillBg);
+        painter->drawRoundedRect(hudRect, 6.0, 6.0);
+
+        // Active layer color dot
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(layerCol);
+        painter->drawEllipse(QPointF(hudRect.left() + 12.0, hudRect.center().y()), 4.2, 4.2);
+
+        painter->setPen(barInk);
+        painter->drawText(QRectF(hudRect.left() + 22.0, hudRect.top(), hudW - 28.0, hudH),
+                          Qt::AlignVCenter | Qt::AlignLeft, hudText);
+    }
+
+    // 5. Bottom-Right Interactive Board Navigator Minimap
+    if (m_showMinimap) {
+        ensureMinimapCache();
+        const QRectF mr = minimapRect();
+        if (!mr.isEmpty() && !m_minimapCache.isNull() && !m_minimapSceneBounds.isNull()) {
+            painter->setPen(QPen(pillBorder, 1.0));
+            painter->setBrush(pillBg);
+            painter->drawRoundedRect(mr, 6.0, 6.0);
+            painter->drawPixmap(mr.topLeft(), m_minimapCache);
+
+            // Draw live viewport rectangle inside minimap
+            const QRectF inner = mr.adjusted(6, 6, -6, -6);
+            const qreal sx = inner.width() / qMax(1.0, m_minimapSceneBounds.width());
+            const qreal sy = inner.height() / qMax(1.0, m_minimapSceneBounds.height());
+            const qreal s = qMin(sx, sy);
+            const qreal ox = inner.left() + (inner.width() - m_minimapSceneBounds.width() * s) * 0.5;
+            const qreal oy = inner.top() + (inner.height() - m_minimapSceneBounds.height() * s) * 0.5;
+
+            const QRectF visScene = mapToScene(viewport()->rect()).boundingRect();
+            QRectF vpMini(
+                ox + (visScene.left() - m_minimapSceneBounds.left()) * s,
+                oy + (visScene.top() - m_minimapSceneBounds.top()) * s,
+                visScene.width() * s,
+                visScene.height() * s);
+            vpMini = vpMini.intersected(inner);
+            if (!vpMini.isEmpty()) {
+                QColor vpFill = accent;
+                vpFill.setAlpha(36);
+                painter->setPen(QPen(accent, 1.5));
+                painter->setBrush(vpFill);
+                painter->drawRect(vpMini);
+            }
+        }
+    }
+
+    painter->restore();
 }
 
 void PCBView::handleAutoScroll() {

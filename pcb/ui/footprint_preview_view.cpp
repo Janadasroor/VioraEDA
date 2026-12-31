@@ -12,6 +12,7 @@
 #include <QGraphicsPathItem>
 #include <QGraphicsPolygonItem>
 #include <QTimer>
+#include <QPainter>
 
 using namespace Flux::Model;
 using Flux::Model::FootprintPrimitive;
@@ -75,9 +76,6 @@ void FootprintPreviewView::setFootprint(const FootprintDefinition& def) {
             QPen padPen(padFillColor.darker(150), 1.0);
             padPen.setCosmetic(true);
             
-#include <QJsonArray>
-#include <QJsonObject>
-#include <QPainterPathStroker>
 
             QGraphicsItem* padItem = nullptr;
             if (shape == "Round" || shape == "Circle") {
@@ -212,4 +210,18 @@ void FootprintPreviewView::resizeEvent(QResizeEvent* event) {
     if (!br.isNull() && br.isValid()) {
         fitInView(br.adjusted(-2, -2, 2, 2), Qt::KeepAspectRatio);
     }
+}
+
+void FootprintPreviewView::paintEvent(QPaintEvent* event) {
+    QGraphicsView::paintEvent(event);
+    if (!m_scene || !m_scene->items().isEmpty()) return;
+
+    QPainter painter(viewport());
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    PCBTheme* theme = ThemeManager::theme();
+    QFont f = painter.font();
+    f.setPixelSize(11);
+    painter.setFont(f);
+    painter.setPen(theme ? theme->textSecondary() : QColor(148, 163, 184));
+    painter.drawText(viewport()->rect(), Qt::AlignCenter, "Select a footprint to preview");
 }

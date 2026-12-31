@@ -27,6 +27,9 @@ public:
     int endLayer() const { return m_endLayerCombo->currentData().toInt(); }
     bool microviaMode() const { return m_microviaCheck->isChecked(); }
 
+public slots:
+    void accept() override;
+
 private:
     void setupUI();
 

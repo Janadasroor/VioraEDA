@@ -6,6 +6,7 @@
 
 #include "symbol_editor.h"
 #include "editor/symbol_properties_panel.h"
+#include "editor/pin_array_dialog.h"
 #include "editor/symbol_pin_table_panel.h"
 #include "editor/symbol_wizard_panel.h"
 #include "editor/symbol_library_browser_panel.h"
@@ -16,6 +17,7 @@
 #include "../core/project/library_index.h"
 #include "../ui/property_editor.h"
 #include <QGraphicsTextItem>
+#include <QGraphicsDropShadowEffect>
 #include "theme_manager.h"
 #include "symbol_commands.h"
 #include "pin_table_dialog.h"
@@ -159,6 +161,7 @@ static SymbolDefinition buildImportedSubcktSymbolForEditor(const SymbolEditor::I
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QPainter>
+#include <QSvgRenderer>
 #include <QKeyEvent>
 #include <QDebug>
 #include <QUndoStack>
@@ -409,6 +412,7 @@ SymbolEditor::SymbolEditor(const SymbolDefinition& symbol, QWidget* parent)
 }
 
 SymbolEditor::~SymbolEditor() {
+    if (m_canvas && m_canvas->scene()) m_canvas->scene()->disconnect(this);
     if (m_canvas) m_canvas->removeOverlayItems();
     // Clear undo stack while m_canvas->scene() is still alive, so command destructors
     // can safely check scene() on their visuals without use-after-free.
@@ -442,13 +446,15 @@ void SymbolEditor::applyTheme() {
     QString textSec = theme->textSecondary().name();
     QString border = theme->panelBorder().name();
     QString accent = theme->accentColor().name();
-    QString focusColor = "#52525b";
-    QString inputBg = (theme->type() == PCBTheme::Light) ? "#ffffff" : "#121212";
-    QString btnBg = (theme->type() == PCBTheme::Light) ? "#f8fafc" : "#2d2d30";
-    QString btnHover = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3c3c3c";
-    QString selBg = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3c3c3c";
-    QString selText = (theme->type() == PCBTheme::Light) ? "#111111" : "#ffffff";
-    QString btnPressed = (theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#3f3f46";
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isEng = (theme->type() == PCBTheme::Engineering);
+    QString focusColor = isEng ? accent : (isLight ? "#64748b" : "#52525b");
+    QString inputBg = isLight ? "#ffffff" : (isEng ? "#0b1220" : "#121212");
+    QString btnBg = isLight ? "#f8fafc" : (isEng ? "#1e293b" : "#2d2d30");
+    QString btnHover = isLight ? "#e2e8f0" : (isEng ? "#334155" : "#3c3c3c");
+    QString selBg = isLight ? "#dbeafe" : (isEng ? "#0e7490" : "#3c3c3c");
+    QString selText = isLight ? "#0f172a" : "#ffffff";
+    QString btnPressed = isLight ? "#cbd5e1" : (isEng ? "#0f172a" : "#3f3f46");
 
     if (theme->type() == PCBTheme::Light) {
         QPalette pal = palette();
@@ -459,8 +465,9 @@ void SymbolEditor::applyTheme() {
         setPalette(pal);
 
         const QString comboStyle = QString(
-            "QComboBox { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 4px 8px; }"
-            "QComboBox::drop-down { border: none; }"
+            "QComboBox { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 4px 22px 4px 8px; }"
+            "QComboBox::drop-down { border: none; width: 20px; background: transparent; }"
+            "QComboBox::down-arrow { image: url(:/icons/arrow_down_dark.svg); width: 10px; height: 10px; }"
             "QComboBox QAbstractItemView { background: %1; color: %2; selection-background-color: %4; selection-color: %5; }"
         ).arg(inputBg, fg, border, selBg, selText);
 
@@ -505,26 +512,71 @@ void SymbolEditor::applyTheme() {
             p.setColor(QPalette::HighlightedText, QColor(selText));
             dsb->setPalette(p);
         }
+    } else {
+        // Clear any sticky Light-theme inline stylesheets when switching back to Dark/Engineering
+        for (auto* cb : findChildren<QComboBox*>()) cb->setStyleSheet(QString());
+        for (auto* sb : findChildren<QSpinBox*>()) sb->setStyleSheet(QString());
+        for (auto* dsb : findChildren<QDoubleSpinBox*>()) dsb->setStyleSheet(QString());
     }
 
-    setStyleSheet(QString(
+    const QString mainStyle = QString(
         "QWidget { selection-background-color: %10; selection-color: %11; }"
         "QMainWindow { background-color: %1; }"
-        "QDockWidget { color: %3; font-weight: bold; }"
-        "QDockWidget::title { background-color: %2; padding: 6px; border-bottom: 1px solid %5; }"
-        "QGroupBox { border: 1px solid %5; margin-top: 15px; padding-top: 15px; color: %13; font-size: 12px; font-weight: bold; border-radius: 4px; }"
+        "QMenuBar { background-color: %2; color: %3; border-bottom: 1px solid %5; }"
+        "QMenuBar::item:selected { background-color: %9; }"
+        "QMenu { background-color: %2; color: %3; border: 1px solid %5; }"
+        "QMenu::item:selected { background-color: %10; color: %11; }"
+        "QMainWindow::separator { background-color: %5; width: 1px; height: 1px; }"
+        "QMainWindow::separator:hover { background-color: %6; }"
+        "QDockWidget { color: %3; font-weight: 700; font-size: 10px; }"
+        "QDockWidget::title { background-color: %2; padding: 5px 8px; border-bottom: 1px solid %5; text-align: left; }"
+        "QWidget#studioDockTitle { background-color: %2; border-bottom: 1px solid %5; }"
+        "QLabel#studioDockTitleLabel { background: transparent; color: %4; font-size: 10px; font-weight: 700; letter-spacing: 0.9px; }"
+        "QToolButton#studioDockCloseBtn { background: transparent; color: %4; border: none; border-radius: 3px; font-size: 12px; font-weight: 600; padding: 0px; min-width: 18px; max-width: 18px; min-height: 18px; max-height: 18px; }"
+        "QToolButton#studioDockCloseBtn:hover { background-color: %9; color: %3; }"
+        "QTabBar::tab { background-color: %2; color: %4; border: none; border-bottom: 1px solid %5; padding: 5px 9px; font-size: 10px; font-weight: 600; border-radius: 0px; margin: 0px; }"
+        "QTabBar::tab:left, QTabBar::tab:right { min-width: 22px; min-height: 66px; padding: 6px 2px; border: none; border-bottom: 1px solid %5; }"
+        "QTabBar::tab:selected { background-color: %1; color: %3; font-weight: 700; }"
+        "QTabBar::tab:left:selected { border-left: 2px solid %6; }"
+        "QTabBar::tab:right:selected { border-right: 2px solid %6; }"
+        "QTabBar::tab:hover:!selected { background-color: %9; color: %3; }"
+        "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
+        "QScrollBar::handle:vertical { background: %5; min-height: 28px; border-radius: 4px; }"
+        "QScrollBar::handle:vertical:hover { background: %6; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        "QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px; }"
+        "QScrollBar::handle:horizontal { background: %5; min-width: 28px; border-radius: 4px; }"
+        "QScrollBar::handle:horizontal:hover { background: %6; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
+        "QGroupBox { border: 1px solid %5; margin-top: 14px; padding-top: 14px; color: %13; font-size: 11px; font-weight: 700; border-radius: 8px; }"
         "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
         "QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background-color: %7; border: 1px solid %5; padding: 4px 8px; color: %3; border-radius: 3px; }"
         "QLineEdit:focus, QComboBox:focus { border-color: %13; }"
         "QLineEdit::selection, QComboBox::selection, QSpinBox::selection, QDoubleSpinBox::selection { background: %10; color: %11; }"
-        "QComboBox QAbstractItemView { background: %7; selection-background-color: %10; selection-color: %11; }"
+        "QComboBox::drop-down { border: none; width: 20px; background: transparent; }"
+        "QComboBox::down-arrow { image: url(%14); width: 10px; height: 10px; }"
+        "QComboBox QAbstractItemView { background: %7; color: %3; selection-background-color: %10; selection-color: %11; }"
+        "QTreeWidget { border: none; background-color: transparent; }"
         "QPushButton { background-color: %8; border: 1px solid %5; padding: 6px 12px; color: %3; border-radius: 4px; }"
         "QPushButton:hover { background-color: %9; border-color: %13; }"
         "QPushButton:pressed { background-color: %12; color: %3; border-color: %5; }"
         "QPushButton:default { background-color: %8; border-color: %5; }"
         "QPushButton:default:pressed { background-color: %12; border-color: %5; }"
         "QScrollArea { border: none; background-color: %1; }"
-    ).arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover, selBg, selText, btnPressed, focusColor));
+    );
+    const QString arrowIcon = isLight ? ":/icons/arrow_down_dark.svg" : ":/icons/arrow_down.svg";
+    setStyleSheet(mainStyle.arg(bg, panelBg, fg, textSec, border, accent, inputBg, btnBg, btnHover)
+                           .replace("%10", selBg).replace("%11", selText)
+                           .replace("%12", btnPressed).replace("%13", focusColor)
+                           .replace("%14", arrowIcon));
+    if (menuBar()) {
+        menuBar()->setStyleSheet(QString(
+            "QMenuBar { background-color: %1; color: %2; border-bottom: 1px solid %3; }"
+            "QMenuBar::item:selected { background-color: %4; }"
+            "QMenu { background-color: %1; color: %2; border: 1px solid %3; }"
+            "QMenu::item:selected { background-color: %5; color: %6; }"
+        ).arg(panelBg, fg, border, btnHover, selBg, selText));
+    }
 
     QString toolbarStyle = theme->toolbarStylesheet();
     if (theme->type() == PCBTheme::Light) {
@@ -543,7 +595,7 @@ void SymbolEditor::applyTheme() {
             "   border: 1px solid transparent;"
             "   border-radius: 6px;"
             "   padding: 6px;"
-            "   color: %7;"
+            "   color: %6;"
             "}"
             "QToolButton:hover {"
             "   background-color: %3;"
@@ -555,18 +607,18 @@ void SymbolEditor::applyTheme() {
             "}"
             "QToolBar QComboBox {"
             "   background-color: %5;"
-            "   color: %7;"
+            "   color: %6;"
             "   border: 1px solid %2;"
             "   border-radius: 4px;"
             "   padding: 3px 8px;"
             "}"
             "QToolBar QComboBox QAbstractItemView {"
             "   background: %5;"
-            "   color: %7;"
+            "   color: %6;"
             "   selection-background-color: %4;"
-            "   selection-color: %7;"
+            "   selection-color: %6;"
             "}"
-        ).arg(bg, border, toolBtnHover, toolBtnChecked, inputBg, fg, textSec);
+        ).arg(bg, border, toolBtnHover, toolBtnChecked, inputBg, textSec);
     } else {
         toolbarStyle += QString(
             "QToolBar#TopToolbar QToolButton:checked, QToolBar#TopToolbar QToolButton:pressed, "
@@ -575,23 +627,103 @@ void SymbolEditor::applyTheme() {
             "}"
         ).arg(focusColor);
     }
-    toolbarStyle += QString("QToolButton { color: %1; } QToolButton:checked { color: %1; }")
-                        .arg(theme->type() == PCBTheme::Light ? textSec : fg);
+    toolbarStyle += QString(
+        "QToolBar#TopToolbar { spacing: 2px; padding: 3px 8px; }"
+        "QToolBar#TopToolbar QToolButton { color: %1; min-width: 24px; min-height: 24px; padding: 4px; border-radius: 4px; }"
+        "QToolBar#LeftToolBar { spacing: 3px; padding: 5px 3px; }"
+        "QToolBar#LeftToolBar QToolButton { color: %1; min-width: 28px; min-height: 28px; padding: 5px; border-radius: 5px; }"
+        "QToolButton:checked { color: %1; }"
+    ).arg(theme->type() == PCBTheme::Light ? textSec : fg);
+    {
+        const QString tbPillBg = isLight ? "#f1f5f9" : (isEng ? "#0f1a2e" : "#1e2128");
+        const QString tbPillHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#282c36");
+        const QString tbPillAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+        const QString tbCheckedBg = isLight ? "rgba(37,99,235,0.12)" : (isEng ? "rgba(6,182,212,0.16)" : "rgba(59,130,246,0.16)");
+        toolbarStyle += QString(
+            "QPushButton#tbPillBtn { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+            "QPushButton#tbPillBtn:hover { background-color: %4; border-color: %5; }"
+            "QPushButton#tbPillBtn:checked { background-color: %6; color: %5; border-color: %5; }"
+            "QComboBox#tbPillCombo { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 2px 7px; font-size: 11px; font-weight: 600; min-height: 20px; min-width: 42px; }"
+        ).arg(tbPillBg, fg, border, tbPillHover, tbPillAccent, tbCheckedBg);
+    }
     if (m_toolbar) m_toolbar->setStyleSheet(toolbarStyle);
     if (m_leftToolbar) m_leftToolbar->setStyleSheet(toolbarStyle);
-    auto retintActions = [this](QToolBar* toolbar) {
-        if (!toolbar) return;
-        for (QAction* action : toolbar->actions()) {
-            const QString iconPath = action ? action->property("iconPath").toString() : QString();
+    auto makePanelIcon = [](const QString& type) -> QIcon {
+        auto drawState = [&](const QColor& strokeCol, const QColor& accentCol, qreal opacity) {
+            QPixmap px(64, 64);
+            px.fill(Qt::transparent);
+            px.setDevicePixelRatio(2.0);
+            QPainter p(&px);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setOpacity(opacity);
+
+            QColor fillBg = strokeCol;
+            fillBg.setAlpha(22);
+            p.setPen(QPen(strokeCol, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(fillBg);
+            p.drawRoundedRect(QRectF(5.5, 7.5, 21.0, 17.0), 3.0, 3.0);
+
+            QColor paneFill = accentCol;
+            paneFill.setAlpha(95);
+            p.setPen(QPen(accentCol, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(paneFill);
+            if (type == "left") {
+                p.drawRoundedRect(QRectF(5.5, 7.5, 6.5, 17.0), 2.5, 2.5);
+            } else if (type == "bottom") {
+                p.drawRoundedRect(QRectF(5.5, 18.0, 21.0, 6.5), 2.5, 2.5);
+            } else if (type == "right") {
+                p.drawRoundedRect(QRectF(20.0, 7.5, 6.5, 17.0), 2.5, 2.5);
+            }
+            p.end();
+            return px;
+        };
+        QColor normalColor = ThemeManager::theme() ? ThemeManager::theme()->textColor() : Qt::white;
+        QColor accentColor = ThemeManager::theme() ? ThemeManager::theme()->accentColor() : QColor("#38bdf8");
+        QIcon ic;
+        ic.addPixmap(drawState(normalColor, accentColor, 1.0), QIcon::Normal, QIcon::Off);
+        ic.addPixmap(drawState(normalColor, accentColor, 0.35), QIcon::Disabled, QIcon::Off);
+        return ic;
+    };
+    auto retintActionList = [this, &makePanelIcon](const QList<QAction*>& actions) {
+        for (QAction* action : actions) {
+            if (!action) continue;
+            const QString iconPath = action->property("iconPath").toString();
             if (!iconPath.isEmpty()) {
                 action->setIcon(getThemeIcon(iconPath));
+            } else {
+                const QString panelType = action->property("panelIconType").toString();
+                if (!panelType.isEmpty()) {
+                    action->setIcon(makePanelIcon(panelType));
+                }
+            }
+            if (QMenu* sub = action->menu()) {
+                for (QAction* subAct : sub->actions()) {
+                    if (!subAct) continue;
+                    const QString subPath = subAct->property("iconPath").toString();
+                    if (!subPath.isEmpty()) subAct->setIcon(getThemeIcon(subPath));
+                }
             }
         }
     };
-    retintActions(m_toolbar);
-    retintActions(m_leftToolbar);
+    if (m_toolbar) retintActionList(m_toolbar->actions());
+    if (m_leftToolbar) retintActionList(m_leftToolbar->actions());
+    if (menuBar()) retintActionList(menuBar()->actions());
+    retintActionList(m_alignActions);
+    retintActionList(m_distributeActions);
     
-    if (m_statusBar) m_statusBar->setStyleSheet(theme->statusBarStylesheet());
+    if (m_statusBar) {
+        const QString statusBg = isLight ? "#f8fafc" : (isEng ? "#080f1d" : "#12141a");
+        const QString statusAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#60a5fa");
+        m_statusBar->setStyleSheet(QString(
+            "QStatusBar { background-color: %1; color: %2; border-top: 1px solid %3; font-size: 10px; min-height: 24px; max-height: 24px; padding: 0 8px; }"
+            "QStatusBar::item { border: none; }"
+            "QStatusBar QLabel { background: transparent; color: %2; font-size: 10px; padding: 0 4px; }"
+            "QStatusBar QLabel#statusPill { background: transparent; color: %2; border: none; border-left: 1px solid %3; padding: 0 8px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 500; }"
+            "QStatusBar QLabel#statusAccentPill { background: transparent; color: %4; border: none; border-left: 1px solid %3; padding: 0 8px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 700; }"
+            "QStatusBar QComboBox { background: %5; color: %2; border: 1px solid %3; border-radius: 3px; font-family: 'JetBrains Mono', 'Monospace'; font-size: 10px; font-weight: 600; padding: 0px 5px; min-height: 16px; max-height: 18px; }"
+            "QStatusBar QComboBox:focus { border-color: %4; }"
+        ).arg(statusBg, fg, border, statusAccent, inputBg));
+    }
     
     {
         // Dock stylesheet must include QPushButton rules because setting
@@ -617,18 +749,23 @@ void SymbolEditor::applyTheme() {
         m_pinTablePanel->applyTheme();
     }
 
+    const QString codeBg = isLight ? "#f8fafc" : (isEng ? "#060b16" : "#0d1117");
     if (m_codePreview) {
         m_codePreview->setStyleSheet(QString("background-color: %1; color: %2; border: none;").arg(
-            (theme->type() == PCBTheme::Light) ? "#f8fafc" : "#0d1117",
-            (theme->type() == PCBTheme::Light) ? "#334155" : "#d1d5db"
+            codeBg, isLight ? "#334155" : "#d1d5db"
         ));
     }
     
+    if (m_wizardPanel) {
+        m_wizardPanel->applyTheme();
+    }
+
     if (m_srcList) {
-        m_srcList->setStyleSheet(QString("QListWidget { background-color: %1; color: %2; font-size: 11px; border: none; }").arg(
-            (theme->type() == PCBTheme::Light) ? "#f8fafc" : "#0d1117",
-            (theme->type() == PCBTheme::Light) ? "#ef4444" : "#ff6b6b"
-        ));
+        m_srcList->setStyleSheet(QString(
+            "QListWidget { background-color: %1; color: %2; font-size: 11px; border: none; padding: 6px; }"
+            "QListWidget::item { padding: 6px 8px; border-radius: 5px; margin-bottom: 2px; }"
+            "QListWidget::item:selected { background-color: %3; color: %4; }"
+        ).arg(codeBg, fg, selBg, selText));
     }
 
     if (m_canvas) {
@@ -640,6 +777,56 @@ void SymbolEditor::applyTheme() {
     }
     if (m_propertiesPanel) {
         m_propertiesPanel->applyTheme();
+    }
+    if (m_canvasHudTop && m_canvasHudBottom) {
+        const QString hudBg = isLight ? "rgba(255, 255, 255, 232)" : (isEng ? "rgba(11, 18, 32, 224)" : "rgba(22, 24, 29, 224)");
+        const QString hudBorder = isLight ? "#cbd5e1" : (isEng ? "#1e3a5f" : "#2e3340");
+        const QString hudAccent = isEng ? "#06b6d4" : (isLight ? "#2563eb" : "#3b82f6");
+        const QString hudHover = isLight ? "#e2e8f0" : (isEng ? "#1e3a5f" : "#323a4c");
+        const QString unitPillBg = isLight ? "#f1f5f9" : (isEng ? "#172554" : "#252a36");
+        QString topHudCss = QStringLiteral(
+            "QFrame#canvasHudTop { background-color: @hudBg; border: 1px solid @hudBorder; border-radius: 8px; }"
+            "QLabel#hudSymTitle { background: transparent; color: @fg; font-size: 11px; font-weight: 700; }"
+            "QLabel#hudSymMeta { background: transparent; color: @textSec; font-size: 10px; font-weight: 600; }"
+            "QComboBox#hudUnitCombo { background-color: @unitBg; color: @fg; border: 1px solid @hudBorder; border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; min-height: 18px; }"
+            "QComboBox#hudUnitCombo:hover { border-color: @hudAccent; }"
+            "QComboBox#hudUnitCombo::drop-down { border: none; width: 16px; background: transparent; }"
+            "QComboBox#hudUnitCombo::down-arrow { image: url(@arrowIcon); width: 9px; height: 9px; }"
+            "QComboBox#hudUnitCombo QAbstractItemView { background-color: @unitBg; color: @fg; selection-background-color: @hudAccent; selection-color: #ffffff; border: 1px solid @hudBorder; }"
+            "QPushButton#hudAddUnitBtn { background-color: @unitBg; color: @hudAccent; border: 1px solid @hudBorder; border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; min-width: 18px; min-height: 18px; }"
+            "QPushButton#hudAddUnitBtn:hover { background-color: @hudHover; border-color: @hudAccent; }"
+            "QLabel#hudSrcOk { background-color: rgba(16,185,129,0.16); color: #10b981; border: 1px solid rgba(16,185,129,0.45); border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; }"
+            "QLabel#hudSrcWarn { background-color: rgba(245,158,11,0.18); color: #f59e0b; border: 1px solid rgba(245,158,11,0.5); border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 700; }"
+        );
+        topHudCss.replace("@hudBg", hudBg).replace("@hudBorder", hudBorder)
+                 .replace("@fg", fg).replace("@textSec", textSec)
+                 .replace("@unitBg", unitPillBg).replace("@hudAccent", hudAccent)
+                 .replace("@hudHover", hudHover).replace("@arrowIcon", arrowIcon);
+        m_canvasHudTop->setStyleSheet(topHudCss);
+
+        m_canvasHudBottom->setStyleSheet(QString(
+            "QFrame#canvasHudBottom { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
+            "QPushButton { background: transparent; color: %3; border: none; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+            "QPushButton#hudZoomBtn { font-family: 'JetBrains Mono', 'Monospace'; font-size: 11px; font-weight: 700; min-width: 44px; padding: 3px 6px; }"
+            "QPushButton:hover { background-color: %4; color: %5; }"
+        ).arg(hudBg, hudBorder, fg, hudHover, hudAccent));
+        const QColor shadowColor = isLight ? QColor(15, 23, 42, 34) : QColor(0, 0, 0, 88);
+        for (QWidget* hud : {static_cast<QWidget*>(m_canvasHudTop), static_cast<QWidget*>(m_canvasHudBottom), static_cast<QWidget*>(m_canvasHudAlign)}) {
+            if (hud) {
+                if (auto* fx = qobject_cast<QGraphicsDropShadowEffect*>(hud->graphicsEffect())) {
+                    fx->setColor(shadowColor);
+                }
+            }
+        }
+        if (m_canvasHudAlign) {
+            m_canvasHudAlign->setStyleSheet(QString(
+                "QFrame#canvasHudAlign { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
+                "QToolButton { background: transparent; border: none; border-radius: 5px; padding: 3px; min-width: 24px; min-height: 24px; }"
+                "QToolButton:hover:enabled { background-color: %3; }"
+                "QToolButton:disabled { opacity: 0.45; }"
+            ).arg(hudBg, hudBorder, hudHover));
+        }
+        repositionCanvasHud();
     }
 }
 
@@ -655,6 +842,16 @@ void SymbolEditor::setSymbolDefinition(const SymbolDefinition& def) {
 
 void SymbolEditor::applySymbolDefinition(const SymbolDefinition& def) {
     if (m_livePreview) m_livePreview->setSymbol(def);
+    if (m_statsLabel) {
+        int pinCount = 0;
+        for (const auto& pr : def.primitives()) {
+            if (pr.type == SymbolPrimitive::Pin) ++pinCount;
+        }
+        m_statsLabel->setText(QString("%1 Pin%2  •  %3 Item%4")
+            .arg(pinCount).arg(pinCount == 1 ? "" : "s")
+            .arg(def.primitives().size()).arg(def.primitives().size() == 1 ? "" : "s"));
+    }
+    updateCanvasHudInfo();
     // 1. Capture current selection indices
     QList<int> selectedIndices;
     for (QGraphicsItem* item : m_canvas->scene()->selectedItems()) {
@@ -976,20 +1173,86 @@ void SymbolEditor::onImportSpiceSubcircuit() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 QIcon SymbolEditor::getThemeIcon(const QString& path, bool tinted) {
-    QIcon icon(path);
-    if (!tinted || !ThemeManager::theme()) {
-        return icon;
+    Q_UNUSED(tinted);
+    PCBTheme* theme = ThemeManager::theme();
+    if (!theme) {
+        return QIcon(path);
     }
 
-    // Use a larger pixmap for better scaling/High-DPI support
-    QPixmap pixmap = icon.pixmap(QSize(64, 64));
-    if (pixmap.isNull()) return icon;
+    const bool isLight = (theme->type() == PCBTheme::Light);
+    const bool isEng = (theme->type() == PCBTheme::Engineering);
+    const QString fgHex = theme->textColor().name();
+    const QString neutralDarkOnLight = QStringLiteral("#1e293b");
+    const QString neutralOnDark = isEng ? QStringLiteral("#94a3b8") : QStringLiteral("#cbd5e1");
 
-    QPainter painter(&pixmap);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    painter.fillRect(pixmap.rect(), ThemeManager::theme()->textColor());
-    painter.end();
-    return QIcon(pixmap);
+    QPixmap normalPix(64, 64);
+    normalPix.fill(Qt::transparent);
+
+    bool renderedSvg = false;
+    if (path.endsWith(".svg", Qt::CaseInsensitive)) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            QString svg = QString::fromUtf8(file.readAll());
+            // Resolve currentColor to active theme foreground
+            svg.replace("currentColor", fgHex, Qt::CaseInsensitive);
+
+            if (isLight) {
+                // Remap white/light neutral strokes to dark slate for Light theme
+                svg.replace("#ffffff", neutralDarkOnLight, Qt::CaseInsensitive);
+                svg.replace("#e0e0e0", neutralDarkOnLight, Qt::CaseInsensitive);
+                svg.replace("#cccccc", neutralDarkOnLight, Qt::CaseInsensitive);
+                // Deepen neon dark-theme accents for crisp WCAG contrast on white
+                svg.replace("#18ffff", "#0891b2", Qt::CaseInsensitive);
+                svg.replace("#38bdf8", "#0284c7", Qt::CaseInsensitive);
+                svg.replace("#06b6d4", "#0891b2", Qt::CaseInsensitive);
+                svg.replace("#10b981", "#059669", Qt::CaseInsensitive);
+                svg.replace("#f59e0b", "#d97706", Qt::CaseInsensitive);
+                svg.replace("#ffd740", "#d97706", Qt::CaseInsensitive);
+                svg.replace("#448aff", "#2563eb", Qt::CaseInsensitive);
+                svg.replace("#ff5252", "#dc2626", Qt::CaseInsensitive);
+                svg.replace("#536dfe", "#4f46e5", Qt::CaseInsensitive);
+            } else {
+                // Lift dark-slate/black structural strokes so they stay visible on dark chrome
+                svg.replace("#4b5563", neutralOnDark, Qt::CaseInsensitive);
+                svg.replace("#64748b", neutralOnDark, Qt::CaseInsensitive);
+                svg.replace("#000000", neutralOnDark, Qt::CaseInsensitive);
+            }
+
+            QSvgRenderer renderer(svg.toUtf8());
+            if (renderer.isValid()) {
+                QPainter p(&normalPix);
+                p.setRenderHint(QPainter::Antialiasing, true);
+                renderer.render(&p, QRectF(0, 0, 64, 64));
+                p.end();
+                renderedSvg = true;
+            }
+        }
+    }
+
+    if (!renderedSvg) {
+        QIcon fallback(path);
+        normalPix = fallback.pixmap(QSize(64, 64));
+        if (normalPix.isNull()) return fallback;
+    }
+
+    normalPix.setDevicePixelRatio(2.0);
+
+    QPixmap disabledPix(64, 64);
+    disabledPix.fill(Qt::transparent);
+    {
+        QPainter dp(&disabledPix);
+        dp.setOpacity(0.35);
+        dp.drawPixmap(0, 0, normalPix);
+        dp.end();
+    }
+    disabledPix.setDevicePixelRatio(2.0);
+
+    QIcon themed;
+    themed.addPixmap(normalPix, QIcon::Normal, QIcon::Off);
+    themed.addPixmap(normalPix, QIcon::Active, QIcon::Off);
+    themed.addPixmap(normalPix, QIcon::Selected, QIcon::Off);
+    themed.addPixmap(disabledPix, QIcon::Disabled, QIcon::Off);
+    return themed;
 }
 
 void SymbolEditor::setupUI() {
@@ -1018,6 +1281,7 @@ void SymbolEditor::setupUI() {
     createToolBar();
     addToolBar(Qt::TopToolBarArea, m_toolbar);
     addToolBar(Qt::LeftToolBarArea, m_leftToolbar);
+    setupCanvasHud();
 
     // ── Docks ───────────────────────────────────────────────────────────────
     setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowTabbedDocks | QMainWindow::VerticalTabs);
@@ -1050,7 +1314,7 @@ void SymbolEditor::setupUI() {
 
     // ZONE 2: THE NAVIGATOR (Left Side - Assets & Wizards)
     // ----------------------------------------------------
-    auto* libDock = new QDockWidget("Library Browser", this);
+    auto* libDock = new QDockWidget("Library", this);
     libDock->setObjectName("LibraryDock");
     m_libraryBrowser = new SymbolLibraryBrowserPanel(this, libDock);
     libDock->setWidget(m_libraryBrowser);
@@ -1077,13 +1341,13 @@ void SymbolEditor::setupUI() {
 
     // ZONE 3: THE CONSOLE (Bottom - Data & Validation)
     // ------------------------------------------------
-    auto* pinDock = new QDockWidget("Pin Management", this);
+    auto* pinDock = new QDockWidget("Pins", this);
     pinDock->setObjectName("PinDock");
     m_pinTablePanel = new SymbolPinTablePanel(this, pinDock);
     pinDock->setWidget(m_pinTablePanel);
     addDockWidget(Qt::BottomDockWidgetArea, pinDock);
 
-    auto* codeDock = new QDockWidget("JSON Source", this);
+    auto* codeDock = new QDockWidget("JSON", this);
     codeDock->setObjectName("CodeDock");
     m_codePreview = new QTextEdit();
     m_codePreview->setReadOnly(true);
@@ -1091,12 +1355,15 @@ void SymbolEditor::setupUI() {
     codeDock->setWidget(m_codePreview);
     addDockWidget(Qt::BottomDockWidgetArea, codeDock);
 
-    auto* srcDock = new QDockWidget("Rule Checker", this);
+    auto* srcDock = new QDockWidget("SRC", this);
     srcDock->setObjectName("SRCDock");
     m_srcList = new QListWidget();
     connect(m_srcList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        int idx = item->data(Qt::UserRole).toInt();
-        if (idx >= 0 && idx < m_canvas->m_drawnItems.size()) {
+        if (!item || !m_canvas || !m_canvas->scene()) return;
+        const QVariant rawIdx = item->data(Qt::UserRole);
+        if (!rawIdx.isValid()) return;
+        const int idx = rawIdx.toInt();
+        if (idx >= 0 && idx < m_canvas->m_drawnItems.size() && m_canvas->m_drawnItems[idx]) {
             m_canvas->scene()->clearSelection();
             m_canvas->m_drawnItems[idx]->setSelected(true);
             m_canvas->centerOn(m_canvas->m_drawnItems[idx]);
@@ -1109,10 +1376,41 @@ void SymbolEditor::setupUI() {
     tabifyDockWidget(codeDock, srcDock);
     pinDock->raise();
 
-    m_statusBar = new QStatusBar(this);
+    auto installStudioDockHeader = [](QDockWidget* dock, const QString& title) {
+        if (!dock) return;
+        auto* hdr = new QWidget(dock);
+        hdr->setObjectName("studioDockTitle");
+        hdr->setFixedHeight(26);
+        auto* lay = new QHBoxLayout(hdr);
+        lay->setContentsMargins(10, 0, 6, 0);
+        lay->setSpacing(4);
+        auto* lbl = new QLabel(title.toUpper(), hdr);
+        lbl->setObjectName("studioDockTitleLabel");
+        auto* closeBtn = new QToolButton(hdr);
+        closeBtn->setObjectName("studioDockCloseBtn");
+        closeBtn->setText(QString::fromUtf8("×"));
+        closeBtn->setToolTip("Close panel");
+        closeBtn->setCursor(Qt::PointingHandCursor);
+        QObject::connect(closeBtn, &QToolButton::clicked, dock, &QDockWidget::close);
+        lay->addWidget(lbl);
+        lay->addStretch();
+        lay->addWidget(closeBtn);
+        dock->setTitleBarWidget(hdr);
+    };
+    installStudioDockHeader(m_propsDock, "Properties");
+    installStudioDockHeader(libDock, "Library");
+    installStudioDockHeader(wizDock, "IC Wizard");
+    installStudioDockHeader(pinDock, "Pins");
+    installStudioDockHeader(codeDock, "JSON");
+    installStudioDockHeader(srcDock, "SRC");
 
-    tabifyDockWidget(libDock, wizDock);
-    tabifyDockWidget(pinDock, codeDock);
+    resizeDocks({libDock, wizDock, m_propsDock}, {264, 264, 268}, Qt::Horizontal);
+    resizeDocks({pinDock}, {180}, Qt::Vertical);
+    QTimer::singleShot(0, this, [this, libDock, wizDock]() {
+        resizeDocks({libDock, wizDock, m_propsDock}, {264, 264, 268}, Qt::Horizontal);
+    });
+
+    m_statusBar = new QStatusBar(this);
     setStatusBar(m_statusBar);
     createStatusBar();
 
@@ -1145,6 +1443,7 @@ void SymbolEditor::setupUI() {
     // Left sidebar toggle (hides both Library + Wizard docks)
     {
         QAction* leftToggle = new QAction(makePanelIcon("left"), "Toggle Left Sidebar", this);
+        leftToggle->setProperty("panelIconType", "left");
         leftToggle->setToolTip("Toggle Left Sidebar");
         leftToggle->setCheckable(true);
         leftToggle->setChecked(true);
@@ -1153,16 +1452,20 @@ void SymbolEditor::setupUI() {
             if (libDock) libDock->setVisible(visible);
             if (wizDock) wizDock->setVisible(visible);
         });
-        // Sync check state if dock is closed externally
-        auto syncLeft = [leftToggle, libDock]() {
-            if (libDock) leftToggle->setChecked(libDock->isVisible());
+        // Sync check state if any dock in the left group changes visibility
+        auto syncLeft = [leftToggle, libDock, wizDock]() {
+            const bool anyOpen = (libDock && !libDock->isHidden()) || (wizDock && !wizDock->isHidden());
+            QSignalBlocker block(leftToggle);
+            leftToggle->setChecked(anyOpen);
         };
         if (libDock) connect(libDock, &QDockWidget::visibilityChanged, this, syncLeft);
+        if (wizDock) connect(wizDock, &QDockWidget::visibilityChanged, this, syncLeft);
     }
 
     // Bottom panel toggle (hides Pin + JSON Source + Rule Checker docks)
     {
         QAction* bottomToggle = new QAction(makePanelIcon("bottom"), "Toggle Bottom Panel", this);
+        bottomToggle->setProperty("panelIconType", "bottom");
         bottomToggle->setToolTip("Toggle Bottom Panel");
         bottomToggle->setCheckable(true);
         bottomToggle->setChecked(true);
@@ -1172,23 +1475,56 @@ void SymbolEditor::setupUI() {
             if (codeDock) codeDock->setVisible(visible);
             if (srcDock) srcDock->setVisible(visible);
         });
-        auto syncBottom = [bottomToggle, pinDock]() {
-            if (pinDock) bottomToggle->setChecked(pinDock->isVisible());
+        auto syncBottom = [bottomToggle, pinDock, codeDock, srcDock]() {
+            const bool anyOpen = (pinDock && !pinDock->isHidden())
+                              || (codeDock && !codeDock->isHidden())
+                              || (srcDock && !srcDock->isHidden());
+            QSignalBlocker block(bottomToggle);
+            bottomToggle->setChecked(anyOpen);
         };
         if (pinDock) connect(pinDock, &QDockWidget::visibilityChanged, this, syncBottom);
+        if (codeDock) connect(codeDock, &QDockWidget::visibilityChanged, this, syncBottom);
+        if (srcDock) connect(srcDock, &QDockWidget::visibilityChanged, this, syncBottom);
     }
 
     // Right sidebar toggle
     if (m_propsDock) {
         QAction* propsToggle = m_propsDock->toggleViewAction();
         propsToggle->setIcon(makePanelIcon("right"));
+        propsToggle->setProperty("panelIconType", "right");
         propsToggle->setText("Toggle Right Sidebar");
         propsToggle->setToolTip("Toggle Right Sidebar");
         m_toolbar->addAction(propsToggle);
     }
+
+    m_toolbar->addSeparator();
+
+    // Quick Grid Size picker
+    auto* tbGridCombo = new QComboBox(this);
+    tbGridCombo->setObjectName("tbPillCombo");
+    tbGridCombo->addItems({"5", "10", "15", "25", "50"});
+    tbGridCombo->setCurrentText("15");
+    tbGridCombo->setToolTip("Canvas Grid Spacing");
+    connect(tbGridCombo, &QComboBox::currentTextChanged, this, &SymbolEditor::onGridSizeChanged);
+    m_toolbar->addWidget(tbGridCombo);
+
+    // Snap-to-Grid toggle (Dots/Lines and Center 0,0 live exclusively in the bottom canvas HUD)
+    m_tbGridStyleBtn = nullptr;
+    m_tbSnapBtn = new QPushButton("Snap", this);
+    m_tbSnapBtn->setObjectName("tbPillBtn");
+    m_tbSnapBtn->setCheckable(true);
+    m_tbSnapBtn->setChecked(true);
+    m_tbSnapBtn->setCursor(Qt::PointingHandCursor);
+    m_tbSnapBtn->setToolTip("Toggle Snap to Grid");
+    connect(m_tbSnapBtn, &QPushButton::toggled, this, [this](bool on) {
+        if (m_canvas) m_canvas->setSnapToGrid(on);
+        if (statusBar()) statusBar()->showMessage(on ? "Grid snap: ON" : "Grid snap: OFF", 1500);
+    });
+    m_toolbar->addWidget(m_tbSnapBtn);
 }
 
 #include <QApplication>
+#include <QMetaMethod>
 
 void SymbolEditor::onPlaceInSchematic() {
     SymbolDefinition def = symbolDefinition();
@@ -1196,7 +1532,11 @@ void SymbolEditor::onPlaceInSchematic() {
         QMessageBox::warning(this, "Place Symbol", "Current symbol is empty or invalid.");
         return;
     }
+    const bool hasSignalReceiver = isSignalConnected(QMetaMethod::fromSignal(&SymbolEditor::placeInSchematicRequested));
     Q_EMIT placeInSchematicRequested(def);
+    if (hasSignalReceiver) {
+        return;
+    }
 
     if (g_symbolEditorHostCallbacks.placeInSchematic &&
         g_symbolEditorHostCallbacks.placeInSchematic(def)) {
@@ -1215,6 +1555,9 @@ void SymbolEditor::connectViewSignals() {
     connect(m_canvas, &SymbolCanvas::flipVRequested,     this, &SymbolEditor::onFlipV);
     connect(m_canvas, &SymbolCanvas::coordinatesChanged, this, &SymbolEditor::updateCoordinates);
     connect(m_canvas, &SymbolCanvas::itemErased,         this, &SymbolEditor::onItemErased);
+    if (m_canvas->scene()) {
+        connect(m_canvas->scene(), &QGraphicsScene::selectionChanged, this, &SymbolEditor::onSelectionChanged);
+    }
 }
 
 void SymbolEditor::createMenuBar() {
@@ -1222,35 +1565,64 @@ void SymbolEditor::createMenuBar() {
     mb->setStyleSheet("QMenuBar { background-color: #2d2d30; color: #ccc; } "
                       "QMenuBar::item:selected { background-color: #3e3e42; }");
 
+    auto addMenuIconAction = [&](QMenu* menu, const QString& iconPath, const QString& text,
+                                 const QKeySequence& shortcut, auto slot) -> QAction* {
+        QAction* act = menu->addAction(getThemeIcon(iconPath), text, shortcut, this, slot);
+        act->setProperty("iconPath", iconPath);
+        return act;
+    };
+
     // --- File Menu ---
     QMenu* fileMenu = mb->addMenu("&File");
-    fileMenu->addAction(getThemeIcon(":/icons/tool_new.svg", false), "&New Symbol", QKeySequence::New, this, &SymbolEditor::onNewSymbol);
-    fileMenu->addAction(getThemeIcon(":/icons/tool_save.svg", false), "&Save", QKeySequence::Save, this, &SymbolEditor::onSave);
-    fileMenu->addAction(getThemeIcon(":/icons/tool_save_as.svg", false), "Save As...", QKeySequence(), this, &SymbolEditor::onExportVioSym);
-    fileMenu->addAction(getThemeIcon(":/icons/tool_gear.svg", false), "Save as Wizard Template...", QKeySequence(), this, &SymbolEditor::onWizardSaveTemplate);
-    fileMenu->addAction(getThemeIcon(":/icons/tool_refresh.svg"), "Refresh Libraries", QKeySequence::Refresh, this, &SymbolEditor::onRefreshLibraries);
+    addMenuIconAction(fileMenu, ":/icons/tool_new.svg", "&New Symbol", QKeySequence::New, &SymbolEditor::onNewSymbol);
+    addMenuIconAction(fileMenu, ":/icons/tool_save.svg", "&Save", QKeySequence::Save, &SymbolEditor::onSave);
+    addMenuIconAction(fileMenu, ":/icons/tool_save_as.svg", "Save As...", QKeySequence(), &SymbolEditor::onExportVioSym);
+    addMenuIconAction(fileMenu, ":/icons/tool_gear.svg", "Save as Wizard Template...", QKeySequence(), &SymbolEditor::onWizardSaveTemplate);
+    addMenuIconAction(fileMenu, ":/icons/tool_refresh.svg", "Refresh Libraries", QKeySequence::Refresh, &SymbolEditor::onRefreshLibraries);
     fileMenu->addSeparator();
-    fileMenu->addAction(getThemeIcon(":/icons/nav_schematic.svg", false), "&Place in Schematic", QKeySequence(), this, &SymbolEditor::onPlaceInSchematic);
+    addMenuIconAction(fileMenu, ":/icons/nav_schematic.svg", "&Place in Schematic", QKeySequence(), &SymbolEditor::onPlaceInSchematic);
     fileMenu->addSeparator();
     fileMenu->addAction("Close", QKeySequence::Close, this, &QWidget::close);
 
     // --- Edit Menu ---
     QMenu* editMenu = mb->addMenu("&Edit");
-    editMenu->addAction(m_undoStack->createUndoAction(this, "&Undo"));
-    editMenu->addAction(m_undoStack->createRedoAction(this, "&Redo"));
+    QAction* menuUndo = m_undoStack->createUndoAction(this, "&Undo");
+    menuUndo->setIcon(getThemeIcon(":/icons/undo.svg"));
+    menuUndo->setProperty("iconPath", ":/icons/undo.svg");
+    editMenu->addAction(menuUndo);
+    QAction* menuRedo = m_undoStack->createRedoAction(this, "&Redo");
+    menuRedo->setIcon(getThemeIcon(":/icons/redo.svg"));
+    menuRedo->setProperty("iconPath", ":/icons/redo.svg");
+    editMenu->addAction(menuRedo);
     editMenu->addSeparator();
-    editMenu->addAction(getThemeIcon(":/icons/tool_delete.svg"), "&Delete", QKeySequence::Delete, this, &SymbolEditor::onDelete);
+    addMenuIconAction(editMenu, ":/icons/tool_delete.svg", "&Delete", QKeySequence::Delete, &SymbolEditor::onDelete);
     QAction* selectAllAct = editMenu->addAction("Select &All");
     selectAllAct->setShortcut(QKeySequence::SelectAll);
     connect(selectAllAct, &QAction::triggered, this, [this]() {
         if (!m_canvas->scene()) return;
         for (auto* it : m_canvas->scene()->items()) it->setSelected(true);
     });
+    editMenu->addSeparator();
+    addMenuIconAction(editMenu, ":/icons/tool_pin.svg", "Pin &Array / Bus...", QKeySequence("Ctrl+Shift+P"), &SymbolEditor::onPinArrayDialog);
+    QAction* addUnitAct = editMenu->addAction("Add Symbol &Unit");
+    connect(addUnitAct, &QAction::triggered, this, &SymbolEditor::onAddSymbolUnit);
+    editMenu->addSeparator();
+    QMenu* alignMenu = editMenu->addMenu("Align && Distribute");
+    addMenuIconAction(alignMenu, ":/icons/tool_align_left.svg",   "Align Left",              QKeySequence(), &SymbolEditor::onAlignLeft);
+    addMenuIconAction(alignMenu, ":/icons/tool_align_right.svg",  "Align Right",             QKeySequence(), &SymbolEditor::onAlignRight);
+    addMenuIconAction(alignMenu, ":/icons/tool_align_top.svg",    "Align Top",               QKeySequence(), &SymbolEditor::onAlignTop);
+    addMenuIconAction(alignMenu, ":/icons/tool_align_bottom.svg", "Align Bottom",            QKeySequence(), &SymbolEditor::onAlignBottom);
+    alignMenu->addSeparator();
+    alignMenu->addAction("Align Center Horizontally", this, &SymbolEditor::onAlignCenterX);
+    alignMenu->addAction("Align Center Vertically",   this, &SymbolEditor::onAlignCenterY);
+    alignMenu->addSeparator();
+    addMenuIconAction(alignMenu, ":/icons/tool_distribute_h.svg", "Distribute Horizontally", QKeySequence(), &SymbolEditor::onDistributeH);
+    addMenuIconAction(alignMenu, ":/icons/tool_distribute_v.svg", "Distribute Vertically",   QKeySequence(), &SymbolEditor::onDistributeV);
 
     // --- AI Menu ---
     QMenu* aiMenu = mb->addMenu("&AI");
-    aiMenu->addAction(getThemeIcon(":/icons/ai_wizard.png", false), "Generate Pins from Datasheet Text...", QKeySequence(), this, &SymbolEditor::onAIDatasheetImport);
-    aiMenu->addAction(getThemeIcon(":/icons/tool_sheet.svg"), "Import SPICE Subcircuit...", QKeySequence(), this, &SymbolEditor::onImportSpiceSubcircuit);
+    addMenuIconAction(aiMenu, ":/icons/tool_ai_sparkle.svg", "Generate Pins from Datasheet Text...", QKeySequence(), &SymbolEditor::onAIDatasheetImport);
+    addMenuIconAction(aiMenu, ":/icons/tool_sheet.svg", "Import SPICE Subcircuit...", QKeySequence(), &SymbolEditor::onImportSpiceSubcircuit);
 
     // --- View Menu (The core request) ---
     QMenu* viewMenu = mb->addMenu("&View");
@@ -1350,7 +1722,7 @@ void SymbolEditor::createMenuBar() {
 void SymbolEditor::createToolBar() {
     m_toolbar = new QToolBar("Utilities", this);
     m_toolbar->setObjectName("TopToolbar");
-    m_toolbar->setIconSize(QSize(20, 20));
+    m_toolbar->setIconSize(QSize(18, 18));
     m_toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_toolbar->setMovable(false);
     m_toolbar->setStyleSheet(
@@ -1392,7 +1764,7 @@ void SymbolEditor::createToolBar() {
 
     m_leftToolbar = new QToolBar("Drawing Tools", this);
     m_leftToolbar->setOrientation(Qt::Vertical);
-    m_leftToolbar->setIconSize(QSize(22, 22));
+    m_leftToolbar->setIconSize(QSize(17, 17));
     m_leftToolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_leftToolbar->setMovable(false);
     m_leftToolbar->setObjectName("LeftToolBar");
@@ -1456,12 +1828,31 @@ void SymbolEditor::createToolBar() {
     addTool("Arc",     ":/icons/tool_arc.svg",     Arc,     "A");
     addTool("Polygon", ":/icons/tool_polygon.svg", Polygon, "G");
     addTool("Bezier",  ":/icons/tool_bezier.svg",  Bezier,  "B");
-    addTool("Pen",     ":/icons/tool_pen.svg",     Pen,     "Y");
+    addTool("Pen",     ":/icons/tool_pen.svg",     Pen,     "Shift+P");
     addTool("Image",   ":/icons/tool_image.svg",   SymbolEditor::Image,  "I");
     addTool("Text",    ":/icons/tool_text.svg",    Text,    "T");
     addTool("Erase",   ":/icons/tool_erase.svg",   Erase,   "E");
     // Anchor tool
     addTool("Anchor",  ":/icons/tool_anchor.svg",  Anchor,  "H");
+
+    auto addAlignAction = [&](const QString& name, const QString& objName, const QString& icon,
+                              auto slot, bool isDistribute) -> QAction* {
+        auto* act = new QAction(getThemeIcon(icon), name, this);
+        act->setObjectName(objName);
+        act->setProperty("iconPath", icon);
+        act->setToolTip(isDistribute ? (name + " (select 3+ items)") : (name + " (select 2+ items)"));
+        act->setEnabled(false);
+        connect(act, &QAction::triggered, this, slot);
+        if (isDistribute) m_distributeActions.append(act);
+        else              m_alignActions.append(act);
+        return act;
+    };
+    addAlignAction("Align Left",              "actAlignLeft",   ":/icons/tool_align_left.svg",   &SymbolEditor::onAlignLeft,   false);
+    addAlignAction("Align Right",             "actAlignRight",  ":/icons/tool_align_right.svg",  &SymbolEditor::onAlignRight,  false);
+    addAlignAction("Align Top",               "actAlignTop",    ":/icons/tool_align_top.svg",    &SymbolEditor::onAlignTop,    false);
+    addAlignAction("Align Bottom",            "actAlignBottom", ":/icons/tool_align_bottom.svg", &SymbolEditor::onAlignBottom, false);
+    addAlignAction("Distribute Horizontally", "actDistributeH", ":/icons/tool_distribute_h.svg", &SymbolEditor::onDistributeH, true);
+    addAlignAction("Distribute Vertically",   "actDistributeV", ":/icons/tool_distribute_v.svg", &SymbolEditor::onDistributeV, true);
 
     // ── Top toolbar ──────────────────────────────────────────────────────────
 
@@ -1489,7 +1880,7 @@ void SymbolEditor::createToolBar() {
     saveTplAction->setToolTip("Save current symbol as IC Wizard template");
     connect(saveTplAction, &QAction::triggered, this, &SymbolEditor::onWizardSaveTemplate);
 
-    QAction* runAction = addTopAction("Run Simulation", ":/icons/tool_run.png");
+    QAction* runAction = addTopAction("Run Simulation", ":/icons/tool_run.svg");
     runAction->setToolTip("Run spice simulation on current symbol (F5)");
     runAction->setShortcut(QKeySequence("F5"));
 
@@ -1556,51 +1947,330 @@ void SymbolEditor::createToolBar() {
     connect(flipV, &QAction::triggered, this, &SymbolEditor::onFlipV);
     this->addAction(flipV);
 
-    auto* srcAct = addTopAction("Run SRC", ":/icons/tool_src.png");
+    auto* srcAct = addTopAction("Run SRC", ":/icons/tool_src.svg");
     srcAct->setToolTip("Run Symbol Rule Checker (F7)");
     srcAct->setShortcut(QKeySequence("F7"));
     connect(srcAct, &QAction::triggered, this, &SymbolEditor::onRunSRC);
 
 }
 
-void SymbolEditor::createStatusBar() {
-    m_statusBar->setStyleSheet(
-        "QStatusBar {"
-        "  background-color: #3f3f46;"
-        "  color: white;"
-        "  font-size: 11px;"
-        "  padding: 0px 8px;"
-        "  border: none;"
-        "  min-height: 22px;"
-        "  max-height: 22px;"
-        "}"
-        "QStatusBar QLabel {"
-        "  color: white;"
-        "  font-size: 11px;"
-        "}"
-    );
+void SymbolEditor::setupCanvasHud() {
+    if (!m_canvas || !m_canvas->viewport()) return;
+    m_canvas->viewport()->installEventFilter(this);
 
-    m_coordLabel = new QLabel("X: 0.00  Y: 0.00 mm");
-    m_coordLabel->setMinimumWidth(200);
-    m_statusBar->addWidget(m_coordLabel);
+    // Top-left floating symbol badge
+    m_canvasHudTop = new QFrame(m_canvas->viewport());
+    m_canvasHudTop->setObjectName("canvasHudTop");
+    auto* topLay = new QHBoxLayout(m_canvasHudTop);
+    topLay->setContentsMargins(10, 5, 10, 5);
+    topLay->setSpacing(8);
 
-    m_statusBar->addPermanentWidget(new QLabel(" Unit: "));
-    auto* unitCombo = new QComboBox();
-    unitCombo->addItems({"mm", "mil", "in"});
-    if (auto* theme = ThemeManager::theme(); theme && theme->type() != PCBTheme::Light) {
-        unitCombo->setStyleSheet("QComboBox { background: #1e1e1e; color: white; border: 1px solid #3c3c3c; font-size: 10px; height: 18px; }");
+    m_hudSymTitle = new QLabel("Untitled", m_canvasHudTop);
+    m_hudSymTitle->setObjectName("hudSymTitle");
+    m_hudSymMeta = new QLabel("0 Pins", m_canvasHudTop);
+    m_hudSymMeta->setObjectName("hudSymMeta");
+    m_hudSrcBadge = new QLabel("✓ Ready", m_canvasHudTop);
+    m_hudSrcBadge->setObjectName("hudSrcOk");
+
+    m_unitCombo = new QComboBox(m_canvasHudTop);
+    m_unitCombo->setObjectName("hudUnitCombo");
+    m_unitCombo->setToolTip("Switch active symbol unit (All Units / Unit A / Unit B ...)");
+    m_unitCombo->addItem("All Units", 0);
+    m_unitCombo->addItem("Unit A", 1);
+    m_unitCombo->setCurrentIndex(1);
+    connect(m_unitCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, &SymbolEditor::onUnitChanged);
+
+    m_hudAddUnitBtn = new QPushButton("+", m_canvasHudTop);
+    m_hudAddUnitBtn->setObjectName("hudAddUnitBtn");
+    m_hudAddUnitBtn->setToolTip("Add a new unit (e.g. Unit B, Unit C) to this multi-unit symbol");
+    m_hudAddUnitBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_hudAddUnitBtn, &QPushButton::clicked, this, &SymbolEditor::onAddSymbolUnit);
+
+    topLay->addWidget(m_hudSymTitle);
+    topLay->addWidget(m_hudSymMeta);
+    topLay->addWidget(m_unitCombo);
+    topLay->addWidget(m_hudAddUnitBtn);
+    topLay->addWidget(m_hudSrcBadge);
+    m_canvasHudTop->adjustSize();
+    m_canvasHudTop->show();
+
+    // Bottom-right floating viewport controls
+    m_canvasHudBottom = new QFrame(m_canvas->viewport());
+    m_canvasHudBottom->setObjectName("canvasHudBottom");
+    auto* botLay = new QHBoxLayout(m_canvasHudBottom);
+    botLay->setContentsMargins(6, 4, 6, 4);
+    botLay->setSpacing(2);
+
+    auto* zOutBtn = new QPushButton("-", m_canvasHudBottom);
+    zOutBtn->setToolTip("Zoom Out");
+    zOutBtn->setCursor(Qt::PointingHandCursor);
+    connect(zOutBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomOut);
+
+    m_hudZoomBtn = new QPushButton("150%", m_canvasHudBottom);
+    m_hudZoomBtn->setObjectName("hudZoomBtn");
+    m_hudZoomBtn->setToolTip("Zoom Level — Click to Fit Symbol");
+    m_hudZoomBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_hudZoomBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomFit);
+    auto* zFitBtn = m_hudZoomBtn;
+
+    auto* zInBtn = new QPushButton("+", m_canvasHudBottom);
+    zInBtn->setToolTip("Zoom In");
+    zInBtn->setCursor(Qt::PointingHandCursor);
+    connect(zInBtn, &QPushButton::clicked, this, &SymbolEditor::onZoomIn);
+
+    m_hudGridBtn = new QPushButton("Dots", m_canvasHudBottom);
+    m_hudGridBtn->setToolTip("Toggle Grid Style (Dots / Lines)");
+    m_hudGridBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_hudGridBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_canvas) return;
+        const bool toLines = (m_canvas->gridStyle() == SymbolEditorView::Dots);
+        m_canvas->setGridStyle(toLines ? SymbolEditorView::Lines : SymbolEditorView::Dots);
+        const QString lbl = toLines ? "Lines" : "Dots";
+        if (m_hudGridBtn)     m_hudGridBtn->setText(lbl);
+        if (m_tbGridStyleBtn) m_tbGridStyleBtn->setText(lbl);
+    });
+
+    auto* ctrBtn = new QPushButton("0,0", m_canvasHudBottom);
+    ctrBtn->setToolTip("Center Symbol at Origin (0, 0)");
+    ctrBtn->setCursor(Qt::PointingHandCursor);
+    connect(ctrBtn, &QPushButton::clicked, this, &SymbolEditor::onCenterSymbolAtOrigin);
+
+    botLay->addWidget(zOutBtn);
+    botLay->addWidget(zFitBtn);
+    botLay->addWidget(zInBtn);
+    botLay->addWidget(m_hudGridBtn);
+    botLay->addWidget(ctrBtn);
+    m_canvasHudBottom->adjustSize();
+    m_canvasHudBottom->show();
+
+    // Bottom-left floating Align & Distribute toolbar strip
+    m_canvasHudAlign = new QFrame(m_canvas->viewport());
+    m_canvasHudAlign->setObjectName("canvasHudAlign");
+    auto* alignLay = new QHBoxLayout(m_canvasHudAlign);
+    alignLay->setContentsMargins(5, 3, 5, 3);
+    alignLay->setSpacing(2);
+    auto addHudBtn = [&](QAction* act) {
+        auto* tb = new QToolButton(m_canvasHudAlign);
+        tb->setDefaultAction(act);
+        tb->setIconSize(QSize(17, 17));
+        tb->setAutoRaise(true);
+        tb->setCursor(Qt::PointingHandCursor);
+        alignLay->addWidget(tb);
+    };
+    for (QAction* act : m_alignActions) addHudBtn(act);
+    for (QAction* act : m_distributeActions) addHudBtn(act);
+    m_canvasHudAlign->adjustSize();
+    m_canvasHudAlign->hide();
+
+    auto attachShadow = [](QWidget* w) {
+        auto* fx = new QGraphicsDropShadowEffect(w);
+        fx->setBlurRadius(14);
+        fx->setOffset(0, 3);
+        fx->setColor(QColor(0, 0, 0, 68));
+        w->setGraphicsEffect(fx);
+    };
+    attachShadow(m_canvasHudTop);
+    attachShadow(m_canvasHudBottom);
+    attachShadow(m_canvasHudAlign);
+
+    connect(m_canvas, &SymbolEditorView::zoomChanged, this, &SymbolEditor::updateZoomHud);
+    updateZoomHud(m_canvas->zoomPercent());
+    repositionCanvasHud();
+}
+
+void SymbolEditor::updateZoomHud(double percent) {
+    if (!m_hudZoomBtn) return;
+    m_hudZoomBtn->setText(QString("%1%").arg(qMax(1, qRound(percent))));
+    repositionCanvasHud();
+}
+
+void SymbolEditor::repositionCanvasHud() {
+    if (!m_canvas || !m_canvas->viewport()) return;
+    const QSize vp = m_canvas->viewport()->size();
+    if (m_canvasHudTop) {
+        m_canvasHudTop->adjustSize();
+        m_canvasHudTop->move(38, 30);
+        m_canvasHudTop->raise();
     }
+    if (m_canvasHudBottom) {
+        m_canvasHudBottom->adjustSize();
+        m_canvasHudBottom->move(qMax(38, vp.width() - m_canvasHudBottom->width() - 12),
+                                qMax(30, vp.height() - m_canvasHudBottom->height() - 12));
+        m_canvasHudBottom->raise();
+    }
+    if (m_canvasHudAlign) {
+        m_canvasHudAlign->adjustSize();
+        m_canvasHudAlign->move(38, qMax(30, vp.height() - m_canvasHudAlign->height() - 12));
+        m_canvasHudAlign->raise();
+    }
+}
+
+void SymbolEditor::updateCanvasHudInfo() {
+    if (!m_canvasHudTop) return;
+    int pinCount = 0;
+    for (const auto& pr : m_symbol.primitives()) {
+        if (pr.type == SymbolPrimitive::Pin) ++pinCount;
+    }
+    if (m_hudSymTitle) {
+        m_hudSymTitle->setText(m_symbol.name().isEmpty() ? "Untitled" : m_symbol.name());
+    }
+    if (m_hudSymMeta) {
+        const QString cat = m_symbol.category().isEmpty() ? "Symbol" : m_symbol.category();
+        m_hudSymMeta->setText(QString("•  %1  •  %2 Pin%3").arg(cat).arg(pinCount).arg(pinCount == 1 ? "" : "s"));
+    }
+    repositionCanvasHud();
+}
+
+bool SymbolEditor::eventFilter(QObject* watched, QEvent* event) {
+    if (m_canvas && watched == m_canvas->viewport() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        repositionCanvasHud();
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void SymbolEditor::onCenterSymbolAtOrigin() {
+    SymbolDefinition oldDef = symbolDefinition();
+    if (oldDef.primitives().isEmpty()) return;
+    const QRectF bounds = oldDef.boundingRect();
+    if (!bounds.isValid() || bounds.isEmpty()) return;
+
+    const qreal grid = (m_canvas && m_canvas->gridSize() > 0.0) ? m_canvas->gridSize() : 10.0;
+    const QPointF center = bounds.center();
+    const qreal dx = -std::round(center.x() / grid) * grid;
+    const qreal dy = -std::round(center.y() / grid) * grid;
+    if (std::abs(dx) < 1e-6 && std::abs(dy) < 1e-6) {
+        if (statusBar()) statusBar()->showMessage("Symbol is already centered on origin (0, 0)", 2000);
+        return;
+    }
+
+    SymbolDefinition newDef = oldDef;
+    for (auto& pr : newDef.primitives()) {
+        auto shiftKey = [&](const char* kx, const char* ky) {
+            if (pr.data.contains(kx)) pr.data[kx] = pr.data[kx].toDouble() + dx;
+            if (pr.data.contains(ky)) pr.data[ky] = pr.data[ky].toDouble() + dy;
+        };
+        shiftKey("x", "y");
+        shiftKey("x1", "y1");
+        shiftKey("x2", "y2");
+        shiftKey("x3", "y3");
+        shiftKey("x4", "y4");
+        shiftKey("centerX", "centerY");
+        shiftKey("cx", "cy");
+        if (pr.data.contains("points") && pr.data["points"].isArray()) {
+            QJsonArray pts = pr.data["points"].toArray();
+            QJsonArray shifted;
+            for (const auto& v : pts) {
+                QJsonObject o = v.toObject();
+                o["x"] = o["x"].toDouble() + dx;
+                o["y"] = o["y"].toDouble() + dy;
+                shifted.append(o);
+            }
+            pr.data["points"] = shifted;
+        }
+    }
+    if (m_undoStack) {
+        m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Center Symbol at Origin"));
+    } else {
+        applySymbolDefinition(newDef);
+    }
+    onZoomFit();
+    if (statusBar()) statusBar()->showMessage("Centered symbol at origin (0, 0)", 2500);
+}
+
+void SymbolEditor::onPinArrayDialog() {
+    SymbolDefinition oldDef = symbolDefinition();
+    int maxPin = 0;
+    for (const auto& pr : oldDef.primitives()) {
+        if (pr.type == SymbolPrimitive::Pin) {
+            maxPin = qMax(maxPin, pr.data["number"].toInt());
+        }
+    }
+    const qreal grid = (m_canvas && m_canvas->gridSize() > 0.0) ? m_canvas->gridSize() : 15.0;
+    QPointF anchor(-90.0, -45.0);
+    const QRectF b = oldDef.boundingRect();
+    if (b.isValid() && !b.isEmpty()) {
+        const qreal ax = std::floor((b.left() - 2.0 * grid) / grid) * grid;
+        const qreal ay = std::round(b.top() / grid) * grid;
+        anchor = QPointF(ax, ay);
+    }
+
+    PinArrayDialog dlg(maxPin + 1, grid, oldDef.unitCount(), m_currentUnit, anchor, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    const QList<SymbolPrimitive> pins = dlg.generatedPins();
+    if (pins.isEmpty()) return;
+
+    SymbolDefinition newDef = oldDef;
+    for (const auto& pin : pins) {
+        newDef.addPrimitive(pin);
+    }
+    if (m_undoStack) {
+        m_undoStack->push(new UpdateSymbolCommand(
+            this, oldDef, newDef, QString("Generate Pin Array (%1 pins)").arg(pins.size())));
+    } else {
+        applySymbolDefinition(newDef);
+    }
+    onZoomFit();
+    if (statusBar()) {
+        statusBar()->showMessage(QString("Generated %1 pins (%2)").arg(pins.size()).arg(dlg.config().side), 3000);
+    }
+}
+
+void SymbolEditor::onAddSymbolUnit() {
+    SymbolDefinition oldDef = symbolDefinition();
+    SymbolDefinition newDef = oldDef;
+    const int nextUnit = qMin(26, oldDef.unitCount() + 1);
+    if (nextUnit == oldDef.unitCount()) {
+        if (statusBar()) statusBar()->showMessage("Maximum 26 units (A-Z) reached", 2500);
+        return;
+    }
+    newDef.setUnitCount(nextUnit);
+    m_currentUnit = nextUnit;
+    if (m_undoStack) {
+        m_undoStack->push(new UpdateSymbolCommand(
+            this, oldDef, newDef, QString("Add Unit %1").arg(QChar('A' + nextUnit - 1))));
+    } else {
+        applySymbolDefinition(newDef);
+    }
+    if (statusBar()) {
+        statusBar()->showMessage(
+            QString("Added Unit %1 (%2 units total)").arg(QChar('A' + nextUnit - 1)).arg(nextUnit), 2500);
+    }
+}
+
+void SymbolEditor::createStatusBar() {
+    m_statusBar->setSizeGripEnabled(false);
+
+    m_toolStatusLabel = new QLabel("Tool: Select", this);
+    m_toolStatusLabel->setObjectName("statusPill");
+    m_statusBar->addPermanentWidget(m_toolStatusLabel);
+
+    m_statsLabel = new QLabel("0 Pins  •  0 Primitives", this);
+    m_statsLabel->setObjectName("statusAccentPill");
+    m_statusBar->addPermanentWidget(m_statsLabel);
+
+    m_coordLabel = new QLabel("X: 0.00  Y: 0.00 mm", this);
+    m_coordLabel->setObjectName("statusPill");
+    m_coordLabel->setMinimumWidth(168);
+    m_coordLabel->setAlignment(Qt::AlignCenter);
+    m_statusBar->addPermanentWidget(m_coordLabel);
+
+    auto* unitLbl = new QLabel("Unit:", this);
+    m_statusBar->addPermanentWidget(unitLbl);
+    auto* unitCombo = new QComboBox(this);
+    unitCombo->addItems({"mm", "mil", "in"});
     connect(unitCombo, &QComboBox::currentTextChanged, this, [this](const QString& unit) {
         m_canvas->setProperty("currentUnit", unit);
         updateCoordinates(m_canvas->mapToScene(m_canvas->mapFromGlobal(QCursor::pos())));
     });
     m_statusBar->addPermanentWidget(unitCombo);
 
-    m_statusBar->addPermanentWidget(new QLabel("  ⊞ "));
-    m_gridLabel = new QLabel("Grid: 15.0");
+    m_gridLabel = new QLabel("Grid: 15.0", this);
+    m_gridLabel->setObjectName("statusPill");
     m_statusBar->addPermanentWidget(m_gridLabel);
-    
-    m_statusBar->showMessage("Ready", 3000);
+
+    m_statusBar->showMessage("Ready");
 }
 
 void SymbolEditor::updateCoordinates(QPointF pos) {
@@ -1942,6 +2612,15 @@ void SymbolEditor::onToolSelected() {
     }
     
     m_canvas->setCurrentTool(static_cast<int>(tool));
+    if (m_toolStatusLabel) {
+        static const char* kToolNames[] = {
+            "Select", "Line", "Rect", "Circle", "Arc", "Text", "Pin",
+            "Polygon", "Erase", "Zoom Area", "Anchor", "Bezier", "Image", "Pen"
+        };
+        const int ti = static_cast<int>(tool);
+        const char* tname = (ti >= 0 && ti < 14) ? kToolNames[ti] : "Select";
+        m_toolStatusLabel->setText(QString("Tool: %1").arg(tname));
+    }
     m_canvas->setDragMode(tool == Select ? QGraphicsView::RubberBandDrag
                                          : QGraphicsView::NoDrag);
     m_canvas->m_polyPoints.clear();
@@ -2209,6 +2888,7 @@ void SymbolEditor::onExportVioSym() {
     file.write(doc.toJson(QJsonDocument::Indented));
     file.close();
 
+    m_symbol = def;
     SymbolLibraryManager::instance().reloadUserLibraries();
     if (m_libraryBrowser) m_libraryBrowser->populateLibraryTree();
     statusBar()->showMessage("Exported symbol to " + path, 4000);
@@ -2387,157 +3067,204 @@ void SymbolEditor::onFlipV() {
 //  SymbolEditor – Align / Distribute
 // ─────────────────────────────────────────────────────────────────────────────
 
+namespace {
+QRectF itemAlignRect(QGraphicsItem* item, const SymbolDefinition& def, int idx) {
+    if (idx >= 0 && idx < def.primitives().size()) {
+        const auto& prim = def.primitives().at(idx);
+        if (prim.type == Flux::Model::SymbolPrimitive::Pin) {
+            const qreal px = prim.data.value("x").toDouble();
+            const qreal py = prim.data.value("y").toDouble();
+            return QRectF(px, py, 0.0, 0.0);
+        }
+    }
+    return item ? item->sceneBoundingRect() : QRectF();
+}
+} // namespace
+
 void SymbolEditor::onAlignLeft() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
 
-    qreal minX = 1e9;
-    for (auto* item : selected) minX = qMin(minX, item->sceneBoundingRect().left());
-
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
-
+    qreal minX = 1e9;
+    for (auto* item : selected) {
+        minX = qMin(minX, itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item)).left());
+    }
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dx = minX - item->sceneBoundingRect().left();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, dx, 0.0);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dx = minX - itemAlignRect(item, oldDef, idx).left();
+            translatePrimitive(newDef.primitives()[idx], dx, 0.0);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Align Left"));
+    if (statusBar()) statusBar()->showMessage(QString("Aligned %1 items Left").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onAlignRight() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    qreal maxX = -1e9;
-    for (auto* item : selected) maxX = qMax(maxX, item->sceneBoundingRect().right());
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal maxX = -1e9;
+    for (auto* item : selected) {
+        maxX = qMax(maxX, itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item)).right());
+    }
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dx = maxX - item->sceneBoundingRect().right();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, dx, 0.0);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dx = maxX - itemAlignRect(item, oldDef, idx).right();
+            translatePrimitive(newDef.primitives()[idx], dx, 0.0);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Align Right"));
+    if (statusBar()) statusBar()->showMessage(QString("Aligned %1 items Right").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onAlignTop() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    qreal minY = 1e9;
-    for (auto* item : selected) minY = qMin(minY, item->sceneBoundingRect().top());
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal minY = 1e9;
+    for (auto* item : selected) {
+        minY = qMin(minY, itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item)).top());
+    }
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dy = minY - item->sceneBoundingRect().top();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, 0.0, dy);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dy = minY - itemAlignRect(item, oldDef, idx).top();
+            translatePrimitive(newDef.primitives()[idx], 0.0, dy);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Align Top"));
+    if (statusBar()) statusBar()->showMessage(QString("Aligned %1 items Top").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onAlignBottom() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    qreal maxY = -1e9;
-    for (auto* item : selected) maxY = qMax(maxY, item->sceneBoundingRect().bottom());
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal maxY = -1e9;
+    for (auto* item : selected) {
+        maxY = qMax(maxY, itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item)).bottom());
+    }
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dy = maxY - item->sceneBoundingRect().bottom();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, 0.0, dy);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dy = maxY - itemAlignRect(item, oldDef, idx).bottom();
+            translatePrimitive(newDef.primitives()[idx], 0.0, dy);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Align Bottom"));
+    if (statusBar()) statusBar()->showMessage(QString("Aligned %1 items Bottom").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onAlignCenterX() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    QRectF bbox;
-    for (auto* item : selected) bbox = bbox.united(item->sceneBoundingRect());
-    qreal centerX = bbox.center().x();
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal minX = 1e9, maxX = -1e9;
+    for (auto* item : selected) {
+        const QRectF r = itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item));
+        minX = qMin(minX, r.left());
+        maxX = qMax(maxX, r.right());
+    }
+    const qreal centerX = 0.5 * (minX + maxX);
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dx = centerX - item->sceneBoundingRect().center().x();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, dx, 0.0);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dx = centerX - itemAlignRect(item, oldDef, idx).center().x();
+            translatePrimitive(newDef.primitives()[idx], dx, 0.0);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Center X"));
 }
 
 void SymbolEditor::onAlignCenterY() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
-    QRectF bbox;
-    for (auto* item : selected) bbox = bbox.united(item->sceneBoundingRect());
-    qreal centerY = bbox.center().y();
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    qreal minY = 1e9, maxY = -1e9;
+    for (auto* item : selected) {
+        const QRectF r = itemAlignRect(item, oldDef, m_canvas->primitiveIndex(item));
+        minY = qMin(minY, r.top());
+        maxY = qMax(maxY, r.bottom());
+    }
+    const qreal centerY = 0.5 * (minY + maxY);
     for (QGraphicsItem* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            qreal dy = centerY - item->sceneBoundingRect().center().y();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, 0.0, dy);
+        const int idx = m_canvas->primitiveIndex(item);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dy = centerY - itemAlignRect(item, oldDef, idx).center().y();
+            translatePrimitive(newDef.primitives()[idx], 0.0, dy);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Center Y"));
 }
 
 void SymbolEditor::onDistributeH() {
+    if (!m_canvas || !m_canvas->scene()) return;
     QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 3) return;
-    std::sort(selected.begin(), selected.end(), [](auto* a, auto* b){ return a->sceneBoundingRect().center().x() < b->sceneBoundingRect().center().x(); });
-    qreal firstX = selected.first()->sceneBoundingRect().center().x();
-    qreal lastX = selected.last()->sceneBoundingRect().center().x();
-    qreal step = (lastX - firstX) / (selected.size() - 1);
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    std::sort(selected.begin(), selected.end(), [&](auto* a, auto* b) {
+        return itemAlignRect(a, oldDef, m_canvas->primitiveIndex(a)).center().x()
+             < itemAlignRect(b, oldDef, m_canvas->primitiveIndex(b)).center().x();
+    });
+    const qreal firstX = itemAlignRect(selected.first(), oldDef, m_canvas->primitiveIndex(selected.first())).center().x();
+    const qreal lastX  = itemAlignRect(selected.last(),  oldDef, m_canvas->primitiveIndex(selected.last())).center().x();
+    const qreal step   = (lastX - firstX) / (selected.size() - 1);
     for (int i = 1; i < selected.size() - 1; ++i) {
-        int idx = m_canvas->primitiveIndex(selected[i]);
-        if (idx != -1) {
-            qreal dx = (firstX + i * step) - selected[i]->sceneBoundingRect().center().x();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, dx, 0.0);
+        const int idx = m_canvas->primitiveIndex(selected[i]);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dx = (firstX + i * step) - itemAlignRect(selected[i], oldDef, idx).center().x();
+            translatePrimitive(newDef.primitives()[idx], dx, 0.0);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Distribute H"));
+    if (statusBar()) statusBar()->showMessage(QString("Distributed %1 items horizontally").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onDistributeV() {
+    if (!m_canvas || !m_canvas->scene()) return;
     QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 3) return;
-    std::sort(selected.begin(), selected.end(), [](auto* a, auto* b){ return a->sceneBoundingRect().center().y() < b->sceneBoundingRect().center().y(); });
-    qreal firstY = selected.first()->sceneBoundingRect().center().y();
-    qreal lastY = selected.last()->sceneBoundingRect().center().y();
-    qreal step = (lastY - firstY) / (selected.size() - 1);
+
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    std::sort(selected.begin(), selected.end(), [&](auto* a, auto* b) {
+        return itemAlignRect(a, oldDef, m_canvas->primitiveIndex(a)).center().y()
+             < itemAlignRect(b, oldDef, m_canvas->primitiveIndex(b)).center().y();
+    });
+    const qreal firstY = itemAlignRect(selected.first(), oldDef, m_canvas->primitiveIndex(selected.first())).center().y();
+    const qreal lastY  = itemAlignRect(selected.last(),  oldDef, m_canvas->primitiveIndex(selected.last())).center().y();
+    const qreal step   = (lastY - firstY) / (selected.size() - 1);
     for (int i = 1; i < selected.size() - 1; ++i) {
-        int idx = m_canvas->primitiveIndex(selected[i]);
-        if (idx != -1) {
-            qreal dy = (firstY + i * step) - selected[i]->sceneBoundingRect().center().y();
-            SymbolPrimitive& prim = newDef.primitives()[idx];
-            translatePrimitive(prim, 0.0, dy);
+        const int idx = m_canvas->primitiveIndex(selected[i]);
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const qreal dy = (firstY + i * step) - itemAlignRect(selected[i], oldDef, idx).center().y();
+            translatePrimitive(newDef.primitives()[idx], 0.0, dy);
         }
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Distribute V"));
+    if (statusBar()) statusBar()->showMessage(QString("Distributed %1 items vertically").arg(selected.size()), 2000);
 }
 
 void SymbolEditor::onMatchSpacing() {
@@ -3150,12 +3877,16 @@ void SymbolEditor::onZoomFit() {
     if (bounds.isNull()) return;
     bounds.adjust(-20, -20, 20, 20);
     m_canvas->fitInView(bounds, Qt::KeepAspectRatio);
+    m_canvas->notifyZoomChanged();
 }
 void SymbolEditor::onZoomSelection() {
     if (!m_canvas || !m_canvas->scene()) return;
     QRectF bounds;
     for (auto* item : m_canvas->scene()->selectedItems()) bounds = bounds.united(item->sceneBoundingRect());
-    if (!bounds.isNull()) m_canvas->fitInView(bounds.adjusted(-10,-10,10,10), Qt::KeepAspectRatio);
+    if (!bounds.isNull()) {
+        m_canvas->fitInView(bounds.adjusted(-10,-10,10,10), Qt::KeepAspectRatio);
+        m_canvas->notifyZoomChanged();
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3199,6 +3930,14 @@ void SymbolEditor::onSelectionChanged() {
         }
     }
     
+    const int selCount = (m_canvas && m_canvas->scene()) ? m_canvas->scene()->selectedItems().size() : 0;
+    for (QAction* a : m_alignActions)      if (a) a->setEnabled(selCount >= 2);
+    for (QAction* a : m_distributeActions) if (a) a->setEnabled(selCount >= 3);
+    if (m_canvasHudAlign) {
+        m_canvasHudAlign->setVisible(selCount >= 2);
+        if (selCount >= 2) repositionCanvasHud();
+    }
+
     updatePropertiesPanel();
     if (m_canvas) m_canvas->updateResizeHandles();
 }
@@ -3422,7 +4161,15 @@ void SymbolEditor::onPropertyChanged(const QString& name, const QVariant& value)
 
             const QString dataKey = keyMap.value(key, key);
 
-            if (dataKey == "unit") {
+            if (dataKey == "pinModes") {
+                if (value.typeId() == QMetaType::QJsonArray) {
+                    prim.data["pinModes"] = value.toJsonArray();
+                } else {
+                    PinModesDialog dlg(prim.data.value("pinModes").toArray(), this);
+                    if (dlg.exec() != QDialog::Accepted) return;
+                    prim.data["pinModes"] = dlg.results();
+                }
+            } else if (dataKey == "unit") {
                 prim.setUnit(value.toInt());
             } else if (dataKey == "bodyStyle") {
                 if (value.typeId() == QMetaType::QString) {
@@ -3648,15 +4395,21 @@ void SymbolEditor::closeEvent(QCloseEvent* event) {
     const QString btnPressed = isDark ? "#52525b" : "#e2e8f0";
     const QString border = isDark ? "#52525b" : "#cbd5e1";
     const QString fg = isDark ? "#e4e4e7" : "#1e293b";
-    const bool metadataDirty =
-        (m_symbol.name() != m_nameEdit->text()) ||
-        (m_symbol.description() != m_descriptionEdit->text()) ||
-        (m_symbol.category() != m_categoryCombo->currentText()) ||
-        (m_symbol.referencePrefix() != m_prefixEdit->text()) ||
-        (m_symbol.modelSource() != m_modelSourceCombo->currentData().toString()) ||
-        (m_symbol.modelPath() != m_modelPathEdit->text()) ||
-        (m_symbol.modelName() != m_modelNameEdit->text());
-    const bool hasUnsavedChanges = (m_undoStack && !m_undoStack->isClean()) || metadataDirty;
+    auto isMetadataDirty = [&]() -> bool {
+        return (m_nameEdit && m_symbol.name() != m_nameEdit->text()) ||
+               (m_descriptionEdit && m_symbol.description() != m_descriptionEdit->text()) ||
+               (m_categoryCombo && m_symbol.category() != m_categoryCombo->currentText()) ||
+               (m_prefixEdit && m_symbol.referencePrefix() != m_prefixEdit->text()) ||
+               (m_footprintEdit && m_symbol.defaultFootprint() != m_footprintEdit->text()) ||
+               (m_modelSourceCombo && m_symbol.modelSource() != m_modelSourceCombo->currentData().toString()) ||
+               (m_modelPathEdit && m_symbol.modelPath() != m_modelPathEdit->text()) ||
+               (m_modelNameEdit && m_symbol.modelName() != m_modelNameEdit->text()) ||
+               (m_spiceSubcircuitEdit && m_symbol.spiceSubcircuitCode() != m_spiceSubcircuitEdit->toPlainText().trimmed());
+    };
+    auto isDocumentDirty = [&]() -> bool {
+        return (m_undoStack && !m_undoStack->isClean()) || isMetadataDirty();
+    };
+    const bool hasUnsavedChanges = isDocumentDirty();
     if (hasUnsavedChanges) {
         QMessageBox msg(this);
         msg.setWindowTitle("Unsaved Changes");
@@ -3676,11 +4429,11 @@ void SymbolEditor::closeEvent(QCloseEvent* event) {
         QAbstractButton* clicked = msg.clickedButton();
         if (clicked == saveAsBtn) {
             onExportVioSym();
-            if (m_undoStack->isClean()) event->accept();
+            if (!isDocumentDirty()) event->accept();
             else event->ignore();
         } else if (clicked == saveLibBtn) {
             onSaveToLibrary();
-            if (m_undoStack->isClean()) event->accept();
+            if (!isDocumentDirty()) event->accept();
             else event->ignore();
         } else if (clicked == discardBtn) {
             event->accept();
@@ -3723,7 +4476,7 @@ void SymbolEditor::onCanvasContextMenu(const QPoint& pos) {
             item->setSelected(true);
         }
         menu.addAction(getThemeIcon(":/icons/tool_duplicate.svg"), "Duplicate", this, &SymbolEditor::onDuplicate);
-        menu.addAction(getThemeIcon(":/icons/undo.svg"), "Copy", this, &SymbolEditor::onCopy);
+        menu.addAction(getThemeIcon(":/icons/tool_copy.svg"), "Copy", this, &SymbolEditor::onCopy);
         menu.addSeparator();
         menu.addAction(getThemeIcon(":/icons/tool_rotate.svg"), "Rotate 90° CW", this, &SymbolEditor::onRotateCW);
         menu.addAction(getThemeIcon(":/icons/tool_rotate_ccw.svg"), "Rotate 90° CCW", this, &SymbolEditor::onRotateCCW);
@@ -3740,13 +4493,13 @@ void SymbolEditor::onCanvasContextMenu(const QPoint& pos) {
         menu.addAction(getThemeIcon(":/icons/tool_delete.svg"), "Delete", this, &SymbolEditor::onDelete);
     } else {
         // Empty space context menu
-        menu.addAction(getThemeIcon(":/icons/toolbar_new.png"), "New Symbol", this, &SymbolEditor::onNewSymbol);
-        menu.addAction(getThemeIcon(":/icons/check.svg"), "Save to Library", this, &SymbolEditor::onSaveToLibrary);
-        menu.addAction(getThemeIcon(":/icons/toolbar_file.png"), "Save As...", this, &SymbolEditor::onExportVioSym);
-        menu.addAction(getThemeIcon(":/icons/schematic_editor.png"), "Place in Schematic", this, &SymbolEditor::onPlaceInSchematic);
+        menu.addAction(getThemeIcon(":/icons/tool_new.svg"), "New Symbol", this, &SymbolEditor::onNewSymbol);
+        menu.addAction(getThemeIcon(":/icons/tool_save.svg"), "Save to Library", this, &SymbolEditor::onSaveToLibrary);
+        menu.addAction(getThemeIcon(":/icons/tool_save_as.svg"), "Save As...", this, &SymbolEditor::onExportVioSym);
+        menu.addAction(getThemeIcon(":/icons/nav_schematic.svg"), "Place in Schematic", this, &SymbolEditor::onPlaceInSchematic);
         
         menu.addSeparator();
-        menu.addAction(getThemeIcon(":/icons/redo.svg"), "Paste", this, &SymbolEditor::onPaste);
+        menu.addAction(getThemeIcon(":/icons/tool_paste.svg"), "Paste", this, &SymbolEditor::onPaste);
         menu.addAction("Select All", QKeySequence::SelectAll, [this](){ 
             for (auto* it : m_canvas->scene()->items()) it->setSelected(true); 
         });
@@ -3781,7 +4534,7 @@ void SymbolEditor::onCanvasContextMenu(const QPoint& pos) {
         });
         addMenu->addSeparator();
         addMenu->addAction(getThemeIcon(":/icons/tool_anchor.svg"), "Set Anchor Point", [this]() { if (auto* a = m_toolActions.value("Anchor")) a->trigger(); });
-        addMenu->addAction(getThemeIcon(":/icons/toolbar_refresh.png"), "Import Image", this, &SymbolEditor::onImportImage);
+        addMenu->addAction(getThemeIcon(":/icons/tool_image.svg"), "Import Image", this, &SymbolEditor::onImportImage);
 
         menu.addSeparator();
         QAction* snapAct = menu.addAction(getThemeIcon(":/icons/snap_grid.svg"), "Magnet Pull (Snapping)");

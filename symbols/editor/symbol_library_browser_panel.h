@@ -11,6 +11,8 @@
 #include <QTreeWidget>
 #include <QGraphicsView>
 #include <QGraphicsScene>
+#include <QLabel>
+#include <QPushButton>
 
 class SymbolEditor;
 
@@ -41,6 +43,10 @@ private:
     QIcon getThemeIcon(const QString& path, bool tinted = true);
 
     SymbolEditor* m_editor = nullptr;
+    QLabel* m_countBadge = nullptr;
+    QPushButton* m_expandToggleBtn = nullptr;
+    QLabel* m_previewHeader = nullptr;
+    bool m_allExpanded = true;
     QLineEdit* m_libSearchEdit = nullptr;
     QTreeWidget* m_libraryTree = nullptr;
     QGraphicsView* m_libPreviewView = nullptr;

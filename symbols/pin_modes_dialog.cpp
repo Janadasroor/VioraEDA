@@ -4,6 +4,7 @@
  */
 
 #include "pin_modes_dialog.h"
+#include "core/visuals/theme_manager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -13,18 +14,18 @@
 PinModesDialog::PinModesDialog(const QJsonArray& modes, QWidget* parent) : QDialog(parent) {
     setWindowTitle("Edit Pin Modes / Alternates");
     resize(500, 400);
-    
+
     auto* layout = new QVBoxLayout(this);
-    
+
     m_table = new QTableWidget(0, 2);
     m_table->setHorizontalHeaderLabels({"Mode Name", "Electrical Type"});
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     layout->addWidget(m_table);
-    
+
     for (int i = 0; i < modes.size(); ++i) {
         addModeRow(modes[i].toObject());
     }
-    
+
     auto* btnLayout = new QHBoxLayout();
     auto* addBtn = new QPushButton("Add Mode");
     auto* delBtn = new QPushButton("Remove Selected");
@@ -32,7 +33,7 @@ PinModesDialog::PinModesDialog(const QJsonArray& modes, QWidget* parent) : QDial
     btnLayout->addWidget(delBtn);
     btnLayout->addStretch();
     layout->addLayout(btnLayout);
-    
+
     auto* okCancel = new QHBoxLayout();
     auto* okBtn = new QPushButton("Save");
     auto* cancelBtn = new QPushButton("Cancel");
@@ -40,15 +41,28 @@ PinModesDialog::PinModesDialog(const QJsonArray& modes, QWidget* parent) : QDial
     okCancel->addWidget(okBtn);
     okCancel->addWidget(cancelBtn);
     layout->addLayout(okCancel);
-    
+
     connect(addBtn, &QPushButton::clicked, this, [this](){ addModeRow(); });
     connect(delBtn, &QPushButton::clicked, this, [this](){
-        m_table->removeRow(m_table->currentRow());
+        const int row = m_table->currentRow();
+        if (row >= 0) m_table->removeRow(row);
     });
     connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
-    
-    setStyleSheet("background-color: #1e1e1e; color: #ccc; border: 1px solid #333;");
+
+    if (PCBTheme* theme = ThemeManager::theme()) {
+        setStyleSheet(QString(
+            "QDialog { background-color: %1; color: %2; }"
+            "QTableWidget { background-color: %3; color: %2; gridline-color: %4; border: 1px solid %4; }"
+            "QHeaderView::section { background-color: %1; color: %2; border: 1px solid %4; padding: 4px; }"
+            "QPushButton { background-color: %1; color: %2; border: 1px solid %4; border-radius: 4px; padding: 5px 12px; }"
+            "QPushButton:hover { border-color: %5; }"
+        ).arg(theme->panelBackground().name(),
+              theme->textColor().name(),
+              theme->canvasBackground().name(),
+              theme->panelBorder().name(),
+              theme->accentColor().name()));
+    }
 }
 
 QJsonArray PinModesDialog::results() const {
@@ -68,9 +82,9 @@ QJsonArray PinModesDialog::results() const {
 void PinModesDialog::addModeRow(const QJsonObject& data) {
     int row = m_table->rowCount();
     m_table->insertRow(row);
-    
+
     m_table->setItem(row, 0, new QTableWidgetItem(data["name"].toString()));
-    
+
     auto* combo = new QComboBox();
     combo->addItems({"Input", "Output", "Bidirectional", "Tri-state", "Passive", "Free", "Unspecified", "Power Input", "Power Output", "Open Collector", "Open Emitter"});
     combo->setCurrentText(data["type"].toString("Passive"));

@@ -7,12 +7,14 @@
 #include "../../footprints/footprint_library.h"
 #include "sync_manager.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QMessageBox>
+#include <QSignalBlocker>
 #include <QFileInfo>
 #include <QDebug>
 #include <QFontDatabase>
@@ -65,7 +67,7 @@ void NetlistImportDialog::setupUI() {
     m_backBtn = new QPushButton("← Back");
     m_nextBtn = new QPushButton("Next →");
     m_cancelBtn = new QPushButton("Cancel");
-    m_importBtn = new QPushButton("📥 Import to PCB");
+    m_importBtn = new QPushButton("Import to PCB");
     m_importBtn->setObjectName("primaryButton");
 
     buttonLayout->addWidget(m_backBtn);
@@ -93,8 +95,8 @@ QWidget* NetlistImportDialog::createStepSource() {
 
     grid->addWidget(new QLabel("Source:"), 0, 0);
     m_sourceCombo = new QComboBox();
-    m_sourceCombo->addItem("📁 Load from File");
-    m_sourceCombo->addItem("📐 From Open Schematic");
+    m_sourceCombo->addItem("Load from File");
+    m_sourceCombo->addItem("From Open Schematic");
     grid->addWidget(m_sourceCombo, 0, 1);
 
     grid->addWidget(new QLabel("File:"), 1, 0);
@@ -143,7 +145,7 @@ QWidget* NetlistImportDialog::createStepComponents() {
 
     // Toolbar
     QHBoxLayout* toolbar = new QHBoxLayout();
-    m_autoSuggestBtn = new QPushButton("💡 Auto-Suggest Footprints");
+    m_autoSuggestBtn = new QPushButton("Auto-Suggest Footprints");
     m_autoSuggestBtn->setToolTip("Automatically assign footprints based on component type and value");
     toolbar->addWidget(m_autoSuggestBtn);
     toolbar->addStretch();
@@ -288,10 +290,10 @@ void NetlistImportDialog::loadNetlistFile(const QString& filePath) {
     m_importPkg = PCBNetlistImporter::loadFromFile(filePath, fmt);
 
     if (m_importPkg.components.isEmpty() && m_importPkg.nets.isEmpty()) {
-        m_sourceSummaryLabel->setText("❌ Failed to parse netlist file.");
-        m_sourceSummaryLabel->setStyleSheet("padding: 8px; background: palette(alternate-base); color: palette(error); border-radius: 4px;");
+        m_sourceSummaryLabel->setText("Failed to parse netlist file.");
+        m_sourceSummaryLabel->setStyleSheet(QString("padding: 8px; background: palette(alternate-base); color: %1; border-radius: 4px;").arg(PcbDialogStyle::statusErrorColor()));
     } else {
-        m_sourceSummaryLabel->setText("✅ Loaded: " + PCBNetlistImporter::summary(m_importPkg));
+        m_sourceSummaryLabel->setText("Loaded: " + PCBNetlistImporter::summary(m_importPkg));
         m_sourceSummaryLabel->setStyleSheet("padding: 8px; background: palette(alternate-base); border-radius: 4px;");
     }
 }
@@ -299,14 +301,13 @@ void NetlistImportDialog::loadNetlistFile(const QString& filePath) {
 void NetlistImportDialog::loadFromSchematic() {
     auto& sync = SyncManager::instance();
     if (!sync.hasPendingECO()) {
-        m_sourceSummaryLabel->setText("ℹ️ No schematic data available. Open a schematic and run\n"
+        m_sourceSummaryLabel->setText("No schematic data available. Open a schematic and run\n"
                                        "'Tools → Sync to PCB' first, or load a netlist file.");
         m_sourceSummaryLabel->setStyleSheet("padding: 8px; background: palette(alternate-base); color: palette(text); border-radius: 4px;");
         return;
     }
 
     ECOPackage eco = sync.pendingECO();
-    sync.clearPendingECO();
 
     // Convert ECOPackage to NetlistImportPackage
     m_importPkg = NetlistImportPackage();
@@ -338,7 +339,7 @@ void NetlistImportDialog::loadFromSchematic() {
         m_importPkg.nets.append(net);
     }
 
-    m_sourceSummaryLabel->setText("✅ Loaded from schematic: " + PCBNetlistImporter::summary(m_importPkg));
+    m_sourceSummaryLabel->setText("Loaded from schematic: " + PCBNetlistImporter::summary(m_importPkg));
     m_sourceSummaryLabel->setStyleSheet("padding: 8px; background: palette(alternate-base); border-radius: 4px;");
 }
 
@@ -347,6 +348,7 @@ void NetlistImportDialog::loadFromSchematic() {
 // ============================================================================
 
 void NetlistImportDialog::populateComponentTable() {
+    QSignalBlocker blocker(m_componentTable);
     m_componentTable->setRowCount(m_importPkg.components.size());
 
     for (int row = 0; row < m_importPkg.components.size(); ++row) {
@@ -372,7 +374,7 @@ void NetlistImportDialog::populateComponentTable() {
         auto* fpItem = new QTableWidgetItem(comp.footprint);
         if (comp.footprint.isEmpty()) {
             fpItem->setForeground(Qt::red);
-            fpItem->setText("⚠ Not assigned");
+            fpItem->setText("Not assigned");
         }
         m_componentTable->setItem(row, 4, fpItem);
     }
@@ -395,14 +397,16 @@ void NetlistImportDialog::onAutoSuggestFootprints() {
 
     PCBNetlistImporter::suggestFootprints(m_importPkg, footprints);
     populateComponentTable();
-    m_componentSummaryLabel->setText(m_componentSummaryLabel->text() + " | 💡 Auto-suggested");
+    m_componentSummaryLabel->setText(m_componentSummaryLabel->text() + " | Auto-suggested");
 }
 
 void NetlistImportDialog::onFootprintCellChanged(int row, int col) {
     if (col == 4 && row < m_importPkg.components.size()) { // Footprint column
         QTableWidgetItem* item = m_componentTable->item(row, col);
         if (item) {
-            m_importPkg.components[row].footprint = item->text().trimmed();
+            QString fpText = item->text().trimmed();
+            if (fpText == QStringLiteral("Not assigned")) fpText.clear();
+            m_importPkg.components[row].footprint = fpText;
             if (m_importPkg.components[row].footprint.isEmpty()) {
                 item->setForeground(Qt::red);
             } else {
@@ -466,18 +470,25 @@ void NetlistImportDialog::updateValidationStatus() {
     QString html;
     int errors = 0, warnings = 0;
 
+    const QString cErr  = PcbDialogStyle::statusErrorColor();
+    const QString cWarn = PcbDialogStyle::statusWarningColor();
+    const QString cOk   = PcbDialogStyle::statusSuccessColor();
+
     for (const QString& issue : issues) {
         if (issue.startsWith("Error:")) {
-            html += QString("<p style='color: #ff6b6b;'>❌ %1</p>").arg(issue.mid(7).trimmed());
+            html += QString("<p style='color: %1;'>%2</p>").arg(cErr, issue.mid(6).trimmed());
             errors++;
+        } else if (issue.startsWith("Warning:")) {
+            html += QString("<p style='color: %1;'>%2</p>").arg(cWarn, issue.mid(8).trimmed());
+            warnings++;
         } else {
-            html += QString("<p style='color: #ffd93d;'>⚠️ %1</p>").arg(issue.mid(9).trimmed());
+            html += QString("<p style='color: %1;'>%2</p>").arg(cWarn, issue.trimmed());
             warnings++;
         }
     }
 
     if (errors == 0 && warnings == 0) {
-        html = "<p style='color: #51cf66;'>✅ No issues found. Ready to import.</p>";
+        html = QString("<p style='color: %1;'>No issues found. Ready to import.</p>").arg(cOk);
     }
 
     html += "<hr>";
@@ -486,17 +497,20 @@ void NetlistImportDialog::updateValidationStatus() {
     m_validationText->setHtml(html);
 
     if (errors == 0) {
-        m_statusLabel->setText("✅ Ready to import");
-        m_statusLabel->setStyleSheet("font-weight: bold; padding: 8px; color: #51cf66;");
+        m_statusLabel->setText("Ready to import");
+        m_statusLabel->setStyleSheet(QString("font-weight: bold; padding: 8px; color: %1;").arg(cOk));
         m_importBtn->setEnabled(true);
     } else {
-        m_statusLabel->setText(QString("❌ %1 error(s) must be resolved before importing").arg(errors));
-        m_statusLabel->setStyleSheet("font-weight: bold; padding: 8px; color: #ff6b6b;");
+        m_statusLabel->setText(QString("%1 error(s) must be resolved before importing").arg(errors));
+        m_statusLabel->setStyleSheet(QString("font-weight: bold; padding: 8px; color: %1;").arg(cErr));
         m_importBtn->setEnabled(false);
     }
 }
 
 void NetlistImportDialog::onImport() {
+    if (m_importPkg.format == "ECO") {
+        SyncManager::instance().clearPendingECO();
+    }
     // Convert to ECOPackage
     m_resultECO = PCBNetlistImporter::toECOPackage(m_importPkg);
     m_importReady = true;

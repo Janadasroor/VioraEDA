@@ -14,6 +14,8 @@ list(APPEND VIOSYMBOLS_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/symbol_wizard_panel.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/symbol_library_browser_panel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/symbol_library_browser_panel.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/pin_array_dialog.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/pin_array_dialog.h"
 )
 
 add_library(VioSymbols STATIC ${VIOSYMBOLS_SOURCES})

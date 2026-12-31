@@ -273,6 +273,10 @@ SchematicEditor::SchematicEditor(QWidget *parent)
         tabifyDockWidget(m_ercDock, m_sourceControlDock);
         m_sourceControlDock->raise();
     }
+    // Always keep Waveforms collapsed at startup until a simulation runs
+    if (m_oscilloscopeDock) {
+        m_oscilloscopeDock->hide();
+    }
 
     // Allow Gemini dock visibility to be restored from saved state if it exists.
     // The panel itself will still only initialize when the dock is actually shown.
@@ -282,6 +286,7 @@ SchematicEditor::SchematicEditor(QWidget *parent)
     }
     
     // Theme and grid
+    setupCanvasHud();
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &SchematicEditor::applyTheme);
     applyTheme();
 
@@ -317,6 +322,24 @@ SchematicEditor::SchematicEditor(QWidget *parent)
         }
     }
     m_isConstructing = false;
+
+    // Enforce crisp 256px left dock width and frame the A4 engineering sheet on initial open
+    const bool hadOpenFiles = !openFiles.isEmpty();
+    QTimer::singleShot(0, this, [this, hadOpenFiles]() {
+        if (m_componentDock && m_componentDock->isVisible()) {
+            resizeDocks({m_componentDock}, {256}, Qt::Horizontal);
+        }
+        if (m_sourceControlDock && m_sourceControlDock->isVisible()) {
+            resizeDocks({m_sourceControlDock}, {256}, Qt::Horizontal);
+        } else if (m_ercDock && m_ercDock->isVisible()) {
+            resizeDocks({m_ercDock}, {256}, Qt::Horizontal);
+        }
+        if (!hadOpenFiles && m_view && m_pageFrame) {
+            m_view->fitInView(m_pageFrame->boundingRect().adjusted(-90, -90, 90, 90), Qt::KeepAspectRatio);
+            m_view->notifyZoomChanged();
+            updateZoomHud();
+        }
+    });
 
     // Offer crash recovery for leftover autosave snapshots from a previous session.
     QTimer::singleShot(0, this, &SchematicEditor::checkForRecovery);
@@ -390,6 +413,24 @@ void SchematicEditor::closeEvent(QCloseEvent* event) {
 void SchematicEditor::showEvent(QShowEvent* event) {
     QMainWindow::showEvent(event);
     ConfigManager::triggerSessionSave();
+    if (!property("didInitialStudioLayout").toBool()) {
+        setProperty("didInitialStudioLayout", true);
+        QTimer::singleShot(0, this, [this]() {
+            if (m_oscilloscopeDock) m_oscilloscopeDock->hide();
+            if (m_componentDock && m_componentDock->isVisible()) {
+                resizeDocks({m_componentDock}, {256}, Qt::Horizontal);
+            }
+            for (QTabBar* tb : findChildren<QTabBar*>(QString(), Qt::FindDirectChildrenOnly)) {
+                tb->setElideMode(Qt::ElideNone);
+                tb->setUsesScrollButtons(false);
+            }
+            if (m_currentFilePath.isEmpty() && m_view && m_pageFrame) {
+                m_view->fitInView(m_pageFrame->boundingRect().adjusted(-90, -90, 90, 90), Qt::KeepAspectRatio);
+                m_view->notifyZoomChanged();
+                updateZoomHud();
+            }
+        });
+    }
 }
 
 bool SchematicEditor::event(QEvent* event) {
@@ -422,6 +463,10 @@ bool SchematicEditor::eventFilter(QObject* watched, QEvent* event) {
         }
     }
 
+    if (m_view && watched == m_view->viewport() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        repositionCanvasHud();
+    }
     if (handlePlacementModeEvent(watched, event)) {
         return true;
     }
@@ -721,6 +766,7 @@ void SchematicEditor::addSchematicTab(const QString& name) {
                 m_simulationPanel->onClearFocusedPaneProbes();
             }
             m_simulationPanel->addProbe(netName);
+            m_simulationPanel->focusCrossProbedNet(netName);
             statusBar()->showMessage("Probed signal: " + netName, 3000);
         }
     });
@@ -907,6 +953,7 @@ void SchematicEditor::onTabChanged(int index) {
             m_miniMap->move(x, y);
         }
 
+        attachCanvasHudToActiveView();
         onSelectionChanged();
         updateBreadcrumbs();
         refreshHierarchyPanel();
@@ -1092,11 +1139,13 @@ bool SchematicEditor::canReuseTab(int index) const {
 void SchematicEditor::onZoomIn() {
     if (!m_view) return;
     m_view->scale(1.2, 1.2);
+    m_view->notifyZoomChanged();
 }
 
 void SchematicEditor::onZoomOut() {
     if (!m_view) return;
     m_view->scale(1.0/1.2, 1.0/1.2);
+    m_view->notifyZoomChanged();
 }
 
 void SchematicEditor::onZoomFit() {
@@ -1126,7 +1175,7 @@ void SchematicEditor::onZoomFit() {
 
     QTimer::singleShot(0, m_view, [this, fitRect]() {
         m_view->fitInView(fitRect, Qt::KeepAspectRatio);
-        m_view->viewport()->update();
+        m_view->notifyZoomChanged();
         if (m_miniMap) m_miniMap->updateViewportRect();
     });
 }

@@ -655,13 +655,7 @@ void IdeEditor::showHoverTooltip(const QString& content, int line, int col) {
 // ============================================================================
 
 void IdeEditor::showContextMenu(const QPoint& pos) {
-    QMenu menu;
-    menu.setStyleSheet(
-        "QMenu { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 4px; }"
-        "QMenu::item { padding: 6px 24px 6px 12px; }"
-        "QMenu::item:selected { background: #3b82f6; color: white; }"
-        "QMenu::separator { height: 1px; background: #334155; margin: 4px 8px; }"
-    );
+    QMenu menu(this);
 
     QString filePath = m_filePath;
     int line = cursorLine() - 1; // 0-based for LSP

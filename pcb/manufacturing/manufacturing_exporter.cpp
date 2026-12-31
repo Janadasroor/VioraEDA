@@ -104,11 +104,13 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
             const PCBLayer* l = PCBLayerManager::instance().layer(comp->layer());
             const bool isTop = (!l || l->side() != PCBLayer::Bottom);
             const QPointF sp = comp->scenePos();
+            double ipcRot = std::fmod(360.0 - std::fmod(comp->rotation(), 360.0), 360.0);
+            if (ipcRot < 0.0) ipcRot += 360.0;
             out << "          <Component refDes=\"" << xmlEscape(comp->name())
                 << "\" pkg=\"" << xmlEscape(comp->componentType())
                 << "\" x=\"" << QString::number(sp.x(), 'f', 4)
                 << "\" y=\"" << QString::number(-sp.y(), 'f', 4)
-                << "\" rotation=\"" << QString::number(comp->rotation(), 'f', 2)
+                << "\" rotation=\"" << QString::number(ipcRot, 'f', 2)
                 << "\" layer=\"" << (isTop ? "TOP" : "BOTTOM")
                 << "\"/>\n";
         }
@@ -195,13 +197,16 @@ bool ManufacturingExporter::exportODBppPackage(QGraphicsScene* scene, const QStr
         if (l.type() != PCBLayer::Copper &&
             l.type() != PCBLayer::Silkscreen &&
             l.type() != PCBLayer::Soldermask &&
-            l.type() != PCBLayer::EdgeCuts) {
+            l.type() != PCBLayer::Paste &&
+            l.type() != PCBLayer::EdgeCuts &&
+            l.type() != PCBLayer::Mechanical) {
             continue;
         }
         const QString safe = QString(l.name()).replace(" ", "_");
         const QString layerFile = jobDir + "/steps/pcb/layers/" + safe + ".gbr";
-        GerberExporter::exportLayer(scene, l.id(), layerFile, settings);
-        m << safe << "," << l.typeString() << "," << l.sideString() << "\n";
+        if (GerberExporter::exportLayer(scene, l.id(), layerFile, settings)) {
+            m << safe << "," << l.typeString() << "," << l.sideString() << "\n";
+        }
     }
 
     GerberExporter::generateDrillFile(scene, jobDir + "/steps/pcb/drill/drills.drl");
@@ -315,15 +320,23 @@ QString ManufacturingExporter::generatePickPlaceContent(QGraphicsScene* scene,
             if (rot < 0.0) rot += 360.0;
         }
 
+        auto escapeField = [sep](QString field) -> QString {
+            if (field.contains(sep) || field.contains('"') || field.contains('\n') || field.contains('\r')) {
+                field.replace('"', "\"\"");
+                return "\"" + field + "\"";
+            }
+            return field;
+        };
+
         // Build row
         QStringList row;
-        row << ref;
+        row << escapeField(ref);
         row << QString::number(x, 'f', 4);
         row << QString::number(y, 'f', 4);
         row << sideStr;
         row << QString::number(rot, 'f', 2);
-        if (options.includeFootprint) row << comp->componentType();
-        if (options.includeValue) row << comp->value();
+        if (options.includeFootprint) row << escapeField(comp->componentType());
+        if (options.includeValue) row << escapeField(comp->value());
 
         lines << row.join(QString(sep));
 
@@ -468,19 +481,27 @@ bool ManufacturingExporter::exportManufacturingPackage(QGraphicsScene* scene,
 
     QDir tempDirHandle(tempDir.path());
 
-    // 1. Export Gerber Layers
+    // 1. Export Gerber Layers (including active inner copper layers for multi-layer boards)
     if (options.includeGerbers) {
         QList<int> exportLayers = {
-            PCBLayerManager::TopCopper,
-            PCBLayerManager::BottomCopper,
-            PCBLayerManager::TopSilkscreen,
-            PCBLayerManager::BottomSilkscreen,
-            PCBLayerManager::TopSoldermask,
-            PCBLayerManager::BottomSoldermask,
-            PCBLayerManager::TopPaste,
-            PCBLayerManager::BottomPaste,
-            PCBLayerManager::EdgeCuts
+            PCBLayerManager::TopCopper
         };
+        const int copperCount = PCBLayerManager::instance().copperLayerCount();
+        for (int idx = 1; idx <= copperCount - 2 && idx <= 30; ++idx) {
+            exportLayers.append(100 + idx);
+        }
+        exportLayers << PCBLayerManager::BottomCopper
+                     << PCBLayerManager::TopSilkscreen
+                     << PCBLayerManager::BottomSilkscreen
+                     << PCBLayerManager::TopSoldermask
+                     << PCBLayerManager::BottomSoldermask
+                     << PCBLayerManager::TopPaste
+                     << PCBLayerManager::BottomPaste
+                     << PCBLayerManager::EdgeCuts
+                     << PCBLayerManager::Mechanical1
+                     << PCBLayerManager::Mechanical2
+                     << PCBLayerManager::Mechanical3
+                     << PCBLayerManager::Mechanical4;
 
         for (int layerId : exportLayers) {
             PCBLayer* layer = PCBLayerManager::instance().layer(layerId);
@@ -490,13 +511,18 @@ bool ManufacturingExporter::exportManufacturingPackage(QGraphicsScene* scene,
             if (options.preset == PCBWay) {
                 if (layerId == PCBLayerManager::TopCopper) ext = ".gtl";
                 else if (layerId == PCBLayerManager::BottomCopper) ext = ".gbl";
+                else if (layerId >= 101 && layerId <= 130) ext = QString(".g%1l").arg((layerId - 100) + 1);
                 else if (layerId == PCBLayerManager::TopSilkscreen) ext = ".gto";
                 else if (layerId == PCBLayerManager::BottomSilkscreen) ext = ".gbo";
                 else if (layerId == PCBLayerManager::TopSoldermask) ext = ".gts";
                 else if (layerId == PCBLayerManager::BottomSoldermask) ext = ".gbs";
                 else if (layerId == PCBLayerManager::TopPaste) ext = ".gtp";
                 else if (layerId == PCBLayerManager::BottomPaste) ext = ".gbp";
-                else if (layerId == PCBLayerManager::EdgeCuts) ext = ".gm1";
+                else if (layerId == PCBLayerManager::EdgeCuts) ext = ".gko";
+                else if (layerId == PCBLayerManager::Mechanical1) ext = ".gm1";
+                else if (layerId == PCBLayerManager::Mechanical2) ext = ".gm2";
+                else if (layerId == PCBLayerManager::Mechanical3) ext = ".gm3";
+                else if (layerId == PCBLayerManager::Mechanical4) ext = ".gm4";
             }
 
             QString fileName = layer->name().replace(" ", "_") + ext;
@@ -591,7 +617,9 @@ bool ManufacturingExporter::exportManufacturingPackage(QGraphicsScene* scene,
         QDir targetDir(outputPath);
         QDir().mkpath(outputPath);
         for (const QString& file : tempDirHandle.entryList(QDir::Files)) {
-            QFile::copy(tempDirHandle.filePath(file), targetDir.filePath(file));
+            const QString dst = targetDir.filePath(file);
+            QFile::remove(dst);
+            QFile::copy(tempDirHandle.filePath(file), dst);
         }
     }
 

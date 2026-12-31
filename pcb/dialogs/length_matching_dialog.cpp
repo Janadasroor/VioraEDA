@@ -5,6 +5,7 @@
 
 #include "length_matching_dialog.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 #include "../analysis/length_measurement_engine.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -186,12 +187,12 @@ void LengthMatchingDialog::setupUI() {
     QHBoxLayout* actionLayout = new QHBoxLayout();
     actionLayout->addStretch();
 
-    m_measureBtn = new QPushButton("📏 Measure All");
-    m_autoTuneBtn = new QPushButton("🐍 Auto-Tune Group");
+    m_measureBtn = new QPushButton("Measure All");
+    m_autoTuneBtn = new QPushButton("Auto-Tune Group");
     m_closeBtn = new QPushButton("Close");
 
-    m_measureBtn->setStyleSheet("background-color: #17a2b8; color: white; font-weight: bold; padding: 8px;");
-    m_autoTuneBtn->setStyleSheet("background-color: #28a745; color: white; font-weight: bold; padding: 8px;");
+    m_measureBtn->setStyleSheet(PcbDialogStyle::secondaryActionButtonStyle());
+    m_autoTuneBtn->setStyleSheet(PcbDialogStyle::primaryButtonStyle());
 
     actionLayout->addWidget(m_measureBtn);
     actionLayout->addWidget(m_autoTuneBtn);
@@ -218,10 +219,10 @@ void LengthMatchingDialog::updateGroupList() {
         // Color code by status
         if (group.allWithinTolerance && !group.netNames.isEmpty()) {
             item->setForeground(Qt::green);
-            item->setText(group.name + " ✅");
+            item->setText(group.name + " OK");
         } else if (!group.netNames.isEmpty()) {
             item->setForeground(Qt::yellow);
-            item->setText(group.name + " ⚠️");
+            item->setText(group.name + " (!)");
         } else {
             item->setText(group.name);
         }
@@ -263,7 +264,7 @@ void LengthMatchingDialog::updateNetTable() {
         deltaItem->setForeground(entry.withinTolerance ? Qt::green : Qt::red);
         m_netTable->setItem(row, 4, deltaItem);
 
-        auto* statusItem = new QTableWidgetItem(entry.withinTolerance ? "✅ OK" : "❌ Fail");
+        auto* statusItem = new QTableWidgetItem(entry.withinTolerance ? "OK" : "Fail");
         statusItem->setTextAlignment(Qt::AlignCenter);
         statusItem->setForeground(entry.withinTolerance ? Qt::green : Qt::red);
         m_netTable->setItem(row, 5, statusItem);
@@ -316,13 +317,13 @@ void LengthMatchingDialog::updateStatus() {
     }
 
     if (group->allWithinTolerance) {
-        m_statusLabel->setText(QString("✅ All %1 nets within ±%2 mm tolerance")
+        m_statusLabel->setText(QString("All %1 nets within ±%2 mm tolerance")
             .arg(group->entries.size()).arg(group->tolerance));
-        m_statusLabel->setStyleSheet("font-weight: bold; padding: 6px; color: #28a745;");
+        m_statusLabel->setStyleSheet(QString("font-weight: bold; padding: 6px; color: %1;").arg(PcbDialogStyle::statusSuccessColor()));
     } else {
-        m_statusLabel->setText(QString("⚠️ %1/%2 nets within tolerance (%3 need tuning)")
+        m_statusLabel->setText(QString("%1/%2 nets within tolerance (%3 need tuning)")
             .arg(passCount).arg(group->entries.size()).arg(group->entries.size() - passCount));
-        m_statusLabel->setStyleSheet("font-weight: bold; padding: 6px; color: #ffc107;");
+        m_statusLabel->setStyleSheet(QString("font-weight: bold; padding: 6px; color: %1;").arg(PcbDialogStyle::statusWarningColor()));
     }
 }
 

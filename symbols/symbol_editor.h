@@ -153,6 +153,9 @@ private Q_SLOTS:
     void onBrowseFootprint();
     void onPlaceInSchematic();
     void onRunSRC();
+    void onCenterSymbolAtOrigin();
+    void onPinArrayDialog();
+    void onAddSymbolUnit();
     void onCanvasContextMenu(const QPoint& pos);
     void onPropertyChanged(const QString& name, const QVariant& value);
 
@@ -168,6 +171,10 @@ private:
     void tryAutoDetectModelName();
     void onSpiceSubcircuitCodeChanged();
     void createStatusBar();
+    void setupCanvasHud();
+    void repositionCanvasHud();
+    void updateCanvasHudInfo();
+    void updateZoomHud(double percent);
     enum class SaveTarget { None, CurrentFlow, Library };
     void setEditingUnlocked(bool unlocked, const QString& message = QString());
     QString promptForTargetLibrary();
@@ -196,6 +203,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 public:
     enum Tool { Select, Line, Rect, Circle, Arc, Text, Pin, Polygon, Erase, ZoomArea, Anchor, Bezier, Image, Pen };
@@ -209,7 +217,22 @@ public:
     QStatusBar* m_statusBar = nullptr;
     QLabel* m_coordLabel = nullptr;
     QLabel* m_gridLabel = nullptr;
+    QLabel* m_statsLabel = nullptr;
+    QLabel* m_toolStatusLabel = nullptr;
+    QFrame* m_canvasHudTop = nullptr;
+    QLabel* m_hudSymTitle = nullptr;
+    QLabel* m_hudSymMeta = nullptr;
+    QLabel* m_hudSrcBadge = nullptr;
+    QPushButton* m_hudAddUnitBtn = nullptr;
+    QFrame* m_canvasHudBottom = nullptr;
+    QPushButton* m_hudZoomBtn = nullptr;
+    QFrame* m_canvasHudAlign = nullptr;
+    QPushButton* m_hudGridBtn = nullptr;
+    QPushButton* m_tbGridStyleBtn = nullptr;
+    QPushButton* m_tbSnapBtn = nullptr;
     QAction* m_selectAction = nullptr;
+    QList<QAction*> m_alignActions;
+    QList<QAction*> m_distributeActions;
     
     // Multi-unit & Styles
     QComboBox* m_unitCombo = nullptr;

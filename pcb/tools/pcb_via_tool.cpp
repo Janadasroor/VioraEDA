@@ -24,16 +24,25 @@ int copperLayerOrderIndex(int layerId) {
     return layerId;
 }
 
-QString findNetAt(QGraphicsScene* scene, const QPointF& pos) {
+QString findNetAt(QGraphicsScene* scene, const QPointF& pos, int preferredLayer) {
     if (!scene) return "";
+    QString fallbackNet;
     QList<QGraphicsItem*> items = scene->items(pos);
     for (auto* item : items) {
-        if (PCBItem* pcbItem = dynamic_cast<PCBItem*>(item)) {
-            QString net = pcbItem->netName();
-            if (!net.isEmpty() && net != "No Net") return net;
+        for (QGraphicsItem* cur = item; cur; cur = cur->parentItem()) {
+            if (PCBItem* pcbItem = dynamic_cast<PCBItem*>(cur)) {
+                QString net = pcbItem->netName();
+                if (!net.isEmpty() && net != "No Net") {
+                    if (pcbItem->layer() == preferredLayer || pcbItem->itemType() == PCBItem::ViaType) {
+                        return net;
+                    }
+                    if (fallbackNet.isEmpty()) fallbackNet = net;
+                }
+                break;
+            }
         }
     }
-    return "";
+    return fallbackNet;
 }
 } // namespace
 
@@ -58,8 +67,8 @@ void PCBViaTool::activate(PCBView* view) {
 }
 
 void PCBViaTool::deactivate() {
-    if (m_previewVia && view() && view()->scene()) {
-        view()->scene()->removeItem(m_previewVia);
+    if (m_previewVia) {
+        if (m_previewVia->scene()) m_previewVia->scene()->removeItem(m_previewVia);
         delete m_previewVia;
         m_previewVia = nullptr;
     }
@@ -122,8 +131,10 @@ void PCBViaTool::mousePressEvent(QMouseEvent* event) {
     QPointF scenePos = view()->mapToScene(event->pos());
     QPointF snappedPos = view()->snapToGrid(scenePos);
 
+    if (!view()->scene()) return;
+
     // Smart Design Rules: Auto-select size based on Net
-    QString net = findNetAt(view()->scene(), snappedPos);
+    QString net = findNetAt(view()->scene(), snappedPos, m_startLayer);
     double diameter = m_viaDiameter;
     double drill = m_holeDiameter;
 
@@ -131,6 +142,13 @@ void PCBViaTool::mousePressEvent(QMouseEvent* event) {
         NetClass nc = NetClassManager::instance().getClassForNet(net);
         diameter = nc.viaDiameter;
         drill = nc.viaDrill;
+    }
+    if (m_microviaMode) {
+        diameter = std::min(diameter, 0.35);
+        drill = std::min(drill, 0.15);
+    }
+    if (drill >= diameter) {
+        drill = std::max(0.05, diameter * 0.5);
     }
 
     // Create via at clicked position
@@ -141,18 +159,25 @@ void PCBViaTool::mousePressEvent(QMouseEvent* event) {
     int end = m_endLayer;
     if (m_microviaMode) {
         // Microvia must span only adjacent copper layers.
-        QList<PCBLayer*> copper = PCBLayerManager::instance().copperLayers();
+        QList<PCBLayer*> copper;
+        for (PCBLayer* l : PCBLayerManager::instance().copperLayers()) {
+            if (l) copper.append(l);
+        }
         std::sort(copper.begin(), copper.end(), [](PCBLayer* a, PCBLayer* b) {
             return copperLayerOrderIndex(a->id()) < copperLayerOrderIndex(b->id());
         });
-        int startIdx = 0;
+        int startIdx = -1;
         for (int i = 0; i < copper.size(); ++i) {
-            if (copper[i] && copper[i]->id() == start) {
+            if (copper[i]->id() == start) {
                 startIdx = i;
                 break;
             }
         }
         if (!copper.isEmpty()) {
+            if (startIdx < 0) {
+                startIdx = 0;
+                start = copper[0]->id();
+            }
             if (startIdx + 1 < copper.size()) end = copper[startIdx + 1]->id();
             else if (startIdx - 1 >= 0) end = copper[startIdx - 1]->id();
         }
@@ -160,7 +185,7 @@ void PCBViaTool::mousePressEvent(QMouseEvent* event) {
     via->setStartLayer(start);
     via->setEndLayer(end);
     via->setMicrovia(m_microviaMode);
-    via->setLayer(m_startLayer);
+    via->setLayer(start);
     
     if (view()->undoStack()) {
         view()->undoStack()->push(new PCBAddItemCommand(view()->scene(), via));

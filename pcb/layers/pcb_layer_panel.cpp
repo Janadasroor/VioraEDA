@@ -14,6 +14,7 @@
 #include <QColorDialog>
 #include <QPainter>
 #include <QSignalBlocker>
+#include <QAction>
 
 PCBLayerPanel::PCBLayerPanel(QWidget* parent)
     : QWidget(parent)
@@ -33,6 +34,14 @@ PCBLayerPanel::PCBLayerPanel(QWidget* parent)
             this, [this](int layerId, bool visible) {
                 emit layerVisibilityChanged(layerId, visible);
             });
+
+    connect(&PCBLayerManager::instance(), &PCBLayerManager::layerListChanged,
+            this, &PCBLayerPanel::refreshLayers);
+
+    connect(&PCBLayerManager::instance(), &PCBLayerManager::layerLockedChanged,
+            this, [this](int, bool) {
+                refreshLayers();
+            });
 }
 
 void PCBLayerPanel::setupUI() {
@@ -50,6 +59,9 @@ void PCBLayerPanel::setupUI() {
     m_searchEdit = new QLineEdit();
     m_searchEdit->setPlaceholderText("Filter layers...");
     m_searchEdit->setObjectName("LayerSearchEdit");
+    m_searchEdit->setClearButtonEnabled(true);
+    QAction* layerSearchIcon = m_searchEdit->addAction(QIcon(":/icons/tool_search.svg"), QLineEdit::LeadingPosition);
+    layerSearchIcon->setObjectName("LayerSearchIconAction");
     filterLayout->addWidget(m_searchEdit);
 
     layout->addWidget(filterArea);
@@ -143,20 +155,21 @@ void PCBLayerPanel::refreshLayers() {
 
     // Update active layer label
     if (activeLayer) {
-        m_activeLayerLabel->setText(QString("⚡ Active: %1").arg(activeLayer->name()));
+        m_activeLayerLabel->setText(QString("Active Layer: %1").arg(activeLayer->name()));
         
-        // Update label color based on layer
+        // Crisp left accent bar in the active layer color (no emoji)
         m_activeLayerLabel->setStyleSheet(QString(R"(
             QLabel#ActiveLayerLabel {
-                background-color: rgba(%1, %2, %3, 40);
-                border: 1px solid rgba(%1, %2, %3, 80);
+                background-color: rgba(%1, %2, %3, 36);
+                border: 1px solid rgba(%1, %2, %3, 72);
+                border-left: 4px solid rgb(%1, %2, %3);
                 border-radius: 0px;
                 padding: 8px 12px;
                 font-weight: 600;
                 font-size: 12px;
                 color: %4;
             }
-        )").arg(activeLayer->color().red()).arg(activeLayer->color().green()).arg(activeLayer->color().blue()).arg(ThemeManager::theme() ? ThemeManager::theme()->textColor().name() : "#f4f4f5"));
+        )").arg(activeLayer->color().red()).arg(activeLayer->color().green()).arg(activeLayer->color().blue()).arg(ThemeManager::theme() ? ThemeManager::theme()->textColor().name() : "#d8d8dc"));
     }
 }
 
@@ -231,26 +244,18 @@ void PCBLayerPanel::onLayerContextMenu(const QPoint& pos) {
     if (!layer) return;
 
     QMenu menu(this);
-    menu.setStyleSheet(R"(
-        QMenu {
-            background: #252526;
-            border: 1px solid #3e3e42;
-            border-radius: 0px;
-            padding: 4px;
-        }
-        QMenu::item {
-            padding: 8px 20px;
-            color: #e4e4e7;
-        }
-        QMenu::item:selected {
-            background: rgba(99, 102, 241, 0.3);
-            border-radius: 4px;
-        }
-    )");
+    if (ThemeManager::theme()) {
+        menu.setStyleSheet(ThemeManager::theme()->widgetStylesheet());
+    }
 
     QAction* setActiveAction = menu.addAction("Set as Active Layer");
     connect(setActiveAction, &QAction::triggered, this, [this, layerId]() {
         selectLayer(layerId);
+    });
+
+    QAction* soloAction = menu.addAction("Solo Layer (Show Only This)");
+    connect(soloAction, &QAction::triggered, this, [this, layerId]() {
+        setExclusiveVisibleLayer(layerId);
     });
 
     menu.addSeparator();
@@ -334,14 +339,19 @@ void PCBLayerPanel::setExclusiveVisibleLayer(int layerId) {
 }
 
 QIcon PCBLayerPanel::createColorSwatchIcon(const QColor& color) {
-    QPixmap pixmap(12, 12);
+    QPixmap pixmap(24, 24);
+    pixmap.setDevicePixelRatio(2.0);
     pixmap.fill(Qt::transparent);
+
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QColor borderCol = isLight ? QColor(15, 23, 42, 70) : QColor(255, 255, 255, 55);
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(QColor(24, 24, 27));
+    painter.setPen(QPen(borderCol, 1.0));
     painter.setBrush(color);
-    painter.drawRect(1, 1, 10, 10);
+    painter.drawRoundedRect(QRectF(1.0, 1.0, 10.0, 10.0), 2.5, 2.5);
 
     return QIcon(pixmap);
 }
@@ -374,7 +384,21 @@ void PCBLayerPanel::applyTheme() {
         "QWidget#LayerFooter { background: %1; border-top: 1px solid %3; }"
         "QPushButton#LayerActionBtn { background: %8; border: 1px solid %3; border-radius: 4px; padding: 4px 10px; color: %4; font-size: 10px; font-weight: 600; }"
         "QPushButton#LayerActionBtn:hover { background: %9; border-color: %6; }"
-    ).arg(panelBg, winBg, border, text, textSec, accent, inputBg, btnBg, btnHover, itemHover, itemSel));
+        "QPushButton#LayerActionBtn:checked { background: %6; border-color: %6; color: %12; }"
+    ).arg(panelBg, winBg, border, text, textSec, accent, inputBg, btnBg, btnHover, itemHover, itemSel,
+          (theme && theme->type() == PCBTheme::Engineering) ? "#0b1120" : "#ffffff"));
+
+    if (auto* act = m_searchEdit ? m_searchEdit->findChild<QAction*>("LayerSearchIconAction") : nullptr) {
+        QPixmap pix = QIcon(":/icons/tool_search.svg").pixmap(QSize(32, 32));
+        if (!pix.isNull()) {
+            QPainter p(&pix);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(pix.rect(), theme ? theme->textSecondary() : QColor("#a1a1aa"));
+            p.end();
+            pix.setDevicePixelRatio(2.0);
+            act->setIcon(QIcon(pix));
+        }
+    }
 
     refreshLayers();
 }

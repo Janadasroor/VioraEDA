@@ -828,6 +828,7 @@ PCB3DView::~PCB3DView() {
         m_shader.removeAllShaders();
         m_pickShader.removeAllShaders();
         m_shadowShader.removeAllShaders();
+        m_bgShader.removeAllShaders();
         delete m_pickFbo;
         m_pickFbo = nullptr;
         delete m_shadowFbo;
@@ -946,6 +947,80 @@ void PCB3DView::setComponentColor(const QColor& color) {
     m_componentColor = color;
     update();
 }
+void PCB3DView::setSilkscreenColor(const QColor& color) {
+    if (!color.isValid()) return;
+    m_silkscreenColor = color;
+    update();
+}
+void PCB3DView::setSurfaceFinish(SurfaceFinish finish) {
+    if (m_surfaceFinish == finish) return;
+    m_surfaceFinish = finish;
+    update();
+}
+void PCB3DView::setEnvironmentPreset(EnvironmentPreset preset) {
+    if (m_envPreset == preset) return;
+    m_envPreset = preset;
+    update();
+}
+void PCB3DView::setLightAzimuth(float degrees) {
+    float wrapped = std::fmod(degrees, 360.0f);
+    if (wrapped < 0.0f) wrapped += 360.0f;
+    m_lightAzimuthDeg = wrapped;
+    m_shadowDirty = true;
+    update();
+}
+void PCB3DView::setLightElevation(float degrees) {
+    m_lightElevationDeg = std::clamp(degrees, 15.0f, 85.0f);
+    m_shadowDirty = true;
+    update();
+}
+void PCB3DView::setExposure(float exposure) {
+    m_exposure = std::clamp(exposure, 0.50f, 2.20f);
+    update();
+}
+void PCB3DView::setBackdropEnabled(bool enabled) {
+    m_backdropEnabled = enabled;
+    update();
+}
+void PCB3DView::applyBoardFinishPreset(const QString& presetName) {
+    if (presetName == "Matte Black (ENIG)") {
+        m_soldermaskColor = QColor(28, 31, 36);
+        m_silkscreenColor = QColor(242, 245, 248);
+        m_surfaceFinish = SurfaceFinish::ENIGGold;
+        m_activeFinishLabel = QStringLiteral("Black ENIG");
+    } else if (presetName == "Royal Blue (HASL)") {
+        m_soldermaskColor = QColor(24, 72, 142);
+        m_silkscreenColor = QColor(246, 248, 250);
+        m_surfaceFinish = SurfaceFinish::HASLSilver;
+        m_activeFinishLabel = QStringLiteral("Blue HASL");
+    } else if (presetName == "Crimson Red (ENIG)") {
+        m_soldermaskColor = QColor(156, 30, 38);
+        m_silkscreenColor = QColor(248, 248, 248);
+        m_surfaceFinish = SurfaceFinish::ENIGGold;
+        m_activeFinishLabel = QStringLiteral("Red ENIG");
+    } else if (presetName == "Arctic White (HASL)") {
+        m_soldermaskColor = QColor(232, 236, 240);
+        m_silkscreenColor = QColor(34, 40, 48);
+        m_surfaceFinish = SurfaceFinish::HASLSilver;
+        m_activeFinishLabel = QStringLiteral("White HASL");
+    } else if (presetName == "OSHPark Purple (ENIG)") {
+        m_soldermaskColor = QColor(74, 38, 118);
+        m_silkscreenColor = QColor(246, 246, 248);
+        m_surfaceFinish = SurfaceFinish::ENIGGold;
+        m_activeFinishLabel = QStringLiteral("Purple ENIG");
+    } else if (presetName == "Polyimide Flex (Gold)") {
+        m_soldermaskColor = QColor(186, 122, 28);
+        m_silkscreenColor = QColor(250, 248, 242);
+        m_surfaceFinish = SurfaceFinish::ENIGGold;
+        m_activeFinishLabel = QStringLiteral("Flex Gold");
+    } else {
+        m_soldermaskColor = QColor(32, 116, 68);
+        m_silkscreenColor = QColor(245, 245, 245);
+        m_surfaceFinish = SurfaceFinish::ENIGGold;
+        m_activeFinishLabel = QStringLiteral("Green ENIG");
+    }
+    update();
+}
 void PCB3DView::setComponentAlpha(float alpha) {
     m_componentAlpha = std::clamp(alpha, 0.0f, 1.0f);
     update();
@@ -1040,7 +1115,7 @@ void PCB3DView::resetCamera() {
 }
 
 void PCB3DView::fitBoard() {
-    if (m_sceneDirty && m_scene && context() && context()->isValid()) {
+    if (m_sceneDirty && m_scene && isValid() && m_glSupported && m_vao.isCreated() && context() && context()->isValid()) {
         makeCurrent();
         rebuildSceneCache();
         doneCurrent();
@@ -1155,12 +1230,21 @@ void PCB3DView::initializeGL() {
     initShaders();
     initPickShader();
     initShadowMap();
+    initBackdropShader();
 
-    m_vao.create();
-    m_staticVbo.create();
-    m_staticVbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
-    m_staticEbo.create();
-    m_staticEbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+    const bool vaoOk = m_vao.create();
+    const bool vboOk = m_staticVbo.create();
+    if (vboOk) m_staticVbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+    const bool eboOk = m_staticEbo.create();
+    if (eboOk) m_staticEbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+
+    if (!m_shader.isLinked() || !vaoOk || !vboOk || !eboOk) {
+        qWarning() << "PCB3DView: OpenGL resource initialization failed"
+                   << "(shaderLinked=" << m_shader.isLinked()
+                   << "vao=" << vaoOk << "vbo=" << vboOk << "ebo=" << eboOk << ")";
+        m_glSupported = false;
+        return;
+    }
     checkGl("initializeGL");
 }
 
@@ -1215,18 +1299,108 @@ void PCB3DView::initShadowMap() {
     }
 }
 
+QVector3D PCB3DView::currentLightPosition() const {
+    const float dx = m_boundsMax.x() - m_boundsMin.x();
+    const float dy = m_boundsMax.y() - m_boundsMin.y();
+    const bool hasBounds = (dx > 1e-3f || dy > 1e-3f);
+    const QVector3D target = hasBounds ? ((m_boundsMin + m_boundsMax) * 0.5f) : QVector3D(0, 0, 0);
+    const float radius = hasBounds ? std::max(180.0f, std::max(dx, dy) * 2.4f) : 580.0f;
+    const float az = qDegreesToRadians(m_lightAzimuthDeg);
+    const float el = qDegreesToRadians(m_lightElevationDeg);
+    const float cEl = std::cos(el);
+    return target + QVector3D(radius * cEl * std::cos(az),
+                              radius * cEl * std::sin(az),
+                              radius * std::sin(el));
+}
+
 QMatrix4x4 PCB3DView::currentShadowMatrix() const {
     const float dx = m_boundsMax.x() - m_boundsMin.x();
     const float dy = m_boundsMax.y() - m_boundsMin.y();
     const bool hasBounds = (dx > 1e-3f || dy > 1e-3f);
     const QVector3D target = hasBounds ? ((m_boundsMin + m_boundsMax) * 0.5f) : QVector3D(0, 0, 0);
     const float halfExt = hasBounds ? std::max(60.0f, std::max(dx, dy) * 0.75f) : 250.0f;
-    const QVector3D lightPos = target + QVector3D(halfExt * 1.4f, -halfExt * 1.1f, halfExt * 2.2f);
+    const QVector3D lightPos = currentLightPosition();
     QMatrix4x4 view;
     view.lookAt(lightPos, target, QVector3D(0, 0, 1));
     QMatrix4x4 proj;
-    proj.ortho(-halfExt, halfExt, -halfExt, halfExt, 10.0f, halfExt * 6.0f);
+    proj.ortho(-halfExt, halfExt, -halfExt, halfExt, 10.0f, halfExt * 8.0f);
     return proj * view;
+}
+
+void PCB3DView::initBackdropShader() {
+    m_bgShader.removeAllShaders();
+    m_bgShader.addShaderFromSourceCode(QOpenGLShader::Vertex, R"(
+        #version 330 core
+        out vec2 vUv;
+        void main() {
+            vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0,
+                            (gl_VertexID == 2) ? 3.0 : -1.0);
+            vUv = pos * 0.5 + 0.5;
+            gl_Position = vec4(pos, 0.9999, 1.0);
+        }
+    )");
+    m_bgShader.addShaderFromSourceCode(QOpenGLShader::Fragment, R"(
+        #version 330 core
+        in vec2 vUv;
+        uniform vec3 uBgTop;
+        uniform vec3 uBgBottom;
+        uniform vec3 uSpotColor;
+        out vec4 FragColor;
+        void main() {
+            float t = smoothstep(0.0, 1.0, vUv.y);
+            vec3 base = mix(uBgBottom, uBgTop, t);
+            float dist = length((vUv - vec2(0.5, 0.48)) * vec2(1.25, 1.0));
+            float spot = exp(-dist * dist * 3.2);
+            vec3 col = base + uSpotColor * spot;
+            FragColor = vec4(col, 1.0);
+        }
+    )");
+    if (!m_bgShader.link()) {
+        qWarning() << "PCB3DView: backdrop shader link failed:" << m_bgShader.log();
+    }
+}
+
+void PCB3DView::drawBackdrop() {
+    if (!m_backdropEnabled || !m_bgShader.isLinked()) return;
+    QVector3D bgTop(0.07f, 0.10f, 0.15f);
+    QVector3D bgBottom(0.14f, 0.19f, 0.27f);
+    QVector3D spot(0.06f, 0.09f, 0.13f);
+    switch (m_envPreset) {
+    case EnvironmentPreset::CleanLight:
+        bgTop = QVector3D(0.84f, 0.88f, 0.93f);
+        bgBottom = QVector3D(0.95f, 0.96f, 0.98f);
+        spot = QVector3D(0.05f, 0.05f, 0.06f);
+        break;
+    case EnvironmentPreset::Blueprint:
+        bgTop = QVector3D(0.03f, 0.08f, 0.16f);
+        bgBottom = QVector3D(0.07f, 0.17f, 0.31f);
+        spot = QVector3D(0.04f, 0.10f, 0.18f);
+        break;
+    case EnvironmentPreset::WarmBench:
+        bgTop = QVector3D(0.09f, 0.08f, 0.07f);
+        bgBottom = QVector3D(0.18f, 0.15f, 0.12f);
+        spot = QVector3D(0.08f, 0.06f, 0.04f);
+        break;
+    case EnvironmentPreset::Darkroom:
+        bgTop = QVector3D(0.03f, 0.04f, 0.06f);
+        bgBottom = QVector3D(0.08f, 0.10f, 0.14f);
+        spot = QVector3D(0.05f, 0.07f, 0.10f);
+        break;
+    case EnvironmentPreset::StudioDark:
+    default:
+        break;
+    }
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    m_bgShader.bind();
+    m_bgShader.setUniformValue("uBgTop", bgTop);
+    m_bgShader.setUniformValue("uBgBottom", bgBottom);
+    m_bgShader.setUniformValue("uSpotColor", spot);
+    QOpenGLVertexArrayObject::Binder vaoBinder(&m_vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    m_bgShader.release();
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
 }
 
 void PCB3DView::resizeGL(int w, int h) {
@@ -1329,20 +1503,64 @@ void PCB3DView::paintGL() {
     // Pass 2: main render
     glViewport(0, 0, std::max(1, int(width() * devicePixelRatioF())),
                std::max(1, int(height() * devicePixelRatioF())));
-    glClearColor(0.11f, 0.14f, 0.18f, 1.0f);
+    if (m_backdropEnabled) {
+        glClearColor(0.11f, 0.14f, 0.18f, 1.0f);
+    } else {
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    }
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_BLEND);
-    glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    drawBackdrop();
+    glEnable(GL_DEPTH_TEST);
 
     const QMatrix4x4 view = currentViewMatrix();
+    QVector3D keyColor(1.00f, 0.99f, 0.96f);
+    QVector3D fillColor(0.72f, 0.84f, 1.00f);
+    QVector3D rimColor(0.80f, 0.92f, 1.00f);
+    float ambientBoost = 1.0f;
+    switch (m_envPreset) {
+    case EnvironmentPreset::CleanLight:
+        keyColor = QVector3D(1.02f, 1.02f, 1.00f);
+        fillColor = QVector3D(0.92f, 0.95f, 1.00f);
+        rimColor = QVector3D(0.96f, 0.98f, 1.00f);
+        ambientBoost = 1.35f;
+        break;
+    case EnvironmentPreset::Blueprint:
+        keyColor = QVector3D(0.92f, 0.98f, 1.05f);
+        fillColor = QVector3D(0.45f, 0.78f, 1.00f);
+        rimColor = QVector3D(0.35f, 0.88f, 1.00f);
+        ambientBoost = 1.05f;
+        break;
+    case EnvironmentPreset::WarmBench:
+        keyColor = QVector3D(1.08f, 0.95f, 0.80f);
+        fillColor = QVector3D(0.76f, 0.82f, 0.94f);
+        rimColor = QVector3D(1.00f, 0.86f, 0.68f);
+        ambientBoost = 1.05f;
+        break;
+    case EnvironmentPreset::Darkroom:
+        keyColor = QVector3D(1.12f, 1.12f, 1.15f);
+        fillColor = QVector3D(0.36f, 0.44f, 0.58f);
+        rimColor = QVector3D(0.78f, 0.90f, 1.05f);
+        ambientBoost = 0.78f;
+        break;
+    case EnvironmentPreset::StudioDark:
+    default:
+        break;
+    }
+
     m_shader.bind();
     m_shader.setUniformValue("uView", view);
     m_shader.setUniformValue("uProj", m_projection);
     m_shader.setUniformValue("uShadowVP", shadowVP);
     m_shader.setUniformValue("uClipPlane", clipPlane);
-    m_shader.setUniformValue("uLightPos", QVector3D(260.0f, -180.0f, 520.0f));
+    m_shader.setUniformValue("uLightPos", currentLightPosition());
     m_shader.setUniformValue("uCamPos", QVector3D(0.0f, 0.0f, -m_zoom));
+    m_shader.setUniformValue("uKeyColor", keyColor);
+    m_shader.setUniformValue("uFillColor", fillColor);
+    m_shader.setUniformValue("uRimColor", rimColor);
+    m_shader.setUniformValue("uExposure", m_exposure);
+    m_shader.setUniformValue("uAmbientBoost", ambientBoost);
     m_shader.setUniformValue("uEnhanced", m_enhancedLighting ? 1 : 0);
     const int effectiveQuality = (m_renderMode == RenderMode::Fast || m_cameraAnimTimer.isActive() || m_quality == 1) ? 1 : 0;
     m_shader.setUniformValue("uQuality", effectiveQuality);
@@ -1420,6 +1638,7 @@ void PCB3DView::paintGL() {
         drawVignetteOverlay(p);
         drawGridOverlay(p);
         drawAxisTriadOverlay(p);
+        drawHudOverlay(p);
         drawMeasurementOverlay(p);
         drawHoverOverlay(p);
         const float workMs = std::clamp(float(paintWorkTimer.nsecsElapsed()) * 1e-6f, 0.05f, 250.0f);
@@ -1470,6 +1689,11 @@ void PCB3DView::initShaders() {
         uniform float uSpecularStrength;
         uniform vec3 uEmissive;
         uniform float uAlpha;
+        uniform vec3 uKeyColor;
+        uniform vec3 uFillColor;
+        uniform vec3 uRimColor;
+        uniform float uExposure;
+        uniform float uAmbientBoost;
         uniform int uEnhanced;
         uniform int uQuality;
         uniform int uHasShadowMap;
@@ -1522,41 +1746,45 @@ void PCB3DView::initShaders() {
             vec3 specular = mix(vec3(specTerm), F0 * specTerm, uMetallic);
             float lit = 1.0 - calculateShadow(ndl);
             float hemi = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
-            vec3 ambient = (0.20 + 0.10 * hemi) * uAlbedo;
-            vec3 diffuse = ndl * uAlbedo * (1.0 - 0.2 * uMetallic) * lit;
-            vec3 color = ambient + diffuse + specular * lit + uEmissive;
+            vec3 ambient = (0.22 + 0.12 * hemi) * uAmbientBoost * uAlbedo;
+            vec3 diffuse = ndl * uAlbedo * uKeyColor * (1.0 - 0.22 * uMetallic) * lit;
+            vec3 color = ambient + diffuse + specular * uKeyColor * lit + uEmissive;
 
             vec3 R = reflect(-V, N);
             vec3 env = envFromZ(R.z);
             float om = 1.0 - ndv;
             float f2 = om * om;
             float fresnelEnv = f2 * f2;
-            color += env * mix(0.04, 0.36, uMetallic) * (0.35 + 0.65 * fresnelEnv) * lit;
+            color += env * mix(0.05, 0.42, uMetallic) * (0.35 + 0.65 * fresnelEnv) * (0.35 + 0.65 * lit);
 
             if (uQuality == 0) color *= approxSSAO(N);
 
             if (uEnhanced == 1) {
-                vec3 L2 = normalize(vec3(-260.0, 180.0, 320.0) - vWorldPos);
+                vec3 L2 = normalize(vec3(-uLightPos.x * 0.85, -uLightPos.y * 0.85, max(240.0, uLightPos.z * 0.72)) - vWorldPos);
                 vec3 H2 = normalize(L2 + V);
                 float ndl2 = max(dot(N, L2), 0.0);
-                float spec2 = pow(max(dot(N, H2), 0.0), max(12.0, shininess * 0.65)) * (uSpecularStrength * 0.65);
+                float spec2 = pow(max(dot(N, H2), 0.0), max(12.0, shininess * 0.65)) * (uSpecularStrength * 0.62);
                 float fresnel = fresnelEnv * om;
                 float horizon = smoothstep(-0.2, 0.8, N.z);
                 float smoothFactor = 1.0 - uRoughness;
-                vec3 bounce = 0.08 * uAlbedo * vec3(0.88, 0.92, 1.0) * (1.0 - horizon);
+                vec3 bounce = 0.09 * uAlbedo * uFillColor * (1.0 - horizon);
                 vec3 skyBounce = envFromZ(N.z) * (0.14 + 0.18 * smoothFactor);
                 vec3 groundBounce = envFromZ(-N.z) * (0.06 + 0.06 * horizon);
                 vec3 gi = (skyBounce + groundBounce) * uAlbedo;
                 vec3 rrMix = mix(env * mix(vec3(1.0), uAlbedo, 0.35), env, clamp(fresnel * 1.15, 0.0, 1.0));
                 color = color
-                      + 0.35 * ndl2 * uAlbedo * lit
-                      + spec2 * mix(vec3(0.55), F0, 0.7) * lit
-                      + fresnel * (0.25 + 0.35 * uMetallic)
+                      + 0.34 * ndl2 * uAlbedo * uFillColor * (0.45 + 0.55 * lit)
+                      + spec2 * mix(vec3(0.55), F0, 0.7) * uFillColor * lit
+                      + fresnel * uRimColor * (0.22 + 0.34 * uMetallic)
                       + bounce
                       + gi
-                      + rrMix * (0.10 + 0.22 * smoothFactor)
-                      + uEmissive * 0.55;
-                color = color / (color + vec3(1.0));
+                      + rrMix * (0.12 + 0.24 * smoothFactor)
+                      + uEmissive * 0.65;
+                // ACES Filmic tone mapping
+                vec3 x = color * uExposure;
+                color = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+            } else {
+                color = clamp(color * uExposure, 0.0, 1.0);
             }
             FragColor = vec4(color, uAlpha);
         }
@@ -1655,10 +1883,33 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uSpecularStrength", 1.05f);
         break;
     case MaterialKind::Plating:
-        m_shader.setUniformValue("uAlbedo", QVector3D(0.93f, 0.76f, 0.34f));
-        m_shader.setUniformValue("uMetallic", 0.97f);
-        m_shader.setUniformValue("uRoughness", 0.16f);
-        m_shader.setUniformValue("uSpecularStrength", 1.28f);
+        switch (m_surfaceFinish) {
+        case SurfaceFinish::HASLSilver:
+            m_shader.setUniformValue("uAlbedo", QVector3D(0.84f, 0.86f, 0.89f));
+            m_shader.setUniformValue("uMetallic", 0.94f);
+            m_shader.setUniformValue("uRoughness", 0.22f);
+            m_shader.setUniformValue("uSpecularStrength", 1.18f);
+            break;
+        case SurfaceFinish::OSPCopper:
+            m_shader.setUniformValue("uAlbedo", QVector3D(0.90f, 0.53f, 0.31f));
+            m_shader.setUniformValue("uMetallic", 0.95f);
+            m_shader.setUniformValue("uRoughness", 0.24f);
+            m_shader.setUniformValue("uSpecularStrength", 1.15f);
+            break;
+        case SurfaceFinish::ImmersionTin:
+            m_shader.setUniformValue("uAlbedo", QVector3D(0.79f, 0.82f, 0.85f));
+            m_shader.setUniformValue("uMetallic", 0.90f);
+            m_shader.setUniformValue("uRoughness", 0.28f);
+            m_shader.setUniformValue("uSpecularStrength", 1.02f);
+            break;
+        case SurfaceFinish::ENIGGold:
+        default:
+            m_shader.setUniformValue("uAlbedo", QVector3D(0.94f, 0.77f, 0.34f));
+            m_shader.setUniformValue("uMetallic", 0.97f);
+            m_shader.setUniformValue("uRoughness", 0.16f);
+            m_shader.setUniformValue("uSpecularStrength", 1.28f);
+            break;
+        }
         break;
     case MaterialKind::DrillHole:
         m_shader.setUniformValue("uAlbedo", QVector3D(0.045f, 0.055f, 0.070f));
@@ -1667,7 +1918,7 @@ void PCB3DView::applyMaterial(MaterialKind material, float alpha, bool hovered) 
         m_shader.setUniformValue("uSpecularStrength", 0.02f);
         break;
     case MaterialKind::Silkscreen:
-        m_shader.setUniformValue("uAlbedo", QVector3D(0.96f, 0.96f, 0.96f));
+        m_shader.setUniformValue("uAlbedo", colorToVec3(m_silkscreenColor));
         m_shader.setUniformValue("uMetallic", 0.0f);
         m_shader.setUniformValue("uRoughness", 0.86f);
         m_shader.setUniformValue("uSpecularStrength", 0.05f);
@@ -2793,11 +3044,11 @@ void PCB3DView::rebuildSceneCache() {
         }
     }
 
-    // Internal copper planes (use real imported In1.Cu/In2.Cu pours when present, else solid fallback)
+    // Internal copper planes (use real imported In1.Cu/In2.Cu pours when present, else solid fallback on >2-layer boards)
     if (!copperIn1V.isEmpty() || !copperIn2V.isEmpty()) {
         flushLayer(copperIn1V, LayerFlag::CopperInner, MaterialKind::CopperInner, false, 0.22f);
         flushLayer(copperIn2V, LayerFlag::CopperInner, MaterialKind::CopperInner, false, -0.22f);
-    } else {
+    } else if (PCBLayerManager::instance().copperLayerCount() > 2) {
         const float innerZ1 = z * 0.34f;
         const float innerZ2 = -z * 0.34f;
         QVector<Vertex> fb1, fb2;
@@ -4294,24 +4545,100 @@ bool PCB3DView::gpuPickAt(const QPoint& pos, QUuid& outId) {
 
 void PCB3DView::drawAxisTriadOverlay(QPainter& p) {
     p.setRenderHint(QPainter::Antialiasing, true);
-    const QPoint c(width() - 54, 54);
-    const float scale = 24.0f;
+    const bool lightBg = (m_envPreset == EnvironmentPreset::CleanLight);
+    const QPoint c(width() - 56, 56);
+    const float scale = 28.0f;
+    p.setPen(QPen(lightBg ? QColor(148, 163, 184, 140) : QColor(148, 163, 184, 70), 1.0));
+    p.setBrush(lightBg ? QColor(255, 255, 255, 195) : QColor(15, 23, 34, 175));
+    p.drawEllipse(c, 40, 40);
+
     auto proj = [&](const QVector3D& axis) {
         QVector3D v = m_rotation.rotatedVector(axis);
         return QPointF(c.x() + v.x() * scale, c.y() - v.y() * scale);
     };
-    p.setPen(QPen(QColor(245, 70, 70), 2));
-    p.drawLine(c, proj(QVector3D(1, 0, 0)));
-    p.drawText(proj(QVector3D(1, 0, 0)) + QPointF(2, -2), "X");
-    p.setPen(QPen(QColor(70, 220, 100), 2));
-    p.drawLine(c, proj(QVector3D(0, 1, 0)));
-    p.drawText(proj(QVector3D(0, 1, 0)) + QPointF(2, -2), "Y");
-    p.setPen(QPen(QColor(90, 140, 255), 2));
-    p.drawLine(c, proj(QVector3D(0, 0, 1)));
-    p.drawText(proj(QVector3D(0, 0, 1)) + QPointF(2, -2), "Z");
-    p.setPen(QPen(QColor(180, 190, 210, 180), 1));
-    p.setBrush(QColor(25, 30, 38, 170));
-    p.drawEllipse(c, 4, 4);
+    struct AxisInfo { QVector3D dir; QColor col; const char* lbl; };
+    const AxisInfo axes[3] = {
+        { QVector3D(1, 0, 0), QColor(239, 68, 68), "X" },
+        { QVector3D(0, 1, 0), QColor(34, 197, 94), "Y" },
+        { QVector3D(0, 0, 1), QColor(59, 130, 246), "Z" }
+    };
+    QFont f = p.font();
+    f.setPixelSize(10);
+    f.setBold(true);
+    p.setFont(f);
+    for (const auto& a : axes) {
+        const QPointF tip = proj(a.dir);
+        p.setPen(QPen(a.col, 2.2, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(c, tip);
+        p.setPen(Qt::NoPen);
+        p.setBrush(a.col);
+        p.drawEllipse(tip, 7.5, 7.5);
+        p.setPen(Qt::white);
+        p.drawText(QRectF(tip.x() - 7.5, tip.y() - 7.5, 15.0, 15.0), Qt::AlignCenter, QString::fromLatin1(a.lbl));
+    }
+    p.setPen(QPen(lightBg ? QColor(100, 116, 139) : QColor(203, 213, 225), 1.0));
+    p.setBrush(lightBg ? QColor(241, 245, 249) : QColor(30, 41, 59));
+    p.drawEllipse(QPointF(c), 3.5, 3.5);
+}
+
+void PCB3DView::drawHudOverlay(QPainter& p) {
+    if (!m_backdropEnabled) return;
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const bool lightBg = (m_envPreset == EnvironmentPreset::CleanLight);
+    const QColor pillBg = lightBg ? QColor(255, 255, 255, 210) : QColor(15, 23, 34, 195);
+    const QColor pillBorder = lightBg ? QColor(203, 213, 225, 210) : QColor(71, 85, 105, 140);
+    const QColor pillText = lightBg ? QColor(30, 41, 59) : QColor(226, 232, 240);
+
+    QFont f = p.font();
+    f.setPixelSize(11);
+    f.setWeight(QFont::Medium);
+    p.setFont(f);
+
+    // Bottom-left board telemetry pill
+    const float bw = boardWidthMm();
+    const float bh = boardHeightMm();
+    const QString info = (bw > 0.1f && bh > 0.1f)
+        ? QStringLiteral("%1 × %2 mm  ·  %3 parts  ·  %4  ·  %5")
+              .arg(bw, 0, 'f', 1)
+              .arg(bh, 0, 'f', 1)
+              .arg(componentCount())
+              .arg(m_activeFinishLabel)
+              .arg(m_orthographic ? QStringLiteral("Ortho") : QStringLiteral("Persp"))
+        : QStringLiteral("%1 parts  ·  %2  ·  %3")
+              .arg(componentCount())
+              .arg(m_activeFinishLabel)
+              .arg(m_orthographic ? QStringLiteral("Ortho") : QStringLiteral("Persp"));
+
+    QRectF r = p.fontMetrics().boundingRect(info).adjusted(-10, -5, 10, 5);
+    r.moveBottomLeft(QPointF(14, height() - 14));
+    p.setPen(QPen(pillBorder, 1.0));
+    p.setBrush(pillBg);
+    p.drawRoundedRect(r, 6, 6);
+    p.setPen(pillText);
+    p.drawText(r, Qt::AlignCenter, info);
+
+    // Top-left active mode badge when Clip, Explode, or Measure is active
+    QStringList badges;
+    if (m_explodeAmount > 0.05f) {
+        badges << QStringLiteral("Explode %1 mm").arg(m_explodeAmount, 0, 'f', 1);
+    }
+    if (m_clipAxis >= 1 && m_clipAxis <= 3) {
+        static const char* kAxes[] = {"", "X", "Y", "Z"};
+        badges << QStringLiteral("Clip %1 %2%").arg(kAxes[m_clipAxis]).arg(int(std::lround(m_clipPos * 100.0f)));
+    }
+    if (m_measureMode) {
+        badges << QStringLiteral("Measure Mode");
+    }
+    if (!badges.isEmpty()) {
+        const QString badgeText = badges.join(QStringLiteral("  ·  "));
+        QRectF br = p.fontMetrics().boundingRect(badgeText).adjusted(-10, -5, 10, 5);
+        br.moveTopLeft(QPointF(14, m_showStats ? 126 : 14));
+        p.setPen(QPen(QColor(59, 130, 246, 180), 1.0));
+        p.setBrush(lightBg ? QColor(239, 246, 255, 225) : QColor(23, 37, 84, 210));
+        p.drawRoundedRect(br, 6, 6);
+        p.setPen(lightBg ? QColor(29, 78, 216) : QColor(147, 197, 253));
+        p.drawText(br, Qt::AlignCenter, badgeText);
+    }
 }
 
 void PCB3DView::drawGridOverlay(QPainter& p) {

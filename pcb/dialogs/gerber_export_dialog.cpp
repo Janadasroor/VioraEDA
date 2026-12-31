@@ -5,6 +5,7 @@
   */
 #include "gerber_export_dialog.h"
 #include "theme_manager.h"
+#include "pcb_dialog_style.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -199,8 +200,7 @@ void GerberExportDialog::setupUI()
         this);
     QPushButton* cancelBtn = new QPushButton(QStringLiteral("Cancel"), this);
 
-    exportBtn->setStyleSheet(
-        QStringLiteral("background-color: #007acc; color: white; font-weight: bold; padding: 8px;"));
+    exportBtn->setStyleSheet(PcbDialogStyle::primaryButtonStyle());
 
     connect(exportBtn, &QPushButton::clicked, this, &GerberExportDialog::onExport);
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
@@ -221,7 +221,8 @@ void GerberExportDialog::populateLayers()
             layer.type() == PCBLayer::Paste ||
             layer.type() == PCBLayer::Courtyard ||
             layer.type() == PCBLayer::Fabrication ||
-            layer.type() == PCBLayer::EdgeCuts) {
+            layer.type() == PCBLayer::EdgeCuts ||
+            layer.type() == PCBLayer::Mechanical) {
             QListWidgetItem* item = new QListWidgetItem(layer.name());
             item->setFlags(item->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsEnabled);
             item->setData(Qt::UserRole, layer.id());

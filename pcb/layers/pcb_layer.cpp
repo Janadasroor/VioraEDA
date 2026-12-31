@@ -60,6 +60,9 @@ PCBLayer::PCBLayer(int id, const QString& name, LayerType type, Side side)
         case Margin:
             m_color = QColor(255, 0, 255); // Neon Magenta
             break;
+        case Mechanical:
+            m_color = QColor(6, 182, 212); // Cyan-Teal Mechanical
+            break;
         case EdgeCuts:
             m_color = PCBLayerManager::edgeCutsColor(); // Bright Yellow
             break;
@@ -87,6 +90,7 @@ QString PCBLayer::typeString() const {
         case UserComments: return "User Comments";
         case UserEco: return "User ECO";
         case Margin: return "Margin";
+        case Mechanical: return "Mechanical";
         case UserDefined: return "User Defined";
         default: return "Unknown";
     }
@@ -136,6 +140,14 @@ void PCBLayerManager::syncColorsFromTheme(const PCBTheme* theme) {
     setCol(BottomCourtyard, isLight ? QColor(130, 80, 20) : QColor(128, 128, 96));
     setCol(TopFabrication, isLight ? QColor(71, 85, 105) : QColor(144, 160, 176));
     setCol(BottomFabrication, isLight ? QColor(100, 116, 139) : QColor(160, 144, 128));
+    setCol(UserDrawings, isLight ? QColor(2, 132, 199) : QColor(100, 200, 255));
+    setCol(UserComments, isLight ? QColor(161, 98, 7) : QColor(220, 210, 110));
+    setCol(UserEco1, isLight ? QColor(217, 119, 6) : QColor(255, 165, 65));
+    setCol(UserEco2, isLight ? QColor(194, 65, 12) : QColor(251, 146, 60));
+    setCol(Mechanical1, isLight ? QColor(8, 145, 178) : QColor(34, 211, 238));
+    setCol(Mechanical2, isLight ? QColor(124, 58, 237) : QColor(192, 132, 252));
+    setCol(Mechanical3, isLight ? QColor(217, 119, 6) : QColor(251, 191, 36));
+    setCol(Mechanical4, isLight ? QColor(219, 39, 119) : QColor(244, 114, 182));
     emit layerListChanged();
 }
 
@@ -241,8 +253,23 @@ void PCBLayerManager::initializeStandardLayers() {
     // Board outline
     m_layers.append(PCBLayer(EdgeCuts, "Edge.Cuts", PCBLayer::EdgeCuts, PCBLayer::Both));
 
-    // Margin
-    m_layers.append(PCBLayer(55, "Margin", PCBLayer::Margin, PCBLayer::Both));
+    // Margin & User Documentation Layers
+    m_layers.append(PCBLayer(Margin, "Margin", PCBLayer::Margin, PCBLayer::Both));
+    m_layers.append(PCBLayer(UserDrawings, "Dwgs.User", PCBLayer::UserDrawings, PCBLayer::Both));
+    m_layers.append(PCBLayer(UserComments, "Cmts.User", PCBLayer::UserComments, PCBLayer::Both));
+    m_layers.append(PCBLayer(UserEco1, "Eco1.User", PCBLayer::UserEco, PCBLayer::Both));
+    m_layers.append(PCBLayer(UserEco2, "Eco2.User", PCBLayer::UserEco, PCBLayer::Both));
+
+    // Dedicated Mechanical Layers (E2E: 2D draw, KiCad User.1..4, Gerber .gm1..4, ODB++)
+    auto addMech = [&](int id, const QString& name, const QColor& col) {
+        PCBLayer ml(id, name, PCBLayer::Mechanical, PCBLayer::Both);
+        ml.setColor(col);
+        m_layers.append(ml);
+    };
+    addMech(Mechanical1, "Mech.1", QColor(34, 211, 238));
+    addMech(Mechanical2, "Mech.2", QColor(192, 132, 252));
+    addMech(Mechanical3, "Mech.3", QColor(251, 191, 36));
+    addMech(Mechanical4, "Mech.4", QColor(244, 114, 182));
 }
 
 PCBLayer* PCBLayerManager::layer(int id) {
@@ -260,6 +287,11 @@ PCBLayer* PCBLayerManager::layer(const QString& name) {
             return &m_layers[i];
         }
     }
+    const QString norm = name.trimmed().toLower();
+    if (norm == "mechanical1" || norm == "mechanical 1" || norm == "m1" || norm == "gm1" || norm == "user.1") return layer(Mechanical1);
+    if (norm == "mechanical2" || norm == "mechanical 2" || norm == "m2" || norm == "gm2" || norm == "user.2") return layer(Mechanical2);
+    if (norm == "mechanical3" || norm == "mechanical 3" || norm == "m3" || norm == "gm3" || norm == "user.3") return layer(Mechanical3);
+    if (norm == "mechanical4" || norm == "mechanical 4" || norm == "m4" || norm == "gm4" || norm == "user.4") return layer(Mechanical4);
     return nullptr;
 }
 

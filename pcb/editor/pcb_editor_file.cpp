@@ -162,17 +162,18 @@ bool MainWindow::openFile(const QString& filePath) {
         }
     }
 
-    if (QFileInfo::exists(filePath)) {
-        PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
-        if (activeTool) activeTool->deactivate();
-        PCBRatsnestManager::instance().clearRatsnest();
-        if (m_undoStack) m_undoStack->clear();
-        if (activeTool && m_view) activeTool->activate(m_view);
-    }
+    PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
+    if (activeTool) activeTool->deactivate();
 
-    if (PCBFileIO::loadPCB(m_scene, filePath)) {
+    const bool loaded = PCBFileIO::loadPCB(m_scene, filePath);
+    if (loaded) {
+        PCBRatsnestManager::instance().clearRatsnest();
+        if (m_undoStack) {
+            m_undoStack->clear();
+            m_undoStack->setClean();
+        }
+        if (activeTool && m_view) activeTool->activate(m_view);
         m_currentFilePath = filePath;
-        if (m_undoStack) m_undoStack->setClean();
         setProperty("currentFilePath", m_currentFilePath);
         setProperty("unsavedChanges", false);
         setWindowModified(false);
@@ -182,6 +183,7 @@ bool MainWindow::openFile(const QString& filePath) {
 
         return true;
     } else {
+        if (activeTool && m_view) activeTool->activate(m_view);
         statusBar()->showMessage("Error loading PCB: " + PCBFileIO::lastError(), 5000);
         return false;
     }
@@ -458,7 +460,14 @@ void MainWindow::onGenerateDesignReport() {
 void MainWindow::onImportKiCadPCB() {
     QString fileName = QFileDialog::getOpenFileName(this,
         "Import KiCad PCB", "", "KiCad PCB (*.kicad_pcb);;All Files (*)");
-    if (fileName.isEmpty()) return;
+    if (fileName.isEmpty() || !m_scene) return;
+
+    PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
+    if (activeTool) activeTool->deactivate();
+    PCBRatsnestManager::instance().clearRatsnest();
+    if (m_undoStack) m_undoStack->clear();
+    m_scene->clear();
+    if (activeTool && m_view) activeTool->activate(m_view);
 
     KiCadPCBImporter::ImportStats stats = KiCadPCBImporter::importKiCadPCB(fileName, m_scene);
     if (!stats.success) {
@@ -467,6 +476,11 @@ void MainWindow::onImportKiCadPCB() {
     }
 
     m_currentFilePath = fileName;
+    if (m_undoStack) m_undoStack->setClean();
+    setProperty("currentFilePath", m_currentFilePath);
+    setProperty("unsavedChanges", false);
+    setWindowModified(false);
+    setWindowTitle("Viora EDA - PCB Editor [" + QFileInfo(fileName).fileName() + "][*]");
     statusBar()->showMessage(QString("Imported KiCad PCB: %1 footprints, %2 traces, %3 vias")
         .arg(stats.footprintsCount).arg(stats.tracesCount).arg(stats.viasCount), 5000);
 }

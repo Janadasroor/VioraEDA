@@ -41,8 +41,8 @@ public:
 
     void setLayer(int layer) override;
 
-    QString netName() const { return m_model->netName(); }
-    void setNetName(const QString& net) { m_model->setNetName(net); update(); }
+    QString netName() const override { return m_model->netName(); }
+    void setNetName(const QString& net) override { PCBItem::setNetName(net); m_model->setNetName(net); rebuild(); }
 
     double clearance() const { return m_model->clearance(); }
     void setClearance(double clearance) { m_model->setClearance(clearance); rebuild(); }

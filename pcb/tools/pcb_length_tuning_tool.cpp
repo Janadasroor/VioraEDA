@@ -93,13 +93,21 @@ void PCBLengthTuningTool::mouseReleaseEvent(QMouseEvent* event) {
             replacementSegments.append(seg);
         }
 
-        if (replacementSegments.size() > 1 && view()->undoStack()) {
-            QList<PCBItem*> original;
-            original.append(m_targetTrace);
-            view()->undoStack()->beginMacro("Length Tune Trace");
-            view()->undoStack()->push(new PCBRemoveItemCommand(view()->scene(), original));
-            view()->undoStack()->push(new PCBAddItemsCommand(view()->scene(), replacementSegments));
-            view()->undoStack()->endMacro();
+        if (replacementSegments.size() > 1) {
+            if (view()->undoStack()) {
+                QList<PCBItem*> original;
+                original.append(m_targetTrace);
+                view()->undoStack()->beginMacro("Length Tune Trace");
+                view()->undoStack()->push(new PCBRemoveItemCommand(view()->scene(), original));
+                view()->undoStack()->push(new PCBAddItemsCommand(view()->scene(), replacementSegments));
+                view()->undoStack()->endMacro();
+            } else {
+                view()->scene()->removeItem(m_targetTrace);
+                delete m_targetTrace;
+                for (PCBItem* seg : replacementSegments) {
+                    view()->scene()->addItem(seg);
+                }
+            }
         } else {
             qDeleteAll(replacementSegments);
         }
@@ -116,10 +124,30 @@ void PCBLengthTuningTool::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void PCBLengthTuningTool::keyPressEvent(QKeyEvent* event) {
-    if (event->key() == Qt::Key_U) {
+    if (event->key() == Qt::Key_Escape) {
+        if (m_isActive) {
+            m_isActive = false;
+            m_targetTrace = nullptr;
+            if (m_previewPath) {
+                if (m_previewPath->scene()) m_previewPath->scene()->removeItem(m_previewPath);
+                delete m_previewPath;
+                m_previewPath = nullptr;
+            }
+            event->accept();
+            return;
+        }
+        event->ignore();
+        return;
+    } else if (event->key() == Qt::Key_U) {
         m_amplitude += 0.2;
+        if (m_isActive) updateMeanderPreview(QPointF());
+        event->accept();
+        return;
     } else if (event->key() == Qt::Key_I) {
         m_amplitude = std::max(0.2, m_amplitude - 0.2);
+        if (m_isActive) updateMeanderPreview(QPointF());
+        event->accept();
+        return;
     }
     PCBTool::keyPressEvent(event);
 }

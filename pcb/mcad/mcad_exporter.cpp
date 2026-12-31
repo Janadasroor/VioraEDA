@@ -28,6 +28,11 @@
 namespace {
 QString f6(double v) { return QString::number(v, 'f', 6); }
 
+double stackupBoardThicknessMm() {
+    const double t = PCBLayerManager::instance().stackup().finishThickness;
+    return (t > 0.05) ? t : 1.6;
+}
+
 QRectF computeBoardBounds(QGraphicsScene* scene) {
     if (!scene) return QRectF();
     QRectF edgeBounds;
@@ -253,7 +258,7 @@ bool MCADExporter::exportVRMLAssembly(QGraphicsScene* scene, const QString& file
         return false;
     }
 
-    const double boardThickness = 1.6;
+    const double boardThickness = stackupBoardThicknessMm();
     const double boardW = bb.width();
     const double boardH = bb.height();
     const double boardCx = (bb.left() + bb.right()) * 0.5;
@@ -284,7 +289,8 @@ bool MCADExporter::exportVRMLAssembly(QGraphicsScene* scene, const QString& file
         const double d = qMax(0.1, r.height());
         const double cx = (r.left() + r.right()) * 0.5;
         const double cy = (r.top() + r.bottom()) * 0.5;
-        const double cz = boardThickness * 0.5 + h * 0.5;
+        const bool bottom = (item->layer() == PCBLayerManager::BottomCopper);
+        const double cz = bottom ? (-boardThickness * 0.5 - h * 0.5) : (boardThickness * 0.5 + h * 0.5);
         const double rotRad = -item->rotation() * M_PI / 180.0;
 
         // Simple assembly solids for MCAD envelope usage.
@@ -331,18 +337,18 @@ void writeBoxSTL(QTextStream& out, const QPointF& minPt, const QPointF& maxPt, d
     // Bottom (-Z)
     facet(0, 0, -1, x1, y1, z1, x2, y2, z1, x2, y1, z1);
     facet(0, 0, -1, x1, y1, z1, x1, y2, z1, x2, y2, z1);
-    // Front (+Y)
-    facet(0, 1, 0, x1, y2, z1, x2, y2, z1, x2, y2, z2);
-    facet(0, 1, 0, x1, y2, z1, x2, y2, z2, x1, y2, z2);
-    // Back (-Y)
-    facet(0, -1, 0, x1, y1, z1, x1, y1, z2, x2, y1, z2);
-    facet(0, -1, 0, x1, y1, z1, x2, y1, z2, x2, y1, z1);
-    // Right (+X)
-    facet(1, 0, 0, x2, y1, z1, x2, y1, z2, x2, y2, z2);
-    facet(1, 0, 0, x2, y1, z1, x2, y2, z2, x2, y2, z1);
-    // Left (-X)
-    facet(-1, 0, 0, x1, y1, z1, x1, y2, z1, x1, y2, z2);
-    facet(-1, 0, 0, x1, y1, z1, x1, y2, z2, x1, y1, z2);
+    // Front (+Y) - right-handed outward CCW winding
+    facet(0, 1, 0, x1, y2, z1, x2, y2, z2, x2, y2, z1);
+    facet(0, 1, 0, x1, y2, z1, x1, y2, z2, x2, y2, z2);
+    // Back (-Y) - right-handed outward CCW winding
+    facet(0, -1, 0, x1, y1, z1, x2, y1, z2, x1, y1, z2);
+    facet(0, -1, 0, x1, y1, z1, x2, y1, z1, x2, y1, z2);
+    // Right (+X) - right-handed outward CCW winding
+    facet(1, 0, 0, x2, y1, z1, x2, y2, z2, x2, y1, z2);
+    facet(1, 0, 0, x2, y1, z1, x2, y2, z1, x2, y2, z2);
+    // Left (-X) - right-handed outward CCW winding
+    facet(-1, 0, 0, x1, y1, z1, x1, y2, z2, x1, y2, z1);
+    facet(-1, 0, 0, x1, y1, z1, x1, y1, z2, x1, y2, z2);
 }
 } // namespace
 
@@ -359,7 +365,7 @@ bool MCADExporter::exportSTL3D(QGraphicsScene* scene, const QString& filePath, Q
 
     QTextStream out(&file);
     const QRectF bb = computeBoardBounds(scene);
-    const double boardThick = 1.6;
+    const double boardThick = stackupBoardThicknessMm();
 
     out << "solid VioraEDA_3D_Board\n";
     // Substrate
@@ -392,7 +398,7 @@ bool MCADExporter::exportOBJ3D(QGraphicsScene* scene, const QString& filePath, Q
 
     QTextStream out(&file);
     const QRectF bb = computeBoardBounds(scene);
-    const double boardThick = 1.6;
+    const double boardThick = stackupBoardThicknessMm();
 
     out << "# Viora EDA Wavefront OBJ 3D Exporter\n";
     out << "o Board_Substrate\n";
@@ -499,7 +505,7 @@ bool MCADExporter::exportGLTF3D(QGraphicsScene* scene, const QString& filePath, 
     };
 
     const QRectF bb = computeBoardBounds(scene);
-    const float boardThick = 1.6f;
+    const float boardThick = static_cast<float>(stackupBoardThicknessMm());
 
     std::vector<MeshData> meshes;
     MeshData boardMesh{"Board_Substrate", 0, {}, {}, {}};

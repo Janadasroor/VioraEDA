@@ -21,8 +21,8 @@ FootprintLibraryBrowserPanel::FootprintLibraryBrowserPanel(QWidget* parent)
 
 void FootprintLibraryBrowserPanel::setupUI() {
     QVBoxLayout* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(10, 10, 10, 10);
-    layout->setSpacing(8);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(6);
 
     m_libSearchEdit = new QLineEdit(this);
     m_libSearchEdit->setPlaceholderText("Search footprints...");
@@ -31,7 +31,8 @@ void FootprintLibraryBrowserPanel::setupUI() {
 
     m_libraryTree = new QTreeWidget(this);
     m_libraryTree->setHeaderHidden(true);
-    m_libraryTree->setIndentation(15);
+    m_libraryTree->setFrameShape(QFrame::NoFrame);
+    m_libraryTree->setIndentation(14);
     connect(m_libraryTree, &QTreeWidget::itemDoubleClicked, this, &FootprintLibraryBrowserPanel::onItemDoubleClicked);
 
     layout->addWidget(m_libSearchEdit);

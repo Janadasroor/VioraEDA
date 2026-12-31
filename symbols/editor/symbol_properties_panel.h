@@ -16,6 +16,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QPushButton>
+#include <QLabel>
 
 #include "../models/symbol_definition.h"
 #include "../../ui/property_editor.h"
@@ -83,6 +84,17 @@ private:
 
     QWidget* m_modelFileRow = nullptr;
     QWidget* m_modelNameRow = nullptr;
+
+    // Rich Symbol Overview (shown in Inspect tab when nothing is selected)
+    QLabel* m_overviewName = nullptr;
+    QLabel* m_overviewRef = nullptr;
+    QLabel* m_overviewMeta = nullptr;
+    QLabel* m_overviewFootprint = nullptr;
+    QLabel* m_overviewSpice = nullptr;
+    QLabel* m_pinInBadge = nullptr;
+    QLabel* m_pinOutBadge = nullptr;
+    QLabel* m_pinPwrBadge = nullptr;
+    QLabel* m_pinOtherBadge = nullptr;
 };
 
 #endif // SYMBOL_PROPERTIES_PANEL_H
