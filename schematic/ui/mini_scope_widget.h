@@ -44,11 +44,40 @@ public:
     double timebase() const { return m_timebase; }
     void setTimebase(double t);
 
+    enum TriggerSlope {
+        TriggerRising = 0,
+        TriggerFalling = 1
+    };
+
+    enum AcquisitionState {
+        AcqAuto = 0,
+        AcqArmed = 1,
+        AcqTriggered = 2
+    };
+
     void setTrigger(const QString& source, double level) {
         m_triggerSource = source;
         m_triggerLevel = level;
         update();
     }
+    void setTriggerSlope(TriggerSlope slope) {
+        m_triggerSlope = slope;
+        update();
+    }
+    TriggerSlope triggerSlope() const { return m_triggerSlope; }
+
+    void setAcquisitionState(AcquisitionState state) {
+        m_acqState = state;
+        update();
+    }
+    AcquisitionState acquisitionState() const { return m_acqState; }
+
+    void setXyMode(bool enabled) {
+        if (m_xyMode == enabled) return;
+        m_xyMode = enabled;
+        update();
+    }
+    bool isXyMode() const { return m_xyMode; }
 
     /**
      * @brief Set true Volts/div (or Amps/div) and vertical offset (in divisions) for a channel
@@ -172,6 +201,9 @@ private:
     double m_timebase = 1e-3; // 1ms per division (10 divisions total = 10ms screen)
     QString m_triggerSource = "CH1";
     double m_triggerLevel = 0.0;
+    TriggerSlope m_triggerSlope = TriggerRising;
+    AcquisitionState m_acqState = AcqAuto;
+    bool m_xyMode = false;
     bool m_useTimebaseWindow = true;
 
     // Rubber band zoom state

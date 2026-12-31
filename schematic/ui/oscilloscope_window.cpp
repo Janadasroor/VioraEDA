@@ -149,6 +149,11 @@ void OscilloscopeWindow::applyBenchStyle() {
             color: #f8fafc;
             border-color: #3b4c6b;
         }
+        QPushButton#BenchTopBtn:checked {
+            background-color: rgba(245, 158, 11, 0.22);
+            color: #fbbf24;
+            border-color: #f59e0b;
+        }
         QPushButton#BenchTopBtnPrimary {
             background-color: rgba(14, 165, 233, 0.18);
             color: #38bdf8;
@@ -434,6 +439,19 @@ void OscilloscopeWindow::setupUI() {
     fitYBtn->setToolTip("Auto-scale vertical V/div for active channels");
     topHl->addWidget(fitYBtn);
 
+    m_singleBtn = new QPushButton("Single", topBar);
+    m_singleBtn->setObjectName("BenchTopBtn");
+    m_singleBtn->setCheckable(true);
+    m_singleBtn->setToolTip("Arm single-shot trigger capture (freezes on next valid trigger edge)");
+    topHl->addWidget(m_singleBtn);
+
+    m_xyBtn = new QPushButton("X–Y", topBar);
+    m_xyBtn->setObjectName("BenchTopBtn");
+    m_xyBtn->setCheckable(true);
+    m_xyBtn->setChecked(m_config.xyMode);
+    m_xyBtn->setToolTip("Toggle X–Y Lissajous mode (CH1 on X axis vs CH2 on Y axis)");
+    topHl->addWidget(m_xyBtn);
+
     m_freezeBtn = new QPushButton("Freeze", topBar);
     m_freezeBtn->setObjectName("BenchTopBtn");
     m_freezeBtn->setToolTip("Capture current waveforms as a ghost reference memory layer");
@@ -553,7 +571,32 @@ void OscilloscopeWindow::setupUI() {
     m_triggerLevelSpin->setSuffix(" div");
     m_triggerLevelSpin->setValue(m_config.triggerLevel);
     trigRow->addWidget(m_triggerLevelSpin, 1);
+
+    m_triggerSlopeBtn = new QPushButton(m_config.triggerSlope == OscilloscopeItem::TriggerFalling ? "↘" : "↗", hCard);
+    m_triggerSlopeBtn->setObjectName("SegBtn");
+    m_triggerSlopeBtn->setCheckable(true);
+    m_triggerSlopeBtn->setChecked(m_config.triggerSlope == OscilloscopeItem::TriggerFalling);
+    m_triggerSlopeBtn->setFixedSize(26, 22);
+    m_triggerSlopeBtn->setToolTip("Trigger slope: Rising (↗) or Falling (↘)");
+    trigRow->addWidget(m_triggerSlopeBtn);
     hBody->addLayout(trigRow);
+
+    QHBoxLayout* mathRow = new QHBoxLayout();
+    mathRow->setSpacing(6);
+    QLabel* mathLbl = new QLabel("Math", hCard);
+    mathLbl->setObjectName("BenchFieldLabel");
+    mathLbl->setFixedWidth(34);
+    mathRow->addWidget(mathLbl);
+
+    m_mathModeCombo = new QComboBox(hCard);
+    m_mathModeCombo->addItem("Off");
+    m_mathModeCombo->addItem("CH1 − CH2");
+    m_mathModeCombo->addItem("CH1 + CH2");
+    m_mathModeCombo->addItem("CH1 × CH2");
+    m_mathModeCombo->setCurrentIndex(std::clamp(m_config.mathMode, 0, 3));
+    m_mathModeCombo->setToolTip("Real-time Math channel computed from CH1 and CH2 in engineering units");
+    mathRow->addWidget(m_mathModeCombo, 1);
+    hBody->addLayout(mathRow);
 
     controlLayout->addWidget(hCard);
 
@@ -697,6 +740,10 @@ void OscilloscopeWindow::setupUI() {
 
     connect(m_triggerSourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &OscilloscopeWindow::onTriggerSourceChanged);
     connect(m_triggerLevelSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &OscilloscopeWindow::onTriggerLevelChanged);
+    connect(m_triggerSlopeBtn, &QPushButton::toggled, this, &OscilloscopeWindow::onTriggerSlopeToggled);
+    connect(m_singleBtn, &QPushButton::clicked, this, &OscilloscopeWindow::onSingleClicked);
+    connect(m_xyBtn, &QPushButton::toggled, this, &OscilloscopeWindow::onXyToggled);
+    connect(m_mathModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &OscilloscopeWindow::onMathModeChanged);
 }
 
 void OscilloscopeWindow::rebuildChannelControls() {
@@ -749,6 +796,27 @@ void OscilloscopeWindow::rebuildChannelControls() {
         );
         row1->addWidget(diffBtn);
 
+        auto couplingLabel = [](int c) -> QString {
+            if (c == OscilloscopeItem::CouplingAC) return QStringLiteral("AC");
+            if (c == OscilloscopeItem::CouplingGND) return QStringLiteral("GND");
+            return QStringLiteral("DC");
+        };
+        auto couplingStyle = [](int c) -> QString {
+            if (c == OscilloscopeItem::CouplingAC) {
+                return QStringLiteral("QPushButton { background-color: rgba(16, 185, 129, 0.20); color: #34d399; border: 1px solid #10b981; border-radius: 4px; padding: 0 5px; font-size: 9px; font-weight: 700; }");
+            }
+            if (c == OscilloscopeItem::CouplingGND) {
+                return QStringLiteral("QPushButton { background-color: rgba(100, 116, 139, 0.25); color: #94a3b8; border: 1px solid #64748b; border-radius: 4px; padding: 0 5px; font-size: 9px; font-weight: 700; }");
+            }
+            return QStringLiteral("QPushButton { background-color: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.55); border-radius: 4px; padding: 0 5px; font-size: 9px; font-weight: 700; }");
+        };
+        QPushButton* coupBtn = new QPushButton(couplingLabel(ch.coupling), card);
+        coupBtn->setFixedHeight(21);
+        coupBtn->setMinimumWidth(30);
+        coupBtn->setToolTip("Input coupling: DC (direct), AC (DC-blocked ripple), GND (0 V baseline)");
+        coupBtn->setStyleSheet(couplingStyle(ch.coupling));
+        row1->addWidget(coupBtn);
+
         row1->addStretch(1);
 
         QLabel* offsLbl = new QLabel("Offs", card);
@@ -795,6 +863,7 @@ void OscilloscopeWindow::rebuildChannelControls() {
         m_channelUIs[i].card = card;
         m_channelUIs[i].enabledBtn = enBtn;
         m_channelUIs[i].floatingBtn = diffBtn;
+        m_channelUIs[i].couplingBtn = coupBtn;
         m_channelUIs[i].voltsDiv = vdivSpin;
         m_channelUIs[i].offset = offsSpin;
 
@@ -802,6 +871,7 @@ void OscilloscopeWindow::rebuildChannelControls() {
 
         connect(enBtn, &QPushButton::toggled, this, [this, i](bool c) { onChannelToggled(i, c); });
         connect(diffBtn, &QPushButton::toggled, this, [this, i](bool c) { onFloatingToggled(i, c); });
+        connect(coupBtn, &QPushButton::clicked, this, [this, i]() { onCouplingCycled(i); });
         connect(vdivSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, i](double v) { onVoltsDivChanged(i, v); });
         connect(offsSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, i](double v) { onOffsetChanged(i, v); });
         connect(decBtn, &QPushButton::clicked, this, [this, i]() { stepChannelVoltsDiv(i, -1); });
@@ -813,6 +883,7 @@ void OscilloscopeWindow::rebuildChannelControls() {
 
 void OscilloscopeWindow::updateRealTimeData(const std::vector<double>& times, const std::vector<std::vector<double>>& values, const QStringList& names, SchematicItem* item, NetManager* netManager) {
     if (times.empty() || values.empty() || names.empty()) return;
+    if (m_singleArmed && m_singleCaptured) return;
 
     if (netManager) {
         m_lastNetManager = netManager;
@@ -871,15 +942,36 @@ void OscilloscopeWindow::updateRealTimeData(const std::vector<double>& times, co
         double scale = m_config.channels[i].scale;
         double offset = m_config.channels[i].offset;
         bool floating = m_config.channels[i].floatingGround;
+        const int coupling = m_config.channels[i].coupling;
+
+        double dcMean = 0.0;
+        if (coupling == OscilloscopeItem::CouplingAC) {
+            size_t cnt = 0;
+            for (size_t s = 0; s < times.size() && s < values.size(); ++s) {
+                const auto& row = values[s];
+                if (posIdx >= (int)row.size()) break;
+                double v = row[posIdx];
+                if (floating && negIdx >= 0 && negIdx < (int)row.size()) v -= row[negIdx];
+                dcMean += v;
+                ++cnt;
+            }
+            if (cnt > 0) dcMean /= static_cast<double>(cnt);
+        }
 
         for (size_t s = 0; s < times.size(); ++s) {
             if (s >= values.size()) break;
             const auto& row = values[s];
             if (posIdx >= (int)row.size()) break;
 
-            double v = row[posIdx];
-            if (floating && negIdx >= 0 && negIdx < (int)row.size()) {
-                v -= row[negIdx];
+            double v = 0.0;
+            if (coupling != OscilloscopeItem::CouplingGND) {
+                v = row[posIdx];
+                if (floating && negIdx >= 0 && negIdx < (int)row.size()) {
+                    v -= row[negIdx];
+                }
+                if (coupling == OscilloscopeItem::CouplingAC) {
+                    v -= dcMean;
+                }
             }
             points.append(QPointF(times[s], (v * scale) + offset));
         }
@@ -1161,10 +1253,10 @@ void OscilloscopeWindow::reprocessTraces() {
         
         if (pWave) {
             const size_t total = std::min(pWave->xData.size(), pWave->yData.size());
-            constexpr size_t kBuckets = 500;
+            constexpr size_t kCols = 600;
 
             QVector<QPointF> points;
-            points.reserve((qsizetype)std::min<size_t>(total, 2 * kBuckets));
+            points.reserve((qsizetype)std::min<size_t>(total, 4 * kCols));
 
             QJsonArray xArray;
             QJsonArray yArray;
@@ -1172,38 +1264,82 @@ void OscilloscopeWindow::reprocessTraces() {
             double scale = m_config.channels[i].scale;
             double offset = m_config.channels[i].offset;
             bool floating = m_config.channels[i].floatingGround;
+            const int coupling = m_config.channels[i].coupling;
+
+            double dcMean = 0.0;
+            if (coupling == OscilloscopeItem::CouplingAC && total > 0) {
+                for (size_t s = 0; s < total; ++s) {
+                    double v = pWave->yData[s];
+                    if (floating && nWave && s < nWave->yData.size()) v -= nWave->yData[s];
+                    dcMean += v;
+                }
+                dcMean /= static_cast<double>(total);
+            }
+
+            auto evalDiv = [&](size_t s) -> double {
+                if (coupling == OscilloscopeItem::CouplingGND) return offset;
+                double v = pWave->yData[s];
+                if (floating && nWave && s < nWave->yData.size()) v -= nWave->yData[s];
+                if (coupling == OscilloscopeItem::CouplingAC) v -= dcMean;
+                return (v * scale) + offset;
+            };
 
             auto pushPoint = [&](size_t s) {
-                double x = pWave->xData[s];
-                double v = pWave->yData[s];
-                if (floating && nWave && s < nWave->yData.size()) {
-                    v -= nWave->yData[s];
-                }
-                double y = (v * scale) + offset;
+                const double x = pWave->xData[s];
+                const double y = evalDiv(s);
                 points.append(QPointF(x, y));
                 xArray.append(x);
                 yArray.append(y);
             };
 
-            if (total <= 2 * kBuckets) {
+            // Time-based M4 (first, min, max, last) pixel-column decimation
+            if (total <= 4 * kCols || total < 2) {
                 for (size_t s = 0; s < total; ++s) pushPoint(s);
             } else {
-                for (size_t b = 0; b < kBuckets; ++b) {
-                    const size_t b0 = b * total / kBuckets;
-                    const size_t b1 = (b + 1) * total / kBuckets;
-                    if (b1 <= b0) continue;
-                    size_t iMin = b0, iMax = b0;
+                const double xMin = pWave->xData.front();
+                const double xMax = pWave->xData.back();
+                const double span = xMax - xMin;
+                if (!(span > 0.0)) {
+                    for (size_t s = 0; s < total; ++s) pushPoint(s);
+                } else {
+                    const double invCol = static_cast<double>(kCols) / span;
+                    int curCol = -2;
+                    size_t iFirst = 0, iLast = 0, iMin = 0, iMax = 0;
                     double yMin = 0.0, yMax = 0.0;
-                    for (size_t s = b0; s < b1; ++s) {
-                        double v = pWave->yData[s];
-                        if (floating && nWave && s < nWave->yData.size()) v -= nWave->yData[s];
-                        const double y = (v * scale) + offset;
-                        if (s == b0 || y < yMin) { yMin = y; iMin = s; }
-                        if (s == b0 || y > yMax) { yMax = y; iMax = s; }
+                    bool hasBucket = false;
+                    auto flush = [&]() {
+                        if (!hasBucket) return;
+                        size_t idxs[4];
+                        int cnt = 0;
+                        idxs[cnt++] = iFirst;
+                        if (iMin < iMax) {
+                            if (iMin != iFirst && iMin != iLast) idxs[cnt++] = iMin;
+                            if (iMax != iFirst && iMax != iLast && iMax != iMin) idxs[cnt++] = iMax;
+                        } else {
+                            if (iMax != iFirst && iMax != iLast) idxs[cnt++] = iMax;
+                            if (iMin != iFirst && iMin != iLast && iMin != iMax) idxs[cnt++] = iMin;
+                        }
+                        if (iLast != iFirst) idxs[cnt++] = iLast;
+                        for (int k = 0; k < cnt; ++k) pushPoint(idxs[k]);
+                        hasBucket = false;
+                    };
+                    for (size_t s = 0; s < total; ++s) {
+                        int col = static_cast<int>((pWave->xData[s] - xMin) * invCol);
+                        col = std::clamp(col, 0, static_cast<int>(kCols) - 1);
+                        const double y = evalDiv(s);
+                        if (!hasBucket || col != curCol) {
+                            flush();
+                            curCol = col;
+                            iFirst = iLast = iMin = iMax = s;
+                            yMin = yMax = y;
+                            hasBucket = true;
+                        } else {
+                            iLast = s;
+                            if (y < yMin) { yMin = y; iMin = s; }
+                            if (y > yMax) { yMax = y; iMax = s; }
+                        }
                     }
-                    if (iMin == iMax) pushPoint(iMin);
-                    else if (iMin < iMax) { pushPoint(iMin); pushPoint(iMax); }
-                    else { pushPoint(iMax); pushPoint(iMin); }
+                    flush();
                 }
             }
             visibleTraces[QString("CH%1").arg(i+1)] = points;
@@ -1216,7 +1352,91 @@ void OscilloscopeWindow::reprocessTraces() {
             remoteTraces.append(traceObj);
         }
     }
-    
+
+    // Real-time Math channel (CH1 - CH2, CH1 + CH2, CH1 * CH2) in true engineering units
+    if (m_config.mathMode != OscilloscopeItem::MathOff &&
+        visibleTraces.contains("CH1") && visibleTraces.contains("CH2") &&
+        m_config.channels.size() >= 2) {
+        const auto& pts1 = visibleTraces["CH1"];
+        const auto& pts2 = visibleTraces["CH2"];
+        const double s1 = std::max(1e-9, m_config.channels[0].scale);
+        const double o1 = m_config.channels[0].offset;
+        const double s2 = std::max(1e-9, m_config.channels[1].scale);
+        const double o2 = m_config.channels[1].offset;
+
+        auto sampleCh2 = [&](double t) -> double {
+            if (pts2.isEmpty()) return 0.0;
+            if (t <= pts2.first().x()) return (pts2.first().y() - o2) / s2;
+            if (t >= pts2.last().x()) return (pts2.last().y() - o2) / s2;
+            auto it = std::lower_bound(pts2.begin(), pts2.end(), t,
+                                       [](const QPointF& p, double v) { return p.x() < v; });
+            const int i1 = static_cast<int>(std::distance(pts2.begin(), it));
+            const int i0 = std::max(0, i1 - 1);
+            const double dx = pts2[i1].x() - pts2[i0].x();
+            const double v0 = (pts2[i0].y() - o2) / s2;
+            const double v1 = (pts2[i1].y() - o2) / s2;
+            if (std::abs(dx) < 1e-18) return v0;
+            return v0 + (t - pts2[i0].x()) / dx * (v1 - v0);
+        };
+
+        QVector<double> rawMath;
+        rawMath.reserve(pts1.size());
+        double maxAbs = 1e-6;
+        for (const QPointF& p1 : pts1) {
+            const double v1 = (p1.y() - o1) / s1;
+            const double v2 = sampleCh2(p1.x());
+            double vm = 0.0;
+            if (m_config.mathMode == OscilloscopeItem::MathSub) vm = v1 - v2;
+            else if (m_config.mathMode == OscilloscopeItem::MathAdd) vm = v1 + v2;
+            else if (m_config.mathMode == OscilloscopeItem::MathMul) vm = v1 * v2;
+            rawMath.append(vm);
+            maxAbs = std::max(maxAbs, std::abs(vm));
+        }
+
+        // Nice 1-2-5 V/div auto-scale for MATH so it fits comfortably within ±3 div
+        const double idealDiv = maxAbs / 3.0;
+        const double exp10 = std::floor(std::log10(idealDiv));
+        const double mant = idealDiv / std::pow(10.0, exp10);
+        const double niceMant = (mant > 5.0) ? 10.0 : (mant > 2.0 ? 5.0 : (mant > 1.0 ? 2.0 : 1.0));
+        const double mathVdiv = std::max(1e-6, niceMant * std::pow(10.0, exp10));
+
+        QVector<QPointF> mathPts;
+        mathPts.reserve(pts1.size());
+        for (int k = 0; k < pts1.size(); ++k) {
+            mathPts.append(QPointF(pts1[k].x(), rawMath[k] / mathVdiv));
+        }
+        visibleTraces["MATH"] = mathPts;
+        traceColors["MATH"] = QColor("#c084fc");
+        if (m_scopeDisplay) {
+            m_scopeDisplay->setChannelScaleOffset("MATH", mathVdiv, 0.0);
+        }
+    }
+
+    // Trigger slope detection for Single-Shot latching
+    if (m_singleArmed && !m_singleCaptured && visibleTraces.contains(m_config.triggerSource)) {
+        const auto& trigPts = visibleTraces[m_config.triggerSource];
+        const double lvl = m_config.triggerLevel;
+        const bool falling = (m_config.triggerSlope == OscilloscopeItem::TriggerFalling);
+        bool triggered = false;
+        for (int k = 1; k < trigPts.size(); ++k) {
+            const double y0 = trigPts[k - 1].y();
+            const double y1 = trigPts[k].y();
+            if ((!falling && y0 < lvl && y1 >= lvl) || (falling && y0 > lvl && y1 <= lvl)) {
+                triggered = true;
+                break;
+            }
+        }
+        if (triggered) {
+            m_singleCaptured = true;
+            if (m_scopeDisplay) m_scopeDisplay->setAcquisitionState(MiniScopeWidget::AcqTriggered);
+        }
+    }
+
+    if (m_scopeDisplay) {
+        m_scopeDisplay->setTriggerSlope(m_config.triggerSlope == OscilloscopeItem::TriggerFalling
+            ? MiniScopeWidget::TriggerFalling : MiniScopeWidget::TriggerRising);
+        m_scopeDisplay->setXyMode(m_config.xyMode);
+    }
     m_scopeDisplay->setMultiTraceData(visibleTraces, traceColors);
 
     remoteData["traces"] = remoteTraces;
@@ -1319,4 +1539,74 @@ void OscilloscopeWindow::onClearMemoriesClicked() {
     if (m_scopeDisplay) {
         m_scopeDisplay->clearMemories();
     }
+}
+
+void OscilloscopeWindow::onCouplingCycled(int ch) {
+    if (ch < 0 || ch >= m_config.channels.size()) return;
+    int next = (m_config.channels[ch].coupling + 1) % 3;
+    m_config.channels[ch].coupling = next;
+    if (ch < m_channelUIs.size() && m_channelUIs[ch].couplingBtn) {
+        QPushButton* btn = m_channelUIs[ch].couplingBtn;
+        if (next == OscilloscopeItem::CouplingAC) {
+            btn->setText("AC");
+            btn->setStyleSheet("QPushButton { background-color: rgba(16, 185, 129, 0.20); color: #34d399; border: 1px solid #10b981; border-radius: 4px; padding: 0 5px; font-size: 9px; font-weight: 700; }");
+        } else if (next == OscilloscopeItem::CouplingGND) {
+            btn->setText("GND");
+            btn->setStyleSheet("QPushButton { background-color: rgba(100, 116, 139, 0.25); color: #94a3b8; border: 1px solid #64748b; border-radius: 4px; padding: 0 5px; font-size: 9px; font-weight: 700; }");
+        } else {
+            btn->setText("DC");
+            btn->setStyleSheet("QPushButton { background-color: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.55); border-radius: 4px; padding: 0 5px; font-size: 9px; font-weight: 700; }");
+        }
+    }
+    reprocessTraces();
+    Q_EMIT configChanged(m_itemId, m_config);
+}
+
+void OscilloscopeWindow::onTriggerSlopeToggled(bool falling) {
+    m_config.triggerSlope = falling ? OscilloscopeItem::TriggerFalling : OscilloscopeItem::TriggerRising;
+    if (m_triggerSlopeBtn) {
+        m_triggerSlopeBtn->setText(falling ? "↘" : "↗");
+    }
+    if (m_scopeDisplay) {
+        m_scopeDisplay->setTriggerSlope(falling ? MiniScopeWidget::TriggerFalling : MiniScopeWidget::TriggerRising);
+    }
+    reprocessTraces();
+    Q_EMIT configChanged(m_itemId, m_config);
+}
+
+void OscilloscopeWindow::onSingleClicked() {
+    if (!m_singleBtn) return;
+    if (m_singleBtn->isChecked()) {
+        m_singleArmed = true;
+        m_singleCaptured = false;
+        if (m_scopeDisplay) m_scopeDisplay->setAcquisitionState(MiniScopeWidget::AcqArmed);
+        reprocessTraces();
+    } else {
+        m_singleArmed = false;
+        m_singleCaptured = false;
+        if (m_scopeDisplay) m_scopeDisplay->setAcquisitionState(MiniScopeWidget::AcqAuto);
+        reprocessTraces();
+    }
+}
+
+void OscilloscopeWindow::onXyToggled(bool enabled) {
+    m_config.xyMode = enabled;
+    if (m_scopeDisplay) {
+        m_scopeDisplay->setXyMode(enabled);
+    }
+    Q_EMIT configChanged(m_itemId, m_config);
+}
+
+void OscilloscopeWindow::onMathModeChanged(int index) {
+    m_config.mathMode = std::clamp(index, 0, 3);
+    if (m_cursorChannelCombo) {
+        const int mathIdx = m_cursorChannelCombo->findText("MATH");
+        if (m_config.mathMode != OscilloscopeItem::MathOff && mathIdx < 0) {
+            m_cursorChannelCombo->addItem("MATH");
+        } else if (m_config.mathMode == OscilloscopeItem::MathOff && mathIdx >= 0) {
+            m_cursorChannelCombo->removeItem(mathIdx);
+        }
+    }
+    reprocessTraces();
+    Q_EMIT configChanged(m_itemId, m_config);
 }

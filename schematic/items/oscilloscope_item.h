@@ -30,12 +30,31 @@ public:
     bool fromJson(const QJsonObject& json) override;
     SchematicItem* clone() const override;
 
+    enum Coupling {
+        CouplingDC = 0,
+        CouplingAC = 1,
+        CouplingGND = 2
+    };
+
+    enum TriggerSlope {
+        TriggerRising = 0,
+        TriggerFalling = 1
+    };
+
+    enum MathMode {
+        MathOff = 0,
+        MathSub = 1,   // CH1 - CH2
+        MathAdd = 2,   // CH1 + CH2
+        MathMul = 3    // CH1 * CH2
+    };
+
     struct ChannelConfig {
         bool enabled = true;
         double scale = 1.0;
         double offset = 0.0;
         QColor color = QColor("#facc15");
         bool floatingGround = false; // When true, probe measures (CH+ - CH-) rather than GND
+        int coupling = CouplingDC;   // DC, AC (DC-blocked), or GND (0 V baseline)
     };
 
     struct Config {
@@ -44,6 +63,9 @@ public:
         double timebase = 1e-3;
         QString triggerSource = "CH1";
         double triggerLevel = 0.0;
+        int triggerSlope = TriggerRising;
+        int mathMode = MathOff;
+        bool xyMode = false;
 
         Config() {
             channelCount = 4;

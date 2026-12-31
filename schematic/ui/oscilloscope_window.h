@@ -72,11 +72,16 @@ protected:
 private Q_SLOTS:
     void onChannelToggled(int ch, bool checked);
     void onFloatingToggled(int ch, bool checked);
+    void onCouplingCycled(int ch);
     void onTimebaseChanged(double value);
     void onVoltsDivChanged(int ch, double value);
     void onOffsetChanged(int ch, double value);
     void onTriggerSourceChanged(int index);
     void onTriggerLevelChanged(double value);
+    void onTriggerSlopeToggled(bool falling);
+    void onSingleClicked();
+    void onXyToggled(bool enabled);
+    void onMathModeChanged(int index);
     void onFreezeClicked();
     void onClearMemoriesClicked();
 
@@ -104,6 +109,7 @@ private:
         QFrame* card = nullptr;
         QPushButton* enabledBtn = nullptr;
         QPushButton* floatingBtn = nullptr;
+        QPushButton* couplingBtn = nullptr;
         QDoubleSpinBox* voltsDiv = nullptr;
         QDoubleSpinBox* offset = nullptr;
     };
@@ -112,8 +118,14 @@ private:
     QLabel* m_timebaseReadout = nullptr;
     QComboBox* m_triggerSourceCombo = nullptr;
     QDoubleSpinBox* m_triggerLevelSpin = nullptr;
+    QPushButton* m_triggerSlopeBtn = nullptr;
+    QComboBox* m_mathModeCombo = nullptr;
+    QPushButton* m_singleBtn = nullptr;
+    QPushButton* m_xyBtn = nullptr;
     QPushButton* m_freezeBtn = nullptr;
     QPushButton* m_clearMemBtn = nullptr;
+    bool m_singleArmed = false;
+    bool m_singleCaptured = false;
 
     // Cursors UI
     QComboBox* m_cursorChannelCombo = nullptr;

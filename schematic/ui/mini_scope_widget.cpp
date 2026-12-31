@@ -657,7 +657,17 @@ void MiniScopeWidget::renderToPainter(QPainter& painter, const QSize& targetSize
     painter.drawEllipse(QPointF(14, kTopBarH / 2.0), 3.2, 3.2);
     painter.setPen(statusColor);
     painter.setFont(barFont);
-    painter.drawText(QRect(22, 0, 56, kTopBarH), Qt::AlignVCenter | Qt::AlignLeft, hasSignal ? QStringLiteral("TRIG'D") : QStringLiteral("ARMED"));
+    QString acqText = hasSignal ? QStringLiteral("TRIG'D") : QStringLiteral("ARMED");
+    QColor acqCol = hasSignal ? QColor("#34d399") : QColor("#fbbf24");
+    if (m_acqState == AcqArmed) {
+        acqText = QStringLiteral("ARMED");
+        acqCol = QColor("#fbbf24");
+    } else if (m_acqState == AcqTriggered) {
+        acqText = QStringLiteral("SINGLE");
+        acqCol = QColor("#38bdf8");
+    }
+    painter.setPen(acqCol);
+    painter.drawText(QRect(22, 0, 56, kTopBarH), Qt::AlignVCenter | Qt::AlignLeft, acqText);
 
     QColor trigColor = QColor("#facc15");
     if (m_traces.contains(m_triggerSource)) trigColor = m_traces[m_triggerSource].color;
@@ -666,15 +676,17 @@ void MiniScopeWidget::renderToPainter(QPainter& painter, const QSize& targetSize
     painter.drawText(QRect(82, 0, 42, kTopBarH), Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("TRIG"));
     painter.setPen(trigColor);
     painter.setFont(barMono);
-    painter.drawText(QRect(129, 0, 140, kTopBarH), Qt::AlignVCenter | Qt::AlignLeft,
-                     QString("%1  ↗ %2 div").arg(m_triggerSource).arg(m_triggerLevel, 0, 'f', 2));
+    const QString slopeGlyph = (m_triggerSlope == TriggerFalling) ? QStringLiteral("↘") : QStringLiteral("↗");
+    painter.drawText(QRect(129, 0, 145, kTopBarH), Qt::AlignVCenter | Qt::AlignLeft,
+                     QString("%1  %2 %3 div").arg(m_triggerSource, slopeGlyph).arg(m_triggerLevel, 0, 'f', 2));
 
     const double tbSpan = m_timebase * 10.0;
-    painter.setPen(QColor("#e2e8f0"));
+    painter.setPen(m_xyMode ? QColor("#22d3ee") : QColor("#e2e8f0"));
     painter.setFont(barMono);
-    const QString tbSummary = QString("H: %1/div   •   Span: %2")
-        .arg(formatValueSI(m_timebase, "s"), formatValueSI(tbSpan, "s"));
-    painter.drawText(QRect(260, 0, std::max(120, graphW - 340), kTopBarH), Qt::AlignCenter, tbSummary);
+    const QString tbSummary = m_xyMode
+        ? QStringLiteral("X–Y MODE   •   X: CH1   •   Y: CH2")
+        : QString("H: %1/div   •   Span: %2").arg(formatValueSI(m_timebase, "s"), formatValueSI(tbSpan, "s"));
+    painter.drawText(QRect(265, 0, std::max(120, graphW - 345), kTopBarH), Qt::AlignCenter, tbSummary);
 
     if (!m_memories.isEmpty()) {
         drawPillBadge(painter, QRectF(graphW - 76, 4, 68, 18),
@@ -806,6 +818,56 @@ void MiniScopeWidget::renderToPainter(QPainter& painter, const QSize& targetSize
         }
     }
 
+    // X-Y Lissajous Mode (CH1 on X axis vs CH2 on Y axis)
+    if (m_xyMode) {
+        const auto itX = m_traces.find(QStringLiteral("CH1"));
+        const auto itY = m_traces.find(QStringLiteral("CH2"));
+        if (itX != m_traces.end() && itY != m_traces.end() &&
+            !itX->points.isEmpty() && !itY->points.isEmpty()) {
+            const auto& ptsX = itX->points;
+            const auto& ptsY = itY->points;
+            auto sampleYAt = [&](double t) -> double {
+                if (t <= ptsY.first().x()) return ptsY.first().y();
+                if (t >= ptsY.last().x()) return ptsY.last().y();
+                auto it = std::lower_bound(ptsY.begin(), ptsY.end(), t,
+                                           [](const QPointF& p, double v) { return p.x() < v; });
+                const int i1 = static_cast<int>(std::distance(ptsY.begin(), it));
+                const int i0 = std::max(0, i1 - 1);
+                const double dx = ptsY[i1].x() - ptsY[i0].x();
+                if (std::abs(dx) < 1e-18) return ptsY[i0].y();
+                return ptsY[i0].y() + (t - ptsY[i0].x()) / dx * (ptsY[i1].y() - ptsY[i0].y());
+            };
+
+            const qreal xyDiv = std::min(divW, divH);
+            auto mapXyX = [&](double xDiv) { return centerX + xDiv * xyDiv; };
+            auto mapXyY = [&](double yDiv) { return centerY - yDiv * xyDiv; };
+
+            QPainterPath xyPath;
+            for (int i = 0; i < ptsX.size(); ++i) {
+                const double xDiv = ptsX[i].y();
+                const double yDiv = sampleYAt(ptsX[i].x());
+                const QPointF sp(mapXyX(xDiv), mapXyY(yDiv));
+                if (i == 0) xyPath.moveTo(sp);
+                else xyPath.lineTo(sp);
+            }
+            QColor xyGlow("#22d3ee");
+            xyGlow.setAlpha(48);
+            painter.setPen(QPen(xyGlow, 4.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPath(xyPath);
+            painter.setPen(QPen(QColor("#38bdf8"), 1.85, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPath(xyPath);
+
+            // Axis labels for X-Y mode
+            painter.setPen(QColor("#94a3b8"));
+            painter.setFont(QFont("Monospace", 7, QFont::Bold));
+            painter.drawText(QRectF(centerX - 60, plotBot - 16, 120, 14), Qt::AlignCenter, QStringLiteral("X: CH1 (div)"));
+            painter.drawText(QRectF(8, plotTop + 20, 80, 14), Qt::AlignLeft, QStringLiteral("Y: CH2 (div)"));
+        } else {
+            painter.setPen(QColor("#94a3b8"));
+            painter.setFont(QFont("Inter", 9, QFont::Medium));
+            painter.drawText(plot, Qt::AlignCenter, QStringLiteral("X–Y Mode requires both CH1 and CH2 active"));
+        }
+    } else
     // Live phosphor traces
     for (auto it = m_traces.begin(); it != m_traces.end(); ++it) {
         const auto& data = it.value();
