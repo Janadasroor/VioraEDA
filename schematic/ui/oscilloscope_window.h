@@ -88,6 +88,8 @@ private:
     void stepTimebase(int direction);
     void stepChannelVoltsDiv(int ch, int direction);
     void syncCursorButtons(MiniScopeWidget::CursorMode mode);
+    void syncScopeChannelTransforms();
+    void updateCursorTelemetry(const MiniScopeWidget::CursorMeasurements& m);
 
     QUuid m_itemId;
     QString m_itemName;
@@ -114,10 +116,17 @@ private:
     QPushButton* m_clearMemBtn = nullptr;
 
     // Cursors UI
+    QComboBox* m_cursorChannelCombo = nullptr;
     QPushButton* m_cursorBtns[4] = {nullptr, nullptr, nullptr, nullptr};
     QLabel* m_cursorDeltaTimeLabel = nullptr;
     QLabel* m_cursorFreqLabel = nullptr;
     QLabel* m_cursorDeltaVoltLabel = nullptr;
+    QLabel* m_cursorRmsLabel = nullptr;
+    QLabel* m_cursorMeanLabel = nullptr;
+    QLabel* m_cursorVppLabel = nullptr;
+    QLabel* m_cursorMinLabel = nullptr;
+    QLabel* m_cursorMaxLabel = nullptr;
+    QLabel* m_cursorDeltaAtXLabel = nullptr;
 
     void reprocessTraces();
 

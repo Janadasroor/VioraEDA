@@ -31,7 +31,7 @@ namespace {
 
 QString formatBenchSI(double val, const QString& unit) {
     const double absVal = std::abs(val);
-    if (absVal < 1e-18) return "0 " + unit;
+    if (absVal < 1e-18) return "0" + unit;
     static const struct { double mult; const char* sym; } suffixes[] = {
         {1e12, "T"}, {1e9, "G"}, {1e6, "M"}, {1e3, "k"},
         {1.0, ""},
@@ -40,10 +40,10 @@ QString formatBenchSI(double val, const QString& unit) {
     for (const auto& s : suffixes) {
         if (absVal >= s.mult * 0.999) {
             QString num = QString::number(val / s.mult, 'f', 2).remove(QRegularExpression("\\.?0+$"));
-            return num + " " + QString::fromUtf8(s.sym) + unit;
+            return num + QString::fromUtf8(s.sym) + unit;
         }
     }
-    return QString::number(val, 'g', 4) + " " + unit;
+    return QString::number(val, 'g', 4) + unit;
 }
 
 double step125(double current, int direction, double minVal, double maxVal) {
@@ -66,16 +66,25 @@ double step125(double current, int direction, double minVal, double maxVal) {
     return std::clamp(kSteps[nextIdx] * nextBase, minVal, maxVal);
 }
 
-QFrame* makeSectionCard(const QString& title, QWidget* parent, QVBoxLayout*& outBodyLayout) {
+QFrame* makeSectionCard(const QString& title, QWidget* parent, QVBoxLayout*& outBodyLayout, QWidget* headerRightWidget = nullptr) {
     QFrame* card = new QFrame(parent);
     card->setObjectName("BenchCard");
     QVBoxLayout* vl = new QVBoxLayout(card);
-    vl->setContentsMargins(10, 8, 10, 9);
+    vl->setContentsMargins(10, 7, 10, 8);
     vl->setSpacing(6);
 
+    QHBoxLayout* hdrRow = new QHBoxLayout();
+    hdrRow->setContentsMargins(0, 0, 0, 0);
+    hdrRow->setSpacing(6);
     QLabel* hdr = new QLabel(title, card);
     hdr->setObjectName("BenchSectionTitle");
-    vl->addWidget(hdr);
+    hdrRow->addWidget(hdr);
+    hdrRow->addStretch(1);
+    if (headerRightWidget) {
+        headerRightWidget->setParent(card);
+        hdrRow->addWidget(headerRightWidget);
+    }
+    vl->addLayout(hdrRow);
 
     outBodyLayout = vl;
     return card;
@@ -88,12 +97,13 @@ OscilloscopeWindow::OscilloscopeWindow(const QUuid& itemId, const QString& itemN
     
     setWindowTitle(QString("Viora MSO Oscilloscope — %1").arg(itemName));
     setObjectName("OscilloscopeWindow");
-    setMinimumSize(940, 580);
+    setMinimumSize(960, 620);
     
     m_config = OscilloscopeItem::Config();
 
     setupUI();
     applyBenchStyle();
+    syncScopeChannelTransforms();
 }
 
 OscilloscopeWindow::~OscilloscopeWindow() {}
@@ -201,7 +211,7 @@ void OscilloscopeWindow::applyBenchStyle() {
             color: #94a3b8;
             border: 1px solid #222d40;
             border-radius: 4px;
-            padding: 4px 6px;
+            padding: 4px 4px;
             font-size: 10px;
             font-weight: 600;
         }
@@ -237,7 +247,7 @@ void OscilloscopeWindow::applyBenchStyle() {
         }
         QComboBox::drop-down {
             border: none;
-            width: 18px;
+            width: 16px;
         }
         QComboBox QAbstractItemView {
             background-color: #131926;
@@ -265,6 +275,14 @@ void OscilloscopeWindow::applyBenchStyle() {
     )"));
 }
 
+void OscilloscopeWindow::syncScopeChannelTransforms() {
+    if (!m_scopeDisplay) return;
+    for (int i = 0; i < m_config.channelCount && i < m_config.channels.size(); ++i) {
+        const double vPerDiv = (m_config.channels[i].scale > 0.0) ? (1.0 / m_config.channels[i].scale) : 1.0;
+        m_scopeDisplay->setChannelScaleOffset(QString("CH%1").arg(i + 1), vPerDiv, m_config.channels[i].offset);
+    }
+}
+
 void OscilloscopeWindow::setConfig(const OscilloscopeItem::Config& cfg) {
     m_config = cfg;
     
@@ -278,6 +296,18 @@ void OscilloscopeWindow::setConfig(const OscilloscopeItem::Config& cfg) {
         m_triggerSourceCombo->blockSignals(false);
     }
 
+    if (m_cursorChannelCombo) {
+        const QString prev = m_cursorChannelCombo->currentText();
+        m_cursorChannelCombo->blockSignals(true);
+        m_cursorChannelCombo->clear();
+        for (int i = 1; i <= m_config.channelCount; ++i) {
+            m_cursorChannelCombo->addItem(QString("CH%1").arg(i));
+        }
+        int idx = m_cursorChannelCombo->findText(prev);
+        m_cursorChannelCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+        m_cursorChannelCombo->blockSignals(false);
+    }
+
     updateTimebaseReadout();
 
     if (m_triggerLevelSpin) {
@@ -289,6 +319,7 @@ void OscilloscopeWindow::setConfig(const OscilloscopeItem::Config& cfg) {
     if (m_scopeDisplay) {
         m_scopeDisplay->setTimebase(m_config.timebase);
         m_scopeDisplay->setTrigger(m_config.triggerSource, m_config.triggerLevel);
+        syncScopeChannelTransforms();
     }
 
     rebuildChannelControls();
@@ -325,6 +356,39 @@ void OscilloscopeWindow::syncCursorButtons(MiniScopeWidget::CursorMode mode) {
             m_cursorBtns[i]->blockSignals(false);
         }
     }
+}
+
+void OscilloscopeWindow::updateCursorTelemetry(const MiniScopeWidget::CursorMeasurements& m) {
+    const bool active = m_scopeDisplay && m_scopeDisplay->cursorMode() != MiniScopeWidget::CursorNone;
+    const bool hasX = m_scopeDisplay && (m_scopeDisplay->cursorMode() == MiniScopeWidget::CursorTime ||
+                                         m_scopeDisplay->cursorMode() == MiniScopeWidget::CursorBoth);
+    const bool hasY = m_scopeDisplay && (m_scopeDisplay->cursorMode() == MiniScopeWidget::CursorVoltage ||
+                                         m_scopeDisplay->cursorMode() == MiniScopeWidget::CursorBoth);
+
+    if (!active) {
+        if (m_cursorDeltaTimeLabel) m_cursorDeltaTimeLabel->setText("ΔX\n--");
+        if (m_cursorFreqLabel)      m_cursorFreqLabel->setText("1/ΔX\n--");
+        if (m_cursorDeltaVoltLabel) m_cursorDeltaVoltLabel->setText("ΔY\n--");
+        if (m_cursorRmsLabel)       m_cursorRmsLabel->setText("RMS\n--");
+        if (m_cursorMeanLabel)      m_cursorMeanLabel->setText("Mean\n--");
+        if (m_cursorVppLabel)       m_cursorVppLabel->setText("Vpp\n--");
+        if (m_cursorMinLabel)       m_cursorMinLabel->setText("Min\n--");
+        if (m_cursorMaxLabel)       m_cursorMaxLabel->setText("Max\n--");
+        if (m_cursorDeltaAtXLabel)  m_cursorDeltaAtXLabel->setText("ΔV(X)\n--");
+        return;
+    }
+
+    if (m_cursorDeltaTimeLabel) m_cursorDeltaTimeLabel->setText(hasX ? ("ΔX\n" + formatBenchSI(m.dt, "s")) : "ΔX\n--");
+    if (m_cursorFreqLabel)      m_cursorFreqLabel->setText(hasX ? ("1/ΔX\n" + formatBenchSI(m.freq, "Hz")) : "1/ΔX\n--");
+    if (m_cursorDeltaVoltLabel) m_cursorDeltaVoltLabel->setText(hasY ? ("ΔY\n" + formatBenchSI(m.dvCursors, "V")) : "ΔY\n--");
+
+    const bool showWin = hasX && m.hasWindowStats;
+    if (m_cursorRmsLabel)       m_cursorRmsLabel->setText(showWin ? ("RMS\n" + formatBenchSI(m.rms, "V")) : "RMS\n--");
+    if (m_cursorMeanLabel)      m_cursorMeanLabel->setText(showWin ? ("Mean\n" + formatBenchSI(m.mean, "V")) : "Mean\n--");
+    if (m_cursorVppLabel)       m_cursorVppLabel->setText(showWin ? ("Vpp\n" + formatBenchSI(m.vpp, "V")) : "Vpp\n--");
+    if (m_cursorMinLabel)       m_cursorMinLabel->setText(showWin ? ("Min\n" + formatBenchSI(m.minVal, "V")) : "Min\n--");
+    if (m_cursorMaxLabel)       m_cursorMaxLabel->setText(showWin ? ("Max\n" + formatBenchSI(m.maxVal, "V")) : "Max\n--");
+    if (m_cursorDeltaAtXLabel)  m_cursorDeltaAtXLabel->setText(showWin ? ("ΔV(X)\n" + formatBenchSI(m.deltaAtX, "V")) : "ΔV(X)\n--");
 }
 
 void OscilloscopeWindow::setupUI() {
@@ -398,7 +462,6 @@ void OscilloscopeWindow::setupUI() {
     bodyLayout->setSpacing(0);
     rootLayout->addLayout(bodyLayout, 1);
 
-    // Display container with subtle bezel margin
     QWidget* displayWrap = new QWidget(central);
     QVBoxLayout* displayVl = new QVBoxLayout(displayWrap);
     displayVl->setContentsMargins(10, 10, 10, 10);
@@ -411,10 +474,10 @@ void OscilloscopeWindow::setupUI() {
     // Right Bench Control Rail
     QFrame* controlRail = new QFrame(central);
     controlRail->setObjectName("BenchControlRail");
-    controlRail->setFixedWidth(286);
+    controlRail->setFixedWidth(292);
     QVBoxLayout* controlLayout = new QVBoxLayout(controlRail);
-    controlLayout->setContentsMargins(10, 10, 10, 10);
-    controlLayout->setSpacing(8);
+    controlLayout->setContentsMargins(10, 9, 10, 9);
+    controlLayout->setSpacing(7);
     bodyLayout->addWidget(controlRail);
 
     // Channels header + Scroll Area
@@ -430,7 +493,7 @@ void OscilloscopeWindow::setupUI() {
     channelsContainer->setStyleSheet("background: transparent;");
     m_channelsContainerLayout = new QVBoxLayout(channelsContainer);
     m_channelsContainerLayout->setContentsMargins(0, 0, 2, 0);
-    m_channelsContainerLayout->setSpacing(6);
+    m_channelsContainerLayout->setSpacing(5);
     scrollArea->setWidget(channelsContainer);
     controlLayout->addWidget(scrollArea, 1);
 
@@ -440,17 +503,16 @@ void OscilloscopeWindow::setupUI() {
     QVBoxLayout* hBody = nullptr;
     QFrame* hCard = makeSectionCard("HORIZONTAL & TRIGGER", controlRail, hBody);
 
-    // Timebase 1-2-5 Stepper Row
     QHBoxLayout* tbRow = new QHBoxLayout();
     tbRow->setSpacing(5);
     QLabel* tbLbl = new QLabel("T/div", hCard);
     tbLbl->setObjectName("BenchFieldLabel");
-    tbLbl->setFixedWidth(36);
+    tbLbl->setFixedWidth(34);
     tbRow->addWidget(tbLbl);
 
     QPushButton* tbDecBtn = new QPushButton("−", hCard);
     tbDecBtn->setObjectName("StepBtn");
-    tbDecBtn->setFixedSize(24, 24);
+    tbDecBtn->setFixedSize(22, 22);
     tbRow->addWidget(tbDecBtn);
 
     m_timebaseReadout = new QLabel(hCard);
@@ -461,16 +523,15 @@ void OscilloscopeWindow::setupUI() {
 
     QPushButton* tbIncBtn = new QPushButton("+", hCard);
     tbIncBtn->setObjectName("StepBtn");
-    tbIncBtn->setFixedSize(24, 24);
+    tbIncBtn->setFixedSize(22, 22);
     tbRow->addWidget(tbIncBtn);
     hBody->addLayout(tbRow);
 
-    // Trigger Source & Level Row
     QHBoxLayout* trigRow = new QHBoxLayout();
     trigRow->setSpacing(6);
     QLabel* trigSrcLbl = new QLabel("Trig", hCard);
     trigSrcLbl->setObjectName("BenchFieldLabel");
-    trigSrcLbl->setFixedWidth(36);
+    trigSrcLbl->setFixedWidth(34);
     trigRow->addWidget(trigSrcLbl);
 
     m_triggerSourceCombo = new QComboBox(hCard);
@@ -478,7 +539,7 @@ void OscilloscopeWindow::setupUI() {
         m_triggerSourceCombo->addItem(QString("CH%1").arg(i));
     }
     m_triggerSourceCombo->setCurrentText(m_config.triggerSource);
-    m_triggerSourceCombo->setFixedWidth(68);
+    m_triggerSourceCombo->setFixedWidth(66);
     trigRow->addWidget(m_triggerSourceCombo);
 
     QLabel* trigLvlLbl = new QLabel("Lvl", hCard);
@@ -496,9 +557,17 @@ void OscilloscopeWindow::setupUI() {
 
     controlLayout->addWidget(hCard);
 
-    // Precision Cursors Card
+    // Precision Cursors & Gated Window Measurements Card
+    m_cursorChannelCombo = new QComboBox(controlRail);
+    m_cursorChannelCombo->setFixedWidth(62);
+    m_cursorChannelCombo->setFixedHeight(20);
+    for (int i = 1; i <= m_config.channelCount; ++i) {
+        m_cursorChannelCombo->addItem(QString("CH%1").arg(i));
+    }
+    m_cursorChannelCombo->setToolTip("Channel measured between X1 and X2 cursors (RMS, Mean, Min, Max, Vpp, ΔV)");
+
     QVBoxLayout* curBody = nullptr;
-    QFrame* curCard = makeSectionCard("PRECISION CURSORS", controlRail, curBody);
+    QFrame* curCard = makeSectionCard("CURSORS & WINDOW STATS", controlRail, curBody, m_cursorChannelCombo);
 
     QHBoxLayout* segRow = new QHBoxLayout();
     segRow->setSpacing(4);
@@ -518,26 +587,43 @@ void OscilloscopeWindow::setupUI() {
     }
     curBody->addLayout(segRow);
 
-    // 3-Column Cursor Telemetry Strip
+    // 3x3 Telemetry Grid: ΔX, 1/ΔX, ΔY | RMS, Mean, Vpp | Min, Max, ΔV(X)
     QGridLayout* curReadGrid = new QGridLayout();
-    curReadGrid->setContentsMargins(0, 2, 0, 0);
-    curReadGrid->setHorizontalSpacing(6);
-    curReadGrid->setVerticalSpacing(2);
+    curReadGrid->setContentsMargins(0, 1, 0, 0);
+    curReadGrid->setHorizontalSpacing(4);
+    curReadGrid->setVerticalSpacing(4);
 
-    auto makeCurLabel = [&](const QString& initText, const QString& colorHex) {
+    auto makeStatTile = [&](const QString& initText, const QString& colorHex) {
         QLabel* l = new QLabel(initText, curCard);
-        l->setStyleSheet(QString("background-color: #0b0f17; color: %1; border: 1px solid #1e293b; border-radius: 4px; padding: 3px 5px; font-family: monospace; font-size: 9px; font-weight: 700;").arg(colorHex));
+        l->setStyleSheet(QString(
+            "background-color: #0b0f17; color: %1; border: 1px solid #1e293b; border-radius: 4px; "
+            "padding: 3px 4px; font-family: monospace; font-size: 9px; font-weight: 700;"
+        ).arg(colorHex));
         l->setAlignment(Qt::AlignCenter);
         return l;
     };
 
-    m_cursorDeltaTimeLabel = makeCurLabel("ΔX --", "#22d3ee");
-    m_cursorFreqLabel = makeCurLabel("1/ΔX --", "#38bdf8");
-    m_cursorDeltaVoltLabel = makeCurLabel("ΔY --", "#e879f9");
+    m_cursorDeltaTimeLabel = makeStatTile("ΔX\n--", "#22d3ee");
+    m_cursorFreqLabel      = makeStatTile("1/ΔX\n--", "#38bdf8");
+    m_cursorDeltaVoltLabel = makeStatTile("ΔY\n--", "#e879f9");
+
+    m_cursorRmsLabel       = makeStatTile("RMS\n--", "#facc15");
+    m_cursorMeanLabel      = makeStatTile("Mean\n--", "#34d399");
+    m_cursorVppLabel       = makeStatTile("Vpp\n--", "#cbd5e1");
+
+    m_cursorMinLabel       = makeStatTile("Min\n--", "#94a3b8");
+    m_cursorMaxLabel       = makeStatTile("Max\n--", "#94a3b8");
+    m_cursorDeltaAtXLabel  = makeStatTile("ΔV(X)\n--", "#fb923c");
 
     curReadGrid->addWidget(m_cursorDeltaTimeLabel, 0, 0);
-    curReadGrid->addWidget(m_cursorFreqLabel, 0, 1);
+    curReadGrid->addWidget(m_cursorFreqLabel,      0, 1);
     curReadGrid->addWidget(m_cursorDeltaVoltLabel, 0, 2);
+    curReadGrid->addWidget(m_cursorRmsLabel,       1, 0);
+    curReadGrid->addWidget(m_cursorMeanLabel,      1, 1);
+    curReadGrid->addWidget(m_cursorVppLabel,       1, 2);
+    curReadGrid->addWidget(m_cursorMinLabel,       2, 0);
+    curReadGrid->addWidget(m_cursorMaxLabel,       2, 1);
+    curReadGrid->addWidget(m_cursorDeltaAtXLabel,  2, 2);
     curBody->addLayout(curReadGrid);
 
     controlLayout->addWidget(curCard);
@@ -562,6 +648,10 @@ void OscilloscopeWindow::setupUI() {
     connect(tbDecBtn, &QPushButton::clicked, this, [this]() { stepTimebase(-1); });
     connect(tbIncBtn, &QPushButton::clicked, this, [this]() { stepTimebase(+1); });
 
+    connect(m_cursorChannelCombo, &QComboBox::currentTextChanged, this, [this](const QString& ch) {
+        if (m_scopeDisplay) m_scopeDisplay->setCursorChannel(ch);
+    });
+
     connect(m_scopeDisplay, &MiniScopeWidget::zoomToFitRequested, this, &OscilloscopeWindow::zoomToFit);
     connect(m_scopeDisplay, &MiniScopeWidget::fitYAxisRequested, this, &OscilloscopeWindow::fitYAxis);
     connect(m_scopeDisplay, &MiniScopeWidget::timebaseChanged, this, [this](double tb) {
@@ -570,6 +660,8 @@ void OscilloscopeWindow::setupUI() {
         Q_EMIT configChanged(m_itemId, m_config);
     });
     connect(m_scopeDisplay, &MiniScopeWidget::cursorModeChanged, this, &OscilloscopeWindow::syncCursorButtons);
+    connect(m_scopeDisplay, &MiniScopeWidget::cursorMeasurementsChanged, this, &OscilloscopeWindow::updateCursorTelemetry);
+
     connect(m_scopeDisplay, &MiniScopeWidget::rubberBandZoomCompleted, this, [this](double /*tMin*/, double /*tMax*/, double yMinDiv, double yMaxDiv) {
         double divSpan = std::abs(yMaxDiv - yMinDiv);
         if (divSpan > 0.3) {
@@ -597,15 +689,10 @@ void OscilloscopeWindow::setupUI() {
                     }
                 }
             }
+            syncScopeChannelTransforms();
             Q_EMIT configChanged(m_itemId, m_config);
             reprocessTraces();
         }
-    });
-
-    connect(m_scopeDisplay, &MiniScopeWidget::cursorsChanged, this, [this](double dt, double f, double dv) {
-        if (m_cursorDeltaTimeLabel) m_cursorDeltaTimeLabel->setText("ΔX " + formatBenchSI(dt, "s"));
-        if (m_cursorFreqLabel) m_cursorFreqLabel->setText("1/ΔX " + formatBenchSI(f, "Hz"));
-        if (m_cursorDeltaVoltLabel) m_cursorDeltaVoltLabel->setText("ΔY " + formatBenchSI(dv, "V"));
     });
 
     connect(m_triggerSourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &OscilloscopeWindow::onTriggerSourceChanged);
@@ -635,17 +722,16 @@ void OscilloscopeWindow::rebuildChannelControls() {
         ).arg(colHex));
 
         QVBoxLayout* vl = new QVBoxLayout(card);
-        vl->setContentsMargins(8, 6, 8, 6);
-        vl->setSpacing(5);
+        vl->setContentsMargins(8, 5, 8, 5);
+        vl->setSpacing(4);
 
-        // Row 1: [● CH1] toggle pill + [DIFF] chip + Offset spinbox
         QHBoxLayout* row1 = new QHBoxLayout();
         row1->setSpacing(5);
 
         QPushButton* enBtn = new QPushButton(QString("● CH%1").arg(i + 1), card);
         enBtn->setCheckable(true);
         enBtn->setChecked(ch.enabled);
-        enBtn->setFixedHeight(22);
+        enBtn->setFixedHeight(21);
         enBtn->setStyleSheet(QString(
             "QPushButton { background-color: #0e131d; color: #64748b; border: 1px solid #253146; border-radius: 4px; padding: 0 7px; font-size: 10px; font-weight: 700; }"
             "QPushButton:checked { background-color: rgba(%1,%2,%3, 42); color: %4; border-color: %4; }"
@@ -655,7 +741,7 @@ void OscilloscopeWindow::rebuildChannelControls() {
         QPushButton* diffBtn = new QPushButton("DIFF", card);
         diffBtn->setCheckable(true);
         diffBtn->setChecked(ch.floatingGround);
-        diffBtn->setFixedHeight(22);
+        diffBtn->setFixedHeight(21);
         diffBtn->setToolTip("Measure differential (CH+ − CH−) across floating nodes");
         diffBtn->setStyleSheet(
             "QPushButton { background-color: #0e131d; color: #64748b; border: 1px solid #253146; border-radius: 4px; padding: 0 6px; font-size: 9px; font-weight: 700; }"
@@ -666,7 +752,6 @@ void OscilloscopeWindow::rebuildChannelControls() {
         row1->addStretch(1);
 
         QLabel* offsLbl = new QLabel("Offs", card);
-        offsLbl->setObjectName("BenchFieldLabel");
         offsLbl->setStyleSheet("border: none; background: transparent; color: #64748b; font-size: 9px; font-weight: 600;");
         row1->addWidget(offsLbl);
 
@@ -680,7 +765,6 @@ void OscilloscopeWindow::rebuildChannelControls() {
 
         vl->addLayout(row1);
 
-        // Row 2: V/div label + [−] + spinbox + [+]
         QHBoxLayout* row2 = new QHBoxLayout();
         row2->setSpacing(4);
 
@@ -691,7 +775,7 @@ void OscilloscopeWindow::rebuildChannelControls() {
 
         QPushButton* decBtn = new QPushButton("−", card);
         decBtn->setObjectName("StepBtn");
-        decBtn->setFixedSize(22, 22);
+        decBtn->setFixedSize(21, 21);
         row2->addWidget(decBtn);
 
         QDoubleSpinBox* vdivSpin = new QDoubleSpinBox(card);
@@ -703,7 +787,7 @@ void OscilloscopeWindow::rebuildChannelControls() {
 
         QPushButton* incBtn = new QPushButton("+", card);
         incBtn->setObjectName("StepBtn");
-        incBtn->setFixedSize(22, 22);
+        incBtn->setFixedSize(21, 21);
         row2->addWidget(incBtn);
 
         vl->addLayout(row2);
@@ -774,9 +858,7 @@ void OscilloscopeWindow::updateRealTimeData(const std::vector<double>& times, co
             }
         }
 
-        if (posNet.isEmpty()) {
-            continue;
-        }
+        if (posNet.isEmpty()) continue;
 
         int posIdx = findWaveIdx(posNet);
         if (posIdx < 0) continue;
@@ -813,6 +895,7 @@ void OscilloscopeWindow::updateRealTimeData(const std::vector<double>& times, co
     }
 
     if (m_scopeDisplay) {
+        syncScopeChannelTransforms();
         m_scopeDisplay->setTimebase(m_config.timebase);
         if (!visibleTraces.isEmpty()) {
             m_scopeDisplay->appendMultiTraceData(visibleTraces, traceColors);
@@ -969,6 +1052,7 @@ void OscilloscopeWindow::autoScaleChannels() {
     }
 
     if (changed) {
+        syncScopeChannelTransforms();
         Q_EMIT configChanged(m_itemId, m_config);
     }
     if (m_hasCachedResults) {
@@ -1025,6 +1109,8 @@ void OscilloscopeWindow::zoomToFit() {
 
 void OscilloscopeWindow::reprocessTraces() {
     if (!m_hasCachedResults || !m_scopeDisplay) return;
+
+    syncScopeChannelTransforms();
 
     QMap<QString, QVector<QPointF>> visibleTraces;
     QMap<QString, QColor> traceColors;
@@ -1190,6 +1276,7 @@ void OscilloscopeWindow::onTimebaseChanged(double value) {
 void OscilloscopeWindow::onVoltsDivChanged(int ch, double value) {
     if (value > 0 && ch >= 0 && ch < m_config.channels.size()) {
         m_config.channels[ch].scale = 1.0 / value;
+        syncScopeChannelTransforms();
         reprocessTraces();
         Q_EMIT configChanged(m_itemId, m_config);
     }
@@ -1198,6 +1285,7 @@ void OscilloscopeWindow::onVoltsDivChanged(int ch, double value) {
 void OscilloscopeWindow::onOffsetChanged(int ch, double value) {
     if (ch >= 0 && ch < m_config.channels.size()) {
         m_config.channels[ch].offset = value;
+        syncScopeChannelTransforms();
         reprocessTraces();
         Q_EMIT configChanged(m_itemId, m_config);
     }

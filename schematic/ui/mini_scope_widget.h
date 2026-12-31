@@ -51,6 +51,12 @@ public:
     }
 
     /**
+     * @brief Set true Volts/div (or Amps/div) and vertical offset (in divisions) for a channel
+     * so measurements and cursor readouts report true engineering units.
+     */
+    void setChannelScaleOffset(const QString& channel, double voltsPerDiv, double offsetDiv);
+
+    /**
      * @brief Render the oscilloscope waveform screen to an image (used for CLI, export, or AI visual inspection).
      */
     void renderToPainter(QPainter& painter, const QSize& size);
@@ -59,29 +65,52 @@ public:
 public:
     enum CursorMode {
         CursorNone = 0,
-        CursorTime = 1,       // Vertical cursors measuring dt, 1/dt
+        CursorTime = 1,       // Vertical cursors measuring dt, 1/dt, and gated window stats
         CursorVoltage = 2,    // Horizontal cursors measuring dV
         CursorBoth = 3
     };
 
+    struct CursorMeasurements {
+        QString channel;
+        double dt = 0.0;
+        double freq = 0.0;
+        double dvCursors = 0.0;   // |Y1 - Y2| in true units for target channel
+        double valAtX1 = 0.0;     // interpolated trace value at X1 (true units)
+        double valAtX2 = 0.0;     // interpolated trace value at X2 (true units)
+        double deltaAtX = 0.0;    // valAtX2 - valAtX1 (true units)
+        double rms = 0.0;         // trapezoidal true RMS over [X1, X2]
+        double mean = 0.0;        // trapezoidal true Mean over [X1, X2]
+        double minVal = 0.0;      // min over [X1, X2]
+        double maxVal = 0.0;      // max over [X1, X2]
+        double vpp = 0.0;         // maxVal - minVal
+        bool hasWindowStats = false;
+    };
+
     CursorMode cursorMode() const { return m_cursorMode; }
     void setCursorMode(CursorMode mode);
+
+    QString cursorChannel() const { return m_cursorChannel; }
+    void setCursorChannel(const QString& channel);
+
+    CursorMeasurements computeCursorMeasurements() const;
     
     double cursorTimeA() const { return m_timeCursorA; }
     double cursorTimeB() const { return m_timeCursorB; }
     double cursorVoltA() const { return m_voltCursorA; }
     double cursorVoltB() const { return m_voltCursorB; }
     
-    void setCursorTimeA(double t) { m_timeCursorA = t; update(); }
-    void setCursorTimeB(double t) { m_timeCursorB = t; update(); }
-    void setCursorVoltA(double v) { m_voltCursorA = v; update(); }
-    void setCursorVoltB(double v) { m_voltCursorB = v; update(); }
+    void setCursorTimeA(double t) { m_timeCursorA = t; emitCursorUpdates(); update(); }
+    void setCursorTimeB(double t) { m_timeCursorB = t; emitCursorUpdates(); update(); }
+    void setCursorVoltA(double v) { m_voltCursorA = v; emitCursorUpdates(); update(); }
+    void setCursorVoltB(double v) { m_voltCursorB = v; emitCursorUpdates(); update(); }
 
     void exportToCsv(const QString& filePath) const;
 
     struct TraceStats {
         double minV = 0.0;
         double maxV = 0.0;
+        double meanV = 0.0;
+        double rmsV = 0.0;
         double minT = 0.0;
         double maxT = 0.0;
         bool hasData = false;
@@ -95,6 +124,7 @@ public:
 
 Q_SIGNALS:
     void cursorsChanged(double dt, double freq, double dv);
+    void cursorMeasurementsChanged(const MiniScopeWidget::CursorMeasurements& meas);
     void cursorModeChanged(MiniScopeWidget::CursorMode mode);
     void propertiesRequested();
     void zoomToFitRequested();
@@ -115,14 +145,25 @@ private:
         QColor color;
         double minV = 0.0;
         double maxV = 0.0;
+        double mean = 0.0;
         double rms = 0.0;
         double freq = 0.0;
     };
 
+    struct ChannelTransform {
+        double voltsPerDiv = 1.0;
+        double offsetDiv = 0.0;
+    };
+
     QRect plotRectForSize(const QSize& sz) const;
+    double divToUnit(const QString& channel, double yDiv) const;
+    double unitToDiv(const QString& channel, double val) const;
+    QString resolveCursorChannel() const;
+    void emitCursorUpdates();
     void calculateMeasurements(const QString& name, const QVector<QPointF>& points);
     
     QMap<QString, TraceData> m_traces;
+    QMap<QString, ChannelTransform> m_channelTransforms;
     QList<QMap<QString, TraceData>> m_memories;
     double m_globalMinY = -1.0;
     double m_globalMaxY = 1.0;
@@ -140,6 +181,7 @@ private:
 
     // Cursors state
     CursorMode m_cursorMode = CursorNone;
+    QString m_cursorChannel = "CH1";
     double m_timeCursorA = 0.0;
     double m_timeCursorB = 0.0;
     double m_voltCursorA = 0.0;
