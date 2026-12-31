@@ -185,6 +185,109 @@ void updateCategoryAxis(QValueAxis* axisVal, double minVal, double maxVal, const
     axis->setLabelsVisible(true);
 }
 
+// Time-based M4 (First, Min, Max, Last) pixel-column decimator.
+// Unlike sample-index 2-point min/max bucketing (which merges sparse adaptive-timestep
+// SPICE plateaus with dense edges and draws slanted diagonal ramps across pulse corners),
+// binning by X-coordinate preserves each pixel column's exact entry, minimum, maximum,
+// and exit samples in chronological order.
+template <typename TimeVec, typename ValVec>
+QList<QPointF> buildTimeBucketedM4(const TimeVec& time,
+                                   const ValVec& values,
+                                   int begin,
+                                   int end,
+                                   double minX,
+                                   double maxX,
+                                   int columnCount,
+                                   bool acMode) {
+    const int visibleCount = end - begin;
+    QList<QPointF> points;
+    if (visibleCount <= 0) return points;
+
+    auto pointAt = [&](int idx) {
+        const double y = acMode ? toDb(values[idx]) : values[idx];
+        return QPointF(time[idx], y);
+    };
+
+    columnCount = std::max(64, columnCount);
+    const double spanX = maxX - minX;
+    if (visibleCount <= columnCount * 4 || !(spanX > 0.0)) {
+        points.reserve(visibleCount);
+        for (int i = begin; i < end; ++i) {
+            points.append(pointAt(i));
+        }
+        return points;
+    }
+
+    const double invColWidth = static_cast<double>(columnCount) / spanX;
+    points.reserve(columnCount * 4 + 4);
+
+    int curCol = std::numeric_limits<int>::min();
+    int firstIdx = -1;
+    int lastIdx = -1;
+    int minIdx = -1;
+    int maxIdx = -1;
+    double minVal = 0.0;
+    double maxVal = 0.0;
+
+    auto flushBucket = [&]() {
+        if (firstIdx < 0) return;
+        int idxs[4];
+        int count = 0;
+        idxs[count++] = firstIdx;
+        if (minIdx < maxIdx) {
+            if (minIdx != firstIdx && minIdx != lastIdx) idxs[count++] = minIdx;
+            if (maxIdx != firstIdx && maxIdx != lastIdx && maxIdx != minIdx) idxs[count++] = maxIdx;
+        } else {
+            if (maxIdx != firstIdx && maxIdx != lastIdx) idxs[count++] = maxIdx;
+            if (minIdx != firstIdx && minIdx != lastIdx && minIdx != maxIdx) idxs[count++] = minIdx;
+        }
+        if (lastIdx != firstIdx) idxs[count++] = lastIdx;
+
+        for (int k = 0; k < count; ++k) {
+            const QPointF pt = pointAt(idxs[k]);
+            if (points.isEmpty() || points.back() != pt) {
+                points.append(pt);
+            }
+        }
+        firstIdx = lastIdx = minIdx = maxIdx = -1;
+    };
+
+    for (int i = begin; i < end; ++i) {
+        const double t = time[i];
+        int col;
+        if (t < minX) {
+            col = -1;
+        } else if (t >= maxX) {
+            col = columnCount;
+        } else {
+            col = static_cast<int>((t - minX) * invColWidth);
+            if (col < 0) col = 0;
+            if (col >= columnCount) col = columnCount - 1;
+        }
+
+        const double y = acMode ? toDb(values[i]) : values[i];
+        if (col != curCol) {
+            flushBucket();
+            curCol = col;
+            firstIdx = lastIdx = minIdx = maxIdx = i;
+            minVal = maxVal = y;
+        } else {
+            lastIdx = i;
+            if (y < minVal) {
+                minVal = y;
+                minIdx = i;
+            }
+            if (y > maxVal) {
+                maxVal = y;
+                maxIdx = i;
+            }
+        }
+    }
+    flushBucket();
+
+    return points;
+}
+
 QList<QPointF> buildVisibleMinMaxSeries(const QVector<double>& time,
                                         const QVector<double>& values,
                                         double minX,
@@ -194,7 +297,7 @@ QList<QPointF> buildVisibleMinMaxSeries(const QVector<double>& time,
     const int n = std::min(time.size(), values.size());
     if (n <= 0) return {};
 
-    if (maxColumns < 8) maxColumns = 8;
+    if (maxColumns < 16) maxColumns = 16;
     if (!(minX < maxX)) {
         minX = time.first();
         maxX = time.last();
@@ -210,70 +313,9 @@ QList<QPointF> buildVisibleMinMaxSeries(const QVector<double>& time,
         end = n;
     }
 
-    const int visibleCount = end - begin;
-    QList<QPointF> points;
-    if (visibleCount <= 0) return points;
-
-    auto pointAt = [&](int idx) {
-        const double y = acMode ? toDb(values[idx]) : values[idx];
-        return QPointF(time[idx], y);
-    };
-
-    if (visibleCount <= maxColumns) {
-        points.reserve(visibleCount);
-        for (int i = begin; i < end; ++i) {
-            points.append(pointAt(i));
-        }
-        return points;
-    }
-
-    const int bucketCount = std::max(1, maxColumns / 2);
-    const double bucketSpan = static_cast<double>(visibleCount) / static_cast<double>(bucketCount);
-
-    points.reserve(bucketCount * 2 + 2);
-    points.append(pointAt(begin));
-
-    for (int bucket = 0; bucket < bucketCount; ++bucket) {
-        const int bucketBegin = begin + static_cast<int>(std::floor(bucket * bucketSpan));
-        int bucketEnd = begin + static_cast<int>(std::floor((bucket + 1) * bucketSpan));
-        if (bucket == bucketCount - 1 || bucketEnd > end) bucketEnd = end;
-        if (bucketBegin >= bucketEnd) continue;
-
-        int minIdx = bucketBegin;
-        int maxIdx = bucketBegin;
-        double minVal = acMode ? toDb(values[bucketBegin]) : values[bucketBegin];
-        double maxVal = minVal;
-
-        for (int i = bucketBegin + 1; i < bucketEnd; ++i) {
-            const double y = acMode ? toDb(values[i]) : values[i];
-            if (y < minVal) {
-                minVal = y;
-                minIdx = i;
-            }
-            if (y > maxVal) {
-                maxVal = y;
-                maxIdx = i;
-            }
-        }
-
-        if (minIdx == maxIdx) {
-            if (points.isEmpty() || points.back().x() != time[minIdx] || points.back().y() != minVal) {
-                points.append(QPointF(time[minIdx], minVal));
-            }
-        } else if (minIdx < maxIdx) {
-            points.append(QPointF(time[minIdx], minVal));
-            points.append(QPointF(time[maxIdx], maxVal));
-        } else {
-            points.append(QPointF(time[maxIdx], maxVal));
-            points.append(QPointF(time[minIdx], minVal));
-        }
-    }
-
-    const QPointF lastPoint = pointAt(end - 1);
-    if (points.isEmpty() || points.back() != lastPoint) {
-        points.append(lastPoint);
-    }
-    return points;
+    // maxColumns is ~2*viewportWidth in Balanced mode; target ~1 pixel per M4 column
+    const int columnCount = std::max(64, maxColumns / 2);
+    return buildTimeBucketedM4(time, values, begin, end, minX, maxX, columnCount, acMode);
 }
 
 QList<QPointF> buildMinMaxSeries(const std::vector<double>& time,
@@ -282,64 +324,11 @@ QList<QPointF> buildMinMaxSeries(const std::vector<double>& time,
                                  bool acMode) {
     const int n = static_cast<int>(std::min(time.size(), values.size()));
     if (n <= 0) return {};
-    if (maxColumns < 8) maxColumns = 8;
-
-    auto pointAt = [&](int idx) {
-        const double y = acMode ? toDb(values[idx]) : values[idx];
-        return QPointF(time[idx], y);
-    };
-
-    if (n <= maxColumns) {
-        QList<QPointF> points;
-        points.reserve(n);
-        for (int i = 0; i < n; ++i) points.append(pointAt(i));
-        return points;
-    }
-
-    const int bucketCount = std::max(1, maxColumns / 2);
-    const double bucketSpan = static_cast<double>(n) / static_cast<double>(bucketCount);
-    QList<QPointF> points;
-    points.reserve(bucketCount * 2 + 2);
-    points.append(pointAt(0));
-
-    for (int bucket = 0; bucket < bucketCount; ++bucket) {
-        const int bucketBegin = static_cast<int>(std::floor(bucket * bucketSpan));
-        int bucketEnd = static_cast<int>(std::floor((bucket + 1) * bucketSpan));
-        if (bucket == bucketCount - 1 || bucketEnd > n) bucketEnd = n;
-        if (bucketBegin >= bucketEnd) continue;
-
-        int minIdx = bucketBegin;
-        int maxIdx = bucketBegin;
-        double minVal = acMode ? toDb(values[bucketBegin]) : values[bucketBegin];
-        double maxVal = minVal;
-
-        for (int i = bucketBegin + 1; i < bucketEnd; ++i) {
-            const double y = acMode ? toDb(values[i]) : values[i];
-            if (y < minVal) {
-                minVal = y;
-                minIdx = i;
-            }
-            if (y > maxVal) {
-                maxVal = y;
-                maxIdx = i;
-            }
-        }
-
-        if (minIdx == maxIdx) {
-            const QPointF point(time[minIdx], minVal);
-            if (points.isEmpty() || points.back() != point) points.append(point);
-        } else if (minIdx < maxIdx) {
-            points.append(QPointF(time[minIdx], minVal));
-            points.append(QPointF(time[maxIdx], maxVal));
-        } else {
-            points.append(QPointF(time[maxIdx], maxVal));
-            points.append(QPointF(time[minIdx], minVal));
-        }
-    }
-
-    const QPointF lastPoint = pointAt(n - 1);
-    if (points.isEmpty() || points.back() != lastPoint) points.append(lastPoint);
-    return points;
+    if (maxColumns < 16) maxColumns = 16;
+    const double minX = time.front();
+    const double maxX = time.back();
+    const int columnCount = std::max(64, maxColumns / 2);
+    return buildTimeBucketedM4(time, values, 0, n, minX, maxX, columnCount, acMode);
 }
 } // namespace
 
@@ -1263,7 +1252,7 @@ void WaveformViewer::appendPoints(const QString& name, const std::vector<double>
         if (batchSize > 200) {
             // Use min/max buckets instead of stride sampling; simple strides can alias
             // PWM or clocked signals into a fake flat trace.
-            const QList<QPointF> decimatedPoints = buildMinMaxSeries(times, values, 240, m_acMode);
+            const QList<QPointF> decimatedPoints = buildMinMaxSeries(times, values, 400, m_acMode);
             for (const QPointF& point : decimatedPoints) {
                 const double y = point.y();
                 if (!haveVisibleY) {
