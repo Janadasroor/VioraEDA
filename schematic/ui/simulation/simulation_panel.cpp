@@ -970,11 +970,12 @@ void SimulationPanel::beginNetlistRun() {
 void SimulationPanel::clearAllProbes(ProbeClearScope scope) {    if (!m_signalList) return;
     const int count = m_signalList->count();
     m_signalList->clear();
-    for (auto* s : m_realTimeSeries) delete s;
-    m_realTimeSeries.clear();
     if (m_chart) {
         m_chart->removeAllSeries();
+    } else {
+        for (auto* s : m_realTimeSeries) delete s;
     }
+    m_realTimeSeries.clear();
     if (m_spectrumChart) {
         m_spectrumChart->removeAllSeries();
     }

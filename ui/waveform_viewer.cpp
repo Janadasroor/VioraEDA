@@ -1659,21 +1659,39 @@ void WaveformViewer::clear() {
     m_nodeList->blockSignals(false);
     
     for (auto* p : m_panes) {
+        p->type = SignalType::OTHER;
+        p->secondaryType = SignalType::OTHER;
         if (p->chart) {
             p->chart->removeAllSeries();
             if (p->axisY) {
                 p->axisY->setTitleText("");
                 p->axisY->setTitleVisible(false);
             }
+            if (p->axisY2) {
+                p->axisY2->setVisible(false);
+            }
+            if (p->axisPhaseY) {
+                p->axisPhaseY->setVisible(false);
+            }
             if (p->axisX) {
                 p->axisX->setTitleText("");
                 p->axisX->setTitleVisible(false);
             }
         }
-        if (p->view) p->view->setCursorPositions(m_cursor1X, 0, m_cursor2X, 0, nullptr);
+        if (p->view) {
+            p->view->setCursorPositions(m_cursor1X, 0, m_cursor2X, 0, nullptr);
+            p->view->setCrossProbeBadge(QString());
+            p->view->clearBodeOverlay();
+        }
     }
     m_activeSeriesName.clear();
+    m_highlightedNetOrSignal.clear();
     m_selectedStepFilter.clear();
+    m_zoomUndo.clear();
+    m_zoomRedo.clear();
+    m_lastMeasRows.clear();
+    if (m_measTable) m_measTable->setRowCount(0);
+    if (m_measSummaryLabel) m_measSummaryLabel->setText("0 rows");
     refreshStepFilterOptions();
 }
 
@@ -1706,8 +1724,16 @@ void WaveformViewer::clearPane(int index) {
     m_nodeList->blockSignals(false);
 
     auto* p = m_panes[index];
+    p->type = SignalType::OTHER;
+    p->secondaryType = SignalType::OTHER;
     if (p->chart) {
         p->chart->removeAllSeries();
+    }
+    if (p->axisY2) p->axisY2->setVisible(false);
+    if (p->axisPhaseY) p->axisPhaseY->setVisible(false);
+    if (p->view) {
+        p->view->setCrossProbeBadge(QString());
+        p->view->clearBodeOverlay();
     }
     if (p->view) {
         p->view->setCursorPositions(m_cursor1X, 0, m_cursor2X, 0, nullptr);
@@ -2162,16 +2188,42 @@ void WaveformViewer::onMouseMoved(const QPointF &value) {
         else if (sig.type == SignalType::POWER) hasP = true;
     }
     
-    // Find nearest plotted trace in the hovered pane to report step/trace identity
+    auto unitForType = [](SignalType t) -> QString {
+        switch (t) {
+        case SignalType::VOLTAGE: return "V";
+        case SignalType::CURRENT: return "A";
+        case SignalType::POWER:   return "W";
+        case SignalType::OTHER:
+        default:                  return "";
+        }
+    };
+
+    // Find nearest plotted trace in the hovered pane (supporting both left axisY and right axisY2)
     auto* hoveredView = qobject_cast<VioChartView*>(sender());
+    ChartPane* hoveredPane = nullptr;
     QString nearestName;
     double nearestVal = value.y();
     double bestDist = std::numeric_limits<double>::max();
     double ySpan = 1.0;
+    double y1Min = 0.0, y1Max = 1.0;
+    bool hasDualY = false;
+    double y2Min = 0.0, y2Max = 1.0, y2Span = 1.0, y2MouseVal = 0.0;
+
     if (hoveredView && hoveredView->chart()) {
         for (auto* p : m_panes) {
             if (p && p->view == hoveredView && p->axisY) {
-                ySpan = std::max(1e-9, p->axisY->max() - p->axisY->min());
+                hoveredPane = p;
+                y1Min = p->axisY->min();
+                y1Max = p->axisY->max();
+                ySpan = std::max(1e-9, y1Max - y1Min);
+                if (p->axisY2 && p->axisY2->isVisible() && p->secondaryType != SignalType::OTHER) {
+                    hasDualY = true;
+                    y2Min = p->axisY2->min();
+                    y2Max = p->axisY2->max();
+                    y2Span = std::max(1e-9, y2Max - y2Min);
+                    const double yFrac = (value.y() - y1Min) / ySpan;
+                    y2MouseVal = y2Min + yFrac * y2Span;
+                }
                 break;
             }
         }
@@ -2193,7 +2245,10 @@ void WaveformViewer::onMouseMoved(const QPointF &value) {
                 const double t = (dx > 1e-18) ? (value.x() - p0.x()) / dx : 0.0;
                 yAtX = p0.y() + t * (p1.y() - p0.y());
             }
-            const double dist = std::abs(yAtX - value.y()) / ySpan;
+            const bool onAxisY2 = hasDualY && hoveredPane && ls->attachedAxes().contains(hoveredPane->axisY2);
+            const double dist = onAxisY2
+                ? (std::abs(yAtX - y2MouseVal) / y2Span)
+                : (std::abs(yAtX - value.y()) / ySpan);
             if (dist < bestDist) {
                 bestDist = dist;
                 nearestName = ls->name();
@@ -2202,7 +2257,11 @@ void WaveformViewer::onMouseMoved(const QPointF &value) {
         }
     }
 
-    coordStr += QString(" | Y: %1").arg(SiFormatter::format(value.y(), ""));
+    const QString y1Unit = hoveredPane ? unitForType(hoveredPane->type) : QString();
+    coordStr += QString(" | Y: %1").arg(SiFormatter::format(value.y(), y1Unit));
+    if (hasDualY && hoveredPane) {
+        coordStr += QString(" | Y2: %1").arg(SiFormatter::format(y2MouseVal, unitForType(hoveredPane->secondaryType)));
+    }
     if (!nearestName.isEmpty() && bestDist < 0.14) {
         QString baseName, stepLabel;
         const QString unit = nearestName.startsWith("I(", Qt::CaseInsensitive) ? "A"
@@ -2889,11 +2948,13 @@ void WaveformViewer::pushZoomState() {
     s.xMax = m_panes.first()->axisX->max();
     for (auto* p : m_panes) {
         s.yRanges.append({p->axisY->min(), p->axisY->max()});
+        s.y2Ranges.append(p->axisY2 ? QPair<double,double>{p->axisY2->min(), p->axisY2->max()} : QPair<double,double>{0.0, 1.0});
     }
 
     if (!m_zoomUndo.isEmpty()) {
         const auto &top = m_zoomUndo.top();
-        if (qFuzzyCompare(top.xMin, s.xMin) && qFuzzyCompare(top.xMax, s.xMax) && top.yRanges == s.yRanges)
+        if (qFuzzyCompare(top.xMin, s.xMin) && qFuzzyCompare(top.xMax, s.xMax)
+            && top.yRanges == s.yRanges && top.y2Ranges == s.y2Ranges)
             return;
     }
     m_zoomUndo.push(s);
@@ -2908,6 +2969,9 @@ void WaveformViewer::applyZoomState(const ZoomState &s) {
         m_panes[i]->axisX->setRange(s.xMin, s.xMax);
         if (i < s.yRanges.size()) {
             m_panes[i]->axisY->setRange(s.yRanges[i].first, s.yRanges[i].second);
+        }
+        if (m_panes[i]->axisY2 && i < s.y2Ranges.size()) {
+            m_panes[i]->axisY2->setRange(s.y2Ranges[i].first, s.y2Ranges[i].second);
         }
     }
     m_blockUpdates = false;
@@ -2933,6 +2997,20 @@ void WaveformViewer::onZoomRectCompleted(const QRectF &valueRect) {
     }
     
     if (sourcePane) {
+        const double oldY1Min = sourcePane->axisY->min();
+        const double oldY1Max = sourcePane->axisY->max();
+        const double oldY1Span = oldY1Max - oldY1Min;
+        if (sourcePane->axisY2 && sourcePane->axisY2->isVisible() && std::abs(oldY1Span) > 1e-18) {
+            const double f0 = (valueRect.top() - oldY1Min) / oldY1Span;
+            const double f1 = (valueRect.bottom() - oldY1Min) / oldY1Span;
+            const double oldY2Min = sourcePane->axisY2->min();
+            const double oldY2Span = sourcePane->axisY2->max() - oldY2Min;
+            const double newY2Lo = oldY2Min + std::min(f0, f1) * oldY2Span;
+            const double newY2Hi = oldY2Min + std::max(f0, f1) * oldY2Span;
+            if (newY2Hi > newY2Lo) {
+                sourcePane->axisY2->setRange(newY2Lo, newY2Hi);
+            }
+        }
         sourcePane->axisY->setRange(valueRect.top(), valueRect.bottom());
     }
     m_blockUpdates = false;
@@ -2946,6 +3024,7 @@ void WaveformViewer::undoZoom() {
     current.xMax = m_panes.first()->axisX->max();
     for (auto* p : m_panes) {
         current.yRanges.append({p->axisY->min(), p->axisY->max()});
+        current.y2Ranges.append(p->axisY2 ? QPair<double,double>{p->axisY2->min(), p->axisY2->max()} : QPair<double,double>{0.0, 1.0});
     }
     m_zoomRedo.push(current);
     applyZoomState(m_zoomUndo.pop());
@@ -2958,6 +3037,7 @@ void WaveformViewer::redoZoom() {
     current.xMax = m_panes.first()->axisX->max();
     for (auto* p : m_panes) {
         current.yRanges.append({p->axisY->min(), p->axisY->max()});
+        current.y2Ranges.append(p->axisY2 ? QPair<double,double>{p->axisY2->min(), p->axisY2->max()} : QPair<double,double>{0.0, 1.0});
     }
     m_zoomUndo.push(current);
     applyZoomState(m_zoomRedo.pop());
@@ -2968,28 +3048,46 @@ void WaveformViewer::zoomFit() {
 }
 
 void WaveformViewer::zoomFitYOnly() {
-    for (auto* p : m_panes) {
+    for (int pIdx = 0; pIdx < m_panes.size(); ++pIdx) {
+        auto* p = m_panes[pIdx];
         double minY = 1e30, maxY = -1e30;
-        bool found = false;
+        double minY2 = 1e30, maxY2 = -1e30;
+        bool found = false, found2 = false;
+        const bool dualY = !m_acMode && p->axisY2 && p->secondaryType != SignalType::OTHER;
+
         for (int i = 0; i < m_nodeList->count(); ++i) {
             QListWidgetItem* item = m_nodeList->item(i);
             if (item->checkState() == Qt::Checked) {
-                QString name = item->text();
-                if (m_signals.contains(name)) {
-                    const auto& data = m_signals[name];
-                    if (getPaneForType(data.type) != p) continue;
-                    for (double v : data.values) {
-                        const double y = m_acMode ? toDb(v) : v;
+                const QString key = findSignalKeyByAlias(m_signals.keys(), item->text());
+                if (key.isEmpty() || !m_signals.contains(key)) continue;
+                const auto& data = m_signals[key];
+                ChartPane* targetPane = (data.paneIndex >= 0 && data.paneIndex < m_panes.size())
+                                            ? m_panes[data.paneIndex]
+                                            : getPaneForType(data.type);
+                if (targetPane != p) continue;
+                const bool onY2 = dualY && data.type == p->secondaryType;
+                for (double v : data.values) {
+                    const double y = m_acMode ? toDb(v) : v;
+                    if (onY2) {
+                        minY2 = std::min(minY2, y);
+                        maxY2 = std::max(maxY2, y);
+                        found2 = true;
+                    } else {
                         minY = std::min(minY, y);
                         maxY = std::max(maxY, y);
+                        found = true;
                     }
-                    found = true;
                 }
             }
         }
-        if (!found) continue;
-        double dy = (std::abs(maxY - minY) < 1e-15) ? 1.0 : (maxY - minY) * 0.1;
-        p->axisY->setRange(minY - dy, maxY + dy);
+        if (found) {
+            double dy = (std::abs(maxY - minY) < 1e-15) ? 1.0 : (maxY - minY) * 0.1;
+            p->axisY->setRange(minY - dy, maxY + dy);
+        }
+        if (found2 && p->axisY2) {
+            double dy2 = (std::abs(maxY2 - minY2) < 1e-15) ? 1.0 : (maxY2 - minY2) * 0.1;
+            p->axisY2->setRange(minY2 - dy2, maxY2 + dy2);
+        }
     }
 }
 
