@@ -1060,7 +1060,7 @@ void SimulationManager::processBufferedData(quint64 runGen) {
 
     std::vector<double> times; std::vector<std::vector<double>> valueRows;
     times.reserve(batch.size()); valueRows.reserve(batch.size());
-    for (const auto& p : batch) { times.push_back(p.time); valueRows.push_back(p.values); }
+    for (auto& p : batch) { times.push_back(p.time); valueRows.push_back(std::move(p.values)); }
 
     QStringList names;
     { std::lock_guard<std::mutex> lock(m_vectorMutex);

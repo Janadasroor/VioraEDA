@@ -1971,13 +1971,22 @@ void WaveformViewer::appendPoints(const QString& name, const std::vector<double>
     
     if (m_blockUpdates) return;
 
-    // Find the correct pane and series
-    ChartPane* pane = getPaneForType(m_signals[name].type);
+    // Find the correct pane (honoring custom paneIndex) and series
+    const auto& sigMeta = m_signals[name];
+    ChartPane* pane = nullptr;
+    if (sigMeta.paneIndex >= 0 && sigMeta.paneIndex < m_panes.size()) {
+        pane = m_panes[sigMeta.paneIndex];
+    }
+    if (!pane) {
+        pane = getPaneForType(sigMeta.type);
+    }
     QLineSeries* lineSeries = nullptr;
-    for (auto* s : pane->chart->series()) {
-        if (s->name() == name) {
-            lineSeries = qobject_cast<QLineSeries*>(s);
-            break;
+    if (pane && pane->chart) {
+        for (auto* s : pane->chart->series()) {
+            if (s->name() == name) {
+                lineSeries = qobject_cast<QLineSeries*>(s);
+                break;
+            }
         }
     }
 
@@ -2004,9 +2013,12 @@ void WaveformViewer::appendPoints(const QString& name, const std::vector<double>
             }
             lineSeries->append(decimatedPoints);
         } else {
+            // Batch into a single append() call to avoid O(N) QtCharts repaint signals per batch.
+            QList<QPointF> batchPoints;
+            batchPoints.reserve(batchSize);
             for (size_t i = 0; i < times.size(); ++i) {
                 const double y = m_acMode ? toDb(values[i]) : values[i];
-                lineSeries->append(times[i], y);
+                batchPoints.append(QPointF(times[i], y));
                 if (!haveVisibleY) {
                     minVisibleY = maxVisibleY = y;
                     haveVisibleY = true;
@@ -2015,23 +2027,33 @@ void WaveformViewer::appendPoints(const QString& name, const std::vector<double>
                     maxVisibleY = std::max(maxVisibleY, y);
                 }
             }
+            lineSeries->append(batchPoints);
         }
 
         if (lineSeries->count() > maxBucketsInChart * 1.5) {
             QMetaObject::invokeMethod(this, "updatePlot", Qt::QueuedConnection, Q_ARG(bool, false));
         } else {
-            double tLast = times.back();
-            if (tLast > pane->axisX->max()) pane->axisX->setMax(tLast * 1.05);
+            const double tLast = times.back();
+            if (m_windowTime > 0.0 && tLast > m_windowTime) {
+                pane->axisX->setRange(tLast - m_windowTime, tLast * 1.02);
+            } else if (tLast > pane->axisX->max()) {
+                pane->axisX->setMax(tLast * 1.05);
+            }
             if (haveVisibleY) {
-                if (maxVisibleY > pane->axisY->max()) {
-                    pane->axisY->setMax(maxVisibleY > 0.0 ? maxVisibleY * 1.2 : maxVisibleY * 0.8);
-                }
-                if (minVisibleY < pane->axisY->min()) {
-                    pane->axisY->setMin(minVisibleY < 0.0 ? minVisibleY * 1.2 : minVisibleY * 0.8);
-                }
-                if (std::abs(pane->axisY->max() - pane->axisY->min()) < 1e-12) {
-                    const double center = maxVisibleY;
-                    pane->axisY->setRange(center - 0.5, center + 0.5);
+                QValueAxis* targetAxisY = (pane->axisY2 && pane->axisY2->isVisible() &&
+                                           lineSeries->attachedAxes().contains(pane->axisY2))
+                                          ? pane->axisY2 : pane->axisY;
+                if (targetAxisY) {
+                    if (maxVisibleY > targetAxisY->max()) {
+                        targetAxisY->setMax(maxVisibleY > 0.0 ? maxVisibleY * 1.2 : maxVisibleY * 0.8);
+                    }
+                    if (minVisibleY < targetAxisY->min()) {
+                        targetAxisY->setMin(minVisibleY < 0.0 ? minVisibleY * 1.2 : minVisibleY * 0.8);
+                    }
+                    if (std::abs(targetAxisY->max() - targetAxisY->min()) < 1e-12) {
+                        const double center = maxVisibleY;
+                        targetAxisY->setRange(center - 0.5, center + 0.5);
+                    }
                 }
             }
         }

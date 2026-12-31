@@ -972,10 +972,8 @@ void SimulationPanel::clearAllProbes(ProbeClearScope scope) {    if (!m_signalLi
     m_signalList->clear();
     if (m_chart) {
         m_chart->removeAllSeries();
-    } else {
-        for (auto* s : m_realTimeSeries) delete s;
     }
-    m_realTimeSeries.clear();
+    clearRealTimeSeries();
     if (m_spectrumChart) {
         m_spectrumChart->removeAllSeries();
     }
@@ -1180,8 +1178,7 @@ void SimulationPanel::clearResults() {
     m_previousResults = SimResults();
     m_hasLastResults = false;
     m_hasPreviousResults = false;
-    for (auto* s : m_realTimeSeries) delete s;
-    m_realTimeSeries.clear();
+    clearRealTimeSeries();
     m_realTimePointCounter = 0;
     m_signalCache.clear();
     m_signalCacheOrder.clear();
@@ -1232,8 +1229,7 @@ void SimulationPanel::setTargetScene(QGraphicsScene* scene, NetManager* netManag
         if (m_spectrumChart) m_spectrumChart->removeAllSeries();
         m_previousResults = SimResults();
         m_hasPreviousResults = false;
-        for (auto* s : m_realTimeSeries) delete s;
-        m_realTimeSeries.clear();
+        clearRealTimeSeries();
         m_realTimePointCounter = 0;
         if (m_timelineSlider) m_timelineSlider->setValue(0);
         if (m_timelineLabel) m_timelineLabel->setText("t = 0");
@@ -2172,8 +2168,7 @@ void SimulationPanel::onRunSimulation() {
         }
 
         // Initialize real-time series tracking if needed
-        for (auto* s : m_realTimeSeries) delete s;
-        m_realTimeSeries.clear();
+        clearRealTimeSeries();
         m_realTimePointCounter = 0;
 
         if (m_logOutput) {
@@ -2804,6 +2799,18 @@ void SimulationPanel::evaluateMeasStatements(const SimResults& results) {
 
 
 
+void SimulationPanel::clearRealTimeSeries() {
+    for (auto it = m_realTimeSeries.begin(); it != m_realTimeSeries.end(); ++it) {
+        QLineSeries* series = it.value().data();
+        if (!series) continue;
+        if (m_chart && m_chart->series().contains(series)) {
+            m_chart->removeSeries(series);
+        }
+        delete series;
+    }
+    m_realTimeSeries.clear();
+}
+
 void SimulationPanel::updateChartRealTime(const QString& name, double t, double value) {
     if (!m_chart) return;
     
@@ -2963,8 +2970,10 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
         return;
     }
 
-    // Throttle full chart rebuild to every 10 batches during live streaming
-    const bool doFullUpdate = (m_liveBatchCount % 10 == 0);
+    // Throttle full M4/stats rebuild to ~1 Hz (every 30 batches at 30 FPS);
+    // incremental batched appendPoints() handles smooth frame-by-frame updates.
+    const bool doFullUpdate = (m_liveBatchCount % 30 == 0);
+    const bool standardChartVisible = !m_viewTabs || m_viewTabs->currentWidget() == m_plotView;
 
     // 1. Update Probes / Schematic Labels (Live)
     const bool shouldEmitLiveSnapshot =
@@ -3015,11 +3024,6 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
     }
 
     // 2. Update Waveform Viewer and Scope Chart
-    // Cache the set of signals we actually care about to avoid O(N*M) lookups in the loop
-    QStringList probedAliases;
-    if (!m_currentlyHoveredNet.isEmpty()) {
-        probedAliases = waveformNetAliases(m_currentlyHoveredNet);
-    }
 
     for (int i = 0; i < names.size(); ++i) {
         if (i >= static_cast<int>(values[0].size())) break;
@@ -3064,6 +3068,8 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
             const bool isNewKey = !m_signalCache.contains(cacheKey);
             CachedSignal& cs = m_signalCache[cacheKey];
             if (isNewKey) m_signalCacheOrder.append(cacheKey);
+            cs.time.reserve(cs.time.size() + static_cast<int>(times.size()));
+            cs.values.reserve(cs.values.size() + static_cast<int>(times.size()));
             for (size_t j = 0; j < times.size(); ++j) {
                 cs.time.append(times[j]);
                 cs.values.append(signalValues[j]);
@@ -3085,8 +3091,8 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
         m_waveformViewer->appendPoints(uiName, times, signalValues);
         // m_waveformViewer->setSignalChecked(uiName, isChecked); // Removed: Toggling the checkbox in the sidebar now handles this explicitly via signal-slot
 
-        // Update preview chart
-        if (m_chart && isChecked && !isTime) {
+        // Update preview chart only when the legacy Scope tab is visible
+        if (m_chart && standardChartVisible && isChecked && !isTime) {
             QLineSeries* series = m_realTimeSeries.value(uiName, nullptr);
             if (!series) {
                 auto axesX = m_chart->axes(Qt::Horizontal);

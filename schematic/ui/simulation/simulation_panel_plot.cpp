@@ -156,8 +156,7 @@ void SimulationPanel::plotBuiltinResults(const SimResults& results) {
     }
     bool hadChecks = !m_persistentCheckedSignals.isEmpty();
 
-    for (auto* s : m_realTimeSeries) delete s;
-    m_realTimeSeries.clear();
+    clearRealTimeSeries();
 
     bool waveformBatchStarted = false;
     if (m_waveformViewer) {
@@ -563,8 +562,9 @@ void SimulationPanel::plotBuiltinResults(const SimResults& results) {
     drainStrandedLiveBatches(restoreRealTimeStream);
     m_acceptRealTimeStream = restoreRealTimeStream;
     m_isSimInitiator = false; // Just in case, though onSimResultsReady handles it
-    for (auto* s : m_realTimeSeries) delete s;
-    m_realTimeSeries.clear();
+    if (!restoreRealTimeStream) {
+        clearRealTimeSeries();
+    }
 }
 
 double SimulationPanel::parseValue(const QString& text, double defaultVal) const {

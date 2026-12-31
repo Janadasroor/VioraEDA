@@ -596,8 +596,12 @@ QWidget* SimulationPanel::createMonitorWidget() {
             }
 
             if (m_realTimeSeries.contains(seriesName)) {
-                if (m_chart) m_chart->removeSeries(m_realTimeSeries[seriesName]);
-                delete m_realTimeSeries.take(seriesName);
+                if (QLineSeries* rtSeries = m_realTimeSeries.take(seriesName).data()) {
+                    if (m_chart && m_chart->series().contains(rtSeries)) {
+                        m_chart->removeSeries(rtSeries);
+                    }
+                    delete rtSeries;
+                }
             }
         }
 

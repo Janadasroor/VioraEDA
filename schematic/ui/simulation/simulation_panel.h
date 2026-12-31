@@ -323,7 +323,8 @@ private:
     bool m_hasPreviousResults = false;
     QDateTime m_lastRunTimestampUtc;
     SimNetlist m_currentNetlist;
-    QMap<QString, QLineSeries*> m_realTimeSeries;
+    void clearRealTimeSeries();
+    QMap<QString, QPointer<QLineSeries>> m_realTimeSeries;
     int m_realTimePointCounter = 0;
     int m_liveBatchCount = 0;
     QSet<QString> m_persistentCheckedSignals;
