@@ -5,14 +5,18 @@
 
 #include "oscilloscope_item.h"
 #include "net_manager.h"
+#include "theme_manager.h"
 #include <QPainter>
+#include <QPainterPath>
+#include <QLinearGradient>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <algorithm>
+#include <cmath>
 
 static const QColor s_defaultColors[8] = {
-    Qt::yellow, Qt::cyan, Qt::magenta, QColor(0, 255, 100),
-    QColor(255, 165, 0), QColor(147, 112, 219), QColor(255, 105, 180), QColor(0, 191, 255)
+    QColor("#facc15"), QColor("#22d3ee"), QColor("#e879f9"), QColor("#34d399"),
+    QColor("#fb923c"), QColor("#a78bfa"), QColor("#f472b6"), QColor("#38bdf8")
 };
 
 OscilloscopeItem::OscilloscopeItem(QPointF pos, QGraphicsItem *parent) : SchematicItem(parent) {
@@ -57,52 +61,193 @@ QRectF OscilloscopeItem::boundingRect() const {
 }
 
 void OscilloscopeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem*, QWidget*) {
-    painter->setRenderHint(QPainter::Antialiasing);
-    
-    int count = m_config.channelCount;
-    qreal bodyHeight = 70 + count * 22 + 15;
+    painter->setRenderHint(QPainter::Antialiasing, true);
 
-    // Instrument Body (Professional Slate Gray)
-    painter->setBrush(QColor(45, 45, 55));
-    painter->setPen(QPen(Qt::white, 2));
-    painter->drawRoundedRect(QRectF(-50, -75, 100, bodyHeight).adjusted(2, 2, -2, -2), 5, 5);
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const bool isEngineering = theme && theme->type() == PCBTheme::Engineering;
 
-    // Title
-    painter->setPen(QColor(0, 255, 100)); // Glowing green
-    QFont titleFont = painter->font(); titleFont.setBold(true); titleFont.setPointSize(8);
+    const QColor chassisTop    = isLight ? QColor("#ffffff") : (isEngineering ? QColor("#0d1e36") : QColor("#1d222e"));
+    const QColor chassisBottom = isLight ? QColor("#f1f5f9") : (isEngineering ? QColor("#081426") : QColor("#141821"));
+    const QColor chassisBorder = isLight ? QColor("#94a3b8") : (isEngineering ? QColor("#1e4976") : QColor("#334155"));
+    const QColor headerBg      = isLight ? QColor("#e2e8f0") : (isEngineering ? QColor("#112847") : QColor("#232938"));
+    const QColor headerText    = isLight ? QColor("#0f172a") : (isEngineering ? QColor("#e0f2fe") : QColor("#e2e8f0"));
+    const QColor mutedText     = isLight ? QColor("#475569") : (isEngineering ? QColor("#7dd3fc") : QColor("#94a3b8"));
+    const QColor shadowColor   = isLight ? QColor(15, 23, 42, 32) : QColor(0, 0, 0, 90);
+    const QColor screenBg      = isEngineering ? QColor("#040b16") : QColor("#080c14");
+    const QColor screenBorder  = isLight ? QColor("#64748b") : (isEngineering ? QColor("#1e3a5f") : QColor("#283244"));
+    const QColor gridLine      = isEngineering ? QColor(56, 189, 248, 32) : QColor(148, 163, 184, 28);
+    const QColor gridCenter    = isEngineering ? QColor(56, 189, 248, 62) : QColor(148, 163, 184, 56);
+    const QColor dividerCol    = isLight ? QColor("#cbd5e1") : (isEngineering ? QColor("#163559") : QColor("#283142"));
+    const QColor negLeadCol    = isLight ? QColor("#64748b") : QColor("#94a3b8");
+    const QColor accent("#06b6d4");
+
+    const int count = m_config.channelCount;
+    const qreal bodyHeight = 70 + count * 22 + 15;
+    const QRectF body(-48, -73, 96, bodyHeight - 4);
+    const bool selected = isSelected();
+
+    // 1. Differential pin leads (CH+ left, CH- right)
+    for (int i = 0; i < count; ++i) {
+        const qreal y = 10.0 + i * 22.0;
+        const QColor chColor = (i < m_config.channels.size()) ? m_config.channels[i].color : s_defaultColors[i % 8];
+
+        painter->setPen(QPen(chColor, 1.75, Qt::SolidLine, Qt::RoundCap));
+        painter->drawLine(QPointF(-58, y), QPointF(body.left(), y));
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(chColor);
+        painter->drawEllipse(QPointF(-58, y), 2.1, 2.1);
+
+        painter->setPen(QPen(negLeadCol, 1.5, Qt::SolidLine, Qt::RoundCap));
+        painter->drawLine(QPointF(body.right(), y), QPointF(58, y));
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(negLeadCol);
+        painter->drawEllipse(QPointF(58, y), 1.9, 1.9);
+    }
+
+    // 2. Shadow & selection halo
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(shadowColor);
+    painter->drawRoundedRect(body.translated(0, 1.5), 6.0, 6.0);
+
+    if (selected) {
+        QColor halo = accent;
+        halo.setAlpha(65);
+        painter->setPen(QPen(halo, 3.0));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRoundedRect(body.adjusted(-1.5, -1.5, 1.5, 1.5), 7.5, 7.5);
+    }
+
+    // 3. Chassis body
+    QPainterPath bodyPath;
+    bodyPath.addRoundedRect(body, 6.0, 6.0);
+    QLinearGradient grad(body.topLeft(), body.bottomLeft());
+    grad.setColorAt(0.0, chassisTop);
+    grad.setColorAt(1.0, chassisBottom);
+    painter->fillPath(bodyPath, grad);
+
+    // 4. Clipped Header Band
+    painter->save();
+    painter->setClipPath(bodyPath);
+    const qreal headerH = 18.0;
+    painter->fillRect(QRectF(body.left(), body.top(), body.width(), headerH), headerBg);
+    painter->fillRect(QRectF(body.left(), body.top(), body.width(), 2.5), accent);
+    painter->setPen(QPen(dividerCol, 0.8));
+    painter->drawLine(QPointF(body.left(), body.top() + headerH), QPointF(body.right(), body.top() + headerH));
+
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(accent);
+    painter->drawEllipse(QPointF(body.left() + 8.0, body.top() + 10.5), 2.0, 2.0);
+
+    painter->setPen(headerText);
+    QFont titleFont(QStringLiteral("Inter"));
+    titleFont.setBold(true);
+    titleFont.setPointSizeF(6.0);
+    titleFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.4);
     painter->setFont(titleFont);
-    painter->drawText(QRectF(-50, -73, 100, 15), Qt::AlignCenter, "OSCILLOSCOPE");
+    painter->drawText(QRectF(body.left() + 13.0, body.top() + 2.5, body.width() - 16.0, headerH - 2.5),
+                      Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("OSCILLOSCOPE"));
+    painter->restore();
 
-    // Screen area
-    painter->setBrush(QColor(10, 20, 10));
-    painter->setPen(QPen(Qt::white, 1));
-    painter->drawRect(-35, -52, 70, 48);
-    
-    // Fake grid on screen
-    painter->setPen(QPen(QColor(30, 50, 30), 1));
-    for (int i = -25; i <= 25; i += 10) painter->drawLine(i, -52, i, -4);
-    for (int i = -42; i <= -12; i += 10) painter->drawLine(-35, i, 35, i);
+    // Chassis outline
+    painter->setPen(QPen(selected ? accent : chassisBorder, selected ? 1.5 : 1.15));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(bodyPath);
 
-    // Channel Labels and Pins
-    QFont f = painter->font(); f.setPointSize(7); painter->setFont(f);
+    // 5. Recessed OLED Graticule Screen with Dual-Channel Preview Traces
+    const QRectF screenRect(-40, -50, 80, 44);
+    QPainterPath screenPath;
+    screenPath.addRoundedRect(screenRect, 4.0, 4.0);
+    painter->fillPath(screenPath, screenBg);
+
+    painter->save();
+    painter->setClipPath(screenPath);
+    painter->setPen(QPen(gridLine, 0.6));
+    for (int gx = 1; gx < 8; ++gx) {
+        const qreal x = screenRect.left() + screenRect.width() * gx / 8.0;
+        painter->drawLine(QPointF(x, screenRect.top()), QPointF(x, screenRect.bottom()));
+    }
+    for (int gy = 1; gy < 4; ++gy) {
+        const qreal y = screenRect.top() + screenRect.height() * gy / 4.0;
+        painter->drawLine(QPointF(screenRect.left(), y), QPointF(screenRect.right(), y));
+    }
+    painter->setPen(QPen(gridCenter, 0.8));
+    painter->drawLine(QPointF(screenRect.left(), screenRect.center().y()), QPointF(screenRect.right(), screenRect.center().y()));
+    painter->drawLine(QPointF(screenRect.center().x(), screenRect.top()), QPointF(screenRect.center().x(), screenRect.bottom()));
+
+    // Preview CH1 sine
+    QPainterPath ch1Path;
+    const qreal cy1 = screenRect.top() + screenRect.height() * 0.34;
+    const qreal amp1 = screenRect.height() * 0.20;
+    for (int i = 0; i <= 40; ++i) {
+        const qreal t = static_cast<qreal>(i) / 40.0;
+        const qreal x = screenRect.left() + 3.0 + t * (screenRect.width() - 6.0);
+        const qreal y = cy1 - std::sin(t * 4.0 * M_PI) * amp1;
+        if (i == 0) ch1Path.moveTo(x, y); else ch1Path.lineTo(x, y);
+    }
+    const QColor c1 = (!m_config.channels.isEmpty()) ? m_config.channels[0].color : s_defaultColors[0];
+    painter->setPen(QPen(c1, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter->drawPath(ch1Path);
+
+    // Preview CH2 PWM
+    if (count >= 2) {
+        QPainterPath ch2Path;
+        const qreal yHi = screenRect.top() + screenRect.height() * 0.62;
+        const qreal yLo = screenRect.top() + screenRect.height() * 0.84;
+        const qreal x0 = screenRect.left() + 3.0;
+        const qreal w = screenRect.width() - 6.0;
+        ch2Path.moveTo(x0, yLo);
+        for (int c = 0; c < 2; ++c) {
+            const qreal seg = w / 2.0;
+            const qreal sx = x0 + c * seg;
+            ch2Path.lineTo(sx + seg * 0.15, yLo);
+            ch2Path.lineTo(sx + seg * 0.15, yHi);
+            ch2Path.lineTo(sx + seg * 0.60, yHi);
+            ch2Path.lineTo(sx + seg * 0.60, yLo);
+            ch2Path.lineTo(sx + seg, yLo);
+        }
+        const QColor c2 = (m_config.channels.size() > 1) ? m_config.channels[1].color : s_defaultColors[1];
+        painter->setPen(QPen(c2, 1.1, Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin));
+        painter->drawPath(ch2Path);
+    }
+    painter->restore();
+
+    painter->setPen(QPen(screenBorder, 1.0));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(screenPath);
+
+    // Micro status row (OSC1 | 4CH·DIFF)
+    QFont microFont(QStringLiteral("Monospace"));
+    microFont.setPointSizeF(5.2);
+    painter->setFont(microFont);
+    painter->setPen(mutedText);
+    painter->drawText(QRectF(-40, -5, 40, 10), Qt::AlignLeft | Qt::AlignVCenter, reference());
+    painter->drawText(QRectF(0, -5, 40, 10), Qt::AlignRight | Qt::AlignVCenter, QString("%1CH·DIFF").arg(count));
+
+    // 6. Channel Rows (BNC + label on left, - ref label on right)
+    QFont chFont(QStringLiteral("Inter"));
+    chFont.setBold(true);
+    chFont.setPointSizeF(6.0);
 
     for (int i = 0; i < count; ++i) {
-        qreal y = 10 + i * 22;
-        QColor chColor = (i < m_config.channels.size()) ? m_config.channels[i].color : s_defaultColors[i % 8];
+        const qreal y = 10.0 + i * 22.0;
+        const QColor chColor = (i < m_config.channels.size()) ? m_config.channels[i].color : s_defaultColors[i % 8];
 
-        // Pin + line (Left: Positive Probe)
-        painter->setPen(QPen(chColor, 2));
-        painter->drawLine(-58, y, -42, y);
+        // Miniature BNC ring for CH+
+        const QPointF bnc(-39.0, y);
+        painter->setPen(QPen(negLeadCol, 0.9));
+        painter->setBrush(screenBg);
+        painter->drawEllipse(bnc, 3.8, 3.8);
+        painter->setPen(QPen(chColor, 1.1));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawEllipse(bnc, 2.2, 2.2);
 
-        // Label
-        painter->setPen(chColor);
-        painter->drawText(QRectF(-40, y - 7, 30, 14), Qt::AlignLeft | Qt::AlignVCenter, QString("CH%1+").arg(i + 1));
+        painter->setFont(chFont);
+        painter->setPen(isLight ? headerText : chColor);
+        painter->drawText(QRectF(-33, y - 6, 32, 12), Qt::AlignLeft | Qt::AlignVCenter, QString("CH%1+").arg(i + 1));
 
-        // Pin - line (Right: Floating Ground / Reference)
-        painter->setPen(QPen(QColor(150, 150, 150), 1.5));
-        painter->drawLine(42, y, 58, y);
-        painter->setPen(QColor(180, 180, 180));
-        painter->drawText(QRectF(10, y - 7, 30, 14), Qt::AlignRight | Qt::AlignVCenter, QString("CH%1-").arg(i + 1));
+        painter->setPen(mutedText);
+        painter->drawText(QRectF(4, y - 6, 38, 12), Qt::AlignRight | Qt::AlignVCenter, QString("CH%1−").arg(i + 1));
     }
 
     drawConnectionPointHighlights(painter);

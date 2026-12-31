@@ -9,12 +9,12 @@
 #include <QWidget>
 #include <QVector>
 #include <QPointF>
-
+#include <QRect>
 #include <QMap>
 #include <QString>
 
 /**
- * @brief A lightweight waveform preview widget for the Logic Editor.
+ * @brief A hardware-realistic oscilloscope waveform display widget.
  */
 class MiniScopeWidget : public QWidget {
     Q_OBJECT
@@ -37,6 +37,7 @@ public:
      * @brief Clear all frozen traces.
      */
     void clearMemories();
+    int memoryCount() const { return m_memories.size(); }
     
     void clear();
 
@@ -94,6 +95,7 @@ public:
 
 Q_SIGNALS:
     void cursorsChanged(double dt, double freq, double dv);
+    void cursorModeChanged(MiniScopeWidget::CursorMode mode);
     void propertiesRequested();
     void zoomToFitRequested();
     void fitYAxisRequested();
@@ -117,6 +119,7 @@ private:
         double freq = 0.0;
     };
 
+    QRect plotRectForSize(const QSize& sz) const;
     void calculateMeasurements(const QString& name, const QVector<QPointF>& points);
     
     QMap<QString, TraceData> m_traces;

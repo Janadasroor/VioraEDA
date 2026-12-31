@@ -16,10 +16,9 @@
 
 class QDoubleSpinBox;
 class QComboBox;
-class QCheckBox;
 class QPushButton;
 class QLabel;
-class QGroupBox;
+class QFrame;
 class QVBoxLayout;
 class NetManager;
 
@@ -83,34 +82,39 @@ private Q_SLOTS:
 
 private:
     void setupUI();
+    void applyBenchStyle();
     void rebuildChannelControls();
+    void updateTimebaseReadout();
+    void stepTimebase(int direction);
+    void stepChannelVoltsDiv(int ch, int direction);
+    void syncCursorButtons(MiniScopeWidget::CursorMode mode);
 
     QUuid m_itemId;
     QString m_itemName;
     OscilloscopeItem::Config m_config;
 
     // UI Components
-    MiniScopeWidget* m_scopeDisplay;
-    QVBoxLayout* m_channelsContainerLayout;
+    MiniScopeWidget* m_scopeDisplay = nullptr;
+    QVBoxLayout* m_channelsContainerLayout = nullptr;
     
     // Channel Controls
     struct ChannelUI {
-        QGroupBox* group = nullptr;
-        QCheckBox* enabled = nullptr;
-        QCheckBox* floating = nullptr;
+        QFrame* card = nullptr;
+        QPushButton* enabledBtn = nullptr;
+        QPushButton* floatingBtn = nullptr;
         QDoubleSpinBox* voltsDiv = nullptr;
         QDoubleSpinBox* offset = nullptr;
     };
     QVector<ChannelUI> m_channelUIs;
 
-    QDoubleSpinBox* m_timebaseSpin;
-    QComboBox* m_triggerSourceCombo;
-    QDoubleSpinBox* m_triggerLevelSpin;
-    QPushButton* m_freezeBtn;
-    QPushButton* m_clearMemBtn;
+    QLabel* m_timebaseReadout = nullptr;
+    QComboBox* m_triggerSourceCombo = nullptr;
+    QDoubleSpinBox* m_triggerLevelSpin = nullptr;
+    QPushButton* m_freezeBtn = nullptr;
+    QPushButton* m_clearMemBtn = nullptr;
 
     // Cursors UI
-    QComboBox* m_cursorModeCombo = nullptr;
+    QPushButton* m_cursorBtns[4] = {nullptr, nullptr, nullptr, nullptr};
     QLabel* m_cursorDeltaTimeLabel = nullptr;
     QLabel* m_cursorFreqLabel = nullptr;
     QLabel* m_cursorDeltaVoltLabel = nullptr;

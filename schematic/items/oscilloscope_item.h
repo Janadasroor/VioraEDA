@@ -34,7 +34,7 @@ public:
         bool enabled = true;
         double scale = 1.0;
         double offset = 0.0;
-        QColor color = Qt::yellow;
+        QColor color = QColor("#facc15");
         bool floatingGround = false; // When true, probe measures (CH+ - CH-) rather than GND
     };
 
@@ -49,8 +49,8 @@ public:
             channelCount = 4;
             channels.resize(4);
             static const QColor defaultColors[8] = {
-                Qt::yellow, Qt::cyan, Qt::magenta, QColor(0, 255, 100),
-                QColor(255, 165, 0), QColor(147, 112, 219), QColor(255, 105, 180), QColor(0, 191, 255)
+                QColor("#facc15"), QColor("#22d3ee"), QColor("#e879f9"), QColor("#34d399"),
+                QColor("#fb923c"), QColor("#a78bfa"), QColor("#f472b6"), QColor("#38bdf8")
             };
             for (int i = 0; i < 4; ++i) {
                 channels[i].enabled = true;
