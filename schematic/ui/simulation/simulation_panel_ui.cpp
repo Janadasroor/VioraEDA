@@ -188,7 +188,7 @@ void SimulationPanel::createToolbar(QVBoxLayout* layout) {
     const QString checkboxStyle = QString(
         "QCheckBox { color: %1; font-size: 11px; font-weight: 600; spacing: 5px; padding: 0 3px; }"
         "QCheckBox::indicator { width: 13px; height: 13px; border-radius: 3px; border: 1px solid %2; background: %3; }"
-        "QCheckBox::indicator:checked { background: %4; border-color: %4; }"
+        "QCheckBox::indicator:checked { background: %4; border-color: %4; image: url(:/icons/check.svg); }"
     ).arg(textColor, borderColor, surfaceBg, accent);
 
     QWidget* bar = new QWidget(this);
@@ -437,7 +437,11 @@ QWidget* SimulationPanel::createAnalysisSetupWidget() {
     m_param6 = new QLineEdit("50", formHost);
 
     m_steadyCheck = new QCheckBox("Steady State", formHost);
-    m_steadyCheck->setStyleSheet(QString("QCheckBox { color: %1; font-size: 11px; }").arg(textColor));
+    m_steadyCheck->setStyleSheet(QString(
+        "QCheckBox { color: %1; font-size: 11px; spacing: 6px; }"
+        "QCheckBox::indicator { width: 13px; height: 13px; border-radius: 3px; border: 1px solid %2; background: %3; }"
+        "QCheckBox::indicator:checked { background: %4; border-color: %4; image: url(:/icons/check.svg); }"
+    ).arg(textColor, borderColor, inputBg, accent));
     m_steadyTolEdit = new QLineEdit(formHost);
     m_steadyDelayEdit = new QLineEdit(formHost);
 
@@ -571,7 +575,9 @@ QWidget* SimulationPanel::createMonitorWidget() {
         "QListWidget { background: %1; border: 1px solid %2; border-radius: 4px; color: %3; font-size: 11px; outline: none; }"
         "QListWidget::item { padding: 4px 6px; border-bottom: 1px solid %2; }"
         "QListWidget::item:selected { background: rgba(59,130,246,45); color: %3; }"
-    ).arg(surfaceBg, borderColor, textColor));
+        "QListWidget::indicator { width: 13px; height: 13px; border-radius: 3px; border: 1px solid %2; background: %1; }"
+        "QListWidget::indicator:checked { background: %4; border-color: %4; image: url(:/icons/check.svg); }"
+    ).arg(surfaceBg, borderColor, textColor, accent));
     m_signalList->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(m_signalList, 2);
 
