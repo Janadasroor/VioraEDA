@@ -525,6 +525,63 @@ double VioChartView::snapToSeries(double x, QLineSeries *series) {
     return it->x();
 }
 
+double VioChartView::snapToFeature(double x, QLineSeries *series, QString* snappedTag) {
+    if (!series) return x;
+    const auto points = series->points();
+    if (points.size() < 3) return snapToSeries(x, series);
+
+    double minY = points.first().y(), maxY = points.first().y();
+    for (const auto& pt : points) {
+        minY = std::min(minY, pt.y());
+        maxY = std::max(maxY, pt.y());
+    }
+    const double midY = 0.5 * (minY + maxY);
+    const double vpp = maxY - minY;
+    const double spanX = std::max(1e-18, points.last().x() - points.first().x());
+    const double searchRad = spanX * 0.04;
+
+    double bestX = snapToSeries(x, series);
+    double bestDist = searchRad + 1.0;
+    QString bestTag;
+
+    for (int i = 1; i < points.size() - 1; ++i) {
+        const double px = points[i].x();
+        if (std::abs(px - x) > searchRad) continue;
+
+        // 1. 50% midpoint edge crossings (interpolated)
+        if (vpp > 1e-6) {
+            const double y0 = points[i - 1].y();
+            const double y1 = points[i].y();
+            if ((y0 < midY && y1 >= midY) || (y0 > midY && y1 <= midY)) {
+                const double dy = y1 - y0;
+                const double frac = (std::abs(dy) > 1e-18) ? (midY - y0) / dy : 0.0;
+                const double crossX = points[i - 1].x() + frac * (px - points[i - 1].x());
+                const double d = std::abs(crossX - x);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestX = crossX;
+                    bestTag = (y1 >= y0) ? QStringLiteral("RISE") : QStringLiteral("FALL");
+                }
+            }
+        }
+
+        // 2. Local peak / valley
+        const double yl = points[i - 1].y();
+        const double yc = points[i].y();
+        const double yr = points[i + 1].y();
+        if ((yc > yl && yc >= yr) || (yc < yl && yc <= yr)) {
+            const double d = std::abs(px - x);
+            if (d < bestDist) {
+                bestDist = d;
+                bestX = px;
+                bestTag = (yc > yl) ? QStringLiteral("PEAK") : QStringLiteral("MIN");
+            }
+        }
+    }
+    if (snappedTag) *snappedTag = bestTag;
+    return bestX;
+}
+
 void VioChartView::mouseMoveEvent(QMouseEvent *event) {
     m_mousePos = event->pos();
 
@@ -552,7 +609,11 @@ void VioChartView::mouseMoveEvent(QMouseEvent *event) {
     if (m_movingCursor > 0 && m_showCursors) {
         double x = chart()->mapToValue(event->pos()).x();
         if (m_activeSeries) {
-            x = snapToSeries(x, m_activeSeries);
+            if (event->modifiers() & Qt::ShiftModifier) {
+                x = snapToFeature(x, m_activeSeries);
+            } else {
+                x = snapToSeries(x, m_activeSeries);
+            }
         }
         
         if (m_movingCursor == 1) m_c1x = x;
@@ -1001,6 +1062,7 @@ void WaveformViewer::setupUi() {
     toolbar->addAction("Fit", QKeySequence(), this, &WaveformViewer::zoomFit);
     toolbar->addSeparator();
     toolbar->addAction("Diff", QKeySequence(), this, &WaveformViewer::onSubtractRequested);
+    toolbar->addAction("RMS", QKeySequence(), this, &WaveformViewer::onAddRmsTraceRequested);
     toolbar->addAction("FFT", QKeySequence(), this, &WaveformViewer::onFftRequested);
     toolbar->addAction("Save", QKeySequence(), this, &WaveformViewer::exportImage);
     toolbar->addSeparator();
@@ -1862,6 +1924,73 @@ void WaveformViewer::updateCursors() {
                 }
             }
 
+            // Gated integral + pulse metrics (Duty Cycle, Freq, 10%-90% Rise/Fall)
+            const double integralVal = meanV * dx;
+            const QString intUnit = (unit == "W") ? "J" : (unit == "A" ? "C" : (unit.isEmpty() ? "s" : (unit + "·s")));
+            bool hasDuty = false;
+            double dutyPct = 0.0;
+            bool hasRise = false, hasFall = false;
+            double riseTime = 0.0, fallTime = 0.0;
+            double gatedPulseFreq = 0.0;
+
+            if (!m_acMode && m_signals.contains(sName) && dx > 1e-15 && (maxV - minV) > 1e-6) {
+                const auto& sig = m_signals[sName];
+                const int n = std::min(sig.time.size(), sig.values.size());
+                const double midV = 0.5 * (minV + maxV);
+                const double v10 = minV + 0.1 * (maxV - minV);
+                const double v90 = minV + 0.9 * (maxV - minV);
+                double highDt = 0.0, totalWinDt = 0.0;
+                QVector<double> riseMidTimes;
+                double t10Up = -1.0, t90Down = -1.0;
+
+                auto it0 = std::lower_bound(sig.time.begin(), sig.time.begin() + n, xLo);
+                int iStart = std::max(1, static_cast<int>(std::distance(sig.time.begin(), it0)));
+                for (int idx = iStart; idx < n && sig.time[idx - 1] < xHi; ++idx) {
+                    const double t0 = std::max(sig.time[idx - 1], xLo);
+                    const double t1 = std::min(sig.time[idx], xHi);
+                    const double segDt = t1 - t0;
+                    if (segDt <= 0.0) continue;
+                    const double y0 = sig.values[idx - 1];
+                    const double y1 = sig.values[idx];
+                    totalWinDt += segDt;
+                    if (0.5 * (y0 + y1) >= midV) highDt += segDt;
+
+                    // 50% rising crossings for period/frequency
+                    if (y0 < midV && y1 >= midV && std::abs(y1 - y0) > 1e-18) {
+                        const double tc = sig.time[idx - 1] + (midV - y0) / (y1 - y0) * (sig.time[idx] - sig.time[idx - 1]);
+                        if (tc >= xLo && tc <= xHi) riseMidTimes.append(tc);
+                    }
+                    // 10% -> 90% rise time
+                    if (!hasRise) {
+                        if (y0 < v10 && y1 >= v10 && std::abs(y1 - y0) > 1e-18) {
+                            t10Up = sig.time[idx - 1] + (v10 - y0) / (y1 - y0) * (sig.time[idx] - sig.time[idx - 1]);
+                        }
+                        if (t10Up >= 0.0 && y0 < v90 && y1 >= v90 && std::abs(y1 - y0) > 1e-18) {
+                            const double t90 = sig.time[idx - 1] + (v90 - y0) / (y1 - y0) * (sig.time[idx] - sig.time[idx - 1]);
+                            if (t90 > t10Up) { riseTime = t90 - t10Up; hasRise = true; }
+                        }
+                    }
+                    // 90% -> 10% fall time
+                    if (!hasFall) {
+                        if (y0 > v90 && y1 <= v90 && std::abs(y1 - y0) > 1e-18) {
+                            t90Down = sig.time[idx - 1] + (v90 - y0) / (y1 - y0) * (sig.time[idx] - sig.time[idx - 1]);
+                        }
+                        if (t90Down >= 0.0 && y0 > v10 && y1 <= v10 && std::abs(y1 - y0) > 1e-18) {
+                            const double t10 = sig.time[idx - 1] + (v10 - y0) / (y1 - y0) * (sig.time[idx] - sig.time[idx - 1]);
+                            if (t10 > t90Down) { fallTime = t10 - t90Down; hasFall = true; }
+                        }
+                    }
+                }
+                if (totalWinDt > 0.0) {
+                    hasDuty = true;
+                    dutyPct = 100.0 * highDt / totalWinDt;
+                }
+                if (riseMidTimes.size() >= 2) {
+                    const double avgPeriod = (riseMidTimes.last() - riseMidTimes.first()) / (riseMidTimes.size() - 1);
+                    if (avgPeriod > 1e-15) gatedPulseFreq = 1.0 / avgPeriod;
+                }
+            }
+
             const QString xUnit = m_acMode ? "Hz" : "s";
             const double x1Real = m_acMode ? std::pow(10.0, m_cursor1X) : m_cursor1X;
             const double x2Real = m_acMode ? std::pow(10.0, m_cursor2X) : m_cursor2X;
@@ -1877,23 +2006,32 @@ void WaveformViewer::updateCursors() {
                          SiFormatter::format(x2Real, "Hz"), formatDb(v2),
                          dxStr, QString::number(decades, 'f', 2), formatDb(dv));
             } else {
-                hud = QString("%1  |  ΔX %2  |  1/ΔX %3  |  RMS %4  |  Mean %5  |  Vpp %6  |  ΔY %7")
-                    .arg(sName, dxStr, freqStr,
+                hud = QString("%1  |  ΔX %2  |  RMS %3  |  Mean %4  |  ∫ %5")
+                    .arg(sName, dxStr,
                          SiFormatter::format(rmsV, unit),
                          SiFormatter::format(meanV, unit),
-                         SiFormatter::format(maxV - minV, unit),
-                         SiFormatter::format(dv, unit));
+                         SiFormatter::format(integralVal, intUnit));
+                if (hasDuty) hud += QString("  |  Duty %1%").arg(dutyPct, 0, 'f', 1);
+                if (hasRise) hud += QString("  |  tr %1").arg(SiFormatter::format(riseTime, "s"));
             }
             p->view->setCursorHudText(hud);
 
             if (m_activeSeriesName.isEmpty() || sName == m_activeSeriesName) {
                 if (m_statsLabel) {
-                    m_statsLabel->setText(QString("%1 [C1–C2]  RMS: %2  Mean: %3  Min: %4  Max: %5")
+                    QString st = QString("%1 [C1–C2]  RMS: %2  Mean: %3  ∫: %4  Vpp: %5")
                         .arg(sName,
                              SiFormatter::format(rmsV, unit),
                              SiFormatter::format(meanV, unit),
-                             SiFormatter::format(minV, unit),
-                             SiFormatter::format(maxV, unit)));
+                             SiFormatter::format(integralVal, intUnit),
+                             SiFormatter::format(maxV - minV, unit));
+                    if (gatedPulseFreq > 0.0) st += QString("  f: %1").arg(SiFormatter::format(gatedPulseFreq, "Hz"));
+                    if (hasDuty) st += QString("  Duty: %1%").arg(dutyPct, 0, 'f', 1);
+                    if (hasRise || hasFall) {
+                        st += QString("  tr/tf: %1/%2")
+                            .arg(hasRise ? SiFormatter::format(riseTime, "s") : "--",
+                                 hasFall ? SiFormatter::format(fallTime, "s") : "--");
+                    }
+                    m_statsLabel->setText(st);
                 }
                 if (m_measureDialog && m_measureDialog->isVisible()) {
                     const double dtSigned = m_cursor2X - m_cursor1X;
@@ -3074,10 +3212,16 @@ void WaveformViewer::showSignalContextMenu(const QString& seriesName, const QPoi
     }
 
     menu.addSeparator();
+    QAction *rmsAct = menu.addAction("Add Rolling RMS Trace");
     QAction *exprAct = menu.addAction("Math Equation...");
 
     QAction *chosen = menu.exec(globalPos);
     if (!chosen) return;
+
+    if (chosen == rmsAct) {
+        addRollingRmsTrace(actualName);
+        return;
+    }
 
     // Handle color
     if (chosen->text() == "Pick Color...") {
@@ -3478,4 +3622,97 @@ QStringList WaveformViewer::getSignalsInPane(int index) const {
         }
     }
     return result;
+}
+
+void WaveformViewer::onAddRmsTraceRequested() {
+    QString target = m_activeSeriesName;
+    if (target.isEmpty() || !m_signals.contains(target)) {
+        for (int i = 0; i < m_nodeList->count(); ++i) {
+            if (m_nodeList->item(i)->checkState() == Qt::Checked) {
+                const QString key = findSignalKeyByAlias(m_signals.keys(), m_nodeList->item(i)->text());
+                if (!key.isEmpty()) { target = key; break; }
+            }
+        }
+    }
+    if (!target.isEmpty()) {
+        addRollingRmsTrace(target);
+    }
+}
+
+void WaveformViewer::addRollingRmsTrace(const QString& sourceName) {
+    const QString key = findSignalKeyByAlias(m_signals.keys(), sourceName);
+    if (key.isEmpty() || !m_signals.contains(key)) return;
+    const auto& src = m_signals[key];
+    const int n = std::min(src.time.size(), src.values.size());
+    if (n < 2) return;
+
+    // Estimate fundamental period from 50% rising crossings, else 10% of total span
+    double minV = src.values[0], maxV = src.values[0];
+    for (int i = 1; i < n; ++i) {
+        minV = std::min(minV, src.values[i]);
+        maxV = std::max(maxV, src.values[i]);
+    }
+    const double midV = 0.5 * (minV + maxV);
+    QVector<double> crossings;
+    if (maxV - minV > 1e-6) {
+        for (int i = 1; i < n; ++i) {
+            if (src.values[i - 1] < midV && src.values[i] >= midV) {
+                const double dy = src.values[i] - src.values[i - 1];
+                const double tc = src.time[i - 1] + (midV - src.values[i - 1]) / dy * (src.time[i] - src.time[i - 1]);
+                crossings.append(tc);
+            }
+        }
+    }
+    const double totalSpan = std::max(1e-15, src.time[n - 1] - src.time[0]);
+    double windowT = totalSpan * 0.1;
+    if (crossings.size() >= 2) {
+        const double estPeriod = (crossings.last() - crossings.first()) / (crossings.size() - 1);
+        if (estPeriod > totalSpan * 1e-4 && estPeriod < totalSpan * 0.8) {
+            windowT = estPeriod;
+        }
+    }
+
+    // Exact O(N log N) time-weighted sliding-window RMS via trapezoidal prefix sum of y^2
+    QVector<double> prefixSq(n, 0.0);
+    for (int i = 1; i < n; ++i) {
+        const double dt = src.time[i] - src.time[i - 1];
+        const double y0 = src.values[i - 1];
+        const double y1 = src.values[i];
+        const double seg = (dt > 0.0) ? ((y0 * y0 + y0 * y1 + y1 * y1) / 3.0) * dt : 0.0;
+        prefixSq[i] = prefixSq[i - 1] + seg;
+    }
+
+    QVector<double> rmsVals(n, 0.0);
+    rmsVals[0] = std::abs(src.values[0]);
+    for (int i = 1; i < n; ++i) {
+        const double tCur = src.time[i];
+        const double tStart = std::max(src.time[0], tCur - windowT);
+        const double dtWin = tCur - tStart;
+        if (dtWin <= 1e-18) {
+            rmsVals[i] = std::abs(src.values[i]);
+            continue;
+        }
+        double sqAtStart = 0.0;
+        if (tStart > src.time[0]) {
+            auto it = std::lower_bound(src.time.begin(), src.time.begin() + i + 1, tStart);
+            const int j1 = std::max(1, static_cast<int>(std::distance(src.time.begin(), it)));
+            const int j0 = j1 - 1;
+            const double segDt = src.time[j1] - src.time[j0];
+            const double frac = (segDt > 1e-18) ? std::clamp((tStart - src.time[j0]) / segDt, 0.0, 1.0) : 0.0;
+            sqAtStart = prefixSq[j0] + frac * (prefixSq[j1] - prefixSq[j0]);
+        }
+        const double meanSq = std::max(0.0, (prefixSq[i] - sqAtStart) / dtWin);
+        rmsVals[i] = std::sqrt(meanSq);
+    }
+
+    const QString rmsName = QString("RMS(%1)").arg(key);
+    const int srcPane = src.paneIndex;
+    addSignal(rmsName, src.time, rmsVals, QColor("#f59e0b"));
+    if (m_signals.contains(rmsName)) {
+        m_signals[rmsName].lineWidth = 2.2;
+        m_signals[rmsName].penStyle = Qt::DashLine;
+        m_signals[rmsName].paneIndex = srcPane;
+    }
+    setSignalChecked(rmsName, true);
+    updatePlot(false);
 }

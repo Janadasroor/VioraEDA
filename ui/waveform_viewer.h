@@ -92,6 +92,7 @@ public:
         }
     }
     double snapToSeries(double x, QLineSeries *series);
+    double snapToFeature(double x, QLineSeries *series, QString* snappedTag = nullptr);
     bool isCrosshairEnabled() const { return m_crosshairEnabled; }
     double cursor1X() const { return m_c1x; }
     double cursor2X() const { return m_c2x; }
@@ -189,6 +190,8 @@ private Q_SLOTS:
     void onNodeListContextMenuRequested(const QPoint &pos);
     void updateZoomAnalysis();
     void onSubtractRequested();
+    void onAddRmsTraceRequested();
+    void addRollingRmsTrace(const QString& sourceName);
     void onFftRequested();
     void exportImage();
     void onExpressionSubmitted(const QString &expression, const QColor &color = QColor(), const QString &targetName = QString());
