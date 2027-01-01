@@ -147,7 +147,8 @@ Flux::Model::FootprintDefinition FootprintWizard::generateDIP(const WizardParams
     fp.setCategory("IC");
     fp.setClassification("Through-Hole");
 
-    const int halfPins = qMax(1, pinCount / 2);
+    const int effectivePins = qMax(2, (pinCount % 2 == 0) ? pinCount : pinCount + 1);
+    const int halfPins = effectivePins / 2;
     const double rowSpan = p.rowSpan > 0 ? p.rowSpan : 7.62; // Standard DIP row span
 
     // Generate pads in standard CCW order: left row top-to-bottom (1..N/2),
@@ -214,7 +215,8 @@ Flux::Model::FootprintDefinition FootprintWizard::generateSOIC(const WizardParam
     fp.setCategory("IC");
     fp.setClassification("SMD");
 
-    const int halfPins = qMax(1, pinCount / 2);
+    const int effectivePins = qMax(2, (pinCount % 2 == 0) ? pinCount : pinCount + 1);
+    const int halfPins = effectivePins / 2;
     const double rowSpan = p.rowSpan > 0 ? p.rowSpan : 5.3; // Standard SOIC-8 row span
 
     // Generate pads (gull-wing style) in standard CCW order:
@@ -246,7 +248,7 @@ Flux::Model::FootprintDefinition FootprintWizard::generateSOIC(const WizardParam
 
     // Pin 1 marker
     const double pin1Y = (halfPins - 1) * pitch / 2.0;
-    addPin1Marker(fp, QPointF(-bodyW / 2 - 0.5, pin1Y), 0.3);
+    addPin1Marker(fp, QPointF(-qMax(bodyW / 2, rowSpan / 2 + padH / 2) - 0.5, pin1Y), 0.3);
 
     // Courtyard (use half pad extent from pad center)
     const double cyHalfW = rowSpan / 2 + padH / 2 + cyExtra;
@@ -268,7 +270,8 @@ Flux::Model::FootprintDefinition FootprintWizard::generateQFP(const WizardParams
     const double pitch = p.pitch > 0 ? p.pitch : 0.8;
     const double padW = p.padWidth > 0 ? p.padWidth : 0.5;
     const double padH = p.padHeight > 0 ? p.padHeight : 1.2;
-    const int pinsPerSide = qMax(1, pinCount / 4);
+    const int effectivePins = qMax(4, ((pinCount + 3) / 4) * 4);
+    const int pinsPerSide = effectivePins / 4;
     const double bodyW = p.bodyWidth > 0 ? p.bodyWidth : (pinsPerSide * pitch + 1.0);
     const double bodyH = p.bodyHeight > 0 ? p.bodyHeight : bodyW;
     const double cyExtra = qMax(0.0, p.courtyardExtra);
@@ -336,7 +339,8 @@ Flux::Model::FootprintDefinition FootprintWizard::generateQFN(const WizardParams
     const double pitch = p.pitch > 0 ? p.pitch : 0.5;
     const double padW = p.padWidth > 0 ? p.padWidth : 0.3;
     const double padH = p.padHeight > 0 ? p.padHeight : 0.8;
-    const int pinsPerSide = qMax(1, pinCount / 4);
+    const int effectivePins = qMax(4, ((pinCount + 3) / 4) * 4);
+    const int pinsPerSide = effectivePins / 4;
     const double bodyW = p.bodyWidth > 0 ? p.bodyWidth : (pinsPerSide * pitch + 1.0);
     const double bodyH = p.bodyHeight > 0 ? p.bodyHeight : bodyW;
     const double cyExtra = qMax(0.0, p.courtyardExtra);

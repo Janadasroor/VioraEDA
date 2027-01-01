@@ -15,6 +15,7 @@
 #include <QKeyEvent>
 #include <QFileInfo>
 #include <QFile>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QMessageBox>
 #include <QFileDialog>
@@ -249,14 +250,20 @@ bool IdeEditor::saveFile(const QString& path) {
         if (target.isEmpty()) return false;
     }
 
-    QFile file(target);
+    QSaveFile file(target);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QMessageBox::critical(this, "Save Error", "Could not open file for writing.");
+        QMessageBox::critical(this, "Save Error", "Could not open file for writing: " + file.errorString());
         return false;
     }
 
     QTextStream out(&file);
     out << toPlainText();
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit()) {
+        file.cancelWriting();
+        QMessageBox::critical(this, "Save Error", "Failed to save file atomically: " + file.errorString());
+        return false;
+    }
 
     setFilePath(target);
     document()->setModified(false);

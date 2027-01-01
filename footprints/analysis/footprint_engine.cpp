@@ -316,7 +316,8 @@ void FootprintEngine::checkPads(const Model::FootprintDefinition& footprint, QLi
             const double effectiveDrill = (pad.drillSizeY > 0.0) ? std::max(pad.drillSize, pad.drillSizeY) : pad.drillSize;
             const QString label = pad.number.isEmpty() ? QString("#%1").arg(i) : pad.number;
 
-            if (pad.drillSize >= pad.width || (pad.drillSizeY > 0.0 && pad.drillSizeY >= pad.height) || effectiveDrill >= minDim) {
+            const double drillY = (pad.drillSizeY > 0.0) ? pad.drillSizeY : pad.drillSize;
+            if (pad.drillSize >= pad.width || drillY >= pad.height) {
                 violations.append({FootprintViolation::Critical,
                                    QString("Pad %1 drill size (%2 mm) meets or exceeds pad dimension (%3 mm).")
                                        .arg(label)

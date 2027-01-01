@@ -90,7 +90,7 @@ void RemovePrimitiveCommand::redo() {
         m_editor->m_canvas->m_drawnItems.removeAt(idx);
         m_editor->m_symbol.removePrimitive(idx);
         for (int i = idx; i < m_editor->m_canvas->m_drawnItems.size(); ++i)
-            m_editor->m_canvas->m_drawnItems[i]->setData(1, i);
+            if (m_editor->m_canvas->m_drawnItems[i]) m_editor->m_canvas->m_drawnItems[i]->setData(1, i);
     }
     m_editor->m_canvas->updateOverlayLabels();
     m_editor->updateCodePreview();
@@ -105,7 +105,7 @@ void RemovePrimitiveCommand::undo() {
     m_visual->setData(1, safeIdx);
     m_editor->m_canvas->scene()->addItem(m_visual);
     for (int i = safeIdx + 1; i < m_editor->m_canvas->m_drawnItems.size(); ++i)
-        m_editor->m_canvas->m_drawnItems[i]->setData(1, i);
+        if (m_editor->m_canvas->m_drawnItems[i]) m_editor->m_canvas->m_drawnItems[i]->setData(1, i);
     m_editor->m_canvas->updateOverlayLabels();
     m_editor->updateCodePreview();
     m_editor->m_canvas->updateGuideAnchors();

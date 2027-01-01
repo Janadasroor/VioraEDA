@@ -150,7 +150,7 @@ void FootprintWizardDialog::setupUI() {
     m_previewView = new QGraphicsView(m_previewScene);
     m_previewView->setRenderHint(QPainter::Antialiasing);
     m_previewView->setMinimumSize(350, 350);
-    m_previewView->scale(15, -15); // Flip Y for PCB coords
+    m_previewView->scale(15, 15); // Match FootprintEditorView Y-down coords
     previewLayout->addWidget(m_previewView);
 
     m_summaryLabel = new QLabel();

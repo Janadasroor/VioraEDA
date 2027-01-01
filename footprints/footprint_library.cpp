@@ -734,17 +734,28 @@ void FootprintLibraryManager::loadUserLibraries(const QString& userLibPath) {
         return;
     }
 
+    auto addLibraryIfMissing = [this](const QString& name, const QString& cleanPath) -> FootprintLibrary* {
+        FootprintLibrary* lib = nullptr;
+        {
+            QWriteLocker locker(&m_lock);
+            for (FootprintLibrary* existing : m_libraries) {
+                if (existing && QDir::cleanPath(existing->path()) == cleanPath) {
+                    return nullptr;
+                }
+            }
+            lib = new FootprintLibrary(name, cleanPath);
+            m_libraries.append(lib);
+        }
+        indexLibraryFootprints(lib);
+        return lib;
+    };
+
     if (info.isFile() && userLibPath.endsWith(".fplib", Qt::CaseInsensitive)) {
         // Load a single .fplib file
         const QString cleanPath = QDir::cleanPath(info.absoluteFilePath());
-        FootprintLibrary* lib = new FootprintLibrary(info.baseName(), cleanPath);
-        QString libName = lib->name();
-        {
-            QWriteLocker locker(&m_lock);
-            m_libraries.append(lib);
-            indexLibraryFootprints(lib);
+        if (FootprintLibrary* lib = addLibraryIfMissing(info.baseName(), cleanPath)) {
+            emit progressUpdated(QString("Loaded footprint library: %1").arg(lib->name()), 1, 1);
         }
-        emit progressUpdated(QString("Loaded footprint library: %1").arg(libName), 1, 1);
         return;
     }
 
@@ -758,29 +769,21 @@ void FootprintLibraryManager::loadUserLibraries(const QString& userLibPath) {
 
         for (const QFileInfo& dirInfo : subdirs) {
             const QString cleanPath = QDir::cleanPath(dirInfo.absoluteFilePath());
-            FootprintLibrary* lib = new FootprintLibrary(dirInfo.fileName(), cleanPath);
-            const QString libName = lib->name();
-            {
-                QWriteLocker locker(&m_lock);
-                m_libraries.append(lib);
-                indexLibraryFootprints(lib);
+            if (FootprintLibrary* lib = addLibraryIfMissing(dirInfo.fileName(), cleanPath)) {
+                emit progressUpdated(QString("Loading footprint: %1").arg(lib->name()), ++count, total);
+            } else {
+                ++count;
             }
-            count++;
-            emit progressUpdated(QString("Loading footprint: %1").arg(libName), count, total);
         }
 
         // Also scan for .fplib files in the root
         for (const QFileInfo& fileInfo : fplibFiles) {
             const QString cleanPath = QDir::cleanPath(fileInfo.absoluteFilePath());
-            FootprintLibrary* lib = new FootprintLibrary(fileInfo.baseName(), cleanPath);
-            const QString libName = lib->name();
-            {
-                QWriteLocker locker(&m_lock);
-                m_libraries.append(lib);
-                indexLibraryFootprints(lib);
+            if (FootprintLibrary* lib = addLibraryIfMissing(fileInfo.baseName(), cleanPath)) {
+                emit progressUpdated(QString("Loaded footprint library: %1").arg(lib->name()), ++count, total);
+            } else {
+                ++count;
             }
-            count++;
-            emit progressUpdated(QString("Loaded footprint library: %1").arg(libName), count, total);
         }
     }
 

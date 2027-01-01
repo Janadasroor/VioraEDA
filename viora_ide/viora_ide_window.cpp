@@ -1100,14 +1100,16 @@ void VioraIdeWindow::onDebugStop() {
 }
 
 void VioraIdeWindow::onDebugStepOver() {
-    if (m_debugger) m_debugger->stepOver();
+    if (!m_debugger) return;
+    m_debugger->stepOver();
     if (m_currentEditor) {
         m_currentEditor->goToLine(m_debugger->currentLine());
     }
 }
 
 void VioraIdeWindow::onDebugStepInto() {
-    if (m_debugger) m_debugger->stepInto();
+    if (!m_debugger) return;
+    m_debugger->stepInto();
     if (m_currentEditor) {
         m_currentEditor->goToLine(m_debugger->currentLine());
     }

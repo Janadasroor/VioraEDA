@@ -605,8 +605,19 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
             p.layer = FootprintPrimitive::Top_Copper;
         }
 
-        if (padType == "np_thru_hole") p.data["plated"] = false;
-        else p.data["plated"] = true;
+        if (padType == "np_thru_hole") {
+            p.data["plated"] = false;
+            p.data["pad_type"] = "NPTH";
+        } else if (padType == "thru_hole") {
+            p.data["plated"] = true;
+            p.data["pad_type"] = "Through-Hole";
+        } else if (padType == "connect") {
+            p.data["plated"] = true;
+            p.data["pad_type"] = "Connect";
+        } else {
+            p.data["plated"] = true;
+            p.data["pad_type"] = "SMD";
+        }
 
         QRegularExpressionMatch mrr = rrRe.match(e);
         if (mrr.hasMatch() && shape == "RoundedRect") {
@@ -651,7 +662,7 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
                     if (ptsPos >= 0) {
                         QString ptsExpr = extractBalancedSExpr(gpExpr, ptsPos);
                         QJsonArray pointsArray;
-                        static const QRegularExpression xyRe("\\(xy\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
+                        static const QRegularExpression xyRe("\\(xy\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)");
                         QRegularExpressionMatchIterator it = xyRe.globalMatch(ptsExpr);
                         while (it.hasNext()) {
                             QRegularExpressionMatch m = it.next();
@@ -683,7 +694,7 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
                     int gpEnd = -1;
                     QString gpExpr = extractBalancedSExpr(primsExpr, gpPos, &gpEnd);
                     if (gpExpr.isEmpty()) break;
-                    static const QRegularExpression re("\\(start\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)[\\s\\S]*?\\(end\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
+                    static const QRegularExpression re("\\(start\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)[\\s\\S]*?\\(end\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)");
                     QRegularExpressionMatch m = re.match(gpExpr);
                     if (m.hasMatch()) {
                         QPointF p1(kx(m.captured(1)), ky(m.captured(2)));
@@ -703,7 +714,7 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
                     int gpEnd = -1;
                     QString gpExpr = extractBalancedSExpr(primsExpr, gpPos, &gpEnd);
                     if (gpExpr.isEmpty()) break;
-                    static const QRegularExpression re("\\(center\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)[\\s\\S]*?\\(end\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
+                    static const QRegularExpression re("\\(center\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)[\\s\\S]*?\\(end\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)");
                     QRegularExpressionMatch m = re.match(gpExpr);
                     if (m.hasMatch()) {
                         QPointF c(kx(m.captured(1)), ky(m.captured(2)));
@@ -723,7 +734,7 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
                     int gpEnd = -1;
                     QString gpExpr = extractBalancedSExpr(primsExpr, gpPos, &gpEnd);
                     if (gpExpr.isEmpty()) break;
-                    static const QRegularExpression re("\\(start\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)[\\s\\S]*?\\(mid\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)[\\s\\S]*?\\(end\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
+                    static const QRegularExpression re("\\(start\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)[\\s\\S]*?\\(mid\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)[\\s\\S]*?\\(end\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)");
                     QRegularExpressionMatch m = re.match(gpExpr);
                     if (m.hasMatch()) {
                         QPointF p1(kx(m.captured(1)), ky(m.captured(2)));
@@ -739,9 +750,9 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
                             customPrims.append(subP.toJson());
                         }
                     } else {
-                        static const QRegularExpression startRe("\\(start\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
-                        static const QRegularExpression endRe("\\(end\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
-                        static const QRegularExpression angleRe("\\(angle\\s+([\\-0-9.]+)\\)");
+                        static const QRegularExpression startRe("\\(start\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)");
+                        static const QRegularExpression endRe("\\(end\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)");
+                        static const QRegularExpression angleRe("\\(angle\\s+(" KICAD_NUM ")\\)");
                         QRegularExpressionMatch mStart = startRe.match(gpExpr);
                         QRegularExpressionMatch mEnd = endRe.match(gpExpr);
                         QRegularExpressionMatch mAngle = angleRe.match(gpExpr);
@@ -770,7 +781,7 @@ KicadFootprintImporter::ImportReport parseFootprintExpr(const QString& fpExpr) {
                     int gpEnd = -1;
                     QString gpExpr = extractBalancedSExpr(primsExpr, gpPos, &gpEnd);
                     if (gpExpr.isEmpty()) break;
-                    static const QRegularExpression re("\\(start\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)[\\s\\S]*?\\(end\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
+                    static const QRegularExpression re("\\(start\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)[\\s\\S]*?\\(end\\s+(" KICAD_NUM ")\\s+(" KICAD_NUM ")\\)");
                     QRegularExpressionMatch m = re.match(gpExpr);
                     if (m.hasMatch()) {
                         QRectF r(QPointF(kx(m.captured(1)), ky(m.captured(2))), QPointF(kx(m.captured(3)), ky(m.captured(4))));

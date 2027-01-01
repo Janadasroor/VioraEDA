@@ -81,6 +81,15 @@ void FootprintEditor::onLoadFootprint(const FootprintDefinition& def) {
         if (m_undoStack) m_undoStack->clear();
         
         // Also update info fields in case they differ from definition
+        const QSignalBlocker b1(m_nameEdit);
+        const QSignalBlocker b2(m_descriptionEdit);
+        const QSignalBlocker b3(m_categoryCombo);
+        const QSignalBlocker b4(m_classificationCombo);
+        const QSignalBlocker b5(m_keywordsEdit);
+        const QSignalBlocker b6(m_excludeBOMCheck);
+        const QSignalBlocker b7(m_excludePosCheck);
+        const QSignalBlocker b8(m_dnpCheck);
+        const QSignalBlocker b9(m_netTieCheck);
         m_nameEdit->setText(def.name());
         m_descriptionEdit->setText(def.description());
         m_categoryCombo->setCurrentText(def.category());

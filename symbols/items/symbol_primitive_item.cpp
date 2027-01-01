@@ -18,8 +18,7 @@ namespace {
 
 int normalizeArcAngle16(int angle) {
     // Accept legacy degrees or modern Qt 1/16 degree units.
-    // Use < 360 to avoid ambiguity: 360 in 1/16 units (22.5°) must not be doubled.
-    return (qAbs(angle) < 360) ? angle * 16 : angle;
+    return (qAbs(angle) <= 360) ? angle * 16 : angle;
 }
 
 int readArcAngle16(const QJsonObject& data, const char* primaryKey, const char* aliasKey, int defaultValue16) {
@@ -111,7 +110,7 @@ SymbolRectItem::SymbolRectItem(const Model::SymbolPrimitive& model, QGraphicsIte
 QRectF SymbolRectItem::boundingRect() const {
     const qreal w = m_model.data.contains("width") ? m_model.data.value("width").toDouble() : m_model.data.value("w").toDouble();
     const qreal h = m_model.data.contains("height") ? m_model.data.value("height").toDouble() : m_model.data.value("h").toDouble();
-    return QRectF(m_model.data.value("x").toDouble(), m_model.data.value("y").toDouble(), w, h).adjusted(-2, -2, 2, 2);
+    return QRectF(m_model.data.value("x").toDouble(), m_model.data.value("y").toDouble(), w, h).normalized().adjusted(-2, -2, 2, 2);
 }
 
 void SymbolRectItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -195,7 +194,7 @@ QRectF SymbolArcItem::boundingRect() const {
     const qreal y = m_model.data.value("y").toDouble();
     const qreal w = m_model.data.contains("width") ? m_model.data.value("width").toDouble() : m_model.data.value("w").toDouble();
     const qreal h = m_model.data.contains("height") ? m_model.data.value("height").toDouble() : m_model.data.value("h").toDouble();
-    return QRectF(x, y, w, h).adjusted(-2, -2, 2, 2);
+    return QRectF(x, y, w, h).normalized().adjusted(-2, -2, 2, 2);
 }
 
 QPainterPath SymbolArcItem::shape() const {
@@ -207,7 +206,7 @@ QPainterPath SymbolArcItem::shape() const {
     const int span = readArcAngle16(m_model.data, "spanAngle", "span", 180 * 16);
 
     QPainterPath path;
-    QRectF rect(x, y, w, h);
+    QRectF rect = QRectF(x, y, w, h).normalized();
     path.arcMoveTo(rect, sa / 16.0);
     path.arcTo(rect, sa / 16.0, span / 16.0);
     
@@ -671,7 +670,7 @@ QRectF SymbolImageItem::boundingRect() const {
     qreal y = m_model.data["y"].toDouble();
     qreal w = m_model.data.value("width").toDouble(m_model.data.value("w").toDouble());
     qreal h = m_model.data.value("height").toDouble(m_model.data.value("h").toDouble());
-    return QRectF(x, y, w, h);
+    return QRectF(x, y, w, h).normalized();
 }
 
 void SymbolImageItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {

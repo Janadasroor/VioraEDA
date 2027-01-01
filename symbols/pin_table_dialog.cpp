@@ -10,6 +10,7 @@
 #include <QHeaderView>
 #include <QFileDialog>
 #include <QFile>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QMessageBox>
 #include <QSet>
@@ -29,7 +30,10 @@ PinTableDialog::PinTableDialog(const QList<SymbolPrimitive>& pins, QWidget* pare
         m_table->setItem(i, 0, new QTableWidgetItem(QString::number(i)));
         m_table->item(i, 0)->setFlags(m_table->item(i, 0)->flags() & ~Qt::ItemIsEditable);
         m_table->setItem(i, 1, new QTableWidgetItem(p.data.value("name").toString()));
-        m_table->setItem(i, 2, new QTableWidgetItem(QString::number(p.data.value("number").toInt())));
+        const QString numStr = p.data.value("number").toString().trimmed().isEmpty()
+            ? p.data.value("num").toString().trimmed()
+            : p.data.value("number").toString().trimmed();
+        m_table->setItem(i, 2, new QTableWidgetItem(numStr.isEmpty() ? QString::number(p.data.value("number").toInt()) : numStr));
         m_table->setItem(i, 3, new QTableWidgetItem(p.data.value("orientation").toString("Right")));
         m_table->setItem(i, 4, new QTableWidgetItem(p.data.value("electricalType").toString("Passive")));
         m_table->setItem(i, 5, new QTableWidgetItem(QString::number(p.data.value("swapGroup").toInt(0))));
@@ -147,7 +151,7 @@ void PinTableDialog::onExportCSV() {
     QString path = QFileDialog::getSaveFileName(this, "Export Pins", "", "CSV Files (*.csv)");
     if (path.isEmpty()) return;
 
-    QFile file(path);
+    QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return;
 
     QTextStream out(&file);
@@ -163,6 +167,12 @@ void PinTableDialog::onExportCSV() {
         }
         out << row.join(",") << "\n";
     }
+    out.flush();
+    if (out.status() == QTextStream::Ok) {
+        file.commit();
+    } else {
+        file.cancelWriting();
+    }
 }
 
 QList<QMap<QString, QVariant>> PinTableDialog::results() const {
@@ -174,7 +184,7 @@ QList<QMap<QString, QVariant>> PinTableDialog::results() const {
     for (int i = 0; i < m_table->rowCount(); ++i) {
         QMap<QString, QVariant> m;
         m["name"] = cellText(i, 1);
-        m["number"] = cellText(i, 2).toInt();
+        m["number"] = cellText(i, 2).trimmed();
         m["orientation"] = cellText(i, 3);
         m["electricalType"] = cellText(i, 4);
         m["swapGroup"] = cellText(i, 5).toInt();

@@ -616,10 +616,11 @@ QGraphicsItem* SymbolCanvas::buildVisual(const SymbolPrimitive& prim, int index)
                                                        : prim.data.value("w").toDouble();
         const qreal h  = prim.data.contains("height") ? prim.data.value("height").toDouble()
                                                        : prim.data.value("h").toDouble();
-        const int sa   = prim.data.value("startAngle").toInt(0);
-        const int span = prim.data.value("spanAngle").toInt(180 * 16);
+        auto normArc16 = [](int angle) { return (qAbs(angle) <= 360) ? angle * 16 : angle; };
+        const int sa   = normArc16(prim.data.value("startAngle").toInt(0));
+        const int span = normArc16(prim.data.value("spanAngle").toInt(180 * 16));
         QPainterPath path;
-        QRectF rect(x, y, w, h);
+        QRectF rect = QRectF(x, y, w, h).normalized();
         path.arcMoveTo(rect, sa / 16.0);
         path.arcTo(rect, sa / 16.0, span / 16.0);
         auto* item = new FilteredPathItem(path);

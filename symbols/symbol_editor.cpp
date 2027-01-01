@@ -30,6 +30,7 @@
 #include <QPlainTextEdit>
 #include <QFileDialog>
 #include <QFile>
+#include <QSaveFile>
 #include <QStyleOptionGraphicsItem>
 #include <QPainterPathStroker>
 #include <QTabWidget>
@@ -2793,13 +2794,15 @@ bool SymbolEditor::saveSymbolToLibrary() {
 
         QString symFile = dirPath + "/" + m_symbol.name() + ".viosym";
         QJsonDocument doc(m_symbol.toJson());
-        QFile file(symFile);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        const QByteArray payload = doc.toJson(QJsonDocument::Indented);
+        QSaveFile file(symFile);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+            file.write(payload) != payload.size() || !file.commit()) {
+            file.cancelWriting();
             QMessageBox::warning(this, "Error",
                 QString("Failed to write:\n%1").arg(symFile));
             return false;
         }
-        file.write(doc.toJson(QJsonDocument::Indented));
 
         LibraryIndex::instance().addSymbol(m_symbol.name(), dirName, dirName);
         QMessageBox::information(this, "Saved",
@@ -2824,14 +2827,15 @@ bool SymbolEditor::saveSymbolToLibrary() {
         QString dirPath = lib->path();
         QString symFile = dirPath + "/" + m_symbol.name() + ".viosym";
         QJsonDocument doc(m_symbol.toJson());
-        QFile file(symFile);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        const QByteArray payload = doc.toJson(QJsonDocument::Indented);
+        QSaveFile file(symFile);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+            file.write(payload) != payload.size() || !file.commit()) {
+            file.cancelWriting();
             QMessageBox::warning(this, "Error",
                 QString("Failed to write:\n%1").arg(symFile));
             return false;
         }
-        file.write(doc.toJson(QJsonDocument::Indented));
-        file.close();
 
         LibraryIndex::instance().addSymbol(m_symbol.name(), lib->name(), m_symbol.category());
         QMessageBox::information(this, "Saved",
@@ -2881,13 +2885,14 @@ void SymbolEditor::onExportVioSym() {
 
     SymbolDefinition def = symbolDefinition();
     QJsonDocument doc(def.toJson());
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
+    const QByteArray payload = doc.toJson(QJsonDocument::Indented);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) ||
+        file.write(payload) != payload.size() || !file.commit()) {
+        file.cancelWriting();
         QMessageBox::critical(this, "Export Failed", "Could not write symbol file.");
         return;
     }
-    file.write(doc.toJson(QJsonDocument::Indented));
-    file.close();
 
     m_symbol = def;
     SymbolLibraryManager::instance().reloadUserLibraries();
