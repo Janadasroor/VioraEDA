@@ -71,8 +71,13 @@ QCursor SchematicWireTool::cursor() const {
 
 void SchematicWireTool::activate(SchematicView* view) {
     SchematicTool::activate(view);
-    if (!m_router && view && view->scene()) {
-        m_router = std::make_unique<WireRouter>(view->scene());
+    QGraphicsScene* scene = view ? view->scene() : nullptr;
+    if (scene && (!m_router || m_routerScene.data() != scene)) {
+        m_router = std::make_unique<WireRouter>(scene);
+        m_routerScene = scene;
+    } else if (!scene) {
+        m_router.reset();
+        m_routerScene = nullptr;
     }
     if (!m_previewThrottle.isValid()) m_previewThrottle.start();
     ensureModeBadge();
@@ -82,7 +87,13 @@ void SchematicWireTool::activate(SchematicView* view) {
 
 void SchematicWireTool::deactivate() {
     if (m_isDrawing) finishWire();
-    clearSnapIndicator();
+    if (m_snapIndicator) {
+        if (m_snapIndicator->scene()) {
+            m_snapIndicator->scene()->removeItem(m_snapIndicator);
+        }
+        delete m_snapIndicator;
+        m_snapIndicator = nullptr;
+    }
     clearCommittedPointMarkers();
     if (view()) {
         view()->unsetCursor();
@@ -904,8 +915,9 @@ void SchematicWireTool::clearCommittedPointMarkers() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void SchematicWireTool::ensureModeBadge() {
-    if (!view()) return;
-    if (!m_modeBadge) {
+    if (!view() || !view()->viewport()) return;
+    if (!m_modeBadge || m_modeBadge->parentWidget() != view()->viewport()) {
+        delete m_modeBadge;
         m_modeBadge = new QLabel(view()->viewport());
         m_modeBadge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         m_modeBadge->setStyleSheet(

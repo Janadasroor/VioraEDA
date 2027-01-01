@@ -256,6 +256,7 @@ bool SchematicItem::fromJson(const QJsonObject& json) {
     m_isLocked = json["isLocked"].toBool();
     m_isMirroredX = json["isMirroredX"].toBool();
     m_isMirroredY = json["isMirroredY"].toBool();
+    updateMirrorTransform();
     m_excludeFromSimulation = json["excludeFromSim"].toBool(false);
     m_excludeFromPcb = json["excludeFromPcb"].toBool(false);
     

@@ -1437,6 +1437,7 @@ void SchematicEditor::endMouseFollowPlacement(bool cancel) {
     m_mouseFollowPlacementActive = false;
     m_mouseFollowItems.clear();
     m_mouseFollowOriginalPositions.clear();
+    m_mouseFollowOriginalRotations.clear();
     m_mouseFollowAnchor = QPointF();
     m_mouseFollowActionLabel.clear();
 

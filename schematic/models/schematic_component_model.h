@@ -55,6 +55,8 @@ struct PinModel {
 class SchematicComponentModel : public SchematicItemModel {
 public:
     SchematicComponentModel() : m_footprint("") {}
+    SchematicComponentModel(const SchematicComponentModel&) = delete;
+    SchematicComponentModel& operator=(const SchematicComponentModel&) = delete;
 
     ~SchematicComponentModel() {
         qDeleteAll(m_pins);

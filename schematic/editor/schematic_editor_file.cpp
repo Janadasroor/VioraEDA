@@ -22,6 +22,7 @@ class MainWindow;
 #include "netlist_generator.h"
 #include "../ui/netlist_editor.h"
 #include "../ui/bom_dialog.h"
+#include "../ui/logic_editor_panel.h"
 #include "sync_manager.h"
 #include "../../footprints/footprint_library.h"
 #include "../core/pcb_sync_dialog.h"
@@ -861,15 +862,17 @@ void SchematicEditor::onSaveSchematic() {
     if (auto* textEditor = qobject_cast<QPlainTextEdit*>(current)) {
         const QString textPath = textEditor->property("filePath").toString();
         if (!textPath.isEmpty() && isTextFile(textPath)) {
-            QFile file(textPath);
-            if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            const QByteArray payload = textEditor->toPlainText().toUtf8();
+            QSaveFile file(textPath);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Text) ||
+                file.write(payload) != payload.size() || !file.commit()) {
+                const QString err = file.errorString();
+                file.cancelWriting();
                 QMessageBox::critical(this, "Save Error",
-                    QString("Failed to save file:\n%1").arg(file.errorString()));
+                    QString("Failed to save file:\n%1").arg(err));
                 m_isSaving = false;
                 return;
             }
-            file.write(textEditor->toPlainText().toUtf8());
-            file.close();
 
             textEditor->setProperty("dirty", false);
             updateCurrentTabTitleFromFilePath(textPath);
@@ -896,6 +899,7 @@ void SchematicEditor::onSaveSchematic() {
     QDir().mkpath(fi.absolutePath());
     
     bool success = false;
+    QString saveError;
     if (m_currentFilePath.endsWith(".flux", Qt::CaseInsensitive)) {
         const QByteArray payload = SchematicFileIO::convertToFluxScript(m_scene, m_netManager).toUtf8();
         QSaveFile file(m_currentFilePath);
@@ -903,12 +907,18 @@ void SchematicEditor::onSaveSchematic() {
             if (file.write(payload) == payload.size() && file.commit()) {
                 success = true;
             } else {
+                saveError = file.errorString();
                 file.cancelWriting();
             }
+        } else {
+            saveError = file.errorString();
         }
     } else {
         const QJsonObject simSetup = m_simConfig.toJson();
         success = SchematicFileIO::saveSchematic(m_scene, m_currentFilePath, m_currentPageSize, QString(), m_titleBlock, m_busAliases, m_ercExclusions, &simSetup);
+        if (!success) {
+            saveError = SchematicFileIO::lastError();
+        }
     }
 
     if (success) {
@@ -924,7 +934,7 @@ void SchematicEditor::onSaveSchematic() {
         SourceControlManager::instance().scheduleRefresh();
     } else {
         QMessageBox::critical(this, "Save Error",
-            QString("Failed to save schematic:\n%1").arg(SchematicFileIO::lastError()));
+            QString("Failed to save schematic:\n%1").arg(saveError));
     }
     m_isSaving = false;
 }
@@ -948,14 +958,16 @@ void SchematicEditor::onSaveSchematicAs() {
         );
         if (filePath.isEmpty()) return;
 
-        QFile file(filePath);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        const QByteArray payload = textEditor->toPlainText().toUtf8();
+        QSaveFile file(filePath);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text) ||
+            file.write(payload) != payload.size() || !file.commit()) {
+            const QString err = file.errorString();
+            file.cancelWriting();
             QMessageBox::critical(this, "Save Error",
-                QString("Failed to save file:\n%1").arg(file.errorString()));
+                QString("Failed to save file:\n%1").arg(err));
             return;
         }
-        file.write(textEditor->toPlainText().toUtf8());
-        file.close();
 
         textEditor->setProperty("filePath", filePath);
         textEditor->setProperty("dirty", false);
@@ -1164,10 +1176,18 @@ void SchematicEditor::checkForRecovery() {
                     QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
                 if (confirm != QMessageBox::Yes) continue;
             }
-            if (QFile::exists(targetPath)) QFile::remove(targetPath);
-            if (QFile::copy(snapshotPath, targetPath)) {
+            QFile snapFile(snapshotPath);
+            if (!snapFile.open(QIODevice::ReadOnly)) continue;
+            const QByteArray snapData = snapFile.readAll();
+            snapFile.close();
+            QSaveFile out(targetPath);
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+                out.write(snapData) == snapData.size() &&
+                out.commit()) {
                 QFile::remove(snapshotPath);
                 m_recoveredFilesToOpen.append(targetPath);
+            } else {
+                out.cancelWriting();
             }
         }
         dlg.accept();
@@ -1433,12 +1453,14 @@ void SchematicEditor::onGenerateNetlist() {
 
     QString content = NetlistGenerator::generate(m_scene, m_projectDir, format, m_netManager);
     
-    QFile f(file);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        f.write(content.toUtf8());
-        f.close();
+    QSaveFile f(file);
+    const QByteArray bytes = content.toUtf8();
+    if (f.open(QIODevice::WriteOnly | QIODevice::Text) &&
+        f.write(bytes) == bytes.size() &&
+        f.commit()) {
         statusBar()->showMessage("Netlist saved to " + file, 5000);
     } else {
+        f.cancelWriting();
         QMessageBox::warning(this, "Error", "Could not save netlist file.");
     }
 }
@@ -2257,8 +2279,15 @@ void SchematicEditor::onRemoteFileUpdated(const QString& filePath, const QString
     const bool isOurFile = reloadAll || filePath == m_currentFilePath;
     if (!isOurFile) return;
 
-    // If no file is loaded, nothing to reload
-    if (m_currentFilePath.isEmpty()) return;
+    // If no file is loaded or scene missing, nothing to reload
+    if (m_currentFilePath.isEmpty() || !m_scene) return;
+
+    // Clear active placement, undo stack, selection, and dependent panels before loadSchematic clears the scene.
+    endMouseFollowPlacement(false);
+    if (m_undoStack) m_undoStack->clear();
+    m_scene->clearSelection();
+    if (m_logicEditorPanel) m_logicEditorPanel->setTargetBlock(nullptr);
+    if (m_view) m_view->clearLiveERCMarkers();
 
     // Reload the schematic from disk
     QString loadedPageSize;
@@ -2273,7 +2302,6 @@ void SchematicEditor::onRemoteFileUpdated(const QString& filePath, const QString
         m_busAliases = loadedBusAliases;
         m_ercExclusions = loadedErcExclusions;
         if (m_netManager) m_netManager->setBusAliases(m_busAliases);
-        if (m_undoStack) m_undoStack->clear();
 
         // Refresh UI
         if (m_view) m_view->update();

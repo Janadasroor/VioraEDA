@@ -197,6 +197,8 @@ bool PowerItem::fromJson(const QJsonObject& json) {
 
 SchematicItem* PowerItem::clone() const {
     PowerItem* item = new PowerItem(pos(), m_type);
+    const QUuid freshId = item->id();
     item->fromJson(toJson());
+    item->setId(freshId);
     return item;
 }

@@ -111,7 +111,9 @@ void SchematicWireUtils::splitWiresByComponent(
                 if (isInsideBody(mid)) {
                     // This segment is inside the component - it's a "cut"
                     if (!currentSegment.isEmpty()) {
-                        currentSegment.append(subStart);
+                        if (QLineF(currentSegment.last(), subStart).length() > 0.1) {
+                            currentSegment.append(subStart);
+                        }
                         newWireSegments.append(currentSegment);
                         currentSegment.clear();
                     }
@@ -131,7 +133,8 @@ void SchematicWireUtils::splitWiresByComponent(
         if (!currentSegment.isEmpty()) newWireSegments.append(currentSegment);
 
         if (wireModified) {
-            // Remove old wire and add new segments
+            // Remove old wire and add new segments as a single undo step
+            undoStack->beginMacro("Trim Wire Around Component");
             undoStack->push(new RemoveItemCommand(scene, {wire}));
 
             for (const auto& pts : newWireSegments) {
@@ -141,6 +144,7 @@ void SchematicWireUtils::splitWiresByComponent(
                 newWire->setWireType(wire->wireType());
                 undoStack->push(new AddItemCommand(scene, newWire));
             }
+            undoStack->endMacro();
         }
     }
 }

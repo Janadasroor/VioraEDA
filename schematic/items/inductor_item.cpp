@@ -16,8 +16,8 @@ InductorItem::InductorItem(QPointF pos, QString value, QGraphicsItem *parent)
     setFlag(QGraphicsItem::ItemIsMovable, true);
 
     PCBTheme* theme = ThemeManager::theme();
-    m_pen = QPen(theme->schematicLine(), 2);
-    m_brush = QBrush(theme->schematicComponent());
+    m_pen = QPen(theme ? theme->schematicLine() : Qt::white, 2);
+    m_brush = QBrush(theme ? theme->schematicComponent() : Qt::transparent);
     
     buildPrimitives();
     createLabels(QPointF(-22.5, -37.5), QPointF(-22.5, 37.5));
@@ -74,7 +74,7 @@ void InductorItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opti
     
     if (isSelected()) {
         PCBTheme* theme = ThemeManager::theme();
-        painter->setPen(QPen(theme->selectionBox(), 1, Qt::DashLine));
+        painter->setPen(QPen(theme ? theme->selectionBox() : QColor("#38bdf8"), 1, Qt::DashLine));
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(boundingRect().adjusted(2, 2, -2, -2));
     }

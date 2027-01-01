@@ -33,7 +33,7 @@ public:
     QList<QPointF> connectionPoints() const override { return m_points; }
     bool supportsTransformAction(TransformAction action) const override { Q_UNUSED(action) return false; }
     
-    void setPen(const QPen& pen) { m_pen = pen; update(); }
+    void setPen(const QPen& pen) { prepareGeometryChange(); m_pen = pen; update(); }
     QPen pen() const { return m_pen; }
 
     void setNetName(const QString& name) { setValue(name); }
@@ -49,6 +49,7 @@ public:
 
     // QGraphicsItem interface
     QRectF boundingRect() const override;
+    QPainterPath shape() const override;
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override;
 
 private:

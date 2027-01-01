@@ -503,7 +503,9 @@ bool InstrumentProbeItem::fromJson(const QJsonObject& json) {
 
 SchematicItem* InstrumentProbeItem::clone() const {
     auto* item = new InstrumentProbeItem(m_kind, pos(), parentItem());
+    const QUuid freshId = item->id();
     item->fromJson(toJson());
+    item->setId(freshId);
     return item;
 }
 

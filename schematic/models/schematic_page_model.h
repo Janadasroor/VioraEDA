@@ -22,6 +22,8 @@ namespace Model {
 class SchematicPageModel {
 public:
     SchematicPageModel() : m_name("Page 1") {}
+    SchematicPageModel(const SchematicPageModel&) = delete;
+    SchematicPageModel& operator=(const SchematicPageModel&) = delete;
     ~SchematicPageModel() { clear(); }
 
     void clear() {

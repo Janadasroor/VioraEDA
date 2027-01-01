@@ -17,6 +17,7 @@ SchematicShapeItem::SchematicShapeItem(ShapeType type, QPointF start, QPointF en
 {
     setFlag(QGraphicsItem::ItemIsSelectable);
     setFlag(QGraphicsItem::ItemIsMovable);
+    setFlag(QGraphicsItem::ItemSendsGeometryChanges);
     m_brush = Qt::NoBrush;
     
     // Set default pen based on theme if possible, otherwise black
@@ -69,6 +70,7 @@ QJsonObject SchematicShapeItem::toJson() const {
 }
 
 bool SchematicShapeItem::fromJson(const QJsonObject& json) {
+    prepareGeometryChange();
     if (json.contains("id")) setId(QUuid::fromString(json["id"].toString()));
     setRotation(json["rotation"].toDouble(0.0));
     setMirroredX(json["isMirroredX"].toBool(false));
@@ -207,6 +209,7 @@ void SchematicShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem
         painter->drawPath(path);
     } else if (m_shapeType == Arc && m_points.size() >= 2) {
         QRectF rect = QRectF(m_start, m_end).normalized();
+        if (rect.width() <= 1e-6 || rect.height() <= 1e-6) return;
         QPointF center = rect.center();
         
         auto getAngle = [&](const QPointF& p) {

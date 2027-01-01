@@ -21,8 +21,8 @@ TransistorItem::TransistorItem(QPointF pos, QString value, TransistorType type, 
     setFlag(QGraphicsItem::ItemIsMovable, true);
 
     PCBTheme* theme = ThemeManager::theme();
-    m_pen = QPen(theme->schematicLine(), 2);
-    m_brush = QBrush(theme->schematicComponent());
+    m_pen = QPen(theme ? theme->schematicLine() : Qt::white, 2);
+    m_brush = QBrush(theme ? theme->schematicComponent() : Qt::transparent);
     
     buildPrimitives();
     createLabels(QPointF(45, -30), QPointF(45, 30));
@@ -106,6 +106,7 @@ void TransistorItem::buildPrimitives() {
 
 void TransistorItem::setValue(const QString& value) {
     if (m_value != value) {
+        prepareGeometryChange();
         m_value = value;
         m_spiceModel = value.trimmed();
         updateLabelText();
@@ -116,6 +117,7 @@ void TransistorItem::setValue(const QString& value) {
 
 void TransistorItem::setTransistorType(TransistorType type) {
     if (m_transistorType != type) {
+        prepareGeometryChange();
         m_transistorType = type;
         buildPrimitives();
         update();
@@ -143,7 +145,7 @@ void TransistorItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *op
 
     if (isSelected()) {
         PCBTheme* theme = ThemeManager::theme();
-        painter->setPen(QPen(theme->selectionBox(), 1, Qt::DashLine));
+        painter->setPen(QPen(theme ? theme->selectionBox() : QColor("#38bdf8"), 1, Qt::DashLine));
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(boundingRect().adjusted(2, 2, -2, -2));
     }

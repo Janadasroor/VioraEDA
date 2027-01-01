@@ -36,8 +36,8 @@ ResistorItem::ResistorItem(QPointF pos, QString value, ResistorStyle style, QGra
     setFlag(QGraphicsItem::ItemIsMovable, true);
 
     PCBTheme* theme = ThemeManager::theme();
-    m_pen = QPen(theme->schematicLine(), 2);
-    m_brush = QBrush(theme->schematicComponent());
+    m_pen = QPen(theme ? theme->schematicLine() : Qt::white, 2);
+    m_brush = QBrush(theme ? theme->schematicComponent() : Qt::transparent);
     
     buildPrimitives();
     createLabels(QPointF(-22.5, -37.5), QPointF(-22.5, 37.5));
@@ -45,15 +45,15 @@ ResistorItem::ResistorItem(QPointF pos, QString value, ResistorStyle style, QGra
 
 ResistorItem::ResistorItem(SchematicComponentModel* model, QGraphicsItem *parent)
     : SchematicItem(parent)
-    , m_model(model)
-    , m_ownsModel(false)
+    , m_model(model ? model : new SchematicComponentModel())
+    , m_ownsModel(model == nullptr)
     , m_style(US) {
-    setPos(model->pos());
-    setRotation(model->rotation());
+    setPos(m_model->pos());
+    setRotation(m_model->rotation());
     
     PCBTheme* theme = ThemeManager::theme();
-    m_pen = QPen(theme->schematicLine(), 2);
-    m_brush = QBrush(theme->schematicComponent());
+    m_pen = QPen(theme ? theme->schematicLine() : Qt::white, 2);
+    m_brush = QBrush(theme ? theme->schematicComponent() : Qt::transparent);
     
     buildPrimitives();
     createLabels(QPointF(-22.5, -37.5), QPointF(-22.5, 37.5));
@@ -109,7 +109,7 @@ void ResistorItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opti
 
     if (isSelected()) {
         PCBTheme* theme = ThemeManager::theme();
-        painter->setPen(QPen(theme->selectionBox(), 1, Qt::DashLine));
+        painter->setPen(QPen(theme ? theme->selectionBox() : QColor("#38bdf8"), 1, Qt::DashLine));
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(boundingRect().adjusted(2, 2, -2, -2));
     }

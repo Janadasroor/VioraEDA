@@ -91,6 +91,7 @@ void SchematicZoomAreaTool::deactivate() {
 
 void SchematicZoomAreaTool::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton && event->button() != Qt::RightButton) return;
+    if (!view()) return;
 
     m_origin = event->pos();
     if (event->button() == Qt::LeftButton && m_defaultMode == ZoomMode::ZoomOut) {
@@ -98,19 +99,20 @@ void SchematicZoomAreaTool::mousePressEvent(QMouseEvent* event) {
         const double scaleFactor = 1.2;
         view()->scale(1.0 / scaleFactor, 1.0 / scaleFactor);
         view()->centerOn(scenePos);
-        if (view()) view()->setCursor(m_zoomOutCursor);
+        view()->setCursor(m_zoomOutCursor);
         event->accept();
         return;
     }
     if (event->button() == Qt::LeftButton) {
-        if (!m_rubberBand) {
+        if (!m_rubberBand || m_rubberBand->parentWidget() != view()) {
+            delete m_rubberBand;
             m_rubberBand = new QRubberBand(QRubberBand::Rectangle, view());
         }
         m_rubberBand->setGeometry(QRect(m_origin, QSize()));
         m_rubberBand->show();
-        if (view()) view()->setCursor(m_zoomInCursor);
+        view()->setCursor(m_zoomInCursor);
     } else if (event->button() == Qt::RightButton) {
-        if (view()) view()->setCursor(m_zoomOutCursor);
+        view()->setCursor(m_zoomOutCursor);
     }
     event->accept();
 }

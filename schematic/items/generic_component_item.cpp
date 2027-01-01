@@ -140,6 +140,7 @@ GenericComponentItem::~GenericComponentItem() {
 }
 
 void GenericComponentItem::setSymbol(const SymbolDefinition& symbol) {
+    prepareGeometryChange();
     m_symbol = symbol;
     rebuildPrimitives();
     QRectF b = boundingRect();
@@ -240,7 +241,10 @@ bool GenericComponentItem::fromJson(const QJsonObject& json) {
     // Restore full symbol definition from inline data (handles external symbols)
     if (json.contains("symbolDef")) {
         SymbolDefinition saved = SymbolDefinition::fromJson(json["symbolDef"].toObject());
-        if (!saved.name().isEmpty()) m_symbol = saved;
+        if (!saved.name().isEmpty()) {
+            prepareGeometryChange();
+            m_symbol = saved;
+        }
     }
 
     QPointF restoredPos(json["x"].toDouble(), json["y"].toDouble());

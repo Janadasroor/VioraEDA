@@ -9,6 +9,7 @@
 #include "schematic_editor.h"
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include "config_manager.h"
 #include "schematic_item.h"
 #include "schematic_commands.h"
@@ -341,9 +342,13 @@ static int renamePowerNetInSchematicFile(const QString& filePath, const QString&
 
     root["items"] = items;
     doc.setObject(root);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return 0;
-    file.write(doc.toJson(QJsonDocument::Indented));
-    file.close();
+    QSaveFile out(file.fileName());
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) return 0;
+    const QByteArray payload = doc.toJson(QJsonDocument::Indented);
+    if (out.write(payload) != payload.size() || !out.commit()) {
+        out.cancelWriting();
+        return 0;
+    }
     return changedCount;
 }
 
@@ -631,8 +636,10 @@ void SchematicEditor::updateUsedModels() {
 }
 
 void SchematicEditor::onDelete() {
+    if (!m_scene) return;
     QList<QGraphicsItem*> selectedItems = m_scene->selectedItems();
     if (selectedItems.isEmpty()) {
+        if (!m_view) return;
         // Toggle Scissors Tool if nothing is selected
         if (m_view->currentTool() && m_view->currentTool()->name() == "Scissors") {
             m_view->setCurrentTool("Select");
@@ -656,7 +663,7 @@ void SchematicEditor::onDelete() {
         if (sItem) schematicItems.append(sItem);
     }
 
-    if (!schematicItems.isEmpty()) {
+    if (!schematicItems.isEmpty() && m_undoStack) {
         m_scene->clearSelection();
         RemoveItemCommand* cmd = new RemoveItemCommand(m_scene, schematicItems);
         m_undoStack->push(cmd);
@@ -664,6 +671,7 @@ void SchematicEditor::onDelete() {
     }
 }
 void SchematicEditor::onCopy() {
+    if (!m_scene) return;
     const QList<SchematicItem*> selectedItems = uniqueTopLevelSchematicItems(m_scene->selectedItems());
     if (selectedItems.isEmpty()) return;
 
@@ -691,13 +699,15 @@ void SchematicEditor::onCopy() {
 }
 
 void SchematicEditor::onCut() {
+    if (!m_scene || m_scene->selectedItems().isEmpty()) return;
     onCopy();
     onDelete();
 }
 
 void SchematicEditor::onPaste() {
-    const QMimeData* mimeData = QApplication::clipboard()->mimeData();
-    if (!mimeData->hasFormat("application/x-viora_eda-schematic-items")) return;
+    if (!m_scene || !m_undoStack) return;
+    const QMimeData* mimeData = QApplication::clipboard() ? QApplication::clipboard()->mimeData() : nullptr;
+    if (!mimeData || !mimeData->hasFormat("application/x-viora_eda-schematic-items")) return;
 
     QByteArray data = mimeData->data("application/x-viora_eda-schematic-items");
     QJsonDocument doc = QJsonDocument::fromJson(data);
@@ -2699,8 +2709,9 @@ void SchematicEditor::onRewindRequested() {
     if (!m_scene) return;
 
     qDebug() << "[SchematicEditor] Executing AI Rewind...";
-    // Clear undo stack, selection, and dependent panels before scene->clear()
+    // Clear active placement, undo stack, selection, and dependent panels before scene->clear()
     // so no QUndoCommand or inspector retains dangling item pointers (UAF).
+    endMouseFollowPlacement(false);
     if (m_undoStack) {
         m_undoStack->clear();
     }

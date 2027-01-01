@@ -840,6 +840,8 @@ bool SevenSegmentDisplayItem::fromJson(const QJsonObject& json) {
 
 SchematicItem* SevenSegmentDisplayItem::clone() const {
     auto* item = new SevenSegmentDisplayItem(m_variant, pos(), m_typeName);
+    const QUuid freshId = item->id();
     item->fromJson(this->toJson());
+    item->setId(freshId);
     return item;
 }

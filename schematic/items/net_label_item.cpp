@@ -142,12 +142,14 @@ QJsonObject NetLabelItem::toJson() const {
 }
 
 bool NetLabelItem::fromJson(const QJsonObject& json) {
+    prepareGeometryChange();
     setId(QUuid::fromString(json["id"].toString()));
     setPos(json["x"].toDouble(), json["y"].toDouble());
     setRotation(json["rotation"].toDouble(0.0));
     setValue(json["label"].toString());
     m_scope = (LabelScope)json["scope"].toInt();
     m_netClassName = json["netClass"].toString();
+    update();
     return true;
 }
 

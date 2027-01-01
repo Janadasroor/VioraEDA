@@ -17,6 +17,12 @@ SchematicSheetTool::SchematicSheetTool(QObject* parent)
 
 void SchematicSheetTool::activate(SchematicView* view) {
     SchematicTool::activate(view);
+    if (m_previewItem) {
+        if (m_previewItem->scene()) m_previewItem->scene()->removeItem(m_previewItem);
+        delete m_previewItem;
+        m_previewItem = nullptr;
+    }
+    if (!view || !view->scene()) return;
     m_previewItem = new SchematicSheetItem();
     m_previewItem->setOpacity(0.5);
     m_previewItem->setZValue(1000);

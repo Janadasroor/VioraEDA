@@ -33,13 +33,18 @@ void SchematicEditor::applyTheme() {
     };
 
     for (auto it = m_toolActions.begin(); it != m_toolActions.end(); ++it) {
-        if (it.value()) it.value()->setIcon(createComponentIcon(it.key()));
+        if (!it.value()) continue;
+        const QIcon ic = createComponentIcon(it.key());
+        if (!ic.isNull()) it.value()->setIcon(ic);
     }
     for (QToolBar* tb : findChildren<QToolBar*>()) {
         for (QAction* act : tb->actions()) {
             if (!act) continue;
             const QString key = act->data().toString();
-            if (!key.isEmpty()) act->setIcon(createComponentIcon(key));
+            if (!key.isEmpty()) {
+                const QIcon ic = createComponentIcon(key);
+                if (!ic.isNull()) act->setIcon(ic);
+            }
         }
     }
 
@@ -99,11 +104,6 @@ void SchematicEditor::applyTheme() {
     for (QToolButton* extBtn : toolButtons) {
         if (!extBtn) continue;
         extBtn->setIcon(getThemeIcon(":/icons/chevron_down.svg"));
-    }
-
-    // Modern status bar styling
-    if (statusBar()) {
-        statusBar()->setStyleSheet(theme->statusBarStylesheet());
     }
 
     // Modern status bar + studio pills
@@ -200,15 +200,28 @@ void SchematicEditor::applyTheme() {
 
     // 1px studio splitters + crisp dock tab strip across main window
     QString mwExtra = QStringLiteral(
-        "QMainWindow::separator { background: @border; width: 1px; height: 1px; }"
-        "QMainWindow::separator:hover { background: @accent; }"
-        "QMainWindow > QTabBar::tab { background: @dockTitleBg; color: @muted; border: none; border-right: 1px solid @border; border-top: 1px solid @border; padding: 4px 8px; font-size: 10px; font-weight: 600; min-height: 20px; }"
-        "QMainWindow > QTabBar::tab:selected { background: @panelBg; color: @accent; border-bottom: 2px solid @accent; font-weight: 700; }"
-        "QMainWindow > QTabBar::tab:hover:!selected { color: @fg; }"
+        "/*MW_EXTRA_START*/\n"
+        "QMainWindow::separator { background: @border; width: 1px; height: 1px; }\n"
+        "QMainWindow::separator:hover { background: @accent; }\n"
+        "QMainWindow > QTabBar::tab { background: @dockTitleBg; color: @muted; border: none; border-right: 1px solid @border; border-top: 1px solid @border; padding: 4px 8px; font-size: 10px; font-weight: 600; min-height: 20px; }\n"
+        "QMainWindow > QTabBar::tab:selected { background: @panelBg; color: @accent; border-bottom: 2px solid @accent; font-weight: 700; }\n"
+        "QMainWindow > QTabBar::tab:hover:!selected { color: @fg; }\n"
+        "/*MW_EXTRA_END*/"
     );
     mwExtra.replace("@border", border).replace("@accent", accent).replace("@dockTitleBg", dockTitleBg)
            .replace("@muted", muted).replace("@panelBg", panelBg).replace("@fg", fg);
-    setStyleSheet(styleSheet() + QStringLiteral("\n") + mwExtra);
+    QString baseCss = styleSheet();
+    const int markerStart = baseCss.indexOf(QLatin1String("/*MW_EXTRA_START*/"));
+    if (markerStart >= 0) {
+        const int markerEnd = baseCss.indexOf(QLatin1String("/*MW_EXTRA_END*/"), markerStart);
+        if (markerEnd >= 0) {
+            baseCss.remove(markerStart, (markerEnd + int(sizeof("/*MW_EXTRA_END*/") - 1)) - markerStart);
+        } else {
+            baseCss.truncate(markerStart);
+        }
+        baseCss = baseCss.trimmed();
+    }
+    setStyleSheet(baseCss.isEmpty() ? mwExtra : (baseCss + QLatin1Char('\n') + mwExtra));
 
     QString studioDockCss = QStringLiteral(
         "QDockWidget { background: @panelBg; border: none; color: @fg; }"

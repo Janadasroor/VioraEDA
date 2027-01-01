@@ -37,8 +37,10 @@ void JoystickItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
     painter->drawLine(m_padSize / 2, 0, m_padSize / 2, m_padSize);
     painter->drawLine(0, m_padSize / 2, m_padSize, m_padSize / 2);
 
-    double hX = ((m_xCurr - m_xMin) / (m_xMax - m_xMin)) * m_padSize;
-    double hY = m_padSize - (((m_yCurr - m_yMin) / (m_yMax - m_yMin)) * m_padSize); // Flip Y for screen coord
+    const double xRange = m_xMax - m_xMin;
+    const double yRange = m_yMax - m_yMin;
+    double hX = (std::abs(xRange) > 1e-12) ? (((m_xCurr - m_xMin) / xRange) * m_padSize) : (m_padSize * 0.5);
+    double hY = (std::abs(yRange) > 1e-12) ? (m_padSize - (((m_yCurr - m_yMin) / yRange) * m_padSize)) : (m_padSize * 0.5); // Flip Y for screen coord
 
     painter->setBrush(QColor(0, 200, 255));
     painter->setPen(QPen(Qt::white, 1));
@@ -107,6 +109,8 @@ bool JoystickItem::fromJson(const QJsonObject& json) {
 
 SchematicItem* JoystickItem::clone() const {
     auto* item = new JoystickItem(pos());
+    const QUuid freshId = item->id();
     item->fromJson(toJson());
+    item->setId(freshId);
     return item;
 }
