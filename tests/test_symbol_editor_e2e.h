@@ -27,6 +27,7 @@ private slots:
     void testSymbolPreviewWidgetEngineeringTheme();
     void testPinArrayGeneratorAndMultiUnitSwitcher();
     void testPinAwareAlignAndDistribute();
+    void testComplexMultiUnitBgaSymbolFullWorkflow();
 };
 
 #endif // TEST_SYMBOL_EDITOR_E2E_H

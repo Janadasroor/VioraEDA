@@ -449,4 +449,175 @@ void TestSymbolEditorE2E::testPinAwareAlignAndDistribute() {
     QCOMPARE(afterDist.primitives()[2].data["y"].toDouble(),  30.0);
 }
 
+
+void TestSymbolEditorE2E::testComplexMultiUnitBgaSymbolFullWorkflow() {
+    // Build a complex 3-unit BGA-48 Mixed-Signal PMIC + MCU SoC:
+    //   Unit A (1): Power & Buck/LDO Regulators (BGA balls A1..A6, B1..B6, custom polygon/bezier, De Morgan alt)
+    //   Unit B (2): High-Speed Digital / SPI / PWM Bus (BGA balls C1..C8, D1..D8, Clock/Inverted/Bidirectional/Tri-state)
+    //   Unit C (3): Analog ADC/DAC & Differential Comparator (BGA balls E1..E6, op-amp triangle, arc/circle, embedded .subckt)
+    SymbolDefinition soc("VIORA_PMIC_MCU_BGA48");
+    soc.setReferencePrefix("U");
+    soc.setCategory("Mixed-Signal SoC");
+    soc.setDescription("3-Unit BGA-48 Power Management & MCU Controller SoC");
+    soc.setDefaultValue("VIORA_PMIC_MCU_BGA48");
+    soc.setDefaultFootprint("Package_BGA:TFBGA-48_6x6mm_Layout7x7_P0.8mm");
+    soc.setDatasheet("https://vioraeda.dev/datasheets/VIORA_PMIC_MCU_BGA48.pdf");
+    soc.setAliases({"PMIC_MCU_48", "VPM48"});
+    soc.setFootprintFilters({"*BGA*48*", "*QFN*48*"});
+    soc.setUnitCount(3);
+    soc.setUnitsInterchangeable(false);
+    soc.setModelSource("embedded");
+    soc.setModelName("VIORA_PMIC_MCU_BGA48");
+    soc.setSpiceModelName("VIORA_PMIC_MCU_BGA48");
+    soc.setSpiceSubcircuitCode(
+        ".subckt VIORA_PMIC_MCU_BGA48 VIN_5V VOUT_3V3 VOUT_1V8 GND\n"
+        "E3V3 VOUT_3V3 GND VALUE={min(3.3, max(0, V(VIN_5V)-0.3))}\n"
+        "E1V8 VOUT_1V8 GND VALUE={min(1.8, max(0, V(VIN_5V)-0.3))}\n"
+        ".ends VIORA_PMIC_MCU_BGA48\n");
+    soc.setCustomField("MPN", "VPM48-Q100");
+    soc.setCustomField("Package", "TFBGA-48");
+    soc.setCustomField("MaxTemp", "125C");
+
+    // Unit A body + decorative Bezier + De Morgan alternate body
+    SymbolPrimitive bodyA = SymbolPrimitive::createRect(QRectF(-75, -75, 150, 150), true);
+    bodyA.setUnit(1); bodyA.setBodyStyle(1);
+    soc.addPrimitive(bodyA);
+
+    SymbolPrimitive bodyADeMorgan = SymbolPrimitive::createRect(QRectF(-75, -75, 150, 150), false);
+    bodyADeMorgan.setUnit(1); bodyADeMorgan.setBodyStyle(2);
+    soc.addPrimitive(bodyADeMorgan);
+
+    SymbolPrimitive bez;
+    bez.type = SymbolPrimitive::Bezier;
+    bez.data["x1"] = -30.0; bez.data["y1"] = 0.0;
+    bez.data["x2"] = -10.0; bez.data["y2"] = -25.0;
+    bez.data["x3"] = 10.0;  bez.data["y3"] = 25.0;
+    bez.data["x4"] = 30.0;  bez.data["y4"] = 0.0;
+    bez.setUnit(1);
+    soc.addPrimitive(bez);
+
+    // Unit A BGA Power Inputs (A1..A6) and Power Outputs (B1..B6)
+    PinArrayConfig bankA;
+    bankA.namePattern = "VIN_5V, VIN_BUCK, AVDD, DVDD, VREF_IN, EN_N";
+    bankA.count = 6; bankA.pinNumberPrefix = "A"; bankA.startPinNumber = 1;
+    bankA.side = "Left"; bankA.electricalType = "Power Input";
+    bankA.pitch = 15.0; bankA.startX = -95.0; bankA.startY = -45.0; bankA.unit = 1; bankA.bodyStyle = 1;
+    for (const auto& p : PinArrayDialog::generatePins(bankA)) soc.addPrimitive(p);
+
+    PinArrayConfig bankB;
+    bankB.namePattern = "VOUT_3V3, VOUT_1V8, SW_BUCK, PG_N, LDO_OUT, GND";
+    bankB.count = 6; bankB.pinNumberPrefix = "B"; bankB.startPinNumber = 1;
+    bankB.side = "Right"; bankB.electricalType = "Power Output";
+    bankB.pitch = 15.0; bankB.startX = 95.0; bankB.startY = -45.0; bankB.unit = 1; bankB.bodyStyle = 1;
+    for (const auto& p : PinArrayDialog::generatePins(bankB)) soc.addPrimitive(p);
+
+    // Unit B body + Digital Bus C1..C8 (Left, Clock/SPI) and D1..D8 (Right, Bidirectional GPIO/PWM)
+    SymbolPrimitive bodyB = SymbolPrimitive::createRect(QRectF(-90, -90, 180, 180), true);
+    bodyB.setUnit(2);
+    soc.addPrimitive(bodyB);
+
+    PinArrayConfig bankC;
+    bankC.namePattern = "CLK_IN, RST_N, SPI_SCK, SPI_MOSI, SPI_MISO, SPI_CS_N, I2C_SCL, I2C_SDA";
+    bankC.count = 8; bankC.pinNumberPrefix = "C"; bankC.startPinNumber = 1;
+    bankC.side = "Left"; bankC.electricalType = "Input"; bankC.pinShape = "Clock";
+    bankC.pitch = 15.0; bankC.startX = -110.0; bankC.startY = -60.0; bankC.unit = 2;
+    for (const auto& p : PinArrayDialog::generatePins(bankC)) soc.addPrimitive(p);
+
+    PinArrayConfig bankD;
+    bankD.namePattern = "PWM{i}";
+    bankD.count = 8; bankD.startIndex = 0; bankD.indexStep = 1;
+    bankD.pinNumberPrefix = "D"; bankD.startPinNumber = 1;
+    bankD.side = "Right"; bankD.electricalType = "Bidirectional";
+    bankD.pitch = 15.0; bankD.startX = 110.0; bankD.startY = -60.0; bankD.unit = 2;
+    for (const auto& p : PinArrayDialog::generatePins(bankD)) soc.addPrimitive(p);
+
+    // Unit C Analog triangle polygon + circle + arc + text + E1..E6 pins
+    SymbolPrimitive tri = SymbolPrimitive::createPolygon({QPointF(-45, -45), QPointF(-45, 45), QPointF(45, 0)}, true);
+    tri.setUnit(3);
+    soc.addPrimitive(tri);
+
+    SymbolPrimitive circ = SymbolPrimitive::createCircle(QPointF(-20, 0), 8.0, false);
+    circ.setUnit(3);
+    soc.addPrimitive(circ);
+
+    SymbolPrimitive txt = SymbolPrimitive::createText("ADC/CMP", QPointF(-30, -55), 8.0);
+    txt.setUnit(3);
+    soc.addPrimitive(txt);
+
+    PinArrayConfig bankE;
+    bankE.namePattern = "ADC_IN{i}";
+    bankE.count = 4; bankE.startIndex = 0; bankE.pinNumberPrefix = "E"; bankE.startPinNumber = 1;
+    bankE.side = "Left"; bankE.electricalType = "Input";
+    bankE.pitch = 15.0; bankE.startX = -65.0; bankE.startY = -30.0; bankE.unit = 3;
+    for (const auto& p : PinArrayDialog::generatePins(bankE)) soc.addPrimitive(p);
+
+    PinArrayConfig bankEOut;
+    bankEOut.namePattern = "DAC_OUT, CMP_OUT";
+    bankEOut.count = 2; bankEOut.pinNumberPrefix = "E"; bankEOut.startPinNumber = 5;
+    bankEOut.side = "Right"; bankEOut.electricalType = "Output";
+    bankEOut.pitch = 15.0; bankEOut.startX = 65.0; bankEOut.startY = -15.0; bankEOut.unit = 3;
+    for (const auto& p : PinArrayDialog::generatePins(bankEOut)) soc.addPrimitive(p);
+
+    // 1. Verify BGA alphanumeric pin generation & shapes
+    const SymbolPrimitive* pA1 = soc.pinPrimitive("A1");
+    const SymbolPrimitive* pC1 = soc.pinPrimitive("C1");
+    const SymbolPrimitive* pD7 = soc.pinPrimitive("D8");
+    const SymbolPrimitive* pE6 = soc.pinPrimitive("E6");
+    QVERIFY(pA1 && pC1 && pD7 && pE6);
+    QCOMPARE(pA1->data.value("name").toString(), QString("VIN_5V"));
+    QCOMPARE(pC1->data.value("pinShape").toString(), QString("Clock"));
+    QCOMPARE(pD7->data.value("name").toString(), QString("PWM7"));
+    QCOMPARE(pE6->data.value("name").toString(), QString("CMP_OUT"));
+
+    // 2. SRC check must pass with ZERO errors across all 3 units & 34 BGA pins
+    const auto srcViolations = Flux::Analysis::SymbolEngine::checkSymbol(soc);
+    for (const auto& v : srcViolations) {
+        QVERIFY2(v.severity != Flux::Analysis::SymbolViolation::Error,
+                 qPrintable(QString("Unexpected SRC error on complex SoC: %1").arg(v.message)));
+    }
+
+    // 3. Load into SymbolEditor UI, switch across all 3 units in HUD, verify round-trip
+    SymbolEditor editor(soc);
+    auto* unitCombo = editor.findChild<QComboBox*>("hudUnitCombo");
+    QVERIFY(unitCombo != nullptr);
+    QCOMPARE(unitCombo->count(), 4); // All Units + Unit A + Unit B + Unit C
+    for (int idx = 1; idx <= 3; ++idx) {
+        unitCombo->setCurrentIndex(idx);
+        QCOMPARE(unitCombo->currentData().toInt(), idx);
+    }
+    SymbolDefinition fromEditor = editor.symbolDefinition();
+    QCOMPARE(fromEditor.unitCount(), 3);
+    QCOMPARE(fromEditor.defaultFootprint(), QString("Package_BGA:TFBGA-48_6x6mm_Layout7x7_P0.8mm"));
+    QCOMPARE(fromEditor.customField("MPN"), QString("VPM48-Q100"));
+    QVERIFY(fromEditor.spiceSubcircuitCode().contains(".subckt VIORA_PMIC_MCU_BGA48"));
+
+    // 4. Atomic .sclib save/reload + .kicad_sym export/re-import round-trip
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString libPath = tmp.filePath("complex_soc.sclib");
+    SymbolLibrary lib("ComplexSoC_Lib");
+    lib.addSymbol(fromEditor);
+    QVERIFY(lib.save(libPath));
+
+    SymbolLibrary reloaded;
+    QVERIFY(reloaded.load(libPath));
+    SymbolDefinition* found = reloaded.findSymbol("VIORA_PMIC_MCU_BGA48");
+    QVERIFY(found != nullptr);
+    QCOMPARE(found->unitCount(), 3);
+    QVERIFY(found->pinPrimitive("A1") != nullptr);
+    QVERIFY(found->pinPrimitive("D8") != nullptr);
+    QVERIFY(found->pinPrimitive("E6") != nullptr);
+
+    const QString kicadPath = tmp.filePath("VIORA_PMIC_MCU_BGA48.kicad_sym");
+    QString exportErr;
+    QVERIFY2(KicadSymbolExporter::exportSymbol(*found, kicadPath, &exportErr), qPrintable(exportErr));
+    const QMap<QString, SymbolDefinition> imported = KicadSymbolImporter::importLibrary(kicadPath);
+    QVERIFY(imported.contains("VIORA_PMIC_MCU_BGA48"));
+    const SymbolDefinition re = imported.value("VIORA_PMIC_MCU_BGA48");
+    QVERIFY(re.pinPrimitive("A1") != nullptr);
+    QVERIFY(re.pinPrimitive("C1") != nullptr);
+    QVERIFY(re.pinPrimitive("D8") != nullptr);
+    QVERIFY(re.pinPrimitive("E6") != nullptr);
+}
+
 QTEST_MAIN(TestSymbolEditorE2E)

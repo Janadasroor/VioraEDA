@@ -23,15 +23,18 @@ struct PinArrayConfig {
     int count = 8;
     int startIndex = 0;
     int indexStep = 1;
+    QString pinNumberPrefix;           // Optional BGA/QFN alphanumeric prefix (e.g. "A", "B", "AA")
     int startPinNumber = 1;
     int pinNumberStep = 1;
     QString side = "Left";             // "Left", "Right", "Top", "Bottom"
     QString electricalType = "Bidirectional";
+    QString pinShape = "Line";         // "Line", "Inverted", "Clock", "InvertedClock", "InputLow", "OutputLow"
     qreal length = 20.0;
     qreal pitch = 15.0;
     qreal startX = -90.0;
     qreal startY = -45.0;
     int unit = 0;                      // 0 = Shared, 1..N = Unit A..
+    int bodyStyle = 0;                 // 0 = Shared, 1 = Standard, 2 = De Morgan
 };
 
 class PinArrayDialog : public QDialog {
@@ -65,10 +68,12 @@ private:
     QSpinBox* m_countSpin = nullptr;
     QSpinBox* m_startIdxSpin = nullptr;
     QSpinBox* m_idxStepSpin = nullptr;
+    QLineEdit* m_pinPrefixEdit = nullptr;
     QSpinBox* m_startPinSpin = nullptr;
     QSpinBox* m_pinStepSpin = nullptr;
     QComboBox* m_sideCombo = nullptr;
     QComboBox* m_elecTypeCombo = nullptr;
+    QComboBox* m_pinShapeCombo = nullptr;
     QDoubleSpinBox* m_lengthSpin = nullptr;
     QDoubleSpinBox* m_pitchSpin = nullptr;
     QDoubleSpinBox* m_startXSpin = nullptr;

@@ -118,6 +118,10 @@ void PinArrayDialog::setupUI(int unitCount, int activeUnit) {
     m_idxStepSpin->setRange(-16, 16);
     m_idxStepSpin->setValue(1);
 
+    m_pinPrefixEdit = new QLineEdit(cfgCard);
+    m_pinPrefixEdit->setPlaceholderText("Optional BGA prefix (e.g. A, B, AA)");
+    m_pinPrefixEdit->setToolTip("Leave blank for numeric pins (1, 2, ...), or enter a letter prefix for BGA balls (A1, A2, ...).");
+
     m_startPinSpin = new QSpinBox(cfgCard);
     m_startPinSpin->setRange(1, 999);
     m_startPinSpin->setValue(m_suggestedStartPin);
@@ -136,6 +140,9 @@ void PinArrayDialog::setupUI(int unitCount, int activeUnit) {
         "Open Collector", "Open Emitter"
     });
     m_elecTypeCombo->setCurrentText("Bidirectional");
+
+    m_pinShapeCombo = new QComboBox(cfgCard);
+    m_pinShapeCombo->addItems({"Line", "Inverted", "Clock", "InvertedClock", "InputLow", "OutputLow"});
 
     m_lengthSpin = new QDoubleSpinBox(cfgCard);
     m_lengthSpin->setRange(5.0, 80.0);
@@ -200,6 +207,11 @@ void PinArrayDialog::setupUI(int unitCount, int activeUnit) {
     grid->addWidget(new QLabel("Anchor Y:", cfgCard), 6, 2);
     grid->addWidget(m_startYSpin, 6, 3);
 
+    grid->addWidget(new QLabel("Pin # Prefix:", cfgCard), 7, 0);
+    grid->addWidget(m_pinPrefixEdit, 7, 1);
+    grid->addWidget(new QLabel("Pin Shape:", cfgCard), 7, 2);
+    grid->addWidget(m_pinShapeCombo, 7, 3);
+
     cfgLay->addLayout(grid);
     root->addWidget(cfgCard);
 
@@ -249,6 +261,8 @@ void PinArrayDialog::setupUI(int unitCount, int activeUnit) {
     connect(m_countSpin, qOverload<int>(&QSpinBox::valueChanged), this, &PinArrayDialog::updatePreview);
     connect(m_startIdxSpin, qOverload<int>(&QSpinBox::valueChanged), this, &PinArrayDialog::updatePreview);
     connect(m_idxStepSpin, qOverload<int>(&QSpinBox::valueChanged), this, &PinArrayDialog::updatePreview);
+    connect(m_pinPrefixEdit, &QLineEdit::textChanged, this, &PinArrayDialog::updatePreview);
+    connect(m_pinShapeCombo, &QComboBox::currentTextChanged, this, &PinArrayDialog::updatePreview);
     connect(m_startPinSpin, qOverload<int>(&QSpinBox::valueChanged), this, &PinArrayDialog::updatePreview);
     connect(m_pinStepSpin, qOverload<int>(&QSpinBox::valueChanged), this, &PinArrayDialog::updatePreview);
     connect(m_sideCombo, &QComboBox::currentTextChanged, this, &PinArrayDialog::updatePreview);
@@ -317,10 +331,12 @@ PinArrayConfig PinArrayDialog::config() const {
     cfg.count = m_countSpin->value();
     cfg.startIndex = m_startIdxSpin->value();
     cfg.indexStep = m_idxStepSpin->value();
+    cfg.pinNumberPrefix = m_pinPrefixEdit ? m_pinPrefixEdit->text().trimmed() : QString();
     cfg.startPinNumber = m_startPinSpin->value();
     cfg.pinNumberStep = m_pinStepSpin->value();
     cfg.side = m_sideCombo->currentText();
     cfg.electricalType = m_elecTypeCombo->currentText();
+    cfg.pinShape = m_pinShapeCombo ? m_pinShapeCombo->currentText() : QStringLiteral("Line");
     cfg.length = m_lengthSpin->value();
     cfg.pitch = m_pitchSpin->value();
     cfg.startX = m_startXSpin->value();
@@ -379,8 +395,18 @@ QList<SymbolPrimitive> PinArrayDialog::generatePins(const PinArrayConfig& cfg) {
 
         const QPointF pos(cfg.startX + k * stepX, cfg.startY + k * stepY);
         SymbolPrimitive pin = SymbolPrimitive::createPin(pos, pinNum, name, orientation, cfg.length);
+        const QString prefix = cfg.pinNumberPrefix.trimmed();
+        if (!prefix.isEmpty()) {
+            const QString alphaNum = prefix + QString::number(pinNum);
+            pin.data["number"] = alphaNum;
+            pin.data["num"] = alphaNum;
+        }
         pin.data["electricalType"] = cfg.electricalType.isEmpty() ? QString("Passive") : cfg.electricalType;
+        if (!cfg.pinShape.isEmpty() && cfg.pinShape != QStringLiteral("Line")) {
+            pin.data["pinShape"] = cfg.pinShape;
+        }
         pin.setUnit(qMax(0, cfg.unit));
+        pin.setBodyStyle(qMax(0, cfg.bodyStyle));
         out.append(pin);
     }
     return out;
@@ -398,7 +424,7 @@ void PinArrayDialog::updatePreview() {
     for (int i = 0; i < showMax; ++i) {
         const auto& d = pins[i].data;
         lines.append(QString("#%1  %2  (%3)  @ (%4, %5)")
-            .arg(d["number"].toInt(), -3)
+            .arg(d["number"].toVariant().toString(), -4)
             .arg(d["name"].toString(), -10)
             .arg(d["electricalType"].toString())
             .arg(d["x"].toDouble(), 0, 'f', 0)
@@ -408,7 +434,7 @@ void PinArrayDialog::updatePreview() {
         const auto& last = pins.last().data;
         lines.append(QString("... (%1 more) ... #%2  %3  @ (%4, %5)")
             .arg(pins.size() - showMax)
-            .arg(last["number"].toInt())
+            .arg(last["number"].toVariant().toString())
             .arg(last["name"].toString())
             .arg(last["x"].toDouble(), 0, 'f', 0)
             .arg(last["y"].toDouble(), 0, 'f', 0));
