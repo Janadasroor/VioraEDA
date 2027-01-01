@@ -280,22 +280,17 @@ void SymbolCanvas::insertVisualItem(int index, QGraphicsItem* visual) {
 }
 
 int SymbolCanvas::primitiveIndex(QGraphicsItem* item) const {
+    if (!m_editor) return -1;
+    const int inheritedCount = m_editor->m_symbol.effectivePrimitives().size() - m_editor->m_symbol.primitives().size();
+    const int localCount = m_editor->m_symbol.primitives().size();
     while (item) {
         if (item->data(10).toString() == "inherited") return -1; // Block inherited items
 
-        const int drawnIdx = m_drawnItems.indexOf(item);
-        if (drawnIdx >= 0) {
-            int inheritedCount = m_editor->m_symbol.effectivePrimitives().size() - m_editor->m_symbol.primitives().size();
-            int localIdx = drawnIdx - inheritedCount;
-            if (localIdx >= 0 && localIdx < m_editor->m_symbol.primitives().size()) return localIdx;
-        }
-
         bool ok = false;
-        int idx = item->data(1).toInt(&ok);
+        const int idx = item->data(1).toInt(&ok);
         if (ok) {
-            int inheritedCount = m_editor->m_symbol.effectivePrimitives().size() - m_editor->m_symbol.primitives().size();
-            int localIdx = idx - inheritedCount;
-            if (localIdx >= 0 && localIdx < m_editor->m_symbol.primitives().size()) return localIdx;
+            const int localIdx = idx - inheritedCount;
+            if (localIdx >= 0 && localIdx < localCount) return localIdx;
             return -1;
         }
         item = item->parentItem();

@@ -1041,9 +1041,11 @@ QStringList SymbolEditor::buildSmartSubcktMapping(const QStringList& subcktPins)
 }
 
 void SymbolEditor::applySubcktMappingList(const QStringList& mappedPins) {
+    SymbolDefinition oldDef = symbolDefinition();
+    SymbolDefinition newDef = oldDef;
     QMap<int, QString> mapping;
     QList<const SymbolPrimitive*> pinPrimitives;
-    for (const SymbolPrimitive& prim : m_symbol.primitives()) {
+    for (const SymbolPrimitive& prim : newDef.primitives()) {
         if (prim.type == SymbolPrimitive::Pin) pinPrimitives.append(&prim);
     }
 
@@ -1058,10 +1060,15 @@ void SymbolEditor::applySubcktMappingList(const QStringList& mappedPins) {
         mapping.insert(pinNumber, mappedPin.isEmpty() ? pinName : mappedPin);
     }
 
-    m_symbol.setSpiceNodeMapping(mapping);
-    updateSubcktMappingTable();
-    markSubcktMappingSynchronized();
-    updateCodePreview();
+    newDef.setSpiceNodeMapping(mapping);
+    if (m_undoStack) {
+        m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, tr("Update Subcircuit Mapping")));
+    } else {
+        m_symbol.setSpiceNodeMapping(mapping);
+        updateSubcktMappingTable();
+        markSubcktMappingSynchronized();
+        updateCodePreview();
+    }
 }
 
 void SymbolEditor::openSubcircuitPicker() {
@@ -1118,9 +1125,11 @@ void SymbolEditor::onApplyOrderedSubcktMapping() {
 }
 
 void SymbolEditor::onClearSubcktMapping() {
+    SymbolDefinition oldDef = symbolDefinition();
+    SymbolDefinition newDef = oldDef;
     QMap<int, QString> mapping;
     QList<const SymbolPrimitive*> pinPrimitives;
-    for (const SymbolPrimitive& prim : m_symbol.primitives()) {
+    for (const SymbolPrimitive& prim : newDef.primitives()) {
         if (prim.type == SymbolPrimitive::Pin) pinPrimitives.append(&prim);
     }
     std::sort(pinPrimitives.begin(), pinPrimitives.end(), [](const SymbolPrimitive* a, const SymbolPrimitive* b) {
@@ -1131,10 +1140,15 @@ void SymbolEditor::onClearSubcktMapping() {
         const QString pinName = prim->data.value("name").toString().trimmed();
         mapping.insert(pinNumber, pinName);
     }
-    m_symbol.setSpiceNodeMapping(mapping);
-    updateSubcktMappingTable();
-    markSubcktMappingSynchronized();
-    updateCodePreview();
+    newDef.setSpiceNodeMapping(mapping);
+    if (m_undoStack) {
+        m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, tr("Clear Subcircuit Mapping")));
+    } else {
+        m_symbol.setSpiceNodeMapping(mapping);
+        updateSubcktMappingTable();
+        markSubcktMappingSynchronized();
+        updateCodePreview();
+    }
 }
 
 void SymbolEditor::onAIDatasheetImport() {
@@ -1158,10 +1172,16 @@ void SymbolEditor::onImportSpiceSubcircuit() {
         QMessageBox::information(this, "Import SPICE Subcircuit", "Subcircuit import host is not registered.");
         return;
     }
+    if (m_undoStack && !m_undoStack->isClean()) {
+        if (QMessageBox::question(this, "Import SPICE Subcircuit",
+                "Current symbol has unsaved changes. Discard changes and import subcircuit?")
+                != QMessageBox::Yes) {
+            return;
+        }
+    }
     ImportedSubcircuit res;
     if (!g_symbolEditorHostCallbacks.importSubcircuit(m_projectKey, this, res)) return;
     SymbolDefinition imported = buildImportedSubcktSymbolForEditor(res);
-    const SymbolDefinition oldDef = m_symbol;
     applySymbolDefinition(imported);
     m_undoStack->clear();
     m_undoStack->setClean();
@@ -1575,8 +1595,10 @@ void SymbolEditor::createMenuBar() {
 
     // --- File Menu ---
     QMenu* fileMenu = mb->addMenu("&File");
-    addMenuIconAction(fileMenu, ":/icons/tool_new.svg", "&New Symbol", QKeySequence::New, &SymbolEditor::onNewSymbol);
-    addMenuIconAction(fileMenu, ":/icons/tool_save.svg", "&Save", QKeySequence::Save, &SymbolEditor::onSave);
+    m_newSymAction = addMenuIconAction(fileMenu, ":/icons/tool_new.svg", "&New Symbol", QKeySequence::New, &SymbolEditor::onNewSymbol);
+    m_newSymAction->setToolTip("New Symbol (Ctrl+N)");
+    m_saveAction = addMenuIconAction(fileMenu, ":/icons/tool_save.svg", "&Save", QKeySequence::Save, &SymbolEditor::onSave);
+    m_saveAction->setToolTip("Save (Ctrl+S)");
     addMenuIconAction(fileMenu, ":/icons/tool_save_as.svg", "Save As...", QKeySequence(), &SymbolEditor::onExportVioSym);
     addMenuIconAction(fileMenu, ":/icons/tool_gear.svg", "Save as Wizard Template...", QKeySequence(), &SymbolEditor::onWizardSaveTemplate);
     addMenuIconAction(fileMenu, ":/icons/tool_refresh.svg", "Refresh Libraries", QKeySequence::Refresh, &SymbolEditor::onRefreshLibraries);
@@ -1587,21 +1609,29 @@ void SymbolEditor::createMenuBar() {
 
     // --- Edit Menu ---
     QMenu* editMenu = mb->addMenu("&Edit");
-    QAction* menuUndo = m_undoStack->createUndoAction(this, "&Undo");
-    menuUndo->setIcon(getThemeIcon(":/icons/undo.svg"));
-    menuUndo->setProperty("iconPath", ":/icons/undo.svg");
-    editMenu->addAction(menuUndo);
-    QAction* menuRedo = m_undoStack->createRedoAction(this, "&Redo");
-    menuRedo->setIcon(getThemeIcon(":/icons/redo.svg"));
-    menuRedo->setProperty("iconPath", ":/icons/redo.svg");
-    editMenu->addAction(menuRedo);
+    m_undoAction = m_undoStack->createUndoAction(this, "&Undo");
+    m_undoAction->setIcon(getThemeIcon(":/icons/undo.svg"));
+    m_undoAction->setProperty("iconPath", ":/icons/undo.svg");
+    m_undoAction->setShortcut(QKeySequence::Undo);
+    m_undoAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    editMenu->addAction(m_undoAction);
+    m_redoAction = m_undoStack->createRedoAction(this, "&Redo");
+    m_redoAction->setIcon(getThemeIcon(":/icons/redo.svg"));
+    m_redoAction->setProperty("iconPath", ":/icons/redo.svg");
+    m_redoAction->setShortcut(QKeySequence::Redo);
+    m_redoAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    editMenu->addAction(m_redoAction);
     editMenu->addSeparator();
-    addMenuIconAction(editMenu, ":/icons/tool_delete.svg", "&Delete", QKeySequence::Delete, &SymbolEditor::onDelete);
+    m_deleteAction = addMenuIconAction(editMenu, ":/icons/tool_delete.svg", "&Delete", QKeySequence::Delete, &SymbolEditor::onDelete);
     QAction* selectAllAct = editMenu->addAction("Select &All");
     selectAllAct->setShortcut(QKeySequence::SelectAll);
     connect(selectAllAct, &QAction::triggered, this, [this]() {
-        if (!m_canvas->scene()) return;
-        for (auto* it : m_canvas->scene()->items()) it->setSelected(true);
+        if (!m_canvas || !m_canvas->scene()) return;
+        for (auto* it : m_canvas->scene()->items()) {
+            if (it && it->data(1).isValid() && (it->flags() & QGraphicsItem::ItemIsSelectable)) {
+                it->setSelected(true);
+            }
+        }
     });
     editMenu->addSeparator();
     addMenuIconAction(editMenu, ":/icons/tool_pin.svg", "Pin &Array / Bus...", QKeySequence("Ctrl+Shift+P"), &SymbolEditor::onPinArrayDialog);
@@ -1863,15 +1893,13 @@ void SymbolEditor::createToolBar() {
         return act;
     };
 
-    QAction* newSym = addTopAction("New Symbol", ":/icons/tool_new.svg");
-    newSym->setShortcut(QKeySequence::New);
-    newSym->setToolTip("New Symbol (Ctrl+N)");
-    connect(newSym, &QAction::triggered, this, &SymbolEditor::onNewSymbol);
+    if (m_newSymAction) {
+        m_toolbar->addAction(m_newSymAction);
+    }
 
-    QAction* saveAction = addTopAction("Save", ":/icons/tool_save.svg");
-    saveAction->setShortcut(QKeySequence::Save);
-    saveAction->setToolTip("Save (Ctrl+S)");
-    connect(saveAction, &QAction::triggered, this, &SymbolEditor::onSave);
+    if (m_saveAction) {
+        m_toolbar->addAction(m_saveAction);
+    }
 
     QAction* exportAction = addTopAction("Save As...", ":/icons/tool_save_as.svg");
     exportAction->setToolTip("Save symbol to a .viosym file");
@@ -1880,10 +1908,6 @@ void SymbolEditor::createToolBar() {
     QAction* saveTplAction = addTopAction("Save Wizard Template", ":/icons/tool_gear.svg");
     saveTplAction->setToolTip("Save current symbol as IC Wizard template");
     connect(saveTplAction, &QAction::triggered, this, &SymbolEditor::onWizardSaveTemplate);
-
-    QAction* runAction = addTopAction("Run Simulation", ":/icons/tool_run.svg");
-    runAction->setToolTip("Run spice simulation on current symbol (F5)");
-    runAction->setShortcut(QKeySequence("F5"));
 
     auto* openSchAct = addTopAction("Open in Schematic", ":/icons/nav_schematic.svg");
     openSchAct->setToolTip("Place this symbol in the current schematic");
@@ -1895,25 +1919,17 @@ void SymbolEditor::createToolBar() {
 
     m_toolbar->addSeparator();
 
-    m_undoAction = m_undoStack->createUndoAction(this, "Undo");
-    m_undoAction->setIcon(getThemeIcon(":/icons/undo.svg"));
-    m_undoAction->setProperty("iconPath", ":/icons/undo.svg");
-    m_undoAction->setShortcut(QKeySequence::Undo);
-    m_undoAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    m_toolbar->addAction(m_undoAction);
+    if (m_undoAction) {
+        m_toolbar->addAction(m_undoAction);
+    }
 
-    m_redoAction = m_undoStack->createRedoAction(this, "Redo");
-    m_redoAction->setIcon(getThemeIcon(":/icons/redo.svg"));
-    m_redoAction->setProperty("iconPath", ":/icons/redo.svg");
-    m_redoAction->setShortcut(QKeySequence::Redo);
-    m_redoAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    m_toolbar->addAction(m_redoAction);
+    if (m_redoAction) {
+        m_toolbar->addAction(m_redoAction);
+    }
 
-    m_deleteAction = new QAction(getThemeIcon(":/icons/tool_delete.svg"), "Delete", this);
-    m_deleteAction->setProperty("iconPath", ":/icons/tool_delete.svg");
-    m_deleteAction->setShortcut(QKeySequence::Delete);
-    connect(m_deleteAction, &QAction::triggered, this, &SymbolEditor::onDelete);
-    m_toolbar->addAction(m_deleteAction);
+    if (m_deleteAction) {
+        m_toolbar->addAction(m_deleteAction);
+    }
 
     m_toolbar->addSeparator();
 
@@ -1938,15 +1954,15 @@ void SymbolEditor::createToolBar() {
     connect(rotateCCWAct, &QAction::triggered, this, &SymbolEditor::onRotateCCW);
     this->addAction(rotateCCWAct);
 
-    auto* flipH = addTopAction("Flip Horizontal", ":/icons/flip_h.svg");
-    flipH->setShortcut(QKeySequence("X"));
-    connect(flipH, &QAction::triggered, this, &SymbolEditor::onFlipH);
-    this->addAction(flipH);
+    m_flipHAct = addTopAction("Flip Horizontal", ":/icons/flip_h.svg");
+    m_flipHAct->setShortcut(QKeySequence("X"));
+    connect(m_flipHAct, &QAction::triggered, this, &SymbolEditor::onFlipH);
+    this->addAction(m_flipHAct);
 
-    auto* flipV = addTopAction("Flip Vertical", ":/icons/flip_v.svg");
-    flipV->setShortcut(QKeySequence("Y"));
-    connect(flipV, &QAction::triggered, this, &SymbolEditor::onFlipV);
-    this->addAction(flipV);
+    m_flipVAct = addTopAction("Flip Vertical", ":/icons/flip_v.svg");
+    m_flipVAct->setShortcut(QKeySequence("Y"));
+    connect(m_flipVAct, &QAction::triggered, this, &SymbolEditor::onFlipV);
+    this->addAction(m_flipVAct);
 
     auto* srcAct = addTopAction("Run SRC", ":/icons/tool_src.svg");
     srcAct->setToolTip("Run Symbol Rule Checker (F7)");
@@ -2228,12 +2244,16 @@ void SymbolEditor::onAddSymbolUnit() {
         return;
     }
     newDef.setUnitCount(nextUnit);
-    m_currentUnit = nextUnit;
     if (m_undoStack) {
         m_undoStack->push(new UpdateSymbolCommand(
             this, oldDef, newDef, QString("Add Unit %1").arg(QChar('A' + nextUnit - 1))));
     } else {
         applySymbolDefinition(newDef);
+    }
+    m_currentUnit = nextUnit;
+    if (m_unitCombo) {
+        const int idx = m_unitCombo->findData(nextUnit);
+        if (idx >= 0) m_unitCombo->setCurrentIndex(idx);
     }
     if (statusBar()) {
         statusBar()->showMessage(
@@ -2447,7 +2467,25 @@ QWidget* SymbolEditor::createSymbolMetadataWidget() {
     m_subcktSyncLabel->setWordWrap(true);
     m_subcktSyncLabel->setTextFormat(Qt::PlainText);
     spiceLayout->addRow("Sync Status:", m_subcktSyncLabel);
-    connect(m_subcktMappingTable, &QTableWidget::cellChanged, this, [this](int, int) {
+    connect(m_subcktMappingTable, &QTableWidget::cellChanged, this, [this](int, int col) {
+        if (col == 2 && m_subcktMappingTable && m_undoStack) {
+            SymbolDefinition oldDef = m_symbol;
+            QMap<int, QString> newMapping = oldDef.spiceNodeMapping();
+            for (int r = 0; r < m_subcktMappingTable->rowCount(); ++r) {
+                QTableWidgetItem* pinItem = m_subcktMappingTable->item(r, 0);
+                QTableWidgetItem* nodeItem = m_subcktMappingTable->item(r, 2);
+                if (!pinItem || !nodeItem) continue;
+                bool ok = false;
+                const int pinNum = pinItem->text().trimmed().toInt(&ok);
+                if (ok) newMapping.insert(pinNum, nodeItem->text().trimmed());
+            }
+            if (newMapping != oldDef.spiceNodeMapping()) {
+                SymbolDefinition newDef = oldDef;
+                newDef.setSpiceNodeMapping(newMapping);
+                m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, tr("Edit Subcircuit Mapping")));
+                return;
+            }
+        }
         markSubcktMappingSynchronized();
     });
     connect(smartMapButton, &QPushButton::clicked, this, &SymbolEditor::onApplySmartSubcktMapping);
@@ -2533,19 +2571,44 @@ void SymbolEditor::onWizardSaveTemplate() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void SymbolEditor::onNewSymbol() {
-    if (!m_canvas->m_drawnItems.isEmpty()) {
+    const bool hasContent = m_canvas && !m_canvas->m_drawnItems.isEmpty();
+    const bool isDirty = m_undoStack && !m_undoStack->isClean();
+    if (hasContent || isDirty) {
         if (QMessageBox::question(this, "New Symbol",
-                "Current symbol is not empty. Discard changes and create new?")
+                "Current symbol has unsaved changes or content. Discard changes and create new?")
                 != QMessageBox::Yes)
             return;
     }
 
-    m_undoStack->clear();
-    m_canvas->clearScene();
+    if (m_undoStack) {
+        m_undoStack->clear();
+        m_undoStack->setClean();
+    }
+    if (m_canvas) m_canvas->clearScene();
     m_symbol = SymbolDefinition();
-    m_nameEdit->clear();
-    m_descriptionEdit->clear();
-    m_prefixEdit->setText("U");
+    m_currentUnit = 1;
+    m_currentStyle = 0;
+    m_lastSaveTarget = SaveTarget::None;
+    if (m_nameEdit) m_nameEdit->clear();
+    if (m_descriptionEdit) m_descriptionEdit->clear();
+    if (m_prefixEdit) m_prefixEdit->setText("U");
+    if (m_footprintEdit) m_footprintEdit->clear();
+    if (m_modelPathEdit) m_modelPathEdit->clear();
+    if (m_modelNameEdit) m_modelNameEdit->clear();
+    if (m_spiceSubcircuitEdit) m_spiceSubcircuitEdit->clear();
+    if (m_subcktMappingTable) {
+        const QSignalBlocker blocker(m_subcktMappingTable);
+        m_subcktMappingTable->setRowCount(0);
+    }
+    if (m_srcList) m_srcList->clear();
+    if (m_unitCombo) m_unitCombo->setCurrentIndex(0);
+    if (m_styleCombo) m_styleCombo->setCurrentIndex(0);
+    if (m_livePreview) m_livePreview->setSymbol(m_symbol);
+    if (m_pinTablePanel) m_pinTablePanel->updatePinTable();
+    if (m_statsLabel) m_statsLabel->setText("Primitives: 0");
+    updateCodePreview();
+    updateCanvasHudInfo();
+    updatePropertiesPanel();
 }
 
 void SymbolEditor::onClear() {
@@ -2642,6 +2705,10 @@ void SymbolEditor::onToolSelected() {
         a->setShortcut(isPin ? QKeySequence() : QKeySequence("H"));
     if (m_rotateCWAct)
         m_rotateCWAct->setShortcut(isPin ? QKeySequence() : QKeySequence("Ctrl+R"));
+    if (m_flipHAct)
+        m_flipHAct->setShortcut(isPin ? QKeySequence() : QKeySequence("X"));
+    if (m_flipVAct)
+        m_flipVAct->setShortcut(isPin ? QKeySequence() : QKeySequence("Y"));
 }
 
 void SymbolEditor::onItemErased(QGraphicsItem* item) {
@@ -2895,10 +2962,12 @@ void SymbolEditor::onExportVioSym() {
     }
 
     m_symbol = def;
+    m_lastSaveTarget = SaveTarget::Library;
     SymbolLibraryManager::instance().reloadUserLibraries();
     if (m_libraryBrowser) m_libraryBrowser->populateLibraryTree();
     statusBar()->showMessage("Exported symbol to " + path, 4000);
     if (m_undoStack) m_undoStack->setClean();
+    Q_EMIT symbolSaved(m_symbol);
 }
 
 void SymbolEditor::onRefreshLibraries() {
@@ -2907,163 +2976,92 @@ void SymbolEditor::onRefreshLibraries() {
     }
 }
 
+namespace {
+QPointF computeTransformPivot(SymbolCanvas* canvas,
+                              const QList<QGraphicsItem*>& selected,
+                              const SymbolDefinition& sym) {
+    if (!canvas || selected.isEmpty()) return QPointF(0, 0);
+    if (selected.size() == 1) {
+        const int idx = canvas->primitiveIndex(selected.first());
+        if (idx >= 0 && idx < sym.primitives().size()) {
+            const SymbolPrimitive& prim = sym.primitives().at(idx);
+            if (prim.type == SymbolPrimitive::Pin) {
+                return QPointF(prim.data.value("x").toDouble(), prim.data.value("y").toDouble());
+            }
+        }
+        return canvas->snapToGrid(selected.first()->sceneBoundingRect().center());
+    }
+    QRectF bbox;
+    for (auto* item : selected) {
+        if (item) bbox = bbox.united(item->sceneBoundingRect());
+    }
+    return canvas->snapToGrid(bbox.center());
+}
+} // namespace
+
 void SymbolEditor::onRotateCW() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.isEmpty()) return;
 
-    QPointF center(0, 0);
-    bool centerFound = false;
-
-    // 1. Prioritize any selected Pin's connection point as the pivot
-    for (auto* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            const SymbolPrimitive& prim = m_symbol.primitives().at(idx);
-            if (prim.type == SymbolPrimitive::Pin) {
-                center = QPointF(prim.data.value("x").toDouble(), prim.data.value("y").toDouble());
-                centerFound = true;
-                break;
-            }
-        }
-    }
-
-    // 2. Fallback to bounding box center if no pin is selected
-    if (!centerFound) {
-        if (selected.size() == 1) {
-            center = m_canvas->snapToGrid(selected.first()->sceneBoundingRect().center());
-        } else {
-            QRectF bbox;
-            for (auto* item : selected) bbox = bbox.united(item->sceneBoundingRect());
-            center = m_canvas->snapToGrid(bbox.center());
-        }
-    }
-
+    const QPointF center = computeTransformPivot(m_canvas, selected, m_symbol);
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
 
     for (QGraphicsItem* item : selected) {
         int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1 && idx < newDef.primitives().size())
+        if (idx >= 0 && idx < newDef.primitives().size())
             newDef.primitives()[idx].rotateCW(center);
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Rotate CW"));
 }
 
 void SymbolEditor::onRotateCCW() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.isEmpty()) return;
 
-    QPointF center(0, 0);
-    bool centerFound = false;
-
-    for (auto* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            const SymbolPrimitive& prim = m_symbol.primitives().at(idx);
-            if (prim.type == SymbolPrimitive::Pin) {
-                center = QPointF(prim.data.value("x").toDouble(), prim.data.value("y").toDouble());
-                centerFound = true;
-                break;
-            }
-        }
-    }
-
-    if (!centerFound) {
-        if (selected.size() == 1) {
-            center = m_canvas->snapToGrid(selected.first()->sceneBoundingRect().center());
-        } else {
-            QRectF bbox;
-            for (auto* item : selected) bbox = bbox.united(item->sceneBoundingRect());
-            center = m_canvas->snapToGrid(bbox.center());
-        }
-    }
-
+    const QPointF center = computeTransformPivot(m_canvas, selected, m_symbol);
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
 
     for (QGraphicsItem* item : selected) {
         int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1 && idx < newDef.primitives().size())
+        if (idx >= 0 && idx < newDef.primitives().size())
             newDef.primitives()[idx].rotateCCW(center);
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Rotate CCW"));
 }
 
 void SymbolEditor::onFlipH() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.isEmpty()) return;
 
-    QPointF center(0, 0);
-    bool centerFound = false;
-
-    for (auto* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            const SymbolPrimitive& prim = m_symbol.primitives().at(idx);
-            if (prim.type == SymbolPrimitive::Pin) {
-                center = QPointF(prim.data.value("x").toDouble(), prim.data.value("y").toDouble());
-                centerFound = true;
-                break;
-            }
-        }
-    }
-
-    if (!centerFound) {
-        if (selected.size() == 1) {
-            center = m_canvas->snapToGrid(selected.first()->sceneBoundingRect().center());
-        } else {
-            QRectF bbox;
-            for (auto* item : selected) bbox = bbox.united(item->sceneBoundingRect());
-            center = m_canvas->snapToGrid(bbox.center());
-        }
-    }
-
+    const QPointF center = computeTransformPivot(m_canvas, selected, m_symbol);
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
 
     for (QGraphicsItem* item : selected) {
         int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1 && idx < newDef.primitives().size())
+        if (idx >= 0 && idx < newDef.primitives().size())
             newDef.primitives()[idx].flipH(center);
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Flip Horizontal"));
 }
 
 void SymbolEditor::onFlipV() {
+    if (!m_canvas || !m_canvas->scene()) return;
     const QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.isEmpty()) return;
 
-    QPointF center(0, 0);
-    bool centerFound = false;
-
-    for (auto* item : selected) {
-        int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1) {
-            const SymbolPrimitive& prim = m_symbol.primitives().at(idx);
-            if (prim.type == SymbolPrimitive::Pin) {
-                center = QPointF(prim.data.value("x").toDouble(), prim.data.value("y").toDouble());
-                centerFound = true;
-                break;
-            }
-        }
-    }
-
-    if (!centerFound) {
-        if (selected.size() == 1) {
-            center = m_canvas->snapToGrid(selected.first()->sceneBoundingRect().center());
-        } else {
-            QRectF bbox;
-            for (auto* item : selected) bbox = bbox.united(item->sceneBoundingRect());
-            center = m_canvas->snapToGrid(bbox.center());
-        }
-    }
-
+    const QPointF center = computeTransformPivot(m_canvas, selected, m_symbol);
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
 
     for (QGraphicsItem* item : selected) {
         int idx = m_canvas->primitiveIndex(item);
-        if (idx != -1 && idx < newDef.primitives().size())
+        if (idx >= 0 && idx < newDef.primitives().size())
             newDef.primitives()[idx].flipV(center);
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Flip Vertical"));
@@ -3274,42 +3272,50 @@ void SymbolEditor::onDistributeV() {
 }
 
 void SymbolEditor::onMatchSpacing() {
+    if (!m_canvas || !m_canvas->scene()) return;
     QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.size() < 2) return;
 
     bool ok;
-    double pitch = QInputDialog::getDouble(this, "Match Spacing", "Enter spacing (mm):", 
+    double pitch = QInputDialog::getDouble(this, "Match Spacing", "Enter spacing (mm):",
                                           m_canvas->gridSize(), 0.1, 100.0, 2, &ok);
     if (!ok) return;
+
+    SymbolDefinition oldDef = symbolDefinition();
+    SymbolDefinition newDef = oldDef;
+
+    auto anchorCenter = [&](QGraphicsItem* item) -> QPointF {
+        const int idx = m_canvas->primitiveIndex(item);
+        return itemAlignRect(item, oldDef, idx).center();
+    };
 
     // Sort items by position
     bool horizontal = true;
     QRectF totalRect;
-    for (auto* item : selected) totalRect = totalRect.united(item->sceneBoundingRect());
+    for (auto* item : selected) {
+        const int idx = m_canvas->primitiveIndex(item);
+        totalRect = totalRect.united(itemAlignRect(item, oldDef, idx));
+    }
     if (totalRect.height() > totalRect.width()) horizontal = false;
 
     if (horizontal) {
-        std::sort(selected.begin(), selected.end(), [](auto* a, auto* b){ 
-            return a->sceneBoundingRect().center().x() < b->sceneBoundingRect().center().x(); 
+        std::sort(selected.begin(), selected.end(), [&](auto* a, auto* b) {
+            return anchorCenter(a).x() < anchorCenter(b).x();
         });
     } else {
-        std::sort(selected.begin(), selected.end(), [](auto* a, auto* b){ 
-            return a->sceneBoundingRect().center().y() < b->sceneBoundingRect().center().y(); 
+        std::sort(selected.begin(), selected.end(), [&](auto* a, auto* b) {
+            return anchorCenter(a).y() < anchorCenter(b).y();
         });
     }
 
-    SymbolDefinition oldDef = symbolDefinition();
-    SymbolDefinition newDef = oldDef;
-    QPointF start = selected.first()->sceneBoundingRect().center();
+    const QPointF start = anchorCenter(selected.first());
 
     for (int i = 1; i < selected.size(); ++i) {
         int idx = m_canvas->primitiveIndex(selected[i]);
-        if (idx != -1) {
-            QPointF target;
-            if (horizontal) target = start + QPointF(i * pitch, 0);
-            else target = start + QPointF(0, i * pitch);
-
-            QPointF delta = target - selected[i]->sceneBoundingRect().center();
+        if (idx >= 0 && idx < newDef.primitives().size()) {
+            const QPointF target = horizontal ? (start + QPointF(i * pitch, 0))
+                                              : (start + QPointF(0, i * pitch));
+            const QPointF delta = target - anchorCenter(selected[i]);
             SymbolPrimitive& prim = newDef.primitives()[idx];
             translatePrimitive(prim, delta.x(), delta.y());
         }
@@ -3318,6 +3324,7 @@ void SymbolEditor::onMatchSpacing() {
 }
 
 void SymbolEditor::onSnapToGrid() {
+    if (!m_canvas || !m_canvas->scene()) return;
     QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
     if (selected.isEmpty()) return;
 
@@ -3327,12 +3334,13 @@ void SymbolEditor::onSnapToGrid() {
 
     for (auto* item : selected) {
         int idx = m_canvas->primitiveIndex(item);
-        if (idx == -1) continue;
+        if (idx < 0 || idx >= newDef.primitives().size()) continue;
 
         SymbolPrimitive& prim = newDef.primitives()[idx];
-        
-        // Snap logic depends on type
-        if (prim.type == SymbolPrimitive::Pin) {
+
+        if (prim.type == SymbolPrimitive::Pin ||
+            prim.type == SymbolPrimitive::Text ||
+            prim.type == SymbolPrimitive::Image) {
             QPointF p(prim.data["x"].toDouble(), prim.data["y"].toDouble());
             QPointF snapped = m_canvas->snapToGrid(p);
             if (p != snapped) {
@@ -3347,19 +3355,47 @@ void SymbolEditor::onSnapToGrid() {
                 if (prim.data.contains(kX)) {
                     QPointF p(prim.data[kX].toDouble(), prim.data[kY].toDouble());
                     QPointF snapped = m_canvas->snapToGrid(p);
-                    prim.data[kX] = snapped.x();
-                    prim.data[kY] = snapped.y();
-                    anyChanged = true;
+                    if (p != snapped) {
+                        prim.data[kX] = snapped.x();
+                        prim.data[kY] = snapped.y();
+                        anyChanged = true;
+                    }
                 }
             }
         } else if (prim.type == SymbolPrimitive::Rect || prim.type == SymbolPrimitive::Circle || prim.type == SymbolPrimitive::Arc) {
-            QString kX = prim.data.contains("centerX") ? "centerX" : "x";
-            QString kY = prim.data.contains("centerY") ? "centerY" : "y";
+            const bool hasCenter = prim.data.contains("centerX") || prim.data.contains("centerY");
+            const bool hasC = prim.data.contains("cx") || prim.data.contains("cy");
+            QString kX = prim.data.contains("centerX") ? "centerX" : (prim.data.contains("cx") ? "cx" : "x");
+            QString kY = prim.data.contains("centerY") ? "centerY" : (prim.data.contains("cy") ? "cy" : "y");
             QPointF p(prim.data[kX].toDouble(), prim.data[kY].toDouble());
             QPointF snapped = m_canvas->snapToGrid(p);
             if (p != snapped) {
                 prim.data[kX] = snapped.x();
                 prim.data[kY] = snapped.y();
+                if (hasCenter && hasC) {
+                    prim.data["centerX"] = snapped.x();
+                    prim.data["centerY"] = snapped.y();
+                    prim.data["cx"] = snapped.x();
+                    prim.data["cy"] = snapped.y();
+                }
+                anyChanged = true;
+            }
+        } else if (prim.type == SymbolPrimitive::Polygon && prim.data.contains("points")) {
+            QJsonArray pts = prim.data["points"].toArray();
+            bool polyChanged = false;
+            for (int i = 0; i < pts.size(); ++i) {
+                QJsonObject ptObj = pts[i].toObject();
+                QPointF p(ptObj["x"].toDouble(), ptObj["y"].toDouble());
+                QPointF snapped = m_canvas->snapToGrid(p);
+                if (p != snapped) {
+                    ptObj["x"] = snapped.x();
+                    ptObj["y"] = snapped.y();
+                    pts[i] = ptObj;
+                    polyChanged = true;
+                }
+            }
+            if (polyChanged) {
+                prim.data["points"] = pts;
                 anyChanged = true;
             }
         }
@@ -3859,11 +3895,11 @@ void SymbolEditor::onAiSymbolGenerated(const QString& json) {
     }
 
     m_undoStack->push(new UpdateSymbolCommand(this, symbolDefinition(), newDef, "AI Generate Symbol"));
-    m_canvas->fitInView(m_canvas->scene()->itemsBoundingRect().adjusted(-20,-20,20,20),
-                      Qt::KeepAspectRatio);
-    
-    // Automatically save AI-generated symbols
-    QTimer::singleShot(500, this, &SymbolEditor::onSaveToLibrary);
+    if (m_canvas && m_canvas->scene()) {
+        m_canvas->fitInView(m_canvas->scene()->itemsBoundingRect().adjusted(-20, -20, 20, 20),
+                            Qt::KeepAspectRatio);
+        m_canvas->notifyZoomChanged();
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3908,16 +3944,54 @@ void SymbolEditor::onCopy() {
 }
 
 void SymbolEditor::onPaste() {
-    if (m_copyBuffer.isEmpty()) return;
+    if (m_copyBuffer.isEmpty() || !m_canvas) return;
     SymbolDefinition oldDef = symbolDefinition();
     SymbolDefinition newDef = oldDef;
+    const int startIdx = newDef.primitives().size();
+    const double step = qMax(1.0, m_canvas->gridSize());
+
+    QSet<int> usedPinNumbers;
+    int maxPinNumber = 0;
+    for (const auto& existing : newDef.primitives()) {
+        if (existing.type == SymbolPrimitive::Pin) {
+            const int n = existing.data.value("number").toInt();
+            usedPinNumbers.insert(n);
+            if (n > maxPinNumber) maxPinNumber = n;
+        }
+    }
+
     for (const auto& prim : m_copyBuffer) {
         SymbolPrimitive p = prim;
-        // Shift pasted items slightly
-        translatePrimitive(p, 10.0, 10.0);
+        translatePrimitive(p, step, step);
+        p.setUnit(m_currentUnit);
+        p.setBodyStyle(m_currentStyle);
+        if (p.type == SymbolPrimitive::Pin) {
+            const int origNum = p.data.value("number").toInt();
+            if (usedPinNumbers.contains(origNum)) {
+                ++maxPinNumber;
+                p.data["number"] = maxPinNumber;
+                usedPinNumbers.insert(maxPinNumber);
+            } else {
+                usedPinNumbers.insert(origNum);
+                if (origNum > maxPinNumber) maxPinNumber = origNum;
+            }
+        }
         newDef.addPrimitive(p);
     }
     m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Paste Items"));
+
+    if (m_canvas && m_canvas->scene()) {
+        const QSignalBlocker blocker(m_canvas->scene());
+        m_canvas->scene()->clearSelection();
+        const int endIdx = newDef.primitives().size();
+        for (QGraphicsItem* vis : m_canvas->m_drawnItems) {
+            const int idx = m_canvas->primitiveIndex(vis);
+            if (idx >= startIdx && idx < endIdx) {
+                vis->setSelected(true);
+            }
+        }
+    }
+    onSelectionChanged();
 }
 
 void SymbolEditor::onDuplicate() {
@@ -3926,13 +4000,12 @@ void SymbolEditor::onDuplicate() {
 }
 
 void SymbolEditor::onSelectionChanged() {
-    if (m_propsTabWidget && m_canvas && !m_canvas->scene()->selectedItems().isEmpty()) {
+    if (m_propsTabWidget && m_canvas && m_canvas->scene() && !m_canvas->scene()->selectedItems().isEmpty()) {
         if (m_propsTabWidget->currentIndex() != 0) {
             m_propsTabWidget->setCurrentIndex(0);
         }
         if (m_propsDock) {
             m_propsDock->raise();
-            m_propsDock->activateWindow();
         }
     }
     
@@ -4102,8 +4175,129 @@ void SymbolEditor::updatePropertiesPanel() {
 }
 
 void SymbolEditor::onPropertyChanged(const QString& name, const QVariant& value) {
-    if (m_livePreview) m_livePreview->setSymbol(m_symbol);
+    if (!m_canvas || !m_canvas->scene()) return;
     QList<QGraphicsItem*> selected = m_canvas->scene()->selectedItems();
+
+    if (selected.isEmpty()) {
+        SymbolDefinition oldDef = symbolDefinition();
+        SymbolDefinition newDef = oldDef;
+        bool changed = false;
+
+        if (name == "Symbol Name") {
+            const QString s = value.toString();
+            if (newDef.name() != s) {
+                newDef.setName(s);
+                changed = true;
+            }
+        } else if (name == "Ref Prefix") {
+            const QString s = value.toString();
+            if (newDef.referencePrefix() != s) {
+                newDef.setReferencePrefix(s);
+                changed = true;
+            }
+        } else if (name == "Default Value") {
+            const QString s = value.toString();
+            if (newDef.defaultValue() != s) {
+                newDef.setDefaultValue(s);
+                changed = true;
+            }
+        } else if (name == "Default Footprint") {
+            const QString s = value.toString();
+            if (newDef.defaultFootprint() != s) {
+                newDef.setDefaultFootprint(s);
+                changed = true;
+            }
+        } else if (name == "Category") {
+            const QString s = value.toString();
+            if (newDef.category() != s) {
+                newDef.setCategory(s);
+                changed = true;
+            }
+        }
+
+        if (changed && m_undoStack) {
+            m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Edit Symbol Property"));
+        }
+        return;
+    }
+
+    auto applyPrimitiveProperty = [&](SymbolPrimitive& prim, const QString& propName, const QVariant& val) -> bool {
+        const QString key = propName.toLower().replace(' ', '_');
+
+        static const QHash<QString, QString> keyMap {
+            {"x",             "x"},    {"y",             "y"},
+            {"x1",            "x1"},   {"y1",            "y1"},
+            {"x2",            "x2"},   {"y2",            "y2"},
+            {"x3",            "x3"},   {"y3",            "y3"},
+            {"x4",            "x4"},   {"y4",            "y4"},
+            {"center_x",      "centerX"}, {"center_y",   "centerY"},
+            {"radius",        "radius"},  {"width",       "width"},
+            {"height",        "height"},  {"filled",      "filled"},
+            {"fill_color",    "fillColor"},{"line_width",  "lineWidth"},
+            {"line_style",    "lineStyle"},{"text",        "text"},
+            {"font_size",     "fontSize"}, {"name",        "name"},
+            {"unit",          "unit"},     {"body_style",  "bodyStyle"},
+            {"number",        "number"},   {"orientation", "orientation"},
+            {"type",          "electricalType"}, {"length", "length"},
+            {"shape",         "pinShape"},
+            {"pin_modes",     "pinModes"},
+            {"name_size",     "nameSize"},
+            {"number_size",   "numSize"},
+            {"stacked_pins",  "stackedNumbers"},
+            {"swap_group",    "swapGroup"},
+            {"jumper_group",  "jumperGroup"},
+            {"alternate_names", "alternateNames"},
+            {"hide_name",     "hideName"}, {"hide_number", "hideNum"},
+            {"start_angle_(°×16)", "startAngle"},
+            {"span_angle_(°×16)",  "spanAngle"},
+        };
+
+        const QString dataKey = keyMap.value(key, key);
+
+        if (dataKey == "pinModes") {
+            if (val.typeId() == QMetaType::QJsonArray) {
+                prim.data["pinModes"] = val.toJsonArray();
+            } else {
+                PinModesDialog dlg(prim.data.value("pinModes").toArray(), this);
+                if (dlg.exec() != QDialog::Accepted) return false;
+                prim.data["pinModes"] = dlg.results();
+            }
+        } else if (dataKey == "unit") {
+            prim.setUnit(val.toInt());
+        } else if (dataKey == "bodyStyle") {
+            if (val.typeId() == QMetaType::QString) {
+                QString s = val.toString();
+                if (s == "Standard") prim.setBodyStyle(1);
+                else if (s == "De Morgan") prim.setBodyStyle(2);
+                else prim.setBodyStyle(0);
+            } else {
+                prim.setBodyStyle(val.toInt());
+            }
+        } else {
+            static const QSet<QString> boolKeys = {
+                "filled", "visible", "hideName", "hideNum"
+            };
+            static const QSet<QString> intKeys = {
+                "number", "swapGroup", "jumperGroup", "fontSize", "startAngle", "spanAngle"
+            };
+            static const QSet<QString> doubleKeys = {
+                "x","y","x1","y1","x2","y2","x3","y3","x4","y4",
+                "centerX","centerY","radius","width","height","lineWidth",
+                "length","nameSize","numSize"
+            };
+
+            if (boolKeys.contains(dataKey)) {
+                prim.data[dataKey] = QJsonValue(val.toBool());
+            } else if (intKeys.contains(dataKey)) {
+                prim.data[dataKey] = QJsonValue(val.toInt());
+            } else if (doubleKeys.contains(dataKey)) {
+                prim.data[dataKey] = QJsonValue(val.toDouble());
+            } else {
+                prim.data[dataKey] = QJsonValue::fromVariant(val);
+            }
+        }
+        return true;
+    };
 
     if (selected.size() == 1) {
         QGraphicsItem* item = selected.first();
@@ -4133,85 +4327,25 @@ void SymbolEditor::onPropertyChanged(const QString& name, const QVariant& value)
         if (index >= 0 && index < m_symbol.primitives().size()) {
             SymbolDefinition oldDef = symbolDefinition();
             SymbolDefinition newDef = oldDef;
-
-            SymbolPrimitive& prim = newDef.primitives()[index];
-            const QString key = name.toLower().replace(' ', '_');
-
-            static const QHash<QString, QString> keyMap {
-                {"x",             "x"},    {"y",             "y"},
-                {"x1",            "x1"},   {"y1",            "y1"},
-                {"x2",            "x2"},   {"y2",            "y2"},
-                {"x3",            "x3"},   {"y3",            "y3"},
-                {"x4",            "x4"},   {"y4",            "y4"},
-                {"center_x",      "centerX"}, {"center_y",   "centerY"},
-                {"radius",        "radius"},  {"width",       "width"},
-                {"height",        "height"},  {"filled",      "filled"},
-                {"fill_color",    "fillColor"},{"line_width",  "lineWidth"},
-                {"line_style",    "lineStyle"},{"text",        "text"},
-                {"font_size",     "fontSize"}, {"name",        "name"},
-                {"unit",          "unit"},     {"body_style",  "bodyStyle"},
-                {"number",        "number"},   {"orientation", "orientation"},
-                {"type",          "electricalType"}, {"length", "length"},
-                {"shape",         "pinShape"},
-                {"pin_modes",     "pinModes"},
-                {"name_size",     "nameSize"},
-                {"number_size",   "numSize"},
-                {"stacked_pins",  "stackedNumbers"},
-                {"swap_group",    "swapGroup"},
-                {"jumper_group",  "jumperGroup"},
-                {"alternate_names", "alternateNames"},
-                {"hide_name",     "hideName"}, {"hide_number", "hideNum"},
-                {"start_angle_(°×16)", "startAngle"},
-                {"span_angle_(°×16)",  "spanAngle"},
-            };
-
-            const QString dataKey = keyMap.value(key, key);
-
-            if (dataKey == "pinModes") {
-                if (value.typeId() == QMetaType::QJsonArray) {
-                    prim.data["pinModes"] = value.toJsonArray();
-                } else {
-                    PinModesDialog dlg(prim.data.value("pinModes").toArray(), this);
-                    if (dlg.exec() != QDialog::Accepted) return;
-                    prim.data["pinModes"] = dlg.results();
-                }
-            } else if (dataKey == "unit") {
-                prim.setUnit(value.toInt());
-            } else if (dataKey == "bodyStyle") {
-                if (value.typeId() == QMetaType::QString) {
-                    QString s = value.toString();
-                    if (s == "Standard") prim.setBodyStyle(1);
-                    else if (s == "De Morgan") prim.setBodyStyle(2);
-                    else prim.setBodyStyle(0);
-                } else {
-                    prim.setBodyStyle(value.toInt());
-                }
-            } else {
-                static const QSet<QString> boolKeys = {
-                    "filled", "visible", "hideName", "hideNum"
-                };
-                static const QSet<QString> intKeys = {
-                    "number", "swapGroup", "jumperGroup", "fontSize", "startAngle", "spanAngle"
-                };
-                static const QSet<QString> doubleKeys = {
-                    "x","y","x1","y1","x2","y2","x3","y3","x4","y4",
-                    "centerX","centerY","radius","width","height","lineWidth",
-                    "length","nameSize","numSize"
-                };
-
-                if (boolKeys.contains(dataKey)) {
-                    prim.data[dataKey] = QJsonValue(value.toBool());
-                } else if (intKeys.contains(dataKey)) {
-                    prim.data[dataKey] = QJsonValue(value.toInt());
-                } else if (doubleKeys.contains(dataKey)) {
-                    prim.data[dataKey] = QJsonValue(value.toDouble());
-                } else {
-                    prim.data[dataKey] = QJsonValue::fromVariant(value);
+            if (applyPrimitiveProperty(newDef.primitives()[index], name, value)) {
+                m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Edit Properties"));
+            }
+            return;
+        }
+    } else {
+        SymbolDefinition oldDef = symbolDefinition();
+        SymbolDefinition newDef = oldDef;
+        bool anyChanged = false;
+        for (QGraphicsItem* item : selected) {
+            const int index = m_canvas->primitiveIndex(item);
+            if (index >= 0 && index < newDef.primitives().size()) {
+                if (applyPrimitiveProperty(newDef.primitives()[index], name, value)) {
+                    anyChanged = true;
                 }
             }
-
+        }
+        if (anyChanged && m_undoStack) {
             m_undoStack->push(new UpdateSymbolCommand(this, oldDef, newDef, "Edit Properties"));
-            return;
         }
     }
 }
@@ -4318,17 +4452,20 @@ void SymbolEditor::keyPressEvent(QKeyEvent* event) {
         if (tool == Pen && m_canvas->m_penPoints.size() >= 2) {
             m_canvas->finalizePenPath();
         }
-        // Switch to select tool
-        m_canvas->setCurrentTool(0);
-        m_canvas->setDragMode(QGraphicsView::RubberBandDrag);
+        // Switch to select tool via action trigger so shortcuts and HUD status are restored
         m_canvas->m_polyPoints.clear();
         m_canvas->clearPenState();
         m_canvas->m_penFinalizing = false;  // Reset guard flag after all cleanup
-        if (m_selectAction) m_selectAction->setChecked(true);
+        if (m_selectAction) {
+            m_selectAction->trigger();
+        } else {
+            m_canvas->setCurrentTool(0);
+            m_canvas->setDragMode(QGraphicsView::RubberBandDrag);
+            if (m_toolStatusLabel) m_toolStatusLabel->setText("Tool: Select");
+        }
         event->accept();
         return;
-    } else if (event->key() == Qt::Key_Delete ||
-               (event->key() == Qt::Key_Backspace && tool != Pen)) {
+    } else if (event->key() == Qt::Key_Backspace && tool != Pen) {
         onDelete();
         event->accept();
         return;
@@ -4506,8 +4643,13 @@ void SymbolEditor::onCanvasContextMenu(const QPoint& pos) {
         
         menu.addSeparator();
         menu.addAction(getThemeIcon(":/icons/tool_paste.svg"), "Paste", this, &SymbolEditor::onPaste);
-        menu.addAction("Select All", QKeySequence::SelectAll, [this](){ 
-            for (auto* it : m_canvas->scene()->items()) it->setSelected(true); 
+        menu.addAction("Select All", QKeySequence::SelectAll, [this]() {
+            if (!m_canvas || !m_canvas->scene()) return;
+            for (auto* it : m_canvas->scene()->items()) {
+                if (it && it->data(1).isValid() && (it->flags() & QGraphicsItem::ItemIsSelectable)) {
+                    it->setSelected(true);
+                }
+            }
         });
         
         menu.addSeparator();
@@ -4548,6 +4690,10 @@ void SymbolEditor::onCanvasContextMenu(const QPoint& pos) {
         snapAct->setChecked(m_canvas ? m_canvas->snapToGridEnabled() : true);
         connect(snapAct, &QAction::toggled, this, [this](bool on) {
             if (m_canvas) m_canvas->setSnapToGrid(on);
+            if (m_tbSnapBtn) {
+                const QSignalBlocker blocker(m_tbSnapBtn);
+                m_tbSnapBtn->setChecked(on);
+            }
         });
     }
 
