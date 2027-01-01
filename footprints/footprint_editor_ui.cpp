@@ -1302,8 +1302,11 @@ void FootprintEditor::updatePropertiesPanel() {
     m_propertyEditor->addProperty("Net Tie", m_netTieCheck && m_netTieCheck->isChecked());
     m_propertyEditor->addSectionHeader("Geometry");
     m_propertyEditor->addProperty("Primitive Count", m_footprint.primitives().size());
-    m_propertyEditor->addProperty("Bounds Width", m_footprint.boundingRect().width());
-    m_propertyEditor->addProperty("Bounds Height", m_footprint.boundingRect().height());
+    const QRectF fpBounds = m_footprint.boundingRect();
+    const double cleanW = std::round(fpBounds.width() * 1000.0) / 1000.0;
+    const double cleanH = std::round(fpBounds.height() * 1000.0) / 1000.0;
+    m_propertyEditor->addProperty("Bounds Width", QString::number(cleanW, 'g', 6));
+    m_propertyEditor->addProperty("Bounds Height", QString::number(cleanH, 'g', 6));
     m_propertyEditor->endUpdate();
 }
 

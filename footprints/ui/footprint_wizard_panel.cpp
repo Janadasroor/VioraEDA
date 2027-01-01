@@ -45,7 +45,7 @@ void FootprintWizardPanel::setupUI() {
     wizForm->addRow("Pad W:", m_wizPadW);
     wizForm->addRow("Pad H:", m_wizPadH);
 
-    QPushButton* wizBtn = new QPushButton("Generate & Save", this);
+    QPushButton* wizBtn = new QPushButton("Generate && Save", this);
     wizBtn->setCursor(Qt::PointingHandCursor);
     wizBtn->setStyleSheet("QPushButton { background-color: #059669; color: white; font-weight: bold; padding: 8px; border-radius: 4px; border: none; }"
                           "QPushButton:hover { background-color: #047857; }"

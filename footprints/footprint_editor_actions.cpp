@@ -550,6 +550,11 @@ void FootprintEditor::onWizardGenerate(const FootprintDefinition& def) {
     newDef.setIsNetTie(oldDef.isNetTie());
 
     m_undoStack->push(new UpdateFootprintCommand(this, oldDef, newDef, "Generate Footprint"));
+    if (m_nameEdit && m_nameEdit->text().trimmed().isEmpty() && !newDef.name().trimmed().isEmpty()) {
+        m_nameEdit->setText(newDef.name());
+    }
+    updateCanvasHudInfo();
+    updateAlignHudState();
 }
 
 void FootprintEditor::onAlignLeft() {
