@@ -15,6 +15,7 @@ bool WaveformCsvHelper::loadCsv(const QString &filePath, QList<CsvSignal> &outSi
         return false;
     }
 
+    QVector<double> xAxis;
     QVector<QVector<double>> columns;
     QStringList headers;
     QTextStream in(&f);
@@ -26,9 +27,10 @@ bool WaveformCsvHelper::loadCsv(const QString &filePath, QList<CsvSignal> &outSi
         if (line.isEmpty()) continue;
 
         QStringList parts;
-        for (const QString& token : line.split(',')) {
-            QString t = token.trimmed();
-            if (!t.isEmpty()) parts.append(t);
+        const QStringList rawTokens = line.split(',', Qt::KeepEmptyParts);
+        parts.reserve(rawTokens.size());
+        for (const QString& token : rawTokens) {
+            parts.append(token.trimmed());
         }
         if (parts.size() < 2) continue;
 
@@ -51,11 +53,19 @@ bool WaveformCsvHelper::loadCsv(const QString &filePath, QList<CsvSignal> &outSi
             columns.resize(colCount);
         }
 
-        for (int c = 0; c < colCount && c + 1 < parts.size(); ++c) {
-            bool ok = false;
-            double val = parts[c + 1].toDouble(&ok);
-            if (ok || parts[c + 1] == "0") {
-                columns[c].append(val);
+        bool xOk = false;
+        double xVal = parts[0].toDouble(&xOk);
+        xAxis.append(xOk ? xVal : static_cast<double>(xAxis.size()));
+
+        for (int c = 0; c < colCount; ++c) {
+            if (c + 1 < parts.size() && !parts[c + 1].isEmpty()) {
+                bool ok = false;
+                double val = parts[c + 1].toDouble(&ok);
+                if (ok || parts[c + 1] == "0") {
+                    columns[c].append(val);
+                } else {
+                    columns[c].append(std::numeric_limits<double>::quiet_NaN());
+                }
             } else {
                 columns[c].append(std::numeric_limits<double>::quiet_NaN());
             }
@@ -68,14 +78,10 @@ bool WaveformCsvHelper::loadCsv(const QString &filePath, QList<CsvSignal> &outSi
         return false;
     }
 
-    // Generate time axis from index if not available
-    QVector<double> time(columns[0].size());
-    for (int i = 0; i < time.size(); ++i) time[i] = static_cast<double>(i);
-
     for (int c = 0; c < colCount; ++c) {
         CsvSignal sig;
         sig.name = (c < headers.size() && !headers[c].isEmpty()) ? headers[c] : QString("CSV_%1").arg(c + 1);
-        sig.time = time;
+        sig.time = xAxis;
         sig.values = columns[c];
         outSignals.append(sig);
     }
@@ -87,11 +93,19 @@ bool WaveformCsvHelper::exportCsv(const QString &filePath, const QList<CsvSignal
     if (signalsList.isEmpty()) return false;
     
     QFile f(filePath);
-    if (!f.open(QIODevice::WriteOnly)) return false;
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
     QTextStream out(&f);
 
+    auto quoteCsv = [](const QString& s) -> QString {
+        QString escaped = s;
+        escaped.replace('"', "\"\"");
+        return QString("\"%1\"").arg(escaped);
+    };
+
     out << "index";
-    for (const auto& sig : signalsList) out << "," << sig.name << "_x," << sig.name << "_y";
+    for (const auto& sig : signalsList) {
+        out << "," << quoteCsv(sig.name + "_x") << "," << quoteCsv(sig.name + "_y");
+    }
     out << "\n";
 
     int maxSize = 0;
@@ -107,5 +121,8 @@ bool WaveformCsvHelper::exportCsv(const QString &filePath, const QList<CsvSignal
         }
         out << "\n";
     }
-    return true;
+    out.flush();
+    const bool ok = (out.status() == QTextStream::Ok) && (f.error() == QFile::NoError);
+    f.close();
+    return ok && (f.error() == QFile::NoError);
 }

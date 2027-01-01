@@ -212,86 +212,122 @@ bool WaveformExpressionParser::evaluateExpression(const QString &expression, con
                  << (signalVectors.last().size() > 2 ? signalVectors.last()[2] : 0);
     }
     
-    for (int i = 0; i < minSize; ++i) {
-        QString eval = expr;
-        
-        // Simple left-to-right evaluation for basic arithmetic
-        QStringList tokens;
-        QList<QChar> operators;
-        
-        // Tokenize the expression
-        QString current = "";
-        for (int pos = 0; pos < eval.length(); ++pos) {
-            QChar c = eval[pos];
-            if (c == '+' || c == '-' || c == '*' || c == '/') {
-                if (!current.isEmpty()) {
-                    tokens.append(current.trimmed());
-                    current = "";
-                }
-                operators.append(c);
+    // Pre-tokenize and compile expression once outside the sample loop
+    struct CompiledToken {
+        enum Kind { Constant, Signal, Func };
+        Kind kind = Constant;
+        double constant = 0.0;
+        int index = -1;
+    };
+
+    QStringList tokens;
+    QList<QChar> operators;
+    QString current;
+    bool expectOperand = true;
+    const QString eval = expr.trimmed();
+    for (int pos = 0; pos < eval.length(); ++pos) {
+        const QChar c = eval[pos];
+        if (c.isSpace()) continue;
+        const bool isSign = (c == '+' || c == '-');
+        const bool isExpSign = isSign && !current.isEmpty() &&
+                               (current.endsWith('e', Qt::CaseInsensitive)) &&
+                               (current.length() >= 2 && (current[current.length() - 2].isDigit() || current[current.length() - 2] == '.'));
+        if (isSign && (expectOperand || isExpSign)) {
+            current += c;
+            expectOperand = false;
+        } else if (c == '+' || c == '-' || c == '*' || c == '/') {
+            if (!current.isEmpty()) {
+                tokens.append(current.trimmed());
+                current.clear();
+            }
+            operators.append(c);
+            expectOperand = true;
+        } else {
+            current += c;
+            expectOperand = false;
+        }
+    }
+    if (!current.isEmpty()) {
+        tokens.append(current.trimmed());
+    }
+
+    if (tokens.isEmpty() || operators.size() >= tokens.size()) {
+        qDebug() << "evaluateExpression: ERROR - invalid token/operator structure for eval=" << eval;
+        values.fill(0.0);
+        return false;
+    }
+
+    static const QRegularExpression sigRe("^s(\\d+)$");
+    static const QRegularExpression funcTokenRe("^f(\\d+)$");
+    QVector<CompiledToken> compiled;
+    compiled.reserve(tokens.size());
+    for (const QString& rawTok : tokens) {
+        CompiledToken ct;
+        QString tok = rawTok;
+        double sign = 1.0;
+        if (tok.startsWith('-')) { sign = -1.0; tok = tok.mid(1); }
+        else if (tok.startsWith('+')) { tok = tok.mid(1); }
+
+        bool ok = false;
+        double val = rawTok.toDouble(&ok);
+        if (ok) {
+            ct.kind = CompiledToken::Constant;
+            ct.constant = val;
+        } else {
+            QRegularExpressionMatch match = sigRe.match(tok);
+            if (match.hasMatch()) {
+                ct.kind = CompiledToken::Signal;
+                ct.index = match.captured(1).toInt();
+                ct.constant = sign;
             } else {
-                current += c;
+                match = funcTokenRe.match(tok);
+                if (match.hasMatch()) {
+                    ct.kind = CompiledToken::Func;
+                    ct.index = match.captured(1).toInt() - 1000;
+                    ct.constant = sign;
+                } else {
+                    ct.kind = CompiledToken::Constant;
+                    ct.constant = 0.0;
+                }
             }
         }
-        if (!current.isEmpty()) {
-            tokens.append(current.trimmed());
+        compiled.append(ct);
+    }
+
+    auto resolveCompiled = [&](const CompiledToken& ct, int sampleIdx) -> double {
+        switch (ct.kind) {
+        case CompiledToken::Constant:
+            return ct.constant;
+        case CompiledToken::Signal:
+            if (ct.index >= 0 && ct.index < signalVectors.size() && sampleIdx < signalVectors[ct.index].size()) {
+                return ct.constant * signalVectors[ct.index][sampleIdx];
+            }
+            return 0.0;
+        case CompiledToken::Func:
+            if (ct.index >= 0 && ct.index < funcVectors.size() && !funcVectors[ct.index].isEmpty()) {
+                return ct.constant * funcVectors[ct.index][qMin(sampleIdx, funcVectors[ct.index].size() - 1)];
+            }
+            return 0.0;
         }
-        
-        // Evaluate tokens
-        if (tokens.isEmpty()) {
-            values[i] = 0.0;
-            continue;
-        }
-        
+        return 0.0;
+    };
+
+    for (int i = 0; i < minSize; ++i) {
         // First pass: handle * and /
         QList<double> numbers;
         QList<QChar> remainingOps;
-        
-        // Validate token/operator consistency
-        if (operators.size() >= tokens.size()) {
-            qDebug() << "evaluateExpression: ERROR - operators.size()" << operators.size() 
-                     << ">= tokens.size()" << tokens.size() << "for eval=" << eval;
-            values[i] = 0.0;
-            continue;
-        }
-        
-        auto resolveToken = [&](const QString &token) -> double {
-            bool ok;
-            double val = token.toDouble(&ok);
-            if (ok) return val;
-            
-            QRegularExpression sigRe("s(\\d+)");
-            QRegularExpressionMatch match = sigRe.match(token);
-            if (match.hasMatch()) {
-                int idx = match.captured(1).toInt();
-                if (idx >= 0 && idx < signalVectors.size() && i < signalVectors[idx].size()) {
-                    return signalVectors[idx][i];
-                }
-            }
-            
-            QRegularExpression funcRe("f(\\d+)");
-            match = funcRe.match(token);
-            if (match.hasMatch()) {
-                int idx = match.captured(1).toInt() - 1000;
-                if (idx >= 0 && idx < funcVectors.size() && !funcVectors[idx].isEmpty()) {
-                    return funcVectors[idx][qMin(i, funcVectors[idx].size() - 1)];
-                }
-            }
-            return 0.0;
-        };
-        
-        numbers.append(resolveToken(tokens[0]));
+        numbers.append(resolveCompiled(compiled[0], i));
         
         for (int k = 0; k < operators.size(); ++k) {
             QChar op = operators[k];
-            double nextNum = (k + 1 < tokens.size()) ? resolveToken(tokens[k+1]) : 0.0;
+            double nextNum = (k + 1 < compiled.size()) ? resolveCompiled(compiled[k + 1], i) : 0.0;
             
             if (op == '*') {
                 double prev = numbers.last();
                 numbers.removeLast();
                 numbers.append(prev * nextNum);
             } else if (op == '/') {
-                if (qFuzzyIsNull(nextNum)) {
+                if (std::abs(nextNum) <= 1e-30) {
                     if (!numbers.isEmpty()) numbers.removeLast();
                     numbers.append(0.0);
                 } else {

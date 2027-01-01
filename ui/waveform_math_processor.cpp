@@ -16,7 +16,7 @@ QVector<double> WaveformMathProcessor::computeDerivative(const QVector<double> &
     
     for (int i = 1; i < n; ++i) {
         double dt = time[i] - time[i-1];
-        if (qFuzzyIsNull(dt)) {
+        if (std::abs(dt) <= 1e-30) {
             derivative[i] = 0.0;
         } else {
             derivative[i] = (values[i] - values[i-1]) / dt;

@@ -8,6 +8,7 @@
 #include "../../python/cpp/gemini/gemini_panel.h"
 #include "smart_probe_overlay.h"
 #include <QDebug>
+#include <QPointer>
 
 namespace {
 QStringList getWaveformNetAliases(const QString& netName) {
@@ -69,7 +70,7 @@ void SmartProbeEngine::probe(const QString& netName, const QString& context, con
     // Stop hide timer if we found a net
     m_hideTimer->stop();
 
-    if (m_currentNet == netName && m_overlay->isVisible()) {
+    if (m_currentNet == netName && m_overlay && m_overlay->isVisible()) {
         // Smoothly follow the mouse if still on the same net
         m_overlay->moveClipped(viewPos);
         return;
@@ -82,14 +83,14 @@ void SmartProbeEngine::probe(const QString& netName, const QString& context, con
         m_currentPos = viewPos;
 
         m_showTimer->start(); // Wait for 400ms of stillness before showing
-    } else if (!m_overlay->isVisible()) {
+    } else if (!m_overlay || !m_overlay->isVisible()) {
         // Still on same net but not visible yet (waiting for timer)
         m_currentPos = viewPos;
     }
 }
 
 void SmartProbeEngine::onShowTimeout() {
-    if (m_currentNet.isEmpty()) return;
+    if (m_currentNet.isEmpty() || !m_overlay) return;
 
     m_overlay->showAt(m_currentPos, m_currentNet, formatInstantValue(m_currentNet, m_currentResults), m_currentContext);
     m_overlay->clearAIAnnotation(); // Reset for new net
@@ -110,7 +111,7 @@ void SmartProbeEngine::updateResults(const SimResults& results) {
 
 void SmartProbeEngine::onHideTimeout() {
     m_currentNet.clear();
-    m_overlay->hideOverlay();
+    if (m_overlay) m_overlay->hideOverlay();
 }
 
 void SmartProbeEngine::clearCache() {
@@ -129,15 +130,20 @@ void SmartProbeEngine::onDebounceTimeout() {
                              "Focus on identifying the signal's role or potential issues.")
                              .arg(m_currentNet, m_currentContext, analysis, formatInstantValue(m_currentNet, m_currentResults));
 
+    QPointer<SmartProbeEngine> self(this);
+    QPointer<SmartProbeOverlay> overlay(m_overlay);
+    const QString netName = m_currentNet;
     m_geminiPanel->askSmartProbe(prompt, 
-        [this](const QString& chunk) {
+        [overlay](const QString& chunk) {
             // Update in real-time
-            m_overlay->updateAIAnnotation(chunk);
+            if (overlay) {
+                overlay->updateAIAnnotation(chunk);
+            }
         },
-        [this]() {
+        [self, overlay, netName]() {
             // Done streaming, cache the full response
-            if (m_overlay && !m_currentNet.isEmpty()) {
-                m_annotationCache[m_currentNet] = m_overlay->currentAIAnnotation();
+            if (self && overlay && !netName.isEmpty()) {
+                self->m_annotationCache[netName] = overlay->currentAIAnnotation();
             }
         }
     );

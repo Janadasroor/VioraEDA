@@ -19,35 +19,51 @@ FftResult FftAnalyzer::compute(const std::vector<double>& time,
     const size_t count = std::min(time.size(), values.size());
     if (count < 4) return res;
 
-    const double t_total = time[count - 1] - time.front();
-    if (t_total <= 0.0) return res;
+    // Filter non-finite samples and ensure strictly non-decreasing time order
+    std::vector<double> cleanTime;
+    std::vector<double> cleanValues;
+    cleanTime.reserve(count);
+    cleanValues.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        if (!std::isfinite(time[i]) || !std::isfinite(values[i])) continue;
+        if (!cleanTime.empty() && time[i] < cleanTime.back()) continue;
+        cleanTime.push_back(time[i]);
+        cleanValues.push_back(values[i]);
+    }
+    const size_t cleanCount = cleanTime.size();
+    if (cleanCount < 4) return res;
+
+    const double t_total = cleanTime.back() - cleanTime.front();
+    if (!std::isfinite(t_total) || t_total <= 0.0) return res;
 
     // Power-of-2 Radix-2 FFT size (min 8192 for crisp harmonic resolution, capped at 65536)
     size_t n = 1;
-    while (n < count && n < 65536) n <<= 1;
+    while (n < cleanCount && n < 65536) n <<= 1;
     if (n < 8192) n = 8192;
 
     const double dt = t_total / static_cast<double>(n - 1);
     const double fs = 1.0 / dt;
+    if (!std::isfinite(dt) || !std::isfinite(fs) || dt <= 0.0 || fs <= 0.0) return res;
 
-    const auto timeEnd = time.begin() + static_cast<std::ptrdiff_t>(count);
+    const auto timeEnd = cleanTime.end();
     std::vector<double> interp_values(n);
     double meanVal = 0.0;
     for (size_t i = 0; i < n; ++i) {
-        const double ti = time.front() + static_cast<double>(i) * dt;
-        auto it = std::lower_bound(time.begin(), timeEnd, ti);
+        const double ti = cleanTime.front() + static_cast<double>(i) * dt;
+        auto it = std::lower_bound(cleanTime.begin(), timeEnd, ti);
         double v = 0.0;
-        if (it == time.begin()) {
-            v = values.front();
+        if (it == cleanTime.begin()) {
+            v = cleanValues.front();
         } else if (it == timeEnd) {
-            v = values[count - 1];
+            v = cleanValues.back();
         } else {
-            const size_t idx = static_cast<size_t>(std::distance(time.begin(), it));
-            const double t1 = time[idx - 1], t2 = time[idx];
-            const double v1 = values[idx - 1], v2 = values[idx];
+            const size_t idx = static_cast<size_t>(std::distance(cleanTime.begin(), it));
+            const double t1 = cleanTime[idx - 1], t2 = cleanTime[idx];
+            const double v1 = cleanValues[idx - 1], v2 = cleanValues[idx];
             const double dtSeg = t2 - t1;
             v = (dtSeg > 0.0) ? (v1 + (v2 - v1) * (ti - t1) / dtSeg) : v1;
         }
+        if (!std::isfinite(v)) v = 0.0;
         interp_values[i] = v;
         meanVal += v;
     }
@@ -203,7 +219,10 @@ HarmonicAnalysis FftAnalyzer::analyze_harmonics(const FftResult& res, double fs,
         const double targetF = static_cast<double>(h) * f1;
         if (targetF >= fs * 0.48) break;
 
-        const size_t expectedBin = static_cast<size_t>(std::llround(targetF / df));
+        if (!std::isfinite(df) || df <= 0.0) break;
+        const double binDouble = targetF / df;
+        if (!std::isfinite(binDouble) || binDouble < 0.0 || binDouble >= static_cast<double>(halfN)) break;
+        const size_t expectedBin = static_cast<size_t>(std::llround(binDouble));
         if (expectedBin >= halfN) break;
 
         const size_t searchRadius = (h == 1) ? 0 : std::max<size_t>(2, std::min<size_t>(8, expectedBin / 40));

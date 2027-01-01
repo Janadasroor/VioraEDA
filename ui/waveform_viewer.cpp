@@ -1884,6 +1884,8 @@ void WaveformViewer::addSignal(const QString& name, const QVector<double>& time,
 }
 
 void WaveformViewer::appendPoint(const QString& name, double x, double y) {
+    if (!std::isfinite(x) || !std::isfinite(y)) return;
+
     if (!m_signals.contains(name)) {
         // addSignal stores this first sample; falling through to the append
         // below would store it twice (zero-dx segment distorting the start).
@@ -1898,21 +1900,31 @@ void WaveformViewer::appendPoint(const QString& name, double x, double y) {
 
     if (m_windowTime > 0) {
         const double cutoff = x - m_windowTime;
-        while (!sig.time.isEmpty() && sig.time.first() < cutoff) {
-            sig.time.removeFirst();
-            sig.values.removeFirst();
+        auto it = std::lower_bound(sig.time.begin(), sig.time.end(), cutoff);
+        const int removeCount = static_cast<int>(std::distance(sig.time.begin(), it));
+        if (removeCount > 0) {
+            sig.time.remove(0, removeCount);
+            sig.values.remove(0, std::min(removeCount, static_cast<int>(sig.values.size())));
+            if (!sig.phase.isEmpty()) {
+                sig.phase.remove(0, std::min(removeCount, static_cast<int>(sig.phase.size())));
+            }
         }
     }
 
     if (sig.time.size() > m_maxDataSize) {
-        const int removeCount = sig.time.size() - m_maxDataSize;
+        const int removeCount = static_cast<int>(sig.time.size() - m_maxDataSize);
         sig.time.remove(0, removeCount);
-        sig.values.remove(0, removeCount);
+        sig.values.remove(0, std::min(removeCount, static_cast<int>(sig.values.size())));
+        if (!sig.phase.isEmpty()) {
+            sig.phase.remove(0, std::min(removeCount, static_cast<int>(sig.phase.size())));
+        }
     }
     
     if (m_blockUpdates) return;
 
-    ChartPane* pane = getPaneForType(sig.type);
+    ChartPane* pane = (sig.paneIndex >= 0 && sig.paneIndex < m_panes.size())
+                      ? m_panes[sig.paneIndex] : getPaneForType(sig.type);
+    if (!pane || !pane->chart) return;
     QLineSeries* lineSeries = nullptr;
     for (auto* series : pane->chart->series()) {
         if (series->name() == name) {
@@ -1926,7 +1938,7 @@ void WaveformViewer::appendPoint(const QString& name, double x, double y) {
         
         // Throttled auto-scale
         int& count = m_pointCounters[name];
-        if ((++count % 50) == 0) {
+        if ((++count % 50) == 0 && pane->axisX && pane->axisY) {
             if (x > pane->axisX->max()) pane->axisX->setMax(x * 1.1);
             if (y > pane->axisY->max()) pane->axisY->setMax(y > 0 ? y * 1.2 : y * 0.8);
             if (y < pane->axisY->min()) pane->axisY->setMin(y < 0 ? y * 1.2 : y * 0.8);
@@ -1937,35 +1949,67 @@ void WaveformViewer::appendPoint(const QString& name, double x, double y) {
 void WaveformViewer::appendPoints(const QString& name, const std::vector<double>& times, const std::vector<double>& values) {
     if (times.empty() || times.size() != values.size()) return;
 
+    // Filter non-finite samples so NaN/Inf never poison chart ranges
+    std::vector<double> cleanTimes;
+    std::vector<double> cleanValues;
+    bool allFinite = true;
+    for (size_t i = 0; i < times.size(); ++i) {
+        if (!std::isfinite(times[i]) || !std::isfinite(values[i])) {
+            allFinite = false;
+            break;
+        }
+    }
+    const std::vector<double>* tSrc = &times;
+    const std::vector<double>* vSrc = &values;
+    if (!allFinite) {
+        cleanTimes.reserve(times.size());
+        cleanValues.reserve(values.size());
+        for (size_t i = 0; i < times.size(); ++i) {
+            if (std::isfinite(times[i]) && std::isfinite(values[i])) {
+                cleanTimes.push_back(times[i]);
+                cleanValues.push_back(values[i]);
+            }
+        }
+        if (cleanTimes.empty()) return;
+        tSrc = &cleanTimes;
+        vSrc = &cleanValues;
+    }
+
     if (!m_signals.contains(name)) {
-        QVector<double> tVec; tVec.reserve(times.size());
-        QVector<double> vVec; vVec.reserve(values.size());
-        for(double t : times) tVec.append(t);
-        for(double v : values) vVec.append(v);
+        QVector<double> tVec; tVec.reserve(static_cast<int>(tSrc->size()));
+        QVector<double> vVec; vVec.reserve(static_cast<int>(vSrc->size()));
+        for (double t : *tSrc) tVec.append(t);
+        for (double v : *vSrc) vVec.append(v);
         addSignal(name, tVec, vVec);
     } else {
         auto& sig = m_signals[name];
         // Efficient append
         const int oldSize = sig.time.size();
-        sig.time.resize(oldSize + times.size());
-        sig.values.resize(oldSize + values.size());
-        std::copy(times.begin(), times.end(), sig.time.begin() + oldSize);
-        std::copy(values.begin(), values.end(), sig.values.begin() + oldSize);
+        sig.time.resize(oldSize + static_cast<int>(tSrc->size()));
+        sig.values.resize(oldSize + static_cast<int>(vSrc->size()));
+        std::copy(tSrc->begin(), tSrc->end(), sig.time.begin() + oldSize);
+        std::copy(vSrc->begin(), vSrc->end(), sig.values.begin() + oldSize);
 
         if (m_windowTime > 0) {
-            const double cutoff = times.back() - m_windowTime;
+            const double cutoff = tSrc->back() - m_windowTime;
             auto it = std::lower_bound(sig.time.begin(), sig.time.end(), cutoff);
-            int removeCount = std::distance(sig.time.begin(), it);
+            int removeCount = static_cast<int>(std::distance(sig.time.begin(), it));
             if (removeCount > 0) {
                 sig.time.remove(0, removeCount);
-                sig.values.remove(0, removeCount);
+                sig.values.remove(0, std::min(removeCount, static_cast<int>(sig.values.size())));
+                if (!sig.phase.isEmpty()) {
+                    sig.phase.remove(0, std::min(removeCount, static_cast<int>(sig.phase.size())));
+                }
             }
         }
 
         if (sig.time.size() > m_maxDataSize) {
-            const int removeCount = sig.time.size() - m_maxDataSize;
+            const int removeCount = static_cast<int>(sig.time.size() - m_maxDataSize);
             sig.time.remove(0, removeCount);
-            sig.values.remove(0, removeCount);
+            sig.values.remove(0, std::min(removeCount, static_cast<int>(sig.values.size())));
+            if (!sig.phase.isEmpty()) {
+                sig.phase.remove(0, std::min(removeCount, static_cast<int>(sig.phase.size())));
+            }
         }
     }
     
@@ -1980,18 +2024,17 @@ void WaveformViewer::appendPoints(const QString& name, const std::vector<double>
     if (!pane) {
         pane = getPaneForType(sigMeta.type);
     }
+    if (!pane || !pane->chart) return;
     QLineSeries* lineSeries = nullptr;
-    if (pane && pane->chart) {
-        for (auto* s : pane->chart->series()) {
-            if (s->name() == name) {
-                lineSeries = qobject_cast<QLineSeries*>(s);
-                break;
-            }
+    for (auto* s : pane->chart->series()) {
+        if (s->name() == name) {
+            lineSeries = qobject_cast<QLineSeries*>(s);
+            break;
         }
     }
 
     if (lineSeries) {
-        const int batchSize = static_cast<int>(times.size());
+        const int batchSize = static_cast<int>(tSrc->size());
         const int maxBucketsInChart = 5000;
         double minVisibleY = 0.0;
         double maxVisibleY = 0.0;
@@ -2000,9 +2043,10 @@ void WaveformViewer::appendPoints(const QString& name, const std::vector<double>
         if (batchSize > 200) {
             // Use min/max buckets instead of stride sampling; simple strides can alias
             // PWM or clocked signals into a fake flat trace.
-            const QList<QPointF> decimatedPoints = buildMinMaxSeries(times, values, 400, m_acMode);
+            const QList<QPointF> decimatedPoints = buildMinMaxSeries(*tSrc, *vSrc, 400, m_acMode);
             for (const QPointF& point : decimatedPoints) {
                 const double y = point.y();
+                if (!std::isfinite(y)) continue;
                 if (!haveVisibleY) {
                     minVisibleY = maxVisibleY = y;
                     haveVisibleY = true;
@@ -2016,9 +2060,10 @@ void WaveformViewer::appendPoints(const QString& name, const std::vector<double>
             // Batch into a single append() call to avoid O(N) QtCharts repaint signals per batch.
             QList<QPointF> batchPoints;
             batchPoints.reserve(batchSize);
-            for (size_t i = 0; i < times.size(); ++i) {
-                const double y = m_acMode ? toDb(values[i]) : values[i];
-                batchPoints.append(QPointF(times[i], y));
+            for (size_t i = 0; i < tSrc->size(); ++i) {
+                const double y = m_acMode ? toDb((*vSrc)[i]) : (*vSrc)[i];
+                if (!std::isfinite(y)) continue;
+                batchPoints.append(QPointF((*tSrc)[i], y));
                 if (!haveVisibleY) {
                     minVisibleY = maxVisibleY = y;
                     haveVisibleY = true;
@@ -2027,17 +2072,19 @@ void WaveformViewer::appendPoints(const QString& name, const std::vector<double>
                     maxVisibleY = std::max(maxVisibleY, y);
                 }
             }
-            lineSeries->append(batchPoints);
+            if (!batchPoints.isEmpty()) lineSeries->append(batchPoints);
         }
 
         if (lineSeries->count() > maxBucketsInChart * 1.5) {
             QMetaObject::invokeMethod(this, "updatePlot", Qt::QueuedConnection, Q_ARG(bool, false));
         } else {
-            const double tLast = times.back();
-            if (m_windowTime > 0.0 && tLast > m_windowTime) {
-                pane->axisX->setRange(tLast - m_windowTime, tLast * 1.02);
-            } else if (tLast > pane->axisX->max()) {
-                pane->axisX->setMax(tLast * 1.05);
+            const double tLast = tSrc->back();
+            if (pane->axisX) {
+                if (m_windowTime > 0.0 && tLast > m_windowTime) {
+                    pane->axisX->setRange(tLast - m_windowTime, tLast * 1.02);
+                } else if (tLast > pane->axisX->max()) {
+                    pane->axisX->setMax(tLast * 1.05);
+                }
             }
             if (haveVisibleY) {
                 QValueAxis* targetAxisY = (pane->axisY2 && pane->axisY2->isVisible() &&
@@ -2587,12 +2634,12 @@ void WaveformViewer::updateCursors() {
                     m_statsLabel->setText(st);
                 }
                 if (m_measureDialog && m_measureDialog->isVisible()) {
-                    const double dtSigned = m_cursor2X - m_cursor1X;
-                    const QString slopeStr = (std::abs(dtSigned) > 1e-12)
-                        ? SiFormatter::format(dv / dtSigned, unit + "/s") : "---";
+                    const double dtSigned = x2Real - x1Real;
+                    const QString slopeStr = (std::abs(dtSigned) > 1e-30)
+                        ? SiFormatter::format(dv / dtSigned, unit + "/" + xUnit) : "---";
                     m_measureDialog->updateValues(sName,
-                        SiFormatter::format(m_cursor1X, xUnit), SiFormatter::format(v1, unit),
-                        SiFormatter::format(m_cursor2X, xUnit), SiFormatter::format(v2, unit),
+                        SiFormatter::format(x1Real, xUnit), SiFormatter::format(v1, unit),
+                        SiFormatter::format(x2Real, xUnit), SiFormatter::format(v2, unit),
                         SiFormatter::format(dtSigned, xUnit), SiFormatter::format(dv, unit),
                         freqStr, slopeStr
                     );
@@ -2612,8 +2659,9 @@ void WaveformViewer::updatePlot(bool autoScale) {
     if (m_blockUpdates) return;
     
     for (auto* pane : m_panes) {
+        if (!pane || !pane->chart) continue;
         pane->chart->removeAllSeries();
-        pane->view->setCursorPositions(m_cursor1X, 0, m_cursor2X, 0, nullptr);
+        if (pane->view) pane->view->setCursorPositions(m_cursor1X, 0, m_cursor2X, 0, nullptr);
     }
     
     if (m_signals.isEmpty()) return;
@@ -2658,11 +2706,23 @@ void WaveformViewer::updatePlot(bool autoScale) {
                 if (!pane) {
                     pane = getPaneForType(sig.type);
                 }
+                if (!pane) continue;
                 auto& stats = paneStats[pane];
                 paneSignalTypes[pane].insert(sig.type);
                 
-                double sMinX = *std::min_element(sig.time.begin(), sig.time.end());
-                double sMaxX = *std::max_element(sig.time.begin(), sig.time.end());
+                double sMinX = 1e30, sMaxX = -1e30;
+                bool hasFiniteX = false;
+                for (double t : sig.time) {
+                    if (!std::isfinite(t)) continue;
+                    if (!hasFiniteX) {
+                        sMinX = sMaxX = t;
+                        hasFiniteX = true;
+                    } else {
+                        sMinX = std::min(sMinX, t);
+                        sMaxX = std::max(sMaxX, t);
+                    }
+                }
+                if (!hasFiniteX) continue;
                 if (m_acMode) {
                     sMinX = std::log10(std::max(sMinX, 1e-12));
                     sMaxX = std::log10(std::max(sMaxX, 1e-12));
@@ -2675,7 +2735,9 @@ void WaveformViewer::updatePlot(bool autoScale) {
                 }
                 auto& tRange = stats.typeMinMax[sig.type];
                 for (double v : sig.values) {
+                    if (!std::isfinite(v)) continue;
                     double tv = m_acMode ? toDb(v) : v;
+                    if (!std::isfinite(tv)) continue;
                     stats.minY = std::min(stats.minY, tv);
                     stats.maxY = std::max(stats.maxY, tv);
                     tRange.first = std::min(tRange.first, tv);
@@ -2683,6 +2745,7 @@ void WaveformViewer::updatePlot(bool autoScale) {
                 }
                 if (m_acMode && !sig.phase.isEmpty() && sig.phase.size() == sig.time.size()) {
                     for (double ph : sig.phase) {
+                        if (!std::isfinite(ph)) continue;
                         stats.minPhase = std::min(stats.minPhase, ph);
                         stats.maxPhase = std::max(stats.maxPhase, ph);
                     }
@@ -3252,7 +3315,16 @@ void WaveformViewer::removePane(int index) {
     auto* p = m_panes.takeAt(index);
     if (p == m_focusedPane) m_focusedPane = nullptr;
 
+    for (auto it = m_signals.begin(); it != m_signals.end(); ++it) {
+        if (it.value().paneIndex == index) {
+            it.value().paneIndex = -1;
+        } else if (it.value().paneIndex > index) {
+            it.value().paneIndex -= 1;
+        }
+    }
+
     if (p->view) {
+        p->view->disconnect(this);
         p->view->hide();
         p->view->deleteLater();
     }
@@ -3455,12 +3527,16 @@ void WaveformViewer::exportSignalsCsv() {
     if (names.isEmpty()) return;
 
     QList<CsvSignal> exportList;
+    const QStringList availableKeys = m_signals.keys();
     for (const auto& n : names) {
-        const auto& sig = m_signals[n];
+        const QString key = findSignalKeyByAlias(availableKeys, n);
+        if (key.isEmpty()) continue;
+        auto it = m_signals.constFind(key);
+        if (it == m_signals.constEnd()) continue;
         CsvSignal csvSig;
-        csvSig.name = n;
-        csvSig.time = sig.time;
-        csvSig.values = sig.values;
+        csvSig.name = key;
+        csvSig.time = it.value().time;
+        csvSig.values = it.value().values;
         exportList.append(csvSig);
     }
 
@@ -3472,7 +3548,7 @@ void WaveformViewer::exportSignalsCsv() {
 void WaveformViewer::updateNodeItemStyle(QListWidgetItem* item) {
     if (!item) return;
     PCBTheme* theme = ThemeManager::theme();
-    bool isDark = theme && theme->type() == PCBTheme::Dark;
+    bool isDark = theme && theme->type() != PCBTheme::Light;
 
     if (item->checkState() == Qt::Checked) {
         item->setForeground(stableSignalColor(item->text()));
@@ -3485,7 +3561,7 @@ void WaveformViewer::updateNodeItemStyle(QListWidgetItem* item) {
 
 QColor WaveformViewer::stableSignalColor(const QString& name) {
     PCBTheme* theme = ThemeManager::theme();
-    const bool isDark = theme && theme->type() == PCBTheme::Dark;
+    const bool isDark = theme && theme->type() != PCBTheme::Light;
     // Keyed by name hash (not list row) so order changes can't recolor.
     static const QStringList darkPalette = { "#60a5fa", "#34d399", "#fbbf24", "#f87171", "#a78bfa", "#f472b6", "#2dd4bf", "#fb923c" };
     static const QStringList lightPalette = { "#1d4ed8", "#047857", "#b45309", "#b91c1c", "#6d28d9", "#be185d", "#0f766e", "#c2410c" };

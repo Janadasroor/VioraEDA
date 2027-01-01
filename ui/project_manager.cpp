@@ -1246,10 +1246,10 @@ void ProjectManager::saveWorkspace() {
     QString filePath = m_workspaceFilePath;
     if (filePath.isEmpty()) {
         filePath = QFileDialog::getSaveFileName(this, "Save Workspace",
-            QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/untitled.viospice-workspace",
+            QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/untitled.vioraeda-workspace",
             "VioraEDA Workspace (*.vioraeda-workspace)");
         if (filePath.isEmpty()) return;
-        if (!filePath.endsWith(".vioraeda-workspace")) {
+        if (!filePath.endsWith(".vioraeda-workspace", Qt::CaseInsensitive)) {
             filePath += ".vioraeda-workspace";
         }
     }
@@ -1265,15 +1265,23 @@ void ProjectManager::saveWorkspace() {
     root["settings"] = QJsonObject();
     
     QFile file(filePath);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-        file.close();
-        m_workspaceFilePath = filePath;
-        m_workspaceDirty = false;
-        RecentWorkspaces::instance().addWorkspace(filePath);
-        updateRecentProjectsMenu();
-        setWindowTitle("VioraEDA - " + QFileInfo(filePath).fileName());
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, "Save Workspace", "Failed to open workspace file for writing:\n" + file.errorString());
+        return;
     }
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (file.write(payload) != payload.size() || !file.flush()) {
+        const QString err = file.errorString();
+        file.close();
+        QMessageBox::warning(this, "Save Workspace", "Failed to write workspace file:\n" + err);
+        return;
+    }
+    file.close();
+    m_workspaceFilePath = filePath;
+    m_workspaceDirty = false;
+    RecentWorkspaces::instance().addWorkspace(filePath);
+    updateRecentProjectsMenu();
+    setWindowTitle("VioraEDA - " + QFileInfo(filePath).fileName());
 }
 
 void ProjectManager::loadWorkspace(const QString& path) {
@@ -1403,7 +1411,8 @@ void ProjectManager::dropEvent(QDropEvent* event) {
                     m_workspaceFolders.append(path);
                     m_workspaceDirty = true;
                 }
-            } else if (path.endsWith(".vioraeda-workspace", Qt::CaseInsensitive)) {
+            } else if (path.endsWith(".vioraeda-workspace", Qt::CaseInsensitive) ||
+                       path.endsWith(".viospice-workspace", Qt::CaseInsensitive)) {
                 loadWorkspace(path);
             }
         }
@@ -1748,7 +1757,7 @@ void ProjectManager::createMenuBar() {
     connect(openWorkspaceAction, &QAction::triggered, this, [this]() {
         QString path = QFileDialog::getOpenFileName(this, "Open Workspace",
             QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-            "VioraEDA Workspace (*.vioraeda-workspace)");
+            "VioraEDA Workspace (*.vioraeda-workspace *.viospice-workspace)");
         if (!path.isEmpty()) {
             loadWorkspace(path);
         }
@@ -1826,10 +1835,11 @@ void ProjectManager::createNewProject() {
 void ProjectManager::openExistingProject() {
     QString path = QFileDialog::getOpenFileName(this, "Open Folder or Workspace",
         QStandardPaths::writableLocation(QStandardPaths::HomeLocation),
-        "viospice Workspace (*.viospice-workspace);;All Files (*)");
+        "VioraEDA Workspace (*.vioraeda-workspace *.viospice-workspace);;All Files (*)");
     
     if (!path.isEmpty()) {
-        if (path.endsWith(".vioraeda-workspace", Qt::CaseInsensitive)) {
+        if (path.endsWith(".vioraeda-workspace", Qt::CaseInsensitive) ||
+            path.endsWith(".viospice-workspace", Qt::CaseInsensitive)) {
             loadWorkspace(path);
         } else {
             RecentProjects::instance().addProject(path);
@@ -1840,6 +1850,21 @@ void ProjectManager::openExistingProject() {
 }
 
 void ProjectManager::openProject(const QString& path) {
+    if (m_workspaceDirty && (!m_workspaceFilePath.isEmpty() || m_workspaceFolders.size() > 1)) {
+        const auto reply = QMessageBox::question(
+            this, "Unsaved Workspace",
+            "The current workspace has unsaved changes. Save before opening another project?",
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+            QMessageBox::Save);
+        if (reply == QMessageBox::Cancel) {
+            return;
+        }
+        if (reply == QMessageBox::Save) {
+            saveWorkspace();
+            if (m_workspaceDirty) return;
+        }
+    }
+
     QFileInfo info(path);
     QString dirPath;
 
@@ -1855,6 +1880,8 @@ void ProjectManager::openProject(const QString& path) {
     // Only show this folder in explorer (replace workspace)
     m_workspaceFolders.clear();
     m_workspaceFolders.append(dirPath);
+    m_workspaceFilePath.clear();
+    m_workspaceDirty = false;
     
     refreshProjectTree();
 }
@@ -2688,7 +2715,6 @@ void ProjectManager::refreshFeatureDependentUi() {
 
 void ProjectManager::launchSchematicEditor(const QString& projectPath) {
     QTimer::singleShot(100, this, [this, projectPath]() {
-        QCoreApplication::processEvents();
         SchematicEditor* editor = new SchematicEditor;
         editor->setAttribute(Qt::WA_DeleteOnClose);
 
@@ -2714,7 +2740,6 @@ void ProjectManager::launchSchematicEditor(const QString& projectPath) {
             editor->openFile(pFile);
         }
         editor->show();
-        QCoreApplication::processEvents();
     });
 }
 
