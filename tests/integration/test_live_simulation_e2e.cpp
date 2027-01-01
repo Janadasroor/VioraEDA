@@ -335,6 +335,171 @@ int main(int argc, char** argv) {
         }
     }
 
+    // 5. Deep Real-Time Stress Suite:
+    //    5A: Pause -> alter R1 while paused (must stay Halted) -> Resume -> verify V(2) shifts 5.0V -> 3.333V
+    //    5B: Dynamic addProbe / removeProbe / clearAllProbes mid-stream
+    //    5C: Rapid 5x Pause/Resume toggle while streaming
+    //    5D: Rapid 5x back-to-back parameter alter burst (1k->2k->3k->4k->500) -> V(2) settles to 6.667V
+    //    5E: Rapid 4x Stop -> Immediate Re-Run cycling with 5ms sliding window
+    {
+        QTemporaryDir tmpDir5;
+        QGraphicsScene rtScene5;
+        NetManager rtNetMgr5;
+        SimulationPanel panel5(&rtScene5, &rtNetMgr5, tmpDir5.path());
+        panel5.show();
+        pumpMs(80);
+        auto* viewer5 = panel5.findChild<WaveformViewer*>();
+        if (viewer5) viewer5->setWindowTime(0.005); // 5ms sliding window
+
+        double lastV2 = -1.0;
+        double lastTime = -1.0;
+        int batches5 = 0;
+        auto conn5 = QObject::connect(
+            &bridge, &SimManager::realTimeDataBatchReceived, &app,
+            [&](const std::vector<double>& times,
+                const std::vector<std::vector<double>>& values,
+                const QStringList& names) {
+                if (times.empty() || values.empty()) return;
+                ++batches5;
+                lastTime = times.back();
+                for (int i = 0; i < names.size(); ++i) {
+                    const QString n = names.at(i).trimmed().toLower();
+                    if ((n == "v(2)" || n == "2") && i < static_cast<int>(values.back().size())) {
+                        lastV2 = values.back()[static_cast<size_t>(i)];
+                        break;
+                    }
+                }
+            });
+
+        SimAnalysisConfig cfg5;
+        cfg5.type = SimAnalysisType::RealTime;
+        cfg5.tStep = 5e-6;
+        cfg5.tStop = 500e-3;
+        cfg5.rtMaxTime = 0.0; // unlimited (manual stop)
+        const QString net5 =
+            "RealTime stress E2E\n"
+            "V1 1 0 DC 10\n"
+            "R1 1 2 1k\n"
+            "R2 2 0 1k\n"
+            "C1 2 0 0.05u\n"
+            ".tran 5u 500m\n"
+            ".end\n";
+
+        panel5.addProbe("V(2)");
+        bridge.runNgspiceSimulation(net5, cfg5);
+        if (!waitState(sim, SimulationState::Running, 10000)) {
+            fprintf(stderr, "PHASE-5: failed to start RealTime stress run\n");
+            ok = false;
+        } else {
+            // 5A: Wait for steady ~5.0V, pause, alter R1=2k while paused, confirm still Halted, resume -> ~3.333V
+            waitUntil([&]() { return lastTime >= 0.001 && std::fabs(lastV2 - 5.0) < 0.2; }, 5000);
+            const double v5aBefore = lastV2;
+            bridge.pauseSimulation(true);
+            if (!waitState(sim, SimulationState::Halted, 5000)) {
+                fprintf(stderr, "PHASE-5A: failed to pause\n");
+                ok = false;
+            }
+            sim.queueParameterUpdate("R1", 2000.0);
+            pumpMs(250);
+            if (sim.state() != SimulationState::Halted) {
+                fprintf(stderr, "PHASE-5A: alter while paused resumed engine (state=%d)\n", static_cast<int>(sim.state()));
+                ok = false;
+            }
+            const int batchesWhilePausedStart = batches5;
+            pumpMs(150);
+            const int batchesWhilePausedDelta = batches5 - batchesWhilePausedStart;
+
+            bridge.pauseSimulation(false);
+            if (!waitState(sim, SimulationState::Running, 5000)) {
+                fprintf(stderr, "PHASE-5A: failed to resume after paused alter\n");
+                ok = false;
+            }
+            const double tResume = lastTime;
+            waitUntil([&]() { return lastTime >= tResume + 0.001 && std::fabs(lastV2 - 3.333) < 0.25; }, 5000);
+            const double v5aAfter = lastV2;
+            fprintf(stderr, "PHASE-5A: vBefore=%.3fV pausedDelta=%d vAfterResume=%.3fV\n",
+                    v5aBefore, batchesWhilePausedDelta, v5aAfter);
+            if (std::fabs(v5aBefore - 5.0) > 0.25 || std::fabs(v5aAfter - 3.333) > 0.25 || batchesWhilePausedDelta > 0) {
+                fprintf(stderr, "PHASE-5A: pause->alter->resume check failed\n");
+                ok = false;
+            }
+
+            // 5B: Dynamic addProbe / removeProbe / clearAllProbes mid-stream
+            panel5.addProbe("I(V1)");
+            pumpMs(120);
+            panel5.removeProbe("V(2)");
+            pumpMs(120);
+            panel5.clearAllProbes();
+            pumpMs(80);
+            panel5.addProbe("V(2)");
+            pumpMs(100);
+
+            // 5C: Rapid 5x Pause/Resume cycling
+            for (int c = 0; c < 5; ++c) {
+                bridge.pauseSimulation(true);
+                if (!waitState(sim, SimulationState::Halted, 5000)) {
+                    fprintf(stderr, "PHASE-5C: cycle %d pause failed\n", c);
+                    ok = false;
+                    break;
+                }
+                bridge.pauseSimulation(false);
+                if (!waitState(sim, SimulationState::Running, 5000)) {
+                    fprintf(stderr, "PHASE-5C: cycle %d resume failed\n", c);
+                    ok = false;
+                    break;
+                }
+                pumpMs(40);
+            }
+
+            // 5D: Rapid 5x back-to-back alter burst -> final R1=500 -> V(2) = 10 * 1k/(500+1k) = 6.667V
+            sim.queueParameterUpdate("R1", 1000.0);
+            sim.queueParameterUpdate("R1", 2000.0);
+            sim.queueParameterUpdate("R1", 3000.0);
+            sim.queueParameterUpdate("R1", 4000.0);
+            sim.queueParameterUpdate("R1", 500.0);
+            waitUntil([&]() { return std::fabs(lastV2 - 6.667) < 0.25; }, 5000);
+            fprintf(stderr, "PHASE-5D: burst final V(2)=%.3fV (want ~6.667V)\n", lastV2);
+            if (std::fabs(lastV2 - 6.667) > 0.25) {
+                fprintf(stderr, "PHASE-5D: rapid alter burst did not settle to 6.667V\n");
+                ok = false;
+            }
+
+            bridge.stopAll();
+            if (!waitUntil([&]() { return !bridge.isRunning(); }, 10000)) {
+                fprintf(stderr, "PHASE-5D: stopAll() timed out\n");
+                ok = false;
+            }
+
+            // 5E: Rapid 4x Stop -> Immediate Re-Run cycling
+            int cyclesOk = 0;
+            for (int r = 0; r < 4; ++r) {
+                batches5 = 0;
+                lastTime = -1.0;
+                bridge.runNgspiceSimulation(net5, cfg5);
+                if (!waitState(sim, SimulationState::Running, 5000)) {
+                    fprintf(stderr, "PHASE-5E: cycle %d failed to start\n", r);
+                    ok = false;
+                    break;
+                }
+                if (!waitUntil([&]() { return batches5 >= 2 && lastTime > 0.0; }, 5000)) {
+                    fprintf(stderr, "PHASE-5E: cycle %d received no live batches\n", r);
+                    ok = false;
+                    break;
+                }
+                bridge.stopAll();
+                if (!waitUntil([&]() { return !bridge.isRunning(); }, 5000)) {
+                    fprintf(stderr, "PHASE-5E: cycle %d stopAll failed\n", r);
+                    ok = false;
+                    break;
+                }
+                ++cyclesOk;
+            }
+            fprintf(stderr, "PHASE-5E: rapid stop/restart cyclesOk=%d/4\n", cyclesOk);
+            if (cyclesOk != 4) ok = false;
+        }
+        QObject::disconnect(conn5);
+    }
+
     if (errorSpy.count() > 0) {
         for (int i = 0; i < errorSpy.count(); ++i) {
             fprintf(stderr, "ERROR[%d]=%s\n", i, errorSpy.at(i).at(0).toString().toUtf8().constData());
