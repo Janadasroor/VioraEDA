@@ -119,7 +119,8 @@ void SymbolLibraryBrowserPanel::populateLibraryTree() {
         
         auto* libItem = new QTreeWidgetItem(m_libraryTree, {lib->name()});
         libItem->setIcon(0, getThemeIcon(":/icons/folder_closed.svg"));
-        libItem->setForeground(0, QBrush(QColor("#fbbf24"))); // Amber for user libs
+        const bool isLightTheme = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+        libItem->setForeground(0, QBrush(QColor(isLightTheme ? "#b45309" : "#fbbf24"))); // Amber for user libs
 
         for (const QString& cat : lib->categories()) {
             QList<SymbolDefinition*> syms = lib->symbolsInCategory(cat);
@@ -142,7 +143,8 @@ void SymbolLibraryBrowserPanel::populateLibraryTree() {
 
         auto* libItem = new QTreeWidgetItem(m_libraryTree, {lib->name() + " [Built-in]"});
         libItem->setIcon(0, getThemeIcon(":/icons/folder_closed.svg"));
-        libItem->setForeground(0, QBrush(QColor("#94a3b8"))); // Grey for built-ins
+        const bool isLightTheme = ThemeManager::theme() && ThemeManager::theme()->type() == PCBTheme::Light;
+        libItem->setForeground(0, QBrush(QColor(isLightTheme ? "#64748b" : "#94a3b8"))); // Grey for built-ins
 
         for (const QString& cat : lib->categories()) {
             QList<SymbolDefinition*> syms = lib->symbolsInCategory(cat);

@@ -1764,7 +1764,7 @@ void SymbolEditor::createToolBar() {
 
     m_leftToolbar = new QToolBar("Drawing Tools", this);
     m_leftToolbar->setOrientation(Qt::Vertical);
-    m_leftToolbar->setIconSize(QSize(17, 17));
+    m_leftToolbar->setIconSize(QSize(18, 18));
     m_leftToolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_leftToolbar->setMovable(false);
     m_leftToolbar->setObjectName("LeftToolBar");
@@ -2052,7 +2052,8 @@ void SymbolEditor::setupCanvasHud() {
     auto addHudBtn = [&](QAction* act) {
         auto* tb = new QToolButton(m_canvasHudAlign);
         tb->setDefaultAction(act);
-        tb->setIconSize(QSize(17, 17));
+        tb->setIconSize(QSize(16, 16));
+        tb->setFixedSize(28, 28);
         tb->setAutoRaise(true);
         tb->setCursor(Qt::PointingHandCursor);
         alignLay->addWidget(tb);
