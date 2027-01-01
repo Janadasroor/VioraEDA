@@ -194,6 +194,7 @@ bool renderSymbolToPng(const SymbolDefinition& inputSymbol, const QString& outPa
 
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
     
     // Scale and translate painter to center the symbol
     painter.scale(scale, scale);
@@ -291,19 +292,47 @@ bool renderSymbolToPng(const SymbolDefinition& inputSymbol, const QString& outPa
             if (prim.data.contains("color")) {
                 pen.setColor(parseColorOrDefault(prim.data, "color", bodyColor));
             }
+            if (prim.data.contains("style")) {
+                pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
+            }
+            if (prim.data.contains("strokeWidth")) {
+                pen.setWidthF(prim.data.value("strokeWidth").toDouble(1.5));
+            } else if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.5));
+            }
             painter.setPen(pen);
             const qreal w = prim.data.contains("width") ? prim.data["width"].toDouble() : prim.data["w"].toDouble();
             const qreal h = prim.data.contains("height") ? prim.data["height"].toDouble() : prim.data["h"].toDouble();
             QRectF r(prim.data["x"].toDouble(), prim.data["y"].toDouble(), w, h);
-            int startAngle = prim.data.value("startAngle").toInt(0);
-            int spanAngle = prim.data.value("spanAngle").toInt(5760);
-            painter.drawArc(r, startAngle, spanAngle);
+            int startAngle = prim.data.contains("startAngle") ? prim.data.value("startAngle").toInt(0)
+                                                             : prim.data.value("start").toInt(0);
+            int spanAngle = prim.data.contains("spanAngle") ? prim.data.value("spanAngle").toInt(5760)
+                                                            : prim.data.value("span").toInt(5760);
+            if (prim.data.value("fill").toBool(false)) {
+                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(36, 44, 58, 180))));
+                if (prim.data.value("pie").toBool(false)) {
+                    painter.drawPie(r, startAngle, spanAngle);
+                } else {
+                    painter.drawChord(r, startAngle, spanAngle);
+                }
+            } else {
+                painter.setBrush(Qt::NoBrush);
+                painter.drawArc(r, startAngle, spanAngle);
+            }
             break;
         }
         case SymbolPrimitive::Polygon: {
             QPen pen = linePen;
             if (prim.data.contains("color")) {
                 pen.setColor(parseColorOrDefault(prim.data, "color", bodyColor));
+            }
+            if (prim.data.contains("style")) {
+                pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
+            }
+            if (prim.data.contains("strokeWidth")) {
+                pen.setWidthF(prim.data.value("strokeWidth").toDouble(1.5));
+            } else if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.5));
             }
             painter.setPen(pen);
             if (prim.data.value("fill").toBool(false)) {
@@ -327,14 +356,57 @@ bool renderSymbolToPng(const SymbolDefinition& inputSymbol, const QString& outPa
         case SymbolPrimitive::Bezier: {
             QPen pen = linePen;
             pen.setColor(parseColorOrDefault(prim.data, "color", QColor(56, 189, 248)));
+            if (prim.data.contains("style")) {
+                pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
+            }
+            if (prim.data.contains("strokeWidth")) {
+                pen.setWidthF(prim.data.value("strokeWidth").toDouble(1.5));
+            } else if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.5));
+            }
             painter.setPen(pen);
-            painter.setBrush(Qt::NoBrush);
+            if (prim.data.value("fill").toBool(false)) {
+                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(56, 189, 248, 55))));
+            } else {
+                painter.setBrush(Qt::NoBrush);
+            }
             QPainterPath path(QPointF(prim.data.value("x1").toDouble(), prim.data.value("y1").toDouble()));
             path.cubicTo(
                 QPointF(prim.data.value("x2").toDouble(), prim.data.value("y2").toDouble()),
                 QPointF(prim.data.value("x3").toDouble(), prim.data.value("y3").toDouble()),
                 QPointF(prim.data.value("x4").toDouble(), prim.data.value("y4").toDouble()));
             painter.drawPath(path);
+            break;
+        }
+        case SymbolPrimitive::Image: {
+            QString b64 = prim.data.value("image").toString();
+            if (b64.isEmpty()) b64 = prim.data.value("base64").toString();
+            if (b64.isEmpty()) b64 = prim.data.value("data").toString();
+            const int commaIdx = b64.indexOf(QLatin1String("base64,"));
+            if (commaIdx >= 0) b64 = b64.mid(commaIdx + 7);
+            if (!b64.isEmpty()) {
+                QImage img;
+                if (img.loadFromData(QByteArray::fromBase64(b64.toUtf8()))) {
+                    const qreal w = prim.data.contains("w") ? prim.data["w"].toDouble() : prim.data["width"].toDouble();
+                    const qreal h = prim.data.contains("h") ? prim.data["h"].toDouble() : prim.data["height"].toDouble();
+                    if (w > 0.0 && h > 0.0) {
+                        QRectF dst(prim.data["x"].toDouble(), prim.data["y"].toDouble(), w, h);
+                        const qreal prevOpacity = painter.opacity();
+                        if (prim.data.contains("opacity")) {
+                            painter.setOpacity(qBound(0.0, prim.data.value("opacity").toDouble(1.0), 1.0));
+                        }
+                        painter.drawImage(dst, img);
+                        painter.setOpacity(prevOpacity);
+                        if (prim.data.contains("borderColor")) {
+                            QPen bp(parseColorOrDefault(prim.data, "borderColor", QColor(148, 163, 184)),
+                                    prim.data.value("strokeWidth").toDouble(0.8));
+                            painter.setPen(bp);
+                            painter.setBrush(Qt::NoBrush);
+                            painter.drawRect(dst);
+                        }
+                    }
+                }
+            }
             break;
         }
         case SymbolPrimitive::Text: {
@@ -2803,6 +2875,24 @@ public:
             }
             const QJsonObject obj = doc.object();
             sym = SymbolDefinition::fromJson(obj);
+
+            // Auto-encode external imageFile paths into embedded base64 for Image primitives
+            const QDir specDir = QFileInfo(specPath).absoluteDir();
+            for (SymbolPrimitive& prim : sym.primitives()) {
+                if (prim.type == SymbolPrimitive::Image &&
+                    prim.data.value("image").toString().isEmpty() &&
+                    prim.data.contains("imageFile")) {
+                    const QString rawPath = prim.data.value("imageFile").toString();
+                    const QString resolved = QFileInfo(rawPath).isAbsolute() ? rawPath : specDir.filePath(rawPath);
+                    QFile imgFile(resolved);
+                    if (imgFile.open(QIODevice::ReadOnly)) {
+                        prim.data["image"] = QString::fromLatin1(imgFile.readAll().toBase64());
+                        prim.data.remove("imageFile");
+                    } else {
+                        std::cerr << "Warning: Cannot read imageFile: " << resolved.toStdString() << std::endl;
+                    }
+                }
+            }
 
             // Expand declarative pinArrays via PinArrayDialog::generatePins
             if (obj.contains("pinArrays") && obj.value("pinArrays").isArray()) {

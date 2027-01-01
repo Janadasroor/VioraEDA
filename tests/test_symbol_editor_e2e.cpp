@@ -25,6 +25,8 @@
 
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QBuffer>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -531,7 +533,31 @@ void TestSymbolEditorE2E::testComplexMultiUnitBgaSymbolFullWorkflow() {
     bankD.pitch = 15.0; bankD.startX = 110.0; bankD.startY = -60.0; bankD.unit = 2;
     for (const auto& p : PinArrayDialog::generatePins(bankD)) soc.addPrimitive(p);
 
-    // Unit C Analog triangle polygon + circle + arc + text + E1..E6 pins
+    // Embedded PNG bitmap badge in Unit A + inductor/shield Arcs + chained Beziers
+    QImage badgeImg(16, 16, QImage::Format_ARGB32);
+    badgeImg.fill(QColor(14, 165, 233));
+    QByteArray badgeBytes;
+    QBuffer badgeBuf(&badgeBytes);
+    badgeBuf.open(QIODevice::WriteOnly);
+    QVERIFY(badgeImg.save(&badgeBuf, "PNG"));
+    const QString badgeB64 = QString::fromLatin1(badgeBytes.toBase64());
+
+    SymbolPrimitive imgPrim = SymbolPrimitive::createImage(badgeB64, QRectF(-20, -45, 40, 28));
+    imgPrim.setUnit(1);
+    imgPrim.setBodyStyle(1);
+    soc.addPrimitive(imgPrim);
+
+    SymbolPrimitive coilArc1 = SymbolPrimitive::createArc(QRectF(-24, 16, 16, 16), 0, 180 * 16);
+    coilArc1.setUnit(1);
+    coilArc1.setBodyStyle(1);
+    soc.addPrimitive(coilArc1);
+
+    SymbolPrimitive coilArc2 = SymbolPrimitive::createArc(QRectF(-8, 16, 16, 16), 0, 180 * 16);
+    coilArc2.setUnit(1);
+    coilArc2.setBodyStyle(1);
+    soc.addPrimitive(coilArc2);
+
+    // Unit C Analog triangle polygon + circle + arc + bezier + text + E1..E6 pins
     SymbolPrimitive tri = SymbolPrimitive::createPolygon({QPointF(-45, -45), QPointF(-45, 45), QPointF(45, 0)}, true);
     tri.setUnit(3);
     soc.addPrimitive(tri);
@@ -539,6 +565,10 @@ void TestSymbolEditorE2E::testComplexMultiUnitBgaSymbolFullWorkflow() {
     SymbolPrimitive circ = SymbolPrimitive::createCircle(QPointF(-20, 0), 8.0, false);
     circ.setUnit(3);
     soc.addPrimitive(circ);
+
+    SymbolPrimitive waveCurve = SymbolPrimitive::createBezier(QPointF(-35, 0), QPointF(-25, -18), QPointF(-10, 18), QPointF(0, 0));
+    waveCurve.setUnit(3);
+    soc.addPrimitive(waveCurve);
 
     SymbolPrimitive txt = SymbolPrimitive::createText("ADC/CMP", QPointF(-30, -55), 8.0);
     txt.setUnit(3);
@@ -607,6 +637,15 @@ void TestSymbolEditorE2E::testComplexMultiUnitBgaSymbolFullWorkflow() {
     QVERIFY(found->pinPrimitive("A1") != nullptr);
     QVERIFY(found->pinPrimitive("D8") != nullptr);
     QVERIFY(found->pinPrimitive("E6") != nullptr);
+    int reloadedImages = 0, reloadedArcs = 0, reloadedBeziers = 0;
+    for (const auto& pr : found->primitives()) {
+        if (pr.type == SymbolPrimitive::Image && !pr.data.value("image").toString().isEmpty()) ++reloadedImages;
+        if (pr.type == SymbolPrimitive::Arc) ++reloadedArcs;
+        if (pr.type == SymbolPrimitive::Bezier) ++reloadedBeziers;
+    }
+    QVERIFY(reloadedImages >= 1);
+    QVERIFY(reloadedArcs >= 2);
+    QVERIFY(reloadedBeziers >= 2);
 
     const QString kicadPath = tmp.filePath("VIORA_PMIC_MCU_BGA48.kicad_sym");
     QString exportErr;
