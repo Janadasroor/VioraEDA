@@ -795,8 +795,9 @@ static void ensureSpiceinitCodemodels() {
 #endif
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile f(path);
-    if (!f.open(QIODevice::ReadWrite | QIODevice::Append))
+    if (!f.open(QIODevice::ReadWrite))
         return;
+    f.seek(0);
     QString content = QString::fromUtf8(f.readAll());
     QString cm_dir = QString(VIOSPICE_CM_DIR);
     QStringList exts = { "analog", "digital", "spice2poly", "tlines", "xtradev", "xtraevt", "viospice" };
@@ -810,6 +811,7 @@ static void ensureSpiceinitCodemodels() {
     }
     if (toAppend.isEmpty())
         return;
+    f.seek(f.size());
     f.write(QString("\n* Auto-added by viospice\n%1\n").arg(toAppend.join("\n")).toUtf8());
 }
 
@@ -1367,9 +1369,9 @@ void SimManager::cleanupSimulation() {
         engine()->stopSimulation();
         SimControl* ctrl = m_control;
         m_control = nullptr;
-        // Delay deletion to ensure any pending signals/threads are done
-        QTimer::singleShot(200, [ctrl]() {
-            if (ctrl) delete ctrl;
+        // Bind timer to SimManager lifetime; clean up only after engine stops.
+        QTimer::singleShot(200, this, [ctrl]() {
+            delete ctrl;
         });
     }
     if (m_pendingStepRuns.isEmpty()) {

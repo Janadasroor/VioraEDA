@@ -246,6 +246,7 @@ private:
         double (*func)(double, const double*) = nullptr;
         std::unique_ptr<EvalNode> node;
         bool inUse = false;
+        uint64_t generation = 0;
     };
     Slot m_slots[kMaxNodes];
 

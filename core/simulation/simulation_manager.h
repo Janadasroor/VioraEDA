@@ -180,7 +180,7 @@ private:
     void setState(SimulationState newState);
     std::atomic<SimulationState> m_state{SimulationState::Idle};
 
-    bool m_isInitialized;
+    std::atomic<bool> m_isInitialized{false};
     std::atomic<bool> m_abiMismatch{false};
     std::atomic<bool> m_lastLoadFailed{false};
     std::atomic<bool> m_lastRunFailed{false};

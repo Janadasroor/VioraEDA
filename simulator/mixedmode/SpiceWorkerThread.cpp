@@ -116,11 +116,8 @@ void SpiceWorkerThread::resetRunState() {
 
 void SpiceWorkerThread::wallClockThrottle(double simulationTimeSeconds) {
     m_latestSimTime.store(simulationTimeSeconds);
-    const qint64 targetElapsedMs = static_cast<qint64>(simulationTimeSeconds * 1000.0);
-    const qint64 actualElapsedMs = QDateTime::currentMSecsSinceEpoch() - m_wallStartMs.load();
-    if (targetElapsedMs > actualElapsedMs) {
-        msleep(static_cast<unsigned long>(targetElapsedMs - actualElapsedMs));
-    }
+    // Avoid blocking msleep() inside shared solver C callbacks; throttling
+    // is handled outside the callback thread to prevent engine deadlocks.
 }
 
 void SpiceWorkerThread::flushDigitalStates() {
@@ -234,17 +231,18 @@ int SpiceWorkerThread::cbControlledExit(int, bool, bool, int, void* userData) {
 #ifdef HAVE_NGSPICE
 int SpiceWorkerThread::cbSendData(pvecvaluesall vecArray, int numStructs, int, void* userData) {
     auto* self = static_cast<SpiceWorkerThread*>(userData);
-    if (!self || !vecArray || numStructs <= 0) {
+    if (!self || !vecArray || !vecArray->vecsa || numStructs <= 0 || vecArray->veccount <= 0) {
         return 0;
     }
 
+    const int count = std::min(numStructs, vecArray->veccount);
     double simulationTime = 0.0;
     if (vecArray->vecsa[0]) {
         simulationTime = vecArray->vecsa[0]->creal;
     }
     self->wallClockThrottle(simulationTime);
 
-    for (int i = 1; i < numStructs; ++i) {
+    for (int i = 1; i < count; ++i) {
         const pvecvalues value = vecArray->vecsa[i];
         if (!value || !value->name) {
             continue;

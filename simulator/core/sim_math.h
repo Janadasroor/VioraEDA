@@ -29,6 +29,15 @@ public:
         size_t n = data.size();
         if (n <= 1) return data;
 
+        // Zero-pad to next power of 2 so Cooley-Tukey never drops trailing samples
+        if ((n & (n - 1)) != 0) {
+            size_t nextPow2 = 1;
+            while (nextPow2 < n) nextPow2 <<= 1;
+            std::vector<std::complex<double>> padded = data;
+            padded.resize(nextPow2, std::complex<double>(0.0, 0.0));
+            return fft(padded);
+        }
+
         std::vector<std::complex<double>> even(n / 2);
         std::vector<std::complex<double>> odd(n / 2);
         for (size_t i = 0; i < n / 2; ++i) {
@@ -72,9 +81,14 @@ public:
             else if (it == xEnd) result[i] = y[n - 1];
             else {
                 auto prev = std::prev(it);
-                double t = (tx - *prev) / (*it - *prev);
+                const double dx = *it - *prev;
                 size_t idx = std::distance(x.begin(), it);
-                result[i] = y[idx - 1] * (1.0 - t) + y[idx] * t;
+                if (dx == 0.0) {
+                    result[i] = y[idx];
+                } else {
+                    double t = (tx - *prev) / dx;
+                    result[i] = y[idx - 1] * (1.0 - t) + y[idx] * t;
+                }
             }
         }
         return result;

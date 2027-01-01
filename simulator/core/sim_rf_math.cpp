@@ -73,6 +73,8 @@ SMatrix2Port SimRFMath::StoY(const SMatrix2Port& s, double z0) {
     std::complex<double> i_s21 = -s[2];
     std::complex<double> i_s22 = 1.0 - s[3];
 
+    if (std::abs(z0) < 1e-18) return {0, 0, 0, 0};
+
     SMatrix2Port y;
     y[0] = (i_s11 * inv11 + i_s12 * inv21) / z0;
     y[1] = (i_s11 * inv12 + i_s12 * inv22) / z0;
@@ -113,11 +115,15 @@ SMatrix2Port SimRFMath::StoZ(const SMatrix2Port& s, double z0) {
 }
 
 std::complex<double> SimRFMath::impedanceToGamma(std::complex<double> z, double z0) {
-    return (z - z0) / (z + z0);
+    const std::complex<double> denom = z + z0;
+    if (std::abs(denom) < 1e-18) return std::complex<double>(0.0, 0.0);
+    return (z - z0) / denom;
 }
 
 std::complex<double> SimRFMath::gammaToImpedance(std::complex<double> gamma, double z0) {
-    return z0 * (1.0 + gamma) / (1.0 - gamma);
+    const std::complex<double> denom = 1.0 - gamma;
+    if (std::abs(denom) < 1e-18) return std::complex<double>(1e12, 0.0);
+    return z0 * (1.0 + gamma) / denom;
 }
 
 double SimRFMath::stabilityFactorK(const SMatrix2Port& s) {

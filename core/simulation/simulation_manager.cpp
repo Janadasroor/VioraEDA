@@ -18,6 +18,7 @@
 #include <QTemporaryFile>
 #include <QTextStream>
 #include <QMetaObject>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QElapsedTimer>
 #include <utility>
@@ -350,6 +351,7 @@ bool SimulationManager::verifyCosimAbiMatch(const QString& cmPath) {
     }
     auto* tag = reinterpret_cast<const char* (*)(void)>(dlsym(handle, "vio_cosim_abi_tag"));
     if (!tag) {
+        dlclose(handle);
         reportError(QString("%1 is missing the d_cosim ABI tag symbol. It was likely built from a "
                             "different VioMATRIXC tree than the linked libngspice engine, which causes "
                             "a crash during simulation. Rebuild digital.cm from the matching tree.")
@@ -357,13 +359,23 @@ bool SimulationManager::verifyCosimAbiMatch(const QString& cmPath) {
         return false;
     }
     const char* actual = tag();
-    if (strcmp(actual, kExpectedCosimAbiTag) != 0) {
+    if (!actual) {
+        dlclose(handle);
+        reportError(QString("%1 returned a null d_cosim ABI tag. Rebuild digital.cm from the matching tree.")
+                        .arg(cmPath));
+        return false;
+    }
+    const bool match = (strcmp(actual, kExpectedCosimAbiTag) == 0);
+    if (!match) {
+        const QString found = QString::fromLatin1(actual);
+        dlclose(handle);
         reportError(QString("%1 d_cosim ABI tag mismatch: expected \"%2\", found \"%3\". Rebuild digital.cm "
                             "from the same VioMATRIXC tree as the libngspice engine.")
-                        .arg(cmPath, QString::fromLatin1(kExpectedCosimAbiTag), QString::fromLatin1(actual)));
+                        .arg(cmPath, QString::fromLatin1(kExpectedCosimAbiTag), found));
         return false;
     }
     qDebug() << "[XSPICE] d_cosim ABI verified:" << actual;
+    dlclose(handle);
     return true;
 }
 
@@ -624,7 +636,7 @@ void SimulationManager::runSimulation(const QString& netlist, SimControl* contro
     int rc = SpiceBackend::instance().execute("bg_run");
 
     if (rc != 0 || m_lastLoadFailed) {
-        m_bufferTimer->stop();
+        if (m_bufferTimer) m_bufferTimer->stop();
         setState(SimulationState::Error);
         QString finalErr;
         { std::lock_guard<std::mutex> lock(m_logMutex); finalErr = m_lastErrorMessage.isEmpty() ? "Ngspice failed to start simulation." : m_lastErrorMessage; }
@@ -760,12 +772,11 @@ void SimulationManager::stopSimulation() {
         QString rawPath;
         {
             std::lock_guard<std::mutex> lock(m_netlistMutex);
-            if (m_currentNetlist.endsWith(".cir", Qt::CaseInsensitive)) {
-                rawPath = m_currentNetlist;
-                rawPath.replace(".cir", ".raw", Qt::CaseInsensitive);
-            } else if (!m_currentNetlist.isEmpty() && QFileInfo::exists(m_currentNetlist)) {
+            if (!m_currentNetlist.isEmpty() && QFileInfo::exists(m_currentNetlist)) {
                 QFileInfo fi(m_currentNetlist);
                 rawPath = fi.absolutePath() + "/" + fi.completeBaseName() + ".raw";
+            } else if (m_currentNetlist.endsWith(".cir", Qt::CaseInsensitive)) {
+                rawPath = m_currentNetlist.left(m_currentNetlist.size() - 4) + ".raw";
             } else {
                 rawPath = QDir::tempPath() + "/viospice.raw";
             }
@@ -884,12 +895,16 @@ QPair<QVector<double>, QVector<double>> SimulationManager::getVectorHistory(cons
                 }
             }
             if (vecIndex >= 0) {
+                const int knownScaleIdx = m_scaleVectorIndex.load();
+                const int bufIndex = (knownScaleIdx >= 0 && vecIndex > knownScaleIdx)
+                    ? (vecIndex - 1)
+                    : vecIndex;
                 time.reserve(m_simBuffer.size());
                 values.reserve(m_simBuffer.size());
                 for (const auto& dp : m_simBuffer) {
-                    if (vecIndex < static_cast<int>(dp.values.size())) {
+                    if (bufIndex >= 0 && bufIndex < static_cast<int>(dp.values.size())) {
                         time.append(dp.time);
-                        values.append(dp.values[vecIndex]);
+                        values.append(dp.values[bufIndex]);
                     }
                 }
                 if (!time.isEmpty()) return {time, values};
@@ -924,7 +939,9 @@ void SimulationManager::sendInternalCommand(const QString& command) {
     if (!m_isInitialized) return;
     if (command == "bg_halt") { 
         m_haltRequested = true; 
-        QMetaObject::invokeMethod(m_bufferTimer, "stop", Qt::QueuedConnection);
+        if (m_bufferTimer) {
+            QMetaObject::invokeMethod(m_bufferTimer, "stop", Qt::QueuedConnection);
+        }
     }
     else if (command == "bg_resume" || command == "resume") {
         // Issue 6: Clear stale m_stopRequested flag on resume
@@ -936,11 +953,12 @@ void SimulationManager::sendInternalCommand(const QString& command) {
         // run's generation so a stale start can't restart streaming after a
         // newer run stopped.
         { std::lock_guard<std::mutex> lock(m_controlMutex);
-          if (m_streamingControl) {
+          if (m_streamingControl && m_bufferTimer) {
               const quint64 gen = m_runGeneration.load();
-              QMetaObject::invokeMethod(m_bufferTimer, [this, gen]() {
-                  if (gen != m_runGeneration.load()) return; // superseded
-                  m_bufferTimer->start();
+              QPointer<QTimer> timer(m_bufferTimer);
+              QMetaObject::invokeMethod(m_bufferTimer, [this, timer, gen]() {
+                  if (!timer || gen != m_runGeneration.load()) return; // superseded
+                  timer->start();
               }, Qt::QueuedConnection);
           } }
     }
@@ -1307,12 +1325,11 @@ void SimulationManager::handleEngineStateChange(bool finished, int id) {
     QString rawPath;
     {
         std::lock_guard<std::mutex> lock(m_netlistMutex);
-        if (m_currentNetlist.endsWith(".cir", Qt::CaseInsensitive)) {
-            rawPath = m_currentNetlist;
-            rawPath.replace(".cir", ".raw", Qt::CaseInsensitive);
-        } else if (!m_currentNetlist.isEmpty() && QFileInfo::exists(m_currentNetlist)) {
+        if (!m_currentNetlist.isEmpty() && QFileInfo::exists(m_currentNetlist)) {
             QFileInfo fi(m_currentNetlist);
             rawPath = fi.absolutePath() + "/" + fi.completeBaseName() + ".raw";
+        } else if (m_currentNetlist.endsWith(".cir", Qt::CaseInsensitive)) {
+            rawPath = m_currentNetlist.left(m_currentNetlist.size() - 4) + ".raw";
         } else {
             // Default for temporary netlists
             rawPath = QDir::tempPath() + "/viospice.raw";
@@ -1388,11 +1405,12 @@ void SimulationManager::handleEngineStateChange(bool finished, int id) {
         // Callback thread: queue the start tagged with this run's generation
         // (see sendInternalCommand above for why it must not be bare).
         { std::lock_guard<std::mutex> lock(m_controlMutex);
-          if (m_streamingControl) {
+          if (m_streamingControl && m_bufferTimer) {
               const quint64 gen = m_runGeneration.load();
-              QMetaObject::invokeMethod(m_bufferTimer, [this, gen]() {
-                  if (gen != m_runGeneration.load()) return; // superseded
-                  m_bufferTimer->start();
+              QPointer<QTimer> timer(m_bufferTimer);
+              QMetaObject::invokeMethod(m_bufferTimer, [this, timer, gen]() {
+                  if (!timer || gen != m_runGeneration.load()) return; // superseded
+                  timer->start();
               }, Qt::QueuedConnection);
           } }
         m_haltRequested = false; 
@@ -1406,7 +1424,9 @@ void SimulationManager::handleEngineStateChange(bool finished, int id) {
 
 void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64 runGen) {
     if (runGen != m_runGeneration.load()) return; // superseded by a newer run
-    QMetaObject::invokeMethod(m_bufferTimer, "stop", Qt::QueuedConnection);
+    if (m_bufferTimer) {
+        QMetaObject::invokeMethod(m_bufferTimer, "stop", Qt::QueuedConnection);
+    }
     processBufferedData(runGen);
     m_stopRequested = false;
 
@@ -1475,7 +1495,9 @@ void SimulationManager::handleSimulationFinished(const QString& rawPath, quint64
                 postRunCmds = m_postRunCommands;
             }
             if (!isBogusConstantsPlot && vecInfo && vecInfo->v_length > 0) {
-                SpiceBackend::instance().execute("write " + rawPath);
+                QString quotedRaw = rawPath;
+                quotedRaw.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+                SpiceBackend::instance().execute(QStringLiteral("write '%1'").arg(quotedRaw));
                 bool exists = QFile::exists(rawPath);
                 qint64 size = exists ? QFileInfo(rawPath).size() : 0;
                 if (exists && size > 0) {

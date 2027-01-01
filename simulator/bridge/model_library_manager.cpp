@@ -211,21 +211,19 @@ const SimSubcircuit* ModelLibraryManager::findSubcircuit(const QString& name) co
 }
 
 const SimSubcircuit* ModelLibraryManager::findSubcircuitInFile(const QString& filePath, const QString& name) const {
-    static QHash<QString, SimNetlist> parseCache;
-    static QSet<QString> cachedPaths;
+    static QHash<QString, std::shared_ptr<SimNetlist>> parseCache;
     static QReadWriteLock cacheLock;
 
-    SimNetlist parsed;
-    bool haveCache = false;
+    std::shared_ptr<SimNetlist> parsed;
     {
         QReadLocker rl(&cacheLock);
-        if (cachedPaths.contains(filePath)) {
-            parsed = parseCache.value(filePath);
-            haveCache = true;
+        auto it = parseCache.constFind(filePath);
+        if (it != parseCache.constEnd()) {
+            parsed = it.value();
         }
     }
 
-    if (!haveCache) {
+    if (!parsed) {
         QFile file(filePath);
         if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return nullptr;
         const QString content = decodeSpiceTextInLibrary(file.readAll());
@@ -238,24 +236,26 @@ const SimSubcircuit* ModelLibraryManager::findSubcircuitInFile(const QString& fi
             return nullptr;
         }
 
-        SimNetlist tmp;
+        auto tmp = std::make_shared<SimNetlist>();
         SimModelParseOptions options;
         options.sourceName = filePath.toStdString();
         std::vector<SimParseDiagnostic> diagnostics;
-        if (!SimModelParser::parseLibrary(tmp, content.toStdString(), options, &diagnostics)) {
+        if (!SimModelParser::parseLibrary(*tmp, content.toStdString(), options, &diagnostics)) {
             return nullptr;
         }
         {
             QWriteLocker wl(&cacheLock);
-            if (!cachedPaths.contains(filePath)) {
+            auto it = parseCache.constFind(filePath);
+            if (it == parseCache.constEnd()) {
                 parseCache.insert(filePath, tmp);
-                cachedPaths.insert(filePath);
+                parsed = tmp;
+            } else {
+                parsed = it.value();
             }
-            parsed = tmp;
         }
     }
 
-    return parsed.findSubcircuit(name.toStdString());
+    return parsed ? parsed->findSubcircuit(name.toStdString()) : nullptr;
 }
 
 QString ModelLibraryManager::findLibraryPath(const QString& name) const {
@@ -436,7 +436,7 @@ void ModelLibraryManager::loadLibraryFile(const QString& path) {
                     }
                     QStringList paramList;
                     for (const auto& [k, v] : model.params) {
-                        paramList.append(QString::fromStdString(k));
+                        paramList.append(QString("%1=%2").arg(QString::fromStdString(k), QString::number(v, 'g', 12)));
                     }
                     info.params = paramList;
                     found = true;

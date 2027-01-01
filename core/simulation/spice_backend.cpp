@@ -51,7 +51,12 @@ int SpiceBackend::execute(const QString& command) {
 
     std::lock_guard<std::mutex> lock(m_mutex);
 #ifdef HAVE_NGSPICE
-    return ngSpice_Command(const_cast<char*>(command.toLatin1().constData()));
+    const int rc = ngSpice_Command(const_cast<char*>(command.toLatin1().constData()));
+    if (command.trimmed().compare(QStringLiteral("quit"), Qt::CaseInsensitive) == 0) {
+        m_initialized.store(false);
+        m_isPausedFn.store(nullptr);
+    }
+    return rc;
 #else
     return -1;
 #endif
