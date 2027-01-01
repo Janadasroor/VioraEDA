@@ -602,7 +602,7 @@ void SchematicEditor::onOpenSchematic() {
     
     QString filePath = QFileDialog::getOpenFileName(
         this, "Open Schematic", QString(),
-        "viospice Schematic (*.flxsch *.flux *.sch *.asc);;LTspice Schematic (*.asc);;FluxScript (*.flux);;KiCad Schematic (*.kicad_sch);;Altium Schematic (*.SchDoc);;All Files (*)"
+        "viospice Schematic (*.flxsch *.flux *.sch *.asc);;SPICE Schematic (*.asc);;FluxScript (*.flux);;KiCad Schematic (*.kicad_sch);;Altium Schematic (*.SchDoc);;All Files (*)"
     );
     if (filePath.isEmpty()) return;
     m_navigationStack.clear();
@@ -626,9 +626,9 @@ void SchematicEditor::onImportAscFile() {
 
     const QString filePath = QFileDialog::getOpenFileName(
         this,
-        "Import LTspice ASC",
+        "Import SPICE ASCII (.asc)",
         QString(),
-        "LTspice Schematic (*.asc);;All Files (*)"
+        "SPICE Schematic (*.asc);;All Files (*)"
     );
     if (filePath.isEmpty()) return;
 
@@ -1874,7 +1874,7 @@ void SchematicEditor::onPlaceSymbolInSchematic(const SymbolDefinition& symbol) {
 
 /**
  * @brief Analyse selected (or all) GenericComponentItem instances on the
- *        canvas and build a default SymbolDefinition with an LTspice-style
+ *        canvas and build a default SymbolDefinition with an SPICE-style
  *        IC body: input pins on the left, output pins on the right.
  *
  *        If the canvas contains no components, a generic 4-pin stub is

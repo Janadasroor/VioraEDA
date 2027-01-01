@@ -2107,7 +2107,7 @@ public:
 class SymbolImportCommand : public CLICommand {
 public:
     QString name() const override { return "symbol-import"; }
-    QString description() const override { return "Import KiCad (.kicad_sym) or LTspice (.asy) symbols."; }
+    QString description() const override { return "Import KiCad (.kicad_sym) or Legacy SPICE (.asy) symbols."; }
     void setupParser(QCommandLineParser& parser) override {
         parser.addOption(QCommandLineOption("symbol-name", "Symbol name (for KiCad .kicad_sym import)", "symname"));
     }
@@ -2139,7 +2139,7 @@ public:
             auto result = LtspiceSymbolImporter::importSymbolDetailed(inPath);
             if (!result.success || !result.symbol.isValid()) {
                 const QString msg = result.errorMessage.isEmpty()
-                                        ? "Failed to import LTspice symbol."
+                                        ? "Failed to import SPICE Symbol."
                                         : result.errorMessage;
                 std::cerr << "Error: " << msg.toStdString() << std::endl;
                 return 1;

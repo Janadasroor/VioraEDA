@@ -783,7 +783,7 @@ void SymbolWizardPanel::setupUI() {
     importBtn->setCursor(Qt::PointingHandCursor);
     connect(importBtn, &QPushButton::clicked, this, &SymbolWizardPanel::importKicadSymbolRequested);
 
-    auto* importLtBtn = new QPushButton("LTspice .asy", actCard);
+    auto* importLtBtn = new QPushButton("SPICE .asy", actCard);
     importLtBtn->setCursor(Qt::PointingHandCursor);
     connect(importLtBtn, &QPushButton::clicked, this, &SymbolWizardPanel::importLtspiceSymbolRequested);
 

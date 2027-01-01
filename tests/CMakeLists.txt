@@ -56,6 +56,14 @@ if(VIOSPICE_ENABLE_TESTS)
         SOURCES test_viora_libs_simulation.cpp test_viora_libs_simulation.h
         LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
+    vioraeda_add_test(unit_audit_p0_regressions
+        SOURCES unit/test_audit_p0_regressions.cpp
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
+    )
+    set_tests_properties(unit_audit_p0_regressions PROPERTIES
+        LABELS "fast;unit;regression"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    )
 endif()
 
 # CLI-based regression tests (no Python needed)
@@ -91,8 +99,8 @@ if(VIOSPICE_ENABLE_TESTS AND BUILD_VIOSPICE_CLI)
     )
 endif()
 
-# Python-dependent test suites
-if(VIOSPICE_ENABLE_TESTS AND VIOSPICE_ENABLE_PYTHON)
+# C++ unit, integration, and regression test suites (do not require Python)
+if(VIOSPICE_ENABLE_TESTS)
     add_subdirectory(unit/ux)
     add_subdirectory(unit/parser)
     add_subdirectory(integration)

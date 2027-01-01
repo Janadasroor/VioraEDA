@@ -3800,7 +3800,7 @@ void SymbolEditor::onImportKicadSymbol() {
 }
 
 void SymbolEditor::onImportLtspiceSymbol() {
-    const QString path = runThemedOpenFileDialog(this, "Import LTspice Symbol", "LTspice Symbols (*.asy)");
+    const QString path = runThemedOpenFileDialog(this, "Import SPICE Symbol", "SPICE Symbols (*.asy)");
     if (path.isEmpty()) return;
     importLtspiceSymbol(path);
 }
@@ -4601,7 +4601,7 @@ bool SymbolEditor::importLtspiceSymbol(const QString& path) {
     auto result = LtspiceSymbolImporter::importSymbolDetailed(path);
     if (!result.success || !result.symbol.isValid()) {
         const QString msg = result.errorMessage.isEmpty()
-                                ? "Failed to import LTspice symbol."
+                                ? "Failed to import SPICE Symbol."
                                 : result.errorMessage;
         QMessageBox::critical(this, "Import Error", msg);
         return false;

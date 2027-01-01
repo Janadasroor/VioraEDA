@@ -175,8 +175,8 @@ QList<PassivePartEntry> parseStandardRes(const QByteArray& raw) {
         mpnCode.replace('-', 'm');
         mpnCode.replace('+', '_');
         e.mpn = "R_STD_" + mpnCode.toUpper();
-        e.manufacturer = "LTspice Standard";
-        e.description = "LTspice standard resistor";
+        e.manufacturer = "Legacy SPICE Standard";
+        e.description = "Legacy SPICE Standard resistor";
         out.append(e);
     }
     return out;
@@ -232,7 +232,7 @@ QList<PassivePartEntry> parseStandardInd(const QByteArray& raw) {
         e.mpn = t;
         e.manufacturer = vendor;
         e.value = indValueFromMpn(t);
-        e.description = "LTspice standard inductor";
+        e.description = "Legacy SPICE Standard inductor";
         out.append(e);
     }
     return out;
@@ -405,7 +405,7 @@ bool importStandardPassiveModelFile(QWidget* parent,
                           .arg(readableTypeName)
                           .arg(modelLines);
         if (isLtspiceComponentDb) {
-            msg += "\n\nNote: LTspice standard.res/standard.cap/standard.ind are component database files, "
+            msg += "\n\nNote: Legacy SPICE Standard.res/standard.cap/standard.ind are component database files, "
                    "not SPICE .model libraries.\n"
                    "Choose a SPICE model text file (e.g. .lib/.mod/.inc) that contains .model lines.";
         }
@@ -836,7 +836,7 @@ QWidget* ProjectManager::createLauncherArea() {
         m_importGrid->setContentsMargins(0, 6, 0, 6);
         m_importGrid->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 
-        addImport("LTspice Batch Import",  "Import LTspice .asy symbols to .viosym",
+        addImport("Legacy SPICE Batch Import",  "Import SPICE .asy symbols to .viosym",
                   ":/icons/toolbar_file.png",    QColor("#f59e0b"), &ProjectManager::importLtspiceBatch);
         addImport("Diode/JFET Import",     "Import LTspice .dio/.jft model libraries",
                   ":/icons/toolbar_netlist.png", QColor("#06b6d4"), &ProjectManager::importLtspiceDiodeModels);
@@ -846,11 +846,11 @@ QWidget* ProjectManager::createLauncherArea() {
                   ":/icons/toolbar_netlist.png", QColor("#ec4899"), &ProjectManager::importLtspiceBjtModels);
         addImport("MOS Model Import",      "Import LTspice .mos libraries (NMOS/PMOS)",
                   ":/icons/toolbar_netlist.png", QColor("#a855f7"), &ProjectManager::importLtspiceMosModels);
-        addImport("Resistor Model Import", "Import LTspice standard.res resistor models",
+        addImport("Resistor Model Import", "Import Legacy SPICE Standard.res resistor models",
                   ":/icons/toolbar_netlist.png", QColor("#ef4444"), &ProjectManager::importLtspiceResistorModels);
-        addImport("Capacitor Model Import","Import LTspice standard.cap capacitor models",
+        addImport("Capacitor Model Import","Import Legacy SPICE Standard.cap capacitor models",
                   ":/icons/toolbar_netlist.png", QColor("#f97316"), &ProjectManager::importLtspiceCapacitorModels);
-        addImport("Inductor Model Import", "Import LTspice standard.ind inductor models",
+        addImport("Inductor Model Import", "Import Legacy SPICE Standard.ind inductor models",
                   ":/icons/toolbar_netlist.png", QColor("#84cc16"), &ProjectManager::importLtspiceInductorModels);
         addImport("Import Standard Passives","Import standard.res, .cap, and .ind in one run",
                   ":/icons/toolbar_netlist.png", QColor("#14b8a6"), &ProjectManager::importLtspiceStandardPassiveModels);
@@ -1790,7 +1790,7 @@ void ProjectManager::createMenuBar() {
     toolsMenu->addAction("🐍 Python Console", QKeySequence("Ctrl+Shift+P"), this, &ProjectManager::showPythonConsole);
     toolsMenu->addSeparator();
     QMenu* importersMenu = toolsMenu->addMenu("Importers");
-    importersMenu->addAction("LTspice Batch Symbols...", QKeySequence(), this, &ProjectManager::importLtspiceBatch);
+    importersMenu->addAction("Legacy SPICE Batch Symbols...", QKeySequence(), this, &ProjectManager::importLtspiceBatch);
     importersMenu->addAction("Diode/JFET Models...", QKeySequence(), this, &ProjectManager::importLtspiceDiodeModels);
     importersMenu->addAction("JFET Models...", QKeySequence(), this, &ProjectManager::importLtspiceJfetModels);
     importersMenu->addAction("BJT Models...", QKeySequence(), this, &ProjectManager::importLtspiceBjtModels);
@@ -2069,7 +2069,7 @@ void ProjectManager::openSpiceModelManager() {
 
 void ProjectManager::importLtspiceBatch() {
     const QString defaultSrc = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/ltspice/sym";
-    QString srcDir = QFileDialog::getExistingDirectory(this, "Select LTspice Symbol Folder", defaultSrc);
+    QString srcDir = QFileDialog::getExistingDirectory(this, "Select SPICE Symbol Folder", defaultSrc);
     if (srcDir.isEmpty()) return;
 
     const QString defaultDst = QDir::homePath() + "/ViospiceLib/sym/LTspice";
@@ -2082,7 +2082,7 @@ void ProjectManager::importLtspiceBatch() {
     int total = 0;
     int imported = 0;
 
-    QProgressDialog progress("Importing LTspice symbols...", "Cancel", 0, 0, this);
+    QProgressDialog progress("Importing SPICE Symbols...", "Cancel", 0, 0, this);
     progress.setWindowModality(Qt::ApplicationModal);
     progress.setMinimumDuration(300);
     progress.show();
@@ -2193,12 +2193,12 @@ void ProjectManager::importLtspiceBatch() {
         if (failures.size() > shown) msg += " - ...\n";
     }
 
-    QMessageBox::information(this, "LTspice Import", msg);
+    QMessageBox::information(this, "Legacy SPICE Import", msg);
 }
 
 void ProjectManager::importLtspiceDiodeModels() {
     const QString defaultSrc = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/ltspice/cmp";
-    QString srcFile = QFileDialog::getOpenFileName(this, "Select LTspice Diode/JFET Model File", defaultSrc, "LTspice Model Files (*.dio *.jft *.lib);;All Files (*)");
+    QString srcFile = QFileDialog::getOpenFileName(this, "Select Legacy SPICE Diode/JFET Model File", defaultSrc, "Legacy SPICE Model Files (*.dio *.jft *.lib);;All Files (*)");
     if (srcFile.isEmpty()) return;
 
     const QString defaultDst = QDir::homePath() + "/ViospiceLib/lib";
@@ -2320,7 +2320,7 @@ void ProjectManager::importLtspiceDiodeModels() {
 
 void ProjectManager::importLtspiceJfetModels() {
     const QString defaultSrc = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/ltspice/cmp";
-    QString srcFile = QFileDialog::getOpenFileName(this, "Select LTspice JFET Model File", defaultSrc, "LTspice Model Files (*.jft *.lib);;All Files (*)");
+    QString srcFile = QFileDialog::getOpenFileName(this, "Select Legacy SPICE JFET Model File", defaultSrc, "Legacy SPICE Model Files (*.jft *.lib);;All Files (*)");
     if (srcFile.isEmpty()) return;
 
     const QString defaultDst = QDir::homePath() + "/ViospiceLib/lib";
@@ -2417,7 +2417,7 @@ void ProjectManager::importLtspiceJfetModels() {
 
 void ProjectManager::importLtspiceBjtModels() {
     const QString defaultSrc = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/ltspice/cmp";
-    QString srcFile = QFileDialog::getOpenFileName(this, "Select LTspice BJT Model File", defaultSrc, "LTspice Model Files (*.bjt *.lib);;All Files (*)");
+    QString srcFile = QFileDialog::getOpenFileName(this, "Select Legacy SPICE BJT Model File", defaultSrc, "Legacy SPICE Model Files (*.bjt *.lib);;All Files (*)");
     if (srcFile.isEmpty()) return;
 
     const QString defaultDst = QDir::homePath() + "/ViospiceLib/lib";
@@ -2513,7 +2513,7 @@ void ProjectManager::importLtspiceBjtModels() {
 
 void ProjectManager::importLtspiceMosModels() {
     const QString defaultSrc = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/ltspice/cmp";
-    QString srcFile = QFileDialog::getOpenFileName(this, "Select LTspice MOS Model File", defaultSrc, "LTspice Model Files (*.mos *.lib);;All Files (*)");
+    QString srcFile = QFileDialog::getOpenFileName(this, "Select Legacy SPICE MOS Model File", defaultSrc, "Legacy SPICE Model Files (*.mos *.lib);;All Files (*)");
     if (srcFile.isEmpty()) return;
 
     const QString defaultDst = QDir::homePath() + "/ViospiceLib/lib";
@@ -2618,9 +2618,9 @@ void ProjectManager::importLtspiceResistorModels() {
     const QString defaultSrc = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/ltspice/cmp";
     const QString srcFile = QFileDialog::getOpenFileName(
         this,
-        "Select LTspice Resistor Model File",
+        "Select Legacy SPICE Resistor Model File",
         defaultSrc,
-        "LTspice Resistor Models (*.res *.lib *.mod *.inc);;All Files (*)");
+        "Legacy SPICE Resistor Models (*.res *.lib *.mod *.inc);;All Files (*)");
     if (srcFile.isEmpty()) return;
 
     importStandardPassiveModelFile(this,
@@ -2635,9 +2635,9 @@ void ProjectManager::importLtspiceCapacitorModels() {
     const QString defaultSrc = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/ltspice/cmp";
     const QString srcFile = QFileDialog::getOpenFileName(
         this,
-        "Select LTspice Capacitor Model File",
+        "Select Legacy SPICE Capacitor Model File",
         defaultSrc,
-        "LTspice Capacitor Models (*.cap *.lib *.mod *.inc);;All Files (*)");
+        "Legacy SPICE Capacitor Models (*.cap *.lib *.mod *.inc);;All Files (*)");
     if (srcFile.isEmpty()) return;
 
     importStandardPassiveModelFile(this,
@@ -2652,9 +2652,9 @@ void ProjectManager::importLtspiceInductorModels() {
     const QString defaultSrc = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/ltspice/cmp";
     const QString srcFile = QFileDialog::getOpenFileName(
         this,
-        "Select LTspice Inductor Model File",
+        "Select Legacy SPICE Inductor Model File",
         defaultSrc,
-        "LTspice Inductor Models (*.ind *.lib *.mod *.inc);;All Files (*)");
+        "Legacy SPICE Inductor Models (*.ind *.lib *.mod *.inc);;All Files (*)");
     if (srcFile.isEmpty()) return;
 
     importStandardPassiveModelFile(this,

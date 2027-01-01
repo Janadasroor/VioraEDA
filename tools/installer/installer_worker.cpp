@@ -818,13 +818,24 @@ bool InstallerWorker::createLinuxShortcuts() {
             QString dst = iconsBase + "/" + rel;
             QDir().mkpath(QFileInfo(dst).absolutePath());
             QFile::remove(dst);
-            QFile::copy(it.filePath(), dst);
+            if (!QFile::copy(it.filePath(), dst)) {
+                qWarning() << "Failed to copy icon" << it.filePath() << "to" << dst;
+            }
         }
     }
 
+    auto runHelperIfFound = [](const QString& exe, const QStringList& args) {
+        const QString resolved = QStandardPaths::findExecutable(exe);
+        if (resolved.isEmpty()) return;
+        const int rc = QProcess::execute(resolved, args);
+        if (rc != 0) {
+            qWarning() << exe << "exited with status" << rc;
+        }
+    };
+
     // Update caches
-    QProcess::execute("update-desktop-database", {desktopDir});
-    QProcess::execute("gtk-update-icon-cache", {"-f", "-t", iconsBase});
+    runHelperIfFound("update-desktop-database", {desktopDir});
+    runHelperIfFound("gtk-update-icon-cache", {"-f", "-t", iconsBase});
     return true;
 }
 
@@ -845,21 +856,32 @@ bool InstallerWorker::removeLinuxShortcuts() {
         QFile::remove(iconsBase + "/" + s + "/apps/vioraeda.svg");
     }
 
-    QProcess::execute("update-desktop-database", {desktopDir});
+    const QString updateDesktop = QStandardPaths::findExecutable("update-desktop-database");
+    if (!updateDesktop.isEmpty()) {
+        const int rc = QProcess::execute(updateDesktop, {desktopDir});
+        if (rc != 0) qWarning() << "update-desktop-database exited with status" << rc;
+    }
     return true;
 }
 
 bool InstallerWorker::registerLinuxFileAssociations() {
     bool isRoot = (geteuid() == 0);
     QString mimeDir = isRoot ? "/usr/share/mime/packages" : (QDir::homePath() + "/.local/share/mime/packages");
-    QDir().mkpath(mimeDir);
+    if (!QDir().mkpath(mimeDir)) return false;
 
     QString srcMime = m_config.installDir + "/resources/installer/linux/vioraeda-mime.xml";
     QString dstMime = mimeDir + "/vioraeda-mime.xml";
     if (QFile::exists(srcMime)) {
         QFile::remove(dstMime);
-        QFile::copy(srcMime, dstMime);
-        QProcess::execute("update-mime-database", {QFileInfo(mimeDir).absolutePath()});
+        if (!QFile::copy(srcMime, dstMime)) {
+            qWarning() << "Failed to copy MIME file" << srcMime << "to" << dstMime;
+            return false;
+        }
+        const QString updateMime = QStandardPaths::findExecutable("update-mime-database");
+        if (!updateMime.isEmpty()) {
+            const int rc = QProcess::execute(updateMime, {QFileInfo(mimeDir).absolutePath()});
+            if (rc != 0) qWarning() << "update-mime-database exited with status" << rc;
+        }
     }
     return true;
 }
@@ -868,14 +890,18 @@ bool InstallerWorker::unregisterLinuxFileAssociations() {
     bool isRoot = (geteuid() == 0);
     QString mimeDir = isRoot ? "/usr/share/mime/packages" : (QDir::homePath() + "/.local/share/mime/packages");
     QFile::remove(mimeDir + "/vioraeda-mime.xml");
-    QProcess::execute("update-mime-database", {QFileInfo(mimeDir).absolutePath()});
+    const QString updateMime = QStandardPaths::findExecutable("update-mime-database");
+    if (!updateMime.isEmpty()) {
+        const int rc = QProcess::execute(updateMime, {QFileInfo(mimeDir).absolutePath()});
+        if (rc != 0) qWarning() << "update-mime-database exited with status" << rc;
+    }
     return true;
 }
 
 bool InstallerWorker::updateLinuxPathEnvironment() {
     bool isRoot = (geteuid() == 0);
     QString binDir = isRoot ? "/usr/local/bin" : (QDir::homePath() + "/.local/bin");
-    QDir().mkpath(binDir);
+    if (!QDir().mkpath(binDir)) return false;
 
     QString installBin = m_config.installDir + "/bin";
     const QStringList tools = {"VioraEDA", "viora", "vioavr"};
@@ -884,7 +910,9 @@ bool InstallerWorker::updateLinuxPathEnvironment() {
         QString dst = binDir + "/" + t;
         if (QFile::exists(src)) {
             QFile::remove(dst);
-            QFile::link(src, dst);
+            if (!QFile::link(src, dst)) {
+                qWarning() << "Failed to symlink" << src << "to" << dst;
+            }
         }
     }
     return true;

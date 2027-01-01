@@ -126,6 +126,15 @@ void SmartPropertiesDialog::createFieldWidget(const PropertyField& field, QFormL
         case PropertyField::Choice: {
             auto* combo = new QComboBox();
             combo->addItems(field.choices);
+            if (field.defaultValue.isValid()) {
+                if (field.defaultValue.typeId() == QMetaType::QString) {
+                    int idx = combo->findText(field.defaultValue.toString());
+                    if (idx >= 0) combo->setCurrentIndex(idx);
+                } else {
+                    int idx = field.defaultValue.toInt();
+                    if (idx >= 0 && idx < combo->count()) combo->setCurrentIndex(idx);
+                }
+            }
             widget = combo;
             break;
         }

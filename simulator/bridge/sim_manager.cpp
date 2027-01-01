@@ -99,13 +99,13 @@ QString enrichNgspiceFailureMessage(const QString& baseMessage, const QStringLis
         joined.contains("unable to find definition of model", Qt::CaseInsensitive) &&
         joined.contains(QRegularExpression("\\bota\\b", QRegularExpression::CaseInsensitiveOption));
     if (sawOtaFailure) {
-        hints << "This library uses LTspice's built-in OTA A-device syntax. Your ngspice build includes XSPICE code models, but the ngspice source tree does not provide an OTA code model, so these macromodels cannot run without translation.";
+        hints << "This library uses legacy SPICE built-in OTA A-device syntax. Your ngspice build includes XSPICE code models, but the ngspice source tree does not provide an OTA code model, so these macromodels cannot run without translation.";
     }
 
     if (joined.contains("no such function 'uplim'", Qt::CaseInsensitive) ||
         joined.contains("no such function 'dnlim'", Qt::CaseInsensitive) ||
         joined.contains("can't find model 'noiseless'", Qt::CaseInsensitive)) {
-        hints << "The failing library still contains LTspice-specific syntax such as uplim/dnlim or noiseless. Import and run the model through VioSpice's sanitized include path rather than including the raw LTspice file directly.";
+        hints << "The failing library still contains legacy SPICE-specific syntax such as uplim/dnlim or noiseless. Import and run the model through VioSpice's sanitized include path rather than including the raw LTspice file directly.";
     }
 
     if (!hints.isEmpty()) {
@@ -127,7 +127,7 @@ QString detectUnsupportedOtaModelUsage(const QString& netlistText) {
     };
 
     if (hasUnsupportedOta(netlistText)) {
-        return QStringLiteral("The generated netlist uses LTspice OTA A-device syntax, which this ngspice backend does not support directly.");
+        return QStringLiteral("The generated netlist uses legacy SPICE OTA A-device syntax, which this ngspice backend does not support directly.");
     }
 
     QSet<QString> scanned;
@@ -148,7 +148,7 @@ QString detectUnsupportedOtaModelUsage(const QString& netlistText) {
         file.close();
 
         if (hasUnsupportedOta(content)) {
-            return QString("The included model library %1 uses LTspice OTA A-device syntax, which this ngspice backend does not support directly. Import it through a translated model path or use a non-OTA variant.")
+            return QString("The included model library %1 uses legacy SPICE OTA A-device syntax, which this ngspice backend does not support directly. Import it through a translated model path or use a non-OTA variant.")
                 .arg(includePath);
         }
     }
