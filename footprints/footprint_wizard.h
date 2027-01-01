@@ -49,6 +49,7 @@ private:
     static Flux::Model::FootprintDefinition generateTO(const WizardParams& p);
 
     static void addSilkscreenOutline(Flux::Model::FootprintDefinition& fp, QRectF rect, double lineWidth = 0.15);
+    static void addFabricationOutline(Flux::Model::FootprintDefinition& fp, QRectF rect, double lineWidth = 0.1);
     static void addCourtyard(Flux::Model::FootprintDefinition& fp, QRectF rect, double lineWidth = 0.05);
     static void addReferenceText(Flux::Model::FootprintDefinition& fp, const QString& refDes, QPointF pos, double height = 1.0);
     static void addValueText(Flux::Model::FootprintDefinition& fp, const QString& value, QPointF pos, double height = 1.0);

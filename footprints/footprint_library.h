@@ -86,6 +86,7 @@ private:
     void addLibraryLocked(const QString& path);
     QList<FootprintLibrary*> m_libraries;
     mutable QReadWriteLock m_lock;
+    bool m_initialized = false;
 };
 
 #endif // FOOTPRINT_LIBRARY_H

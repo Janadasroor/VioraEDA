@@ -349,7 +349,10 @@ bool FootprintEditor::saveFootprintToLibrary() {
     libName = libName.trimmed();
     if (libName.isEmpty()) return false;
 
-    FootprintLibrary* lib = FootprintLibraryManager::instance().createLibrary(libName);
+    FootprintLibrary* lib = FootprintLibraryManager::instance().findLibrary(libName);
+    if (!lib) {
+        lib = FootprintLibraryManager::instance().createLibrary(libName);
+    }
     if (!lib) return false;
 
     if (!lib->saveFootprint(m_footprint)) {
@@ -398,7 +401,7 @@ bool FootprintEditor::hasUnsavedChanges() const {
     }();
 
     const bool metadataDirty =
-        (m_nameEdit && m_footprint.name() != m_nameEdit->text()) ||
+        (m_nameEdit && m_footprint.name() != m_nameEdit->text().trimmed()) ||
         (m_descriptionEdit && m_footprint.description() != m_descriptionEdit->text()) ||
         (m_categoryCombo && m_footprint.category() != m_categoryCombo->currentText()) ||
         (m_classificationCombo && m_footprint.classification() != m_classificationCombo->currentText()) ||

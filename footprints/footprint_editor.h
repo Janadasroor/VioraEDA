@@ -61,6 +61,7 @@ public:
     
     FootprintDefinition footprintDefinition() const;
     void setFootprintDefinition(const FootprintDefinition& def);
+    class QUndoStack* undoStack() const { return m_undoStack; }
 
     struct Preview3DCallbacks {
         std::function<void(FootprintEditor* editor, const QString& previewName,

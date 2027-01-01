@@ -101,6 +101,8 @@ void FootprintWizardPanel::onGenerate() {
             if (type == "DIP") {
                 p1.data["drill_size"] = 0.8;
                 p2.data["drill_size"] = 0.8;
+                p1.data["pad_type"] = "Through-Hole";
+                p2.data["pad_type"] = "Through-Hole";
             }
             
             newDef.addPrimitive(p1);
@@ -118,18 +120,26 @@ void FootprintWizardPanel::onGenerate() {
 
         newDef.setName(QString("%1-%2").arg(type).arg(pins));
     } else if (type == "Passive (TH Axial)") {
-        auto p1 = FootprintPrimitive::createPad(QPointF(-pitch/2, 0), "1", "Rect", padSize);
+        auto p1 = FootprintPrimitive::createPad(QPointF(-span/2, 0), "1", "Rect", padSize);
+        p1.layer = FootprintPrimitive::Top_Copper;
         p1.data["drill_size"] = 0.8;
-        auto p2 = FootprintPrimitive::createPad(QPointF(pitch/2, 0), "2", "Round", padSize);
+        p1.data["pad_type"] = "Through-Hole";
+        auto p2 = FootprintPrimitive::createPad(QPointF(span/2, 0), "2", "Round", padSize);
+        p2.layer = FootprintPrimitive::Top_Copper;
         p2.data["drill_size"] = 0.8;
+        p2.data["pad_type"] = "Through-Hole";
         
         newDef.addPrimitive(p1);
         newDef.addPrimitive(p2);
-        newDef.setName("R_Axial_TH");
+        newDef.setName(QString("R_Axial_TH_P%1mm").arg(span, 0, 'f', 2));
     } else if (type.startsWith("Passive")) {
-        newDef.addPrimitive(FootprintPrimitive::createPad(QPointF(-pitch/2, 0), "1", "Rect", padSize));
-        newDef.addPrimitive(FootprintPrimitive::createPad(QPointF(pitch/2, 0), "2", "Rect", padSize));
-        newDef.setName("R_0805");
+        auto p1 = FootprintPrimitive::createPad(QPointF(-pitch/2, 0), "1", "Rect", padSize);
+        p1.layer = FootprintPrimitive::Top_Copper;
+        auto p2 = FootprintPrimitive::createPad(QPointF(pitch/2, 0), "2", "Rect", padSize);
+        p2.layer = FootprintPrimitive::Top_Copper;
+        newDef.addPrimitive(p1);
+        newDef.addPrimitive(p2);
+        newDef.setName(QString("R_SMD_P%1mm").arg(pitch, 0, 'f', 2));
     }
 
     emit footprintGenerated(newDef);

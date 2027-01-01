@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QDebug>
 #include <QStandardPaths>
@@ -91,8 +92,11 @@ void FootprintLibrary::loadLocked() {
         // Load from a single library file
         QFile file(m_path);
         if (file.open(QIODevice::ReadOnly)) {
-            QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-            if (!doc.isNull() && doc.isObject()) {
+            QJsonParseError err;
+            QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+            if (err.error != QJsonParseError::NoError) {
+                qWarning() << "FootprintLibrary: failed to parse" << m_path << ":" << err.errorString();
+            } else if (!doc.isNull() && doc.isObject()) {
                 QJsonObject root = doc.object();
                 QJsonArray fpArray = root["footprints"].toArray();
                 for (const QJsonValue& val : fpArray) {
@@ -121,8 +125,11 @@ void FootprintLibrary::loadLocked() {
     for (const QFileInfo& fileInfo : files) {
         QFile file(fileInfo.absoluteFilePath());
         if (file.open(QIODevice::ReadOnly)) {
-            QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-            if (!doc.isNull() && doc.isObject()) {
+            QJsonParseError err;
+            QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+            if (err.error != QJsonParseError::NoError) {
+                qWarning() << "FootprintLibrary: failed to parse" << fileInfo.absoluteFilePath() << ":" << err.errorString();
+            } else if (!doc.isNull() && doc.isObject()) {
                 FootprintDefinition def = FootprintDefinition::fromJson(doc.object());
                 if (def.isValid()) {
                     m_footprints[def.name()] = def;
@@ -211,6 +218,7 @@ void FootprintLibrary::addFootprint(const FootprintDefinition& footprint) {
 }
 
 bool FootprintLibrary::saveFootprint(const FootprintDefinition& footprint) {
+    if (m_builtIn || m_path.endsWith(".fplib", Qt::CaseInsensitive)) return false;
     if (!footprint.isValid() || !isSafeFootprintName(footprint.name())) return false;
     QWriteLocker locker(&m_lock);
     loadLocked();
@@ -218,22 +226,30 @@ bool FootprintLibrary::saveFootprint(const FootprintDefinition& footprint) {
     const QString filename = safeFootprintFilePath(footprint.name());
     if (filename.isEmpty()) return false;
 
-    // Update memory
-    m_footprints[footprint.name()] = footprint;
-
-    // Save to disk
+    // Ensure directory exists
     QDir dir(m_path);
-    if (!dir.exists()) dir.mkpath(".");
+    if (!dir.exists() && !dir.mkpath(".")) return false;
 
-    QFile file(filename);
-    if (file.open(QIODevice::WriteOnly)) {
-        QJsonDocument doc(footprint.toJson());
-        const QByteArray payload = doc.toJson();
-        const qint64 written = file.write(payload);
-        file.close();
-        return written == payload.size();
+    // Atomic write via QSaveFile
+    QSaveFile file(filename);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
     }
-    return false;
+    const QJsonDocument doc(footprint.toJson());
+    const QByteArray payload = doc.toJson();
+    if (file.write(payload) != payload.size() || !file.commit()) {
+        file.cancelWriting();
+        return false;
+    }
+
+    // Mutate in-memory map only after commit succeeds
+    m_footprints[footprint.name()] = footprint;
+    const QString libName = m_name;
+    locker.unlock();
+
+    LibraryIndex::instance().addFootprint(
+        footprint.name(), libName, footprint.category(), buildFootprintTags(footprint));
+    return true;
 }
 
 // ================= FootprintLibraryManager =================
@@ -252,11 +268,20 @@ FootprintLibraryManager::~FootprintLibraryManager() {
 }
 
 void FootprintLibraryManager::initialize() {
+    {
+        QWriteLocker locker(&m_lock);
+        if (m_initialized) return;
+        m_initialized = true;
+    }
+
     LibraryIndex::instance().initialize();
     
     // 1. Load Built-in from Resources
-    FootprintLibrary* builtin = new FootprintLibrary("Built-in Standard", ":/library/builtin.fplib", true);
-    m_libraries.append(builtin);
+    {
+        QWriteLocker locker(&m_lock);
+        FootprintLibrary* builtin = new FootprintLibrary("Built-in Standard", ":/library/builtin.fplib", true);
+        m_libraries.append(builtin);
+    }
     
     // 2. Ensure root directory exists for user libs
     QString baseDir = QDir::homePath() + "/ViospiceLib/footprints";
@@ -453,10 +478,6 @@ void FootprintLibraryManager::createDefaultBuiltInLibrary() {
     addSMDLED("LED_0603", 1.6, 0.8, 0.6, 0.7);
     addSMDLED("LED_0805", 2.0, 1.25, 0.8, 1.0);
     addSMDLED("LED_1206", 3.2, 1.6, 1.0, 1.5);
-    addSMDLED("LED_0402", 1.0, 0.5, 0.4, 0.5);
-    addSMDLED("LED_0603", 1.6, 0.8, 0.6, 0.7);
-    addSMDLED("LED_0805", 2.0, 1.25, 0.8, 1.0);
-    addSMDLED("LED_1206", 3.2, 1.6, 1.0, 1.5);
 
     // === Connectors ===
     // USB Type-C (simplified 16-pin SMD)
@@ -571,41 +592,40 @@ void FootprintLibraryManager::addLibrary(const QString& path) {
 void FootprintLibraryManager::addLibraryLocked(const QString& path) {
     QFileInfo info(path);
     if (!info.exists()) return;
+    const QString cleanTarget = QDir::cleanPath(info.absoluteFilePath());
 
     if (info.isFile()) {
         QString name = info.completeBaseName();
         for (auto* lib : m_libraries) {
-            if (lib->path() == path) return;
+            if (QDir::cleanPath(QFileInfo(lib->path()).absoluteFilePath()) == cleanTarget) return;
         }
-        FootprintLibrary* lib = new FootprintLibrary(name, path);
+        FootprintLibrary* lib = new FootprintLibrary(name, cleanTarget);
         m_libraries.append(lib);
         indexLibraryFootprints(lib);
         return;
     }
 
-    QDir dir(path);
+    QDir dir(cleanTarget);
     const QStringList jsonOrFpFiles = dir.entryList(QStringList() << "*.json" << "*.fplib", QDir::Files);
     if (!jsonOrFpFiles.isEmpty()) {
         QString baseDir = QDir::cleanPath(QDir::homePath() + "/ViospiceLib/footprints");
-        QString cleanPath = QDir::cleanPath(path);
         QString name;
-        if (cleanPath.startsWith(baseDir)) {
-            name = cleanPath.mid(baseDir.length());
-            if (name.startsWith('/')) name = name.mid(1);
-        } else {
+        if (cleanTarget.startsWith(baseDir + QLatin1Char('/'))) {
+            name = cleanTarget.mid(baseDir.length() + 1);
+        } else if (cleanTarget != baseDir) {
             name = dir.dirName();
         }
         if (name.isEmpty()) name = "User Library";
 
         bool exists = false;
         for (auto* lib : m_libraries) {
-            if (lib->path() == path) {
+            if (QDir::cleanPath(QFileInfo(lib->path()).absoluteFilePath()) == cleanTarget) {
                 exists = true;
                 break;
             }
         }
         if (!exists) {
-            FootprintLibrary* lib = new FootprintLibrary(name, path);
+            FootprintLibrary* lib = new FootprintLibrary(name, cleanTarget);
             m_libraries.append(lib);
             indexLibraryFootprints(lib);
         }
@@ -661,14 +681,17 @@ FootprintDefinition FootprintLibraryManager::findFootprint(const QString& name) 
     }
     
     if (lastSlash != -1) {
-        QString libPart = cleanName.left(lastSlash);
+        QString libPart = QDir::fromNativeSeparators(cleanName.left(lastSlash));
         QString fpPart = cleanName.mid(lastSlash + 1);
         
         for (auto* lib : m_libraries) {
-            QString libName = lib->name();
-            QString libPath = lib->path();
-            if (libName.endsWith(libPart, Qt::CaseSensitivity::CaseInsensitive) || 
-                libPath.endsWith(libPart, Qt::CaseSensitivity::CaseInsensitive)) {
+            QString libName = QDir::fromNativeSeparators(lib->name());
+            QString libPath = QDir::fromNativeSeparators(QDir::cleanPath(lib->path()));
+            const bool nameMatch = (libName.compare(libPart, Qt::CaseInsensitive) == 0) ||
+                libName.endsWith(QLatin1Char('/') + libPart, Qt::CaseInsensitive);
+            const bool pathMatch = (libPath.compare(libPart, Qt::CaseInsensitive) == 0) ||
+                libPath.endsWith(QLatin1Char('/') + libPart, Qt::CaseInsensitive);
+            if (nameMatch || pathMatch) {
                 if (lib->hasFootprint(fpPart)) {
                     return lib->getFootprint(fpPart);
                 }
@@ -702,42 +725,53 @@ void FootprintLibraryManager::loadUserLibraries(const QString& userLibPath) {
         return;
     }
 
-    if (info.isFile() && userLibPath.endsWith(".fplib")) {
+    if (info.isFile() && userLibPath.endsWith(".fplib", Qt::CaseInsensitive)) {
         // Load a single .fplib file
-        FootprintLibrary* lib = new FootprintLibrary(info.baseName(), userLibPath);
-        QWriteLocker locker(&m_lock);
-        m_libraries.append(lib);
-        indexLibraryFootprints(lib);
-        emit progressUpdated(QString("Loaded footprint library: %1").arg(lib->name()), 1, 1);
+        const QString cleanPath = QDir::cleanPath(info.absoluteFilePath());
+        FootprintLibrary* lib = new FootprintLibrary(info.baseName(), cleanPath);
+        QString libName = lib->name();
+        {
+            QWriteLocker locker(&m_lock);
+            m_libraries.append(lib);
+            indexLibraryFootprints(lib);
+        }
+        emit progressUpdated(QString("Loaded footprint library: %1").arg(libName), 1, 1);
         return;
     }
 
     if (info.isDir()) {
         // Scan directory for footprint libraries
         QDir dir(userLibPath);
-        QFileInfoList subdirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
-        int total = subdirs.size();
+        const QFileInfoList subdirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        const QFileInfoList fplibFiles = dir.entryInfoList(QStringList() << "*.fplib", QDir::Files);
+        const int total = subdirs.size() + fplibFiles.size();
         int count = 0;
 
         for (const QFileInfo& dirInfo : subdirs) {
-            FootprintLibrary* lib = new FootprintLibrary(dirInfo.fileName(), dirInfo.absoluteFilePath());
-            QWriteLocker locker(&m_lock);
-            m_libraries.append(lib);
-            indexLibraryFootprints(lib);
+            const QString cleanPath = QDir::cleanPath(dirInfo.absoluteFilePath());
+            FootprintLibrary* lib = new FootprintLibrary(dirInfo.fileName(), cleanPath);
+            const QString libName = lib->name();
+            {
+                QWriteLocker locker(&m_lock);
+                m_libraries.append(lib);
+                indexLibraryFootprints(lib);
+            }
             count++;
-            emit progressUpdated(QString("Loading footprint: %1").arg(lib->name()), count, total);
+            emit progressUpdated(QString("Loading footprint: %1").arg(libName), count, total);
         }
 
         // Also scan for .fplib files in the root
-        const QFileInfoList fplibFiles = dir.entryInfoList(QStringList() << "*.fplib", QDir::Files);
-        total += fplibFiles.size();
         for (const QFileInfo& fileInfo : fplibFiles) {
-            FootprintLibrary* lib = new FootprintLibrary(fileInfo.baseName(), fileInfo.absoluteFilePath());
-            QWriteLocker locker(&m_lock);
-            m_libraries.append(lib);
-            indexLibraryFootprints(lib);
+            const QString cleanPath = QDir::cleanPath(fileInfo.absoluteFilePath());
+            FootprintLibrary* lib = new FootprintLibrary(fileInfo.baseName(), cleanPath);
+            const QString libName = lib->name();
+            {
+                QWriteLocker locker(&m_lock);
+                m_libraries.append(lib);
+                indexLibraryFootprints(lib);
+            }
             count++;
-            emit progressUpdated(QString("Loaded footprint library: %1").arg(lib->name()), count, total);
+            emit progressUpdated(QString("Loaded footprint library: %1").arg(libName), count, total);
         }
     }
 
