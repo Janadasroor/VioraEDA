@@ -22,9 +22,12 @@
 #include "../items/copper_pour_item.h"
 #include "../layers/pcb_layer.h"
 #include <QFile>
+#include <QSaveFile>
+#include <QRegularExpression>
 #include <QTextStream>
 #include <QDateTime>
 #include <cmath>
+#include <limits>
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QGraphicsLineItem>
@@ -66,8 +69,25 @@ bool defaultComponentGraphicMatchesOutput(const ComponentItem* comp, int outputL
     return outputLayerId == PCBLayerManager::TopSilkscreen;
 }
 
+QString sanitizeFileNamePart(QString name, const QString& fallback = QStringLiteral("VioSpice_Project")) {
+    name = QFileInfo(name).fileName().trimmed();
+    name.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|\\x00-\\x1F]")), QStringLiteral("_"));
+    while (name.contains(QStringLiteral(".."))) {
+        name.replace(QStringLiteral(".."), QStringLiteral("_"));
+    }
+    return name.isEmpty() ? fallback : name;
+}
+
 QString formatCoordLocal(double val, int decimals) {
-    const long long intValue = static_cast<long long>(std::round(val * std::pow(10, decimals)));
+    if (!std::isfinite(val)) {
+        return QStringLiteral("0");
+    }
+    const double scaled = std::round(val * std::pow(10.0, decimals));
+    constexpr double kMaxCoord = 9.0e15;
+    if (!std::isfinite(scaled) || std::abs(scaled) > kMaxCoord) {
+        return QStringLiteral("0");
+    }
+    const long long intValue = static_cast<long long>(scaled);
     return QString::number(intValue);
 }
 
@@ -178,6 +198,17 @@ QPainterPath buildPadPath(const PadItem* pad, double expansion = 0.0, double dri
     } else if (shape == "roundedrect") {
         const double r = std::min(w, h) * 0.25;
         path.addRoundedRect(rect, r, r);
+    } else if (shape == "trapezoid") {
+        const double inset = w * 0.15;
+        QPolygonF trap;
+        trap << QPointF(-w / 2.0 + inset, -h / 2.0)
+             << QPointF(w / 2.0 - inset, -h / 2.0)
+             << QPointF(w / 2.0, h / 2.0)
+             << QPointF(-w / 2.0, h / 2.0);
+        path.addPolygon(trap);
+        path.closeSubpath();
+    } else if (shape == "custom") {
+        path.addRect(rect);
     } else {
         path.addEllipse(rect);
     }
@@ -362,7 +393,7 @@ void exportImagePreview(QTextStream& out, const PCBImageItem* imageItem, int dec
 bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QString& filePath, const GerberExportSettings& settings) {
     if (!scene) return false;
 
-    QFile file(filePath);
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
 
     QTextStream out(&file);
@@ -376,16 +407,16 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
 
     // Generation Software & Date X2 Attributes
     out << "%TF.GenerationSoftware,VioSpice,VioraEDA,1.0.0*%\n";
-    out << QString("%%TF.CreationDate,%1*%%\n").arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    out << QString("%TF.CreationDate,%1*%\n").arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 
     // Layer Function X2 Attribute (%TF.FileFunction...)
     const int totalCopperLayers = std::max(2, PCBLayerManager::instance().copperLayerCount());
     if (layerId == PCBLayerManager::TopCopper) {
         out << "%TF.FileFunction,Copper,L1,Top*%\n";
     } else if (layerId == PCBLayerManager::BottomCopper) {
-        out << QString("%%TF.FileFunction,Copper,L%1,Bot*%%\n").arg(totalCopperLayers);
+        out << QString("%TF.FileFunction,Copper,L%1,Bot*%\n").arg(totalCopperLayers);
     } else if (layerId >= 101 && layerId <= 130) {
-        out << QString("%%TF.FileFunction,Copper,L%1,Inr*%%\n").arg((layerId - 100) + 1);
+        out << QString("%TF.FileFunction,Copper,L%1,Inr*%\n").arg((layerId - 100) + 1);
     } else if (layerId == PCBLayerManager::TopSoldermask) {
         out << "%TF.FileFunction,Soldermask,Top*%\n";
     } else if (layerId == PCBLayerManager::BottomSoldermask) {
@@ -417,7 +448,7 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
     auto getAperture = [&](double width) {
         if (!apertures.contains(width)) {
             apertures[width] = nextD++;
-            out << QString("%%ADD%1C,%2*%%\n").arg(apertures[width]).arg(width, 0, 'f', 3);
+            out << QString("%ADD%1C,%2*%\n").arg(apertures[width]).arg(width, 0, 'f', 3);
         }
         return apertures[width];
     };
@@ -428,21 +459,21 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
             flashApertures[key] = nextD++;
             if (shape == "C") {
                 if (drill > 0.001) {
-                    out << QString("%%ADD%1C,%2X%3*%%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(drill, 0, 'f', 3);
+                    out << QString("%ADD%1C,%2X%3*%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(drill, 0, 'f', 3);
                 } else {
-                    out << QString("%%ADD%1C,%2*%%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3);
+                    out << QString("%ADD%1C,%2*%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3);
                 }
             } else if (shape == "R") {
                 if (drill > 0.001) {
-                    out << QString("%%ADD%1R,%2X%3X%4*%%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(h, 0, 'f', 3).arg(drill, 0, 'f', 3);
+                    out << QString("%ADD%1R,%2X%3X%4*%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(h, 0, 'f', 3).arg(drill, 0, 'f', 3);
                 } else {
-                    out << QString("%%ADD%1R,%2X%3*%%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(h, 0, 'f', 3);
+                    out << QString("%ADD%1R,%2X%3*%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(h, 0, 'f', 3);
                 }
             } else if (shape == "O") {
                 if (drill > 0.001) {
-                    out << QString("%%ADD%1O,%2X%3X%4*%%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(h, 0, 'f', 3).arg(drill, 0, 'f', 3);
+                    out << QString("%ADD%1O,%2X%3X%4*%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(h, 0, 'f', 3).arg(drill, 0, 'f', 3);
                 } else {
-                    out << QString("%%ADD%1O,%2X%3*%%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(h, 0, 'f', 3);
+                    out << QString("%ADD%1O,%2X%3*%\n").arg(flashApertures[key]).arg(w, 0, 'f', 3).arg(h, 0, 'f', 3);
                 }
             }
         }
@@ -652,11 +683,23 @@ bool GerberExporter::exportLayer(QGraphicsScene* scene, int layerId, const QStri
 
     // 4. Footer
     out << "M02*\n";
-    return true;
+    out.flush();
+    if (out.status() != QTextStream::Ok) {
+        return false;
+    }
+    return file.commit();
 }
 
 QString GerberExporter::formatCoord(double val, int decimals) {
-    long long intValue = static_cast<long long>(std::round(val * std::pow(10, decimals)));
+    if (!std::isfinite(val)) {
+        return QStringLiteral("0");
+    }
+    const double scaled = std::round(val * std::pow(10.0, decimals));
+    constexpr double kMaxCoord = 9.0e15;
+    if (!std::isfinite(scaled) || std::abs(scaled) > kMaxCoord) {
+        return QStringLiteral("0");
+    }
+    const long long intValue = static_cast<long long>(scaled);
     return QString::number(intValue);
 }
 
@@ -668,10 +711,19 @@ bool GerberExporter::generateDrillFile(QGraphicsScene* scene, const QString& fil
     auto result = NCDrillExporter::exportDrills(scene, dir, opts);
     if (!result.success) return false;
 
-    // Move the generated PTH file to the requested path
-    if (result.pthFilePath != filePath) {
-        QFile::remove(filePath);
-        if (!QFile::copy(result.pthFilePath, filePath)) {
+    // Move the generated PTH file to the requested path atomically without clobbering on failure
+    if (QFileInfo(result.pthFilePath).absoluteFilePath() != QFileInfo(filePath).absoluteFilePath()) {
+        QFile src(result.pthFilePath);
+        if (!src.open(QIODevice::ReadOnly)) {
+            return false;
+        }
+        const QByteArray data = src.readAll();
+        src.close();
+        QSaveFile dst(filePath);
+        if (!dst.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        if (dst.write(data) != data.size() || !dst.commit()) {
             return false;
         }
         QFile::remove(result.pthFilePath);
@@ -691,11 +743,11 @@ bool GerberExporter::exportGerberJobFile(QGraphicsScene* scene,
     if (!scene) return false;
 
     QDir dir(outputDirectory);
-    if (!dir.exists()) {
-        dir.mkpath(".");
+    if (!dir.exists() && !dir.mkpath(".")) {
+        return false;
     }
 
-    const QString cleanName = projectName.isEmpty() ? "VioSpice_Project" : projectName;
+    const QString cleanName = sanitizeFileNamePart(projectName, QStringLiteral("VioSpice_Project"));
     const QString jobFilePath = dir.filePath(cleanName + ".gbrjob");
 
     // Board Dimensions: union all Edge.Cuts items so multi-segment outlines yield full bounds
@@ -798,12 +850,10 @@ bool GerberExporter::exportGerberJobFile(QGraphicsScene* scene,
     addStackup("Legend", "Bottom Silkscreen", 0.015);
     root["MaterialStackup"] = stackup;
 
-    QFile file(jobFilePath);
+    QSaveFile file(jobFilePath);
     if (!file.open(QIODevice::WriteOnly)) return false;
 
-    QJsonDocument doc(root);
-    file.write(doc.toJson(QJsonDocument::Indented));
-    file.close();
-
-    return true;
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (file.write(payload) != payload.size()) return false;
+    return file.commit();
 }

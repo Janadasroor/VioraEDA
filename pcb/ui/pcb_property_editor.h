@@ -9,6 +9,7 @@
 #include <QWidget>
 #include <QList>
 #include <QMap>
+#include <QPointer>
 #include <QVariant>
 
 class PCBItem;
@@ -29,7 +30,7 @@ public:
 protected:
     void paintEvent(QPaintEvent* event) override;
 private:
-    PCBItem* m_item = nullptr;
+    QPointer<PCBItem> m_item;
 };
 
 /**
@@ -63,7 +64,7 @@ private:
     QWidget* m_contentWidget;
     QVBoxLayout* m_contentLayout;
     
-    QList<PCBItem*> m_items;
+    QList<QPointer<PCBItem>> m_items;
     QList<PropertySection*> m_sections;
     
     bool m_blockSignals = false;

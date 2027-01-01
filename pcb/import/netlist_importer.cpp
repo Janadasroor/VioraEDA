@@ -582,18 +582,35 @@ NetlistImportPackage PCBNetlistImporter::loadSPICE(const QString& content, const
             default: comp.typeName = "Component"; break;
         }
 
-        // Parse additional nodes for multi-pin devices
+        // Parse additional nodes for multi-pin devices without treating model names or key=value params as nets
         QStringList nodes;
         nodes << node1 << node2;
         if (prefix == 'Q' || prefix == 'M' || prefix == 'J') {
-            QString rest = match.captured(5);
-            QStringList restParts = rest.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
-            for (const QString& n : restParts) {
-                if (!n.startsWith(".")) { // Skip parameters
-                    nodes << n;
-                } else {
+            const int expectedPins = (prefix == 'M') ? 4 : 3;
+            for (const QString& tok : tailParts) {
+                if (tok.startsWith('.') || tok.contains('=')) {
                     break;
                 }
+                if (nodes.size() < expectedPins) {
+                    nodes << tok;
+                } else {
+                    comp.spiceModel = tok;
+                    break;
+                }
+            }
+            comp.pinCount = nodes.size();
+        } else if (prefix == 'X') {
+            comp.typeName = "Subcircuit";
+            QStringList xTokens;
+            for (const QString& tok : tailParts) {
+                if (tok.startsWith('.') || tok.contains('=') || tok.compare("PARAMS:", Qt::CaseInsensitive) == 0) {
+                    break;
+                }
+                xTokens << tok;
+            }
+            if (!xTokens.isEmpty()) {
+                comp.spiceModel = xTokens.takeLast();
+                nodes.append(xTokens);
             }
             comp.pinCount = nodes.size();
         }

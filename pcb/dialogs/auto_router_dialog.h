@@ -18,6 +18,7 @@
 #include <QGroupBox>
 #include <QTabWidget>
 #include <QMap>
+#include <QPointer>
 #include "pcb_auto_router.h"
 
 class QGraphicsScene;
@@ -58,7 +59,7 @@ private:
     PCBAutoRouter::RouterConfig collectConfig();
     void displayResults(const PCBAutoRouter::RouteStats& stats);
 
-    QGraphicsScene* m_scene;
+    QPointer<QGraphicsScene> m_scene;
     QUndoStack* m_undoStack = nullptr;
     QTabWidget* m_tabs;
 

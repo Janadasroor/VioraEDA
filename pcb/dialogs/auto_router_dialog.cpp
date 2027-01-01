@@ -530,8 +530,15 @@ void AutoRouterDialog::onStartRouting() {
                       .arg(m_lastConfig.gridSpacing).arg(m_lastConfig.clearance)
                       .arg(m_lastConfig.maxIterations).arg(m_lastConfig.maxRipUpRounds));
 
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 20);
     m_router->routeAll(m_lastConfig);
+
+    if (!m_scene) {
+        if (macroOpen && m_undoStack) {
+            m_undoStack->endMacro();
+        }
+        return;
+    }
 
     // Record all newly created traces and vias into the undo macro
     if (m_undoStack) {
@@ -572,20 +579,20 @@ void AutoRouterDialog::onConnectionRouted(const QString& netName, int current, i
     m_logEdit->append(QString("[%1] Routed net: %2 (%3/%4)")
                       .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
                       .arg(netName).arg(current).arg(total));
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 15);
 }
 
 void AutoRouterDialog::onConnectionFailed(const QString& netName, int current, int total) {
     m_logEdit->append(QString("[%1] Failed to route net: %2 (%3/%4)")
                       .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
                       .arg(netName).arg(current).arg(total));
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 15);
 }
 
 void AutoRouterDialog::onProgressChanged(double progress, const QString& status) {
     m_progressBar->setValue(qRound(qBound(0.0, progress, 1.0) * 100.0));
     m_statusLabel->setText(status);
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 15);
 }
 
 void AutoRouterDialog::onRoutingFinished(const PCBAutoRouter::RouteStats& stats) {

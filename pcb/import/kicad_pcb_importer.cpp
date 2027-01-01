@@ -51,9 +51,11 @@ struct SExp {
     }
 };
 
-SExp parseSExpTokens(const QStringList& tokens, int& idx) {
+constexpr int kMaxSExpDepth = 128;
+
+SExp parseSExpTokens(const QStringList& tokens, int& idx, int depth = 0) {
     SExp node;
-    if (idx >= tokens.size()) return node;
+    if (idx >= tokens.size() || depth > kMaxSExpDepth) return node;
 
     if (tokens[idx] == "(") {
         idx++; // skip '('
@@ -62,7 +64,7 @@ SExp parseSExpTokens(const QStringList& tokens, int& idx) {
         }
         while (idx < tokens.size() && tokens[idx] != ")") {
             if (tokens[idx] == "(") {
-                node.children.append(parseSExpTokens(tokens, idx));
+                node.children.append(parseSExpTokens(tokens, idx, depth + 1));
             } else {
                 QString tok = tokens[idx++];
                 if (tok.size() >= 2 && tok.startsWith('"') && tok.endsWith('"')) {

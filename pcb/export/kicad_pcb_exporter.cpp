@@ -110,8 +110,10 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
     out << "(kicad_pcb (version 20240108) (generator \"VioSpice EDA Exporter\")\n";
 
     // General & Setup
+    const auto boardStackup = PCBLayerManager::instance().stackup();
+    const double boardThickness = (boardStackup.finishThickness > 0.1) ? boardStackup.finishThickness : 1.6;
     out << "  (general\n";
-    out << "    (thickness 1.6)\n";
+    out << QString("    (thickness %1)\n").arg(boardThickness, 0, 'f', 3);
     out << "  )\n";
 
     out << "  (paper \"A4\")\n";
@@ -211,12 +213,13 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
                        .arg(pos.y(), 0, 'f', 4)
                        .arg(kiCadCompRot, 0, 'f', 1);
 
+            const QString sidePrefix = (layerStr == "B.Cu") ? QStringLiteral("B") : QStringLiteral("F");
             out << QString("    (property \"Reference\" \"%1\" (at 0 -2.5 0) (layer \"%2.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n")
                        .arg(escapeKiCadStr(refDes))
-                       .arg(layerStr.left(1));
+                       .arg(sidePrefix);
             out << QString("    (property \"Value\" \"%1\" (at 0 2.5 0) (layer \"%2.Fab\") (effects (font (size 1 1) (thickness 0.15))))\n")
                        .arg(escapeKiCadStr(comp->value()))
-                       .arg(layerStr.left(1));
+                       .arg(sidePrefix);
 
             // Export Pads inside component
             for (QGraphicsItem* child : comp->childItems()) {
@@ -251,7 +254,7 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
                     } else {
                         out << QString("      (layers \"%1\" \"%2.Mask\")\n")
                                    .arg(layerStr)
-                                   .arg(layerStr.left(1));
+                                   .arg(sidePrefix);
                     }
 
                     if (netId > 0) {
@@ -299,9 +302,10 @@ KiCadPCBExporter::ExportStats KiCadPCBExporter::exportKiCadPCB(const QString& fi
                     out << QString("      (drill %1)\n").arg(pad->drillSize(), 0, 'f', 4);
                     out << "      (layers \"*.Cu\" \"*.Mask\")\n";
                 } else {
+                    const QString padSidePrefix = (padLayerStr == "B.Cu") ? QStringLiteral("B") : QStringLiteral("F");
                     out << QString("      (layers \"%1\" \"%2.Mask\")\n")
                                .arg(padLayerStr)
-                               .arg(padLayerStr.left(1));
+                               .arg(padSidePrefix);
                 }
 
                 if (netId > 0) {

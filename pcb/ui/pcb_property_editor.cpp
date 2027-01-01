@@ -29,6 +29,7 @@
 #include <QStyleOption>
 #include <QSet>
 #include <QAction>
+#include <QScopedValueRollback>
 
 namespace Flux {
 
@@ -63,13 +64,16 @@ void PreviewWidget::paintEvent(QPaintEvent*) {
     // Scale to fit
     painter.scale(2.0, 2.0);
 
-    QPen p(QColor(59, 130, 246), 2);
+    const QColor accent = theme ? theme->accentColor() : QColor(59, 130, 246);
+    QColor accentFill = accent;
+    accentFill.setAlpha(40);
+    QPen p(accent, 2);
     painter.setPen(p);
-    painter.setBrush(QColor(59, 130, 246, 40));
+    painter.setBrush(accentFill);
 
-    if (auto* trace = dynamic_cast<TraceItem*>(m_item)) {
+    if (dynamic_cast<TraceItem*>(m_item.data())) {
         painter.drawLine(QPointF(-20, 0), QPointF(20, 0));
-    } else if (auto* via = dynamic_cast<ViaItem*>(m_item)) {
+    } else if (dynamic_cast<ViaItem*>(m_item.data())) {
         painter.drawEllipse(QPointF(0, 0), 10, 10);
         painter.setBrush(Qt::NoBrush);
         painter.drawEllipse(QPointF(0, 0), 5, 5);
@@ -231,11 +235,17 @@ void PCBPropertyEditor::setupUi() {
 
 void PCBPropertyEditor::setPCBItems(const QList<PCBItem*>& items) {
     if (m_blockSignals) return;
-    
-    m_items = items;
+
+    m_items.clear();
+    m_items.reserve(items.size());
+    for (PCBItem* item : items) {
+        if (item) {
+            m_items.append(item);
+        }
+    }
     clear();
-    
-    if (items.isEmpty()) return;
+
+    if (m_items.isEmpty()) return;
 
     if (m_previewWidget) m_previewWidget->setVisible(true);
     populateProperties();
@@ -281,8 +291,9 @@ void PCBPropertyEditor::populateProperties() {
 
     auto createEdit = [&](const QString& val, const QString& name) {
         auto* edit = new QLineEdit(val);
-        connect(edit, &QLineEdit::editingFinished, [this, edit, name]() {
-            if (!m_blockSignals) emit propertyChanged(name, edit->text());
+        QPointer<QLineEdit> safeEdit(edit);
+        connect(edit, &QLineEdit::editingFinished, this, [this, safeEdit, name]() {
+            if (!m_blockSignals && safeEdit) emit propertyChanged(name, safeEdit->text());
         });
         return edit;
     };
@@ -312,11 +323,17 @@ void PCBPropertyEditor::populateProperties() {
         combo->setInsertPolicy(QComboBox::NoInsert);
 
         QSet<QString> netSet;
-        for (PCBItem* pcbItem : m_items) {
+        QSet<QGraphicsScene*> visitedScenes;
+        for (const QPointer<PCBItem>& pcbItem : m_items) {
             if (!pcbItem || !pcbItem->scene()) {
                 continue;
             }
-            const QList<QGraphicsItem*> sceneItems = pcbItem->scene()->items();
+            QGraphicsScene* scene = pcbItem->scene();
+            if (visitedScenes.contains(scene)) {
+                continue;
+            }
+            visitedScenes.insert(scene);
+            const QList<QGraphicsItem*> sceneItems = scene->items();
             for (QGraphicsItem* gItem : sceneItems) {
                 if (auto* other = dynamic_cast<PCBItem*>(gItem)) {
                     const QString net = other->netName().trimmed();
@@ -344,13 +361,13 @@ void PCBPropertyEditor::populateProperties() {
     };
 
     PCBItem* item = nullptr;
-    for (PCBItem* candidate : m_items) {
-        if (candidate) { item = candidate; break; }
+    for (const QPointer<PCBItem>& candidate : m_items) {
+        if (candidate) { item = candidate.data(); break; }
     }
     if (!item) return;
     m_previewWidget->setItem(item);
 
-    m_blockSignals = true;
+    QScopedValueRollback<bool> signalGuard(m_blockSignals, true);
 
     auto createLayerCombo = [&](int currentLayer, const QString& name) {
         auto* combo = new QComboBox();
@@ -513,8 +530,6 @@ void PCBPropertyEditor::populateProperties() {
             batchSection->addRow(new PropertyRow("Drill (mm)", createDoubleSpin(firstPad->drillSize(), "Drill Size (mm)")));
         }
     }
-
-    m_blockSignals = false;
 }
 
 void PCBPropertyEditor::onSearchChanged(const QString& text) {

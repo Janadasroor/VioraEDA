@@ -17,6 +17,9 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
+#include <QLocale>
+#include <QRegularExpression>
 #include <QFileInfo>
 #include <QGraphicsScene>
 #include <QProcess>
@@ -33,6 +36,19 @@ QString xmlEscape(QString s) {
     s.replace(QChar('\''), "&apos;");
     return s;
 }
+
+QString sanitizeLayerFileName(QString name) {
+    name = QFileInfo(name).fileName().trimmed();
+    name.replace(QRegularExpression(QStringLiteral("[\\s\\\\/:*?\"<>|\\x00-\\x1F]")), QStringLiteral("_"));
+    while (name.contains(QStringLiteral(".."))) {
+        name.replace(QStringLiteral(".."), QStringLiteral("_"));
+    }
+    return name.isEmpty() ? QStringLiteral("layer") : name;
+}
+
+QString fmtNumC(double v, int decimals) {
+    return QLocale::c().toString(std::isfinite(v) ? v : 0.0, 'f', decimals);
+}
 }
 
 bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& filePath, QString* error) {
@@ -41,13 +57,14 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
         return false;
     }
 
-    QFile file(filePath);
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         if (error) *error = "Cannot open IPC-2581 output file.";
         return false;
     }
 
     QTextStream out(&file);
+    out.setLocale(QLocale::c());
     const QRectF bb = scene->itemsBoundingRect();
     const QString ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 
@@ -66,8 +83,8 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
     const auto stackup = PCBLayerManager::instance().stackup();
     for (const auto& layer : stackup.stack) {
         out << "      <Layer name=\"" << xmlEscape(layer.name) << "\" type=\"" << xmlEscape(layer.type)
-            << "\" thicknessMm=\"" << QString::number(layer.thickness, 'f', 4) << "\" material=\"" << xmlEscape(layer.material)
-            << "\" er=\"" << QString::number(layer.dielectricConstant, 'f', 2) << "\" copperWeightOz=\"" << layer.copperWeightOz
+            << "\" thicknessMm=\"" << fmtNumC(layer.thickness, 4) << "\" material=\"" << xmlEscape(layer.material)
+            << "\" er=\"" << fmtNumC(layer.dielectricConstant, 2) << "\" copperWeightOz=\"" << fmtNumC(layer.copperWeightOz, 2)
             << "\"/>\n";
     }
     out << "    </LayerStackup>\n";
@@ -89,10 +106,10 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
     out << "  <Ecad name=\"ECAD_PRIMARY\">\n";
     out << "    <CadHeader>\n";
     out << "      <Units>MM</Units>\n";
-    out << "      <BoundingBox minX=\"" << QString::number(bb.left(), 'f', 4)
-        << "\" minY=\"" << QString::number(-bb.bottom(), 'f', 4)
-        << "\" maxX=\"" << QString::number(bb.right(), 'f', 4)
-        << "\" maxY=\"" << QString::number(-bb.top(), 'f', 4) << "\"/>\n";
+    out << "      <BoundingBox minX=\"" << fmtNumC(bb.left(), 4)
+        << "\" minY=\"" << fmtNumC(-bb.bottom(), 4)
+        << "\" maxX=\"" << fmtNumC(bb.right(), 4)
+        << "\" maxY=\"" << fmtNumC(-bb.top(), 4) << "\"/>\n";
     out << "    </CadHeader>\n";
     out << "    <CadData>\n";
     out << "      <Step name=\"BOARD\">\n";
@@ -108,9 +125,9 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
             if (ipcRot < 0.0) ipcRot += 360.0;
             out << "          <Component refDes=\"" << xmlEscape(comp->name())
                 << "\" pkg=\"" << xmlEscape(comp->componentType())
-                << "\" x=\"" << QString::number(sp.x(), 'f', 4)
-                << "\" y=\"" << QString::number(-sp.y(), 'f', 4)
-                << "\" rotation=\"" << QString::number(ipcRot, 'f', 2)
+                << "\" x=\"" << fmtNumC(sp.x(), 4)
+                << "\" y=\"" << fmtNumC(-sp.y(), 4)
+                << "\" rotation=\"" << fmtNumC(ipcRot, 2)
                 << "\" layer=\"" << (isTop ? "TOP" : "BOTTOM")
                 << "\"/>\n";
         }
@@ -125,29 +142,29 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
             const QPointF e = tr->mapToScene(tr->endPoint());
             out << "          <Polyline net=\"" << xmlEscape(tr->netName())
                 << "\" layer=\"" << tr->layer()
-                << "\" width=\"" << QString::number(tr->width(), 'f', 4)
-                << "\" startX=\"" << QString::number(s.x(), 'f', 4)
-                << "\" startY=\"" << QString::number(-s.y(), 'f', 4)
-                << "\" endX=\"" << QString::number(e.x(), 'f', 4)
-                << "\" endY=\"" << QString::number(-e.y(), 'f', 4)
+                << "\" width=\"" << fmtNumC(tr->width(), 4)
+                << "\" startX=\"" << fmtNumC(s.x(), 4)
+                << "\" startY=\"" << fmtNumC(-s.y(), 4)
+                << "\" endX=\"" << fmtNumC(e.x(), 4)
+                << "\" endY=\"" << fmtNumC(-e.y(), 4)
                 << "\"/>\n";
         } else if (ViaItem* via = dynamic_cast<ViaItem*>(g)) {
             const QPointF sp = via->scenePos();
             out << "          <Via net=\"" << xmlEscape(via->netName())
-                << "\" x=\"" << QString::number(sp.x(), 'f', 4)
-                << "\" y=\"" << QString::number(-sp.y(), 'f', 4)
-                << "\" diameter=\"" << QString::number(via->diameter(), 'f', 4)
-                << "\" drill=\"" << QString::number(via->drillSize(), 'f', 4)
+                << "\" x=\"" << fmtNumC(sp.x(), 4)
+                << "\" y=\"" << fmtNumC(-sp.y(), 4)
+                << "\" diameter=\"" << fmtNumC(via->diameter(), 4)
+                << "\" drill=\"" << fmtNumC(via->drillSize(), 4)
                 << "\" startLayer=\"" << via->startLayer()
                 << "\" endLayer=\"" << via->endLayer()
                 << "\"/>\n";
         } else if (PadItem* pad = dynamic_cast<PadItem*>(g)) {
             const QPointF sp = pad->scenePos();
             out << "          <Pad net=\"" << xmlEscape(pad->netName())
-                << "\" x=\"" << QString::number(sp.x(), 'f', 4)
-                << "\" y=\"" << QString::number(-sp.y(), 'f', 4)
-                << "\" sizeX=\"" << QString::number(pad->size().width(), 'f', 4)
-                << "\" sizeY=\"" << QString::number(pad->size().height(), 'f', 4)
+                << "\" x=\"" << fmtNumC(sp.x(), 4)
+                << "\" y=\"" << fmtNumC(-sp.y(), 4)
+                << "\" sizeX=\"" << fmtNumC(pad->size().width(), 4)
+                << "\" sizeY=\"" << fmtNumC(pad->size().height(), 4)
                 << "\" layer=\"" << pad->layer()
                 << "\"/>\n";
         }
@@ -158,6 +175,11 @@ bool ManufacturingExporter::exportIPC2581(QGraphicsScene* scene, const QString& 
     out << "    </CadData>\n";
     out << "  </Ecad>\n";
     out << "</IPC-2581>\n";
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit()) {
+        if (error) *error = "Failed to write IPC-2581 output file.";
+        return false;
+    }
     return true;
 }
 
@@ -178,10 +200,13 @@ bool ManufacturingExporter::exportODBppPackage(QGraphicsScene* scene, const QStr
     }
 
     const QString jobDir = root.filePath("odbpp_job");
-    QDir().mkpath(jobDir + "/steps/pcb/layers");
-    QDir().mkpath(jobDir + "/steps/pcb/drill");
+    if (!QDir().mkpath(jobDir + "/steps/pcb/layers") ||
+        !QDir().mkpath(jobDir + "/steps/pcb/drill")) {
+        if (error) *error = "Cannot create ODB++ job subdirectories.";
+        return false;
+    }
 
-    QFile matrix(jobDir + "/matrix");
+    QSaveFile matrix(jobDir + "/matrix");
     if (!matrix.open(QIODevice::WriteOnly | QIODevice::Text)) {
         if (error) *error = "Cannot write ODB++ matrix file.";
         return false;
@@ -202,20 +227,37 @@ bool ManufacturingExporter::exportODBppPackage(QGraphicsScene* scene, const QStr
             l.type() != PCBLayer::Mechanical) {
             continue;
         }
-        const QString safe = QString(l.name()).replace(" ", "_");
+        const QString safe = sanitizeLayerFileName(l.name());
         const QString layerFile = jobDir + "/steps/pcb/layers/" + safe + ".gbr";
-        if (GerberExporter::exportLayer(scene, l.id(), layerFile, settings)) {
-            m << safe << "," << l.typeString() << "," << l.sideString() << "\n";
+        if (!GerberExporter::exportLayer(scene, l.id(), layerFile, settings)) {
+            if (error) *error = "Failed to export ODB++ layer: " + l.name();
+            return false;
         }
+        m << safe << "," << l.typeString() << "," << l.sideString() << "\n";
+    }
+    m.flush();
+    if (m.status() != QTextStream::Ok || !matrix.commit()) {
+        if (error) *error = "Failed to commit ODB++ matrix file.";
+        return false;
     }
 
-    GerberExporter::generateDrillFile(scene, jobDir + "/steps/pcb/drill/drills.drl");
+    if (!GerberExporter::generateDrillFile(scene, jobDir + "/steps/pcb/drill/drills.drl")) {
+        if (error) *error = "Failed to export ODB++ drill file.";
+        return false;
+    }
 
-    QFile info(jobDir + "/README.txt");
-    if (info.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QTextStream i(&info);
-        i << "Viora EDA ODB++ package (folder form)\n";
-        i << "Generated: " << QDateTime::currentDateTimeUtc().toString(Qt::ISODate) << "\n";
+    QSaveFile info(jobDir + "/README.txt");
+    if (!info.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        if (error) *error = "Failed to write ODB++ README.txt.";
+        return false;
+    }
+    QTextStream i(&info);
+    i << "Viora EDA ODB++ package (folder form)\n";
+    i << "Generated: " << QDateTime::currentDateTimeUtc().toString(Qt::ISODate) << "\n";
+    i.flush();
+    if (i.status() != QTextStream::Ok || !info.commit()) {
+        if (error) *error = "Failed to commit ODB++ README.txt.";
+        return false;
     }
 
     return true;
@@ -236,19 +278,24 @@ bool ManufacturingExporter::exportPickPlace(QGraphicsScene* scene, const QString
         return false;
     }
 
-    QFile file(filePath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        if (error) *error = "Cannot open output file: " + filePath;
-        return false;
-    }
-
     QString content = generatePickPlaceContent(scene, options, error);
     if (content.isEmpty() && error && !error->isEmpty()) {
         return false;
     }
 
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        if (error) *error = "Cannot open output file: " + filePath;
+        return false;
+    }
+
     QTextStream out(&file);
     out << content;
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit()) {
+        if (error) *error = "Failed to write output file: " + filePath;
+        return false;
+    }
     return true;
 }
 
@@ -525,43 +572,65 @@ bool ManufacturingExporter::exportManufacturingPackage(QGraphicsScene* scene,
                 else if (layerId == PCBLayerManager::Mechanical4) ext = ".gm4";
             }
 
-            QString fileName = layer->name().replace(" ", "_") + ext;
+            QString fileName = sanitizeLayerFileName(layer->name()) + ext;
             QString gbrPath = tempDirHandle.filePath(fileName);
-            GerberExporter::exportLayer(scene, layerId, gbrPath, GerberExportSettings());
+            if (!GerberExporter::exportLayer(scene, layerId, gbrPath, GerberExportSettings())) {
+                if (error) *error = "Failed to export Gerber layer: " + layer->name();
+                return false;
+            }
         }
     }
 
     // 2. Export NC Drill Files
     if (options.includeDrill) {
         NCDrillExporter::DrillOptions drillOpts;
-        NCDrillExporter::exportDrills(scene, tempDir.path(), drillOpts);
+        const auto drillRes = NCDrillExporter::exportDrills(scene, tempDir.path(), drillOpts);
+        if (!drillRes.success) {
+            if (error) *error = drillRes.error.isEmpty() ? "Failed to export NC drill files." : drillRes.error;
+            return false;
+        }
     }
 
     // 3. Export BOM & CPL CSVs
     if (options.includeBOM) {
         QString bomContent = generateBOMCSV(scene);
-        QFile bomFile(tempDirHandle.filePath("BOM_JLCPCB.csv"));
-        if (bomFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            QTextStream out(&bomFile);
-            out << bomContent;
-            bomFile.close();
+        QSaveFile bomFile(tempDirHandle.filePath("BOM_JLCPCB.csv"));
+        if (!bomFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            if (error) *error = "Failed to open BOM CSV for writing.";
+            return false;
+        }
+        QTextStream out(&bomFile);
+        out << bomContent;
+        out.flush();
+        if (out.status() != QTextStream::Ok || !bomFile.commit()) {
+            if (error) *error = "Failed to write BOM CSV.";
+            return false;
         }
     }
 
     if (options.includeCPL) {
         QString cplContent = generateCPLCSV(scene, options.preset);
-        QFile cplFile(tempDirHandle.filePath("CPL_JLCPCB.csv"));
-        if (cplFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            QTextStream out(&cplFile);
-            out << cplContent;
-            cplFile.close();
+        QSaveFile cplFile(tempDirHandle.filePath("CPL_JLCPCB.csv"));
+        if (!cplFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            if (error) *error = "Failed to open CPL CSV for writing.";
+            return false;
+        }
+        QTextStream out(&cplFile);
+        out << cplContent;
+        out.flush();
+        if (out.status() != QTextStream::Ok || !cplFile.commit()) {
+            if (error) *error = "Failed to write CPL CSV.";
+            return false;
         }
     }
 
     // 4. Compress output into ZIP file or Copy to Target Dir
     if (options.zipPackage || outputPath.endsWith(".zip", Qt::CaseInsensitive)) {
         QFileInfo outFi(outputPath);
-        QDir().mkpath(outFi.absolutePath());
+        if (!QDir().mkpath(outFi.absolutePath())) {
+            if (error) *error = "Failed to create output directory: " + outFi.absolutePath();
+            return false;
+        }
 
         bool zipped = false;
 #ifdef Q_OS_WIN
@@ -615,11 +684,25 @@ bool ManufacturingExporter::exportManufacturingPackage(QGraphicsScene* scene,
         }
     } else {
         QDir targetDir(outputPath);
-        QDir().mkpath(outputPath);
+        if (!QDir().mkpath(outputPath)) {
+            if (error) *error = "Failed to create output directory: " + outputPath;
+            return false;
+        }
         for (const QString& file : tempDirHandle.entryList(QDir::Files)) {
+            const QString src = tempDirHandle.filePath(file);
             const QString dst = targetDir.filePath(file);
-            QFile::remove(dst);
-            QFile::copy(tempDirHandle.filePath(file), dst);
+            QFile srcFile(src);
+            if (!srcFile.open(QIODevice::ReadOnly)) {
+                if (error) *error = "Failed to read staged file: " + file;
+                return false;
+            }
+            const QByteArray bytes = srcFile.readAll();
+            srcFile.close();
+            QSaveFile dstFile(dst);
+            if (!dstFile.open(QIODevice::WriteOnly) || dstFile.write(bytes) != bytes.size() || !dstFile.commit()) {
+                if (error) *error = "Failed to copy exported file: " + dst;
+                return false;
+            }
         }
     }
 
