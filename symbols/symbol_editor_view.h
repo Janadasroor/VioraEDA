@@ -63,15 +63,18 @@ Q_SIGNALS:
     void penDoubleClicked(QPointF scenePos, int pointIndex = -1);
     void bezierEditPointClicked(QPointF scenePos);
     void bezierEditPointDragged(QPointF newPos);
+    void bezierEditPointFinished();
     void rectResizeStarted(const QString& corner, QPointF scenePos);
     void rectResizeUpdated(QPointF scenePos);
     void rectResizeFinished(QPointF scenePos);
     void zoomChanged(double percent);
     
 protected:
+    virtual bool isBezierHandleAt(QPointF scenePos) const { Q_UNUSED(scenePos); return false; }
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
@@ -103,6 +106,7 @@ private:
     static constexpr qreal PEN_DRAG_THRESHOLD = 5.0;
     
     // Bezier editing state (Select mode)
+    bool m_bezierHandlePressed = false;
     bool m_bezierEditIsDragging = false;
     QPointF m_bezierEditPressPos;
     bool m_rectResizeActive = false;

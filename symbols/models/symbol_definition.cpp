@@ -311,10 +311,10 @@ QRectF SymbolDefinition::boundingRect() const {
                 qreal y = prim.data["y"].toDouble();
                 qreal w = prim.data.contains("width") ? prim.data["width"].toDouble() : prim.data["w"].toDouble();
                 qreal h = prim.data.contains("height") ? prim.data["height"].toDouble() : prim.data["h"].toDouble();
-                minX = qMin(minX, x);
-                maxX = qMax(maxX, x + w);
-                minY = qMin(minY, y);
-                maxY = qMax(maxY, y + h);
+                minX = qMin(minX, qMin(x, x + w));
+                maxX = qMax(maxX, qMax(x, x + w));
+                minY = qMin(minY, qMin(y, y + h));
+                maxY = qMax(maxY, qMax(y, y + h));
                 break;
             }
             case SymbolPrimitive::Circle: {
@@ -353,10 +353,10 @@ QRectF SymbolDefinition::boundingRect() const {
                 qreal y = prim.data["y"].toDouble();
                 qreal w = prim.data.contains("width") ? prim.data["width"].toDouble() : prim.data["w"].toDouble();
                 qreal h = prim.data.contains("height") ? prim.data["height"].toDouble() : prim.data["h"].toDouble();
-                minX = qMin(minX, x);
-                maxX = qMax(maxX, x + w);
-                minY = qMin(minY, y);
-                maxY = qMax(maxY, y + h);
+                minX = qMin(minX, qMin(x, x + w));
+                maxX = qMax(maxX, qMax(x, x + w));
+                minY = qMin(minY, qMin(y, y + h));
+                maxY = qMax(maxY, qMax(y, y + h));
                 break;
             }
             case SymbolPrimitive::Polygon: {

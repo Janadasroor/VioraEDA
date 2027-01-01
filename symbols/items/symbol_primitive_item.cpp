@@ -320,8 +320,30 @@ QRectF SymbolTextItem::boundingRect() const {
     
     const qreal anchorX = m_model.data.value("x").toDouble();
     const qreal anchorY = m_model.data.value("y").toDouble();
-    
-    return r.translated(anchorX, anchorY);
+
+    qreal dx = 0.0;
+    const QString hAlign = m_model.data.value("hAlign").toString("left").toLower();
+    const QString vAlign = m_model.data.value("vAlign").toString("baseline").toLower();
+
+    if (hAlign == "center") dx = -(r.left() + r.width() * 0.5);
+    else if (hAlign == "right") dx = -r.right();
+    else dx = -r.left();
+
+    qreal py = anchorY;
+    if (vAlign == "center") py = anchorY - (r.top() + r.height() * 0.5);
+    else if (vAlign == "top") py = anchorY - r.top();
+    else if (vAlign == "bottom") py = anchorY - r.bottom();
+
+    QRectF localRect = r.translated(anchorX + dx, py);
+    const qreal rotDeg = m_model.data.value("rotation").toDouble(0.0);
+    if (!qFuzzyIsNull(rotDeg)) {
+        QTransform t;
+        t.translate(anchorX, anchorY);
+        t.rotate(-rotDeg);
+        t.translate(-anchorX, -anchorY);
+        localRect = t.mapRect(localRect);
+    }
+    return localRect;
 }
 
 void SymbolTextItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -438,13 +460,19 @@ QPainterPath SymbolPinItem::shape() const {
     const qreal y = m_model.data.value("y").toDouble();
     qreal len = m_model.data.value("length").toDouble(15.0);
     const QString orient = m_model.data.value("orientation").toString("Right");
+    const QString pinShape = m_model.data.value("pinShape").toString("Line");
     
     QPainterPath path;
-    if      (orient == "Left")  path.addRect(x - len, y - 2, len, 4);
-    else if (orient == "Right") path.addRect(x, y - 2, len, 4);
-    else if (orient == "Up")    path.addRect(x - 2, y - len, 4, len);
-    else if (orient == "Down")  path.addRect(x - 2, y, 4, len);
-    
+    QPointF endPt(x + len, y);
+    if      (orient == "Left")  { path.addRect(x - len, y - 3, len, 6); endPt = QPointF(x - len, y); }
+    else if (orient == "Up")    { path.addRect(x - 3, y - len, 6, len); endPt = QPointF(x, y - len); }
+    else if (orient == "Down")  { path.addRect(x - 3, y, 6, len);       endPt = QPointF(x, y + len); }
+    else                        { path.addRect(x, y - 3, len, 6);       endPt = QPointF(x + len, y); }
+
+    path.addEllipse(QPointF(x, y), 4.0, 4.0);
+    if (pinShape == "Inverted" || pinShape == "Clock") {
+        path.addEllipse(endPt, 6.0, 6.0);
+    }
     return path;
 }
 

@@ -61,6 +61,8 @@ public:
     QColor themeTextColor() const;
     QColor themePinLabelColor() const;
 
+    bool isBezierHandleAt(QPointF scenePos) const override;
+
 Q_SIGNALS:
     void primitivesChanged();
 
@@ -75,7 +77,7 @@ private Q_SLOTS:
     void onPenHandleDragged(QPointF handlePos);
     void onPenPointFinished();
     void onPenPathClosed();
-    void finalizePenPath();
+    void finalizePenPath(bool closed = false);
     void clearPenState();
     void updatePenPreview();
     void onPenClicked(QPointF pos, int pointIndex = -1, int handleIndex = -1);
@@ -84,6 +86,7 @@ private Q_SLOTS:
     // Bezier editing
     void onBezierEditPointClicked(QPointF pos);
     void onBezierEditPointDragged(QPointF newPos);
+    void onBezierEditPointFinished();
     void updateBezierEditPreview();
 
     // Rectangle resize
@@ -137,6 +140,8 @@ private:
     QList<QGraphicsEllipseItem*> m_bezierEditMarkers; // Visual edit point markers
     QList<QGraphicsLineItem*> m_bezierEditLines;      // Handle lines
     int m_selectedBezierPoint = -1;                   // Which point is selected for dragging
+    bool m_bezierEditDirty = false;
+    SymbolDefinition m_bezierEditOldDef;
 
     // Rectangle resize handles/session
     QList<QGraphicsRectItem*> m_resizeHandles;

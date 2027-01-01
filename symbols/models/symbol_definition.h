@@ -68,7 +68,7 @@ public:
     QMap<int, QString> spiceNodeMapping() const { return m_spiceNodeMapping; }
     void setSpiceNodeMapping(const QMap<int, QString>& mapping) { m_spiceNodeMapping = mapping; }
 
-    // Model linkage (LTspice-style)
+    // Model linkage (legacy SPICE style)
     QString modelSource() const { return m_modelSource; } // "cmp", "sub", "lib", "builtin", "project"
     void setModelSource(const QString& source) { m_modelSource = source; }
     QString modelPath() const { return m_modelPath; } // relative to library root

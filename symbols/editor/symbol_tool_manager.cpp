@@ -73,9 +73,12 @@ void SelectTool::onBezierEditPointClicked(QPointF pos) {
     
     if (clickedPoint >= 0) {
         m_canvas->m_selectedBezierPoint = clickedPoint;
+        m_canvas->m_bezierEditOldDef = m_canvas->m_editor->symbolDefinition();
+        m_canvas->m_bezierEditDirty = false;
         m_canvas->updateBezierEditPreview();
     } else {
         m_canvas->m_selectedBezierPoint = -1;
+        m_canvas->m_bezierEditDirty = false;
         m_canvas->updateBezierEditPreview();
     }
 }
@@ -95,9 +98,22 @@ void SelectTool::onBezierEditPointDragged(QPointF newPos) {
         
         prim.data[keys[x_idx]] = newPos.x();
         prim.data[keys[y_idx]] = newPos.y();
+        m_canvas->m_bezierEditDirty = true;
         
         m_canvas->updateVisualForPrimitive(m_canvas->m_editingBezierIndex, prim);
         m_canvas->updateBezierEditPreview();
+    }
+}
+
+void SelectTool::onBezierEditPointFinished() {
+    if (!m_canvas->m_bezierEditDirty || !m_canvas->m_editor) return;
+    m_canvas->m_bezierEditDirty = false;
+    SymbolDefinition newDef = m_canvas->m_editor->symbolDefinition();
+    const bool changed = (QJsonDocument(newDef.toJson()).toJson(QJsonDocument::Compact) !=
+                          QJsonDocument(m_canvas->m_bezierEditOldDef.toJson()).toJson(QJsonDocument::Compact));
+    if (changed) {
+        m_canvas->m_editor->m_undoStack->push(
+            new UpdateSymbolCommand(m_canvas->m_editor, m_canvas->m_bezierEditOldDef, newDef, "Edit Bezier Curve"));
     }
 }
 
@@ -385,6 +401,15 @@ void DrawPinTool::flipPin() {
 }
 
 // --- DrawLineTool ---
+void DrawLineTool::deactivate() {
+    m_canvas->m_polyPoints.clear();
+    if (m_canvas->m_previewItem) {
+        if (m_canvas->m_previewItem->scene()) m_canvas->m_scene->removeItem(m_canvas->m_previewItem);
+        delete m_canvas->m_previewItem;
+        m_canvas->m_previewItem = nullptr;
+    }
+}
+
 void DrawLineTool::onPointClicked(QPointF pos) {
     pos = m_canvas->snapToGrid(pos);
     m_canvas->m_polyPoints.append(pos);
@@ -410,6 +435,11 @@ void DrawLineTool::onPointClicked(QPointF pos) {
 
         QGraphicsItem* visual = m_canvas->buildVisual(prim, m_canvas->m_editor->m_symbol.primitives().size());
         m_canvas->m_polyPoints.clear();
+        if (m_canvas->m_previewItem) {
+            if (m_canvas->m_previewItem->scene()) m_canvas->m_scene->removeItem(m_canvas->m_previewItem);
+            delete m_canvas->m_previewItem;
+            m_canvas->m_previewItem = nullptr;
+        }
         if (visual) {
             m_canvas->m_editor->m_undoStack->push(new AddPrimitiveCommand(m_canvas->m_editor, prim, visual));
         }
@@ -418,6 +448,7 @@ void DrawLineTool::onPointClicked(QPointF pos) {
 
 void DrawLineTool::onMouseMoved(QPointF pos) {
     if (m_canvas->m_polyPoints.isEmpty()) return;
+    pos = m_canvas->snapToGrid(pos);
     const QPen previewPen(Qt::cyan, 1, Qt::DashLine);
     QPointF start = m_canvas->m_polyPoints.first();
     QPointF end = pos;
@@ -443,6 +474,15 @@ void DrawLineTool::onMouseMoved(QPointF pos) {
 }
 
 // --- DrawShapeTool ---
+void DrawShapeTool::deactivate() {
+    m_canvas->m_polyPoints.clear();
+    if (m_canvas->m_previewItem) {
+        if (m_canvas->m_previewItem->scene()) m_canvas->m_scene->removeItem(m_canvas->m_previewItem);
+        delete m_canvas->m_previewItem;
+        m_canvas->m_previewItem = nullptr;
+    }
+}
+
 void DrawShapeTool::onPointClicked(QPointF pos) {
     pos = m_canvas->snapToGrid(pos);
     int tool = m_canvas->currentTool();
@@ -476,6 +516,8 @@ void DrawShapeTool::onPointClicked(QPointF pos) {
                 m_canvas->m_editor->m_undoStack->push(new AddPrimitiveCommand(m_canvas->m_editor, prim, visual));
             }
         }
+    } else if (tool == 9) { // ZoomArea
+        m_canvas->m_polyPoints = {pos};
     } else if (tool == 11) { // Bezier
         m_canvas->m_polyPoints.append(pos);
         if (m_canvas->m_polyPoints.size() == 4) {
@@ -497,8 +539,12 @@ void DrawShapeTool::onPointClicked(QPointF pos) {
         SymbolDefinition oldDef = m_canvas->m_editor->symbolDefinition();
         SymbolDefinition newDef = oldDef;
         
-        newDef.setReferencePos(oldDef.referencePos() - pos);
-        newDef.setNamePos(oldDef.namePos() - pos);
+        if (oldDef.referencePos() != QPointF(0, 0)) {
+            newDef.setReferencePos(oldDef.referencePos() - pos);
+        }
+        if (oldDef.namePos() != QPointF(0, 0)) {
+            newDef.setNamePos(oldDef.namePos() - pos);
+        }
 
         for (SymbolPrimitive& prim : newDef.primitives()) {
             auto shift = [&](const char* k, qreal d) {
@@ -529,6 +575,7 @@ void DrawShapeTool::onPointClicked(QPointF pos) {
 }
 
 void DrawShapeTool::onMouseMoved(QPointF pos) {
+    pos = m_canvas->snapToGrid(pos);
     int tool = m_canvas->currentTool();
     const QPen previewPen(Qt::cyan, 1, Qt::DashLine);
     if (tool == 11) { // Bezier
@@ -553,13 +600,20 @@ void DrawShapeTool::onMouseMoved(QPointF pos) {
         poly.append(pos);
         m_canvas->m_previewItem = m_canvas->m_scene->addPolygon(poly, previewPen);
     } else if (tool == 9) { // ZoomArea
-        QRectF r = QRectF(m_canvas->m_polyPoints.isEmpty() ? pos : m_canvas->m_polyPoints.first(), pos).normalized();
+        if (m_canvas->m_polyPoints.isEmpty()) return;
+        QRectF r = QRectF(m_canvas->m_polyPoints.first(), pos).normalized();
         m_canvas->m_previewItem = m_canvas->m_scene->addRect(r, previewPen);
     }
 }
 
 void DrawShapeTool::onDrawingFinished(QPointF start, QPointF end) {
     if (m_canvas->currentTool() == 9) { // ZoomArea
+        m_canvas->m_polyPoints.clear();
+        if (m_canvas->m_previewItem) {
+            if (m_canvas->m_previewItem->scene()) m_canvas->m_scene->removeItem(m_canvas->m_previewItem);
+            delete m_canvas->m_previewItem;
+            m_canvas->m_previewItem = nullptr;
+        }
         QRectF r = QRectF(start, end).normalized();
         if (r.width() > 5 && r.height() > 5)
             m_canvas->fitInView(r, Qt::KeepAspectRatio);
@@ -591,9 +645,9 @@ void DrawShapeTool::onPenHandleDragged(QPointF handlePos) {
     
     if (m_canvas->m_selectedPenMidpoint != -1) {
         int segIdx = m_canvas->m_selectedPenMidpoint;
-        if (segIdx >= 0 && segIdx < m_canvas->m_penPoints.size()) {
+        if (segIdx >= 0 && segIdx + 1 < m_canvas->m_penPoints.size()) {
             SymbolCanvas::PenPoint& p1 = m_canvas->m_penPoints[segIdx];
-            SymbolCanvas::PenPoint& p2 = m_canvas->m_penPoints[(segIdx + 1) % m_canvas->m_penPoints.size()];
+            SymbolCanvas::PenPoint& p2 = m_canvas->m_penPoints[segIdx + 1];
             
             QPointF midpoint = m_canvas->calculateBezierPoint(p1, p2, 0.5);
             qreal dragDist = QLineF(handlePos, midpoint).length();
@@ -650,7 +704,7 @@ void DrawShapeTool::onPenPointFinished() {
 
 void DrawShapeTool::onPenPathClosed() {
     if (m_canvas->currentTool() != 13 || m_canvas->m_penPoints.size() < 3) return; // Pen tool
-    m_canvas->finalizePenPath();
+    m_canvas->finalizePenPath(true);
 }
 
 void DrawShapeTool::onPenClicked(QPointF pos, int pointIndex, int handleIndex) {
@@ -695,9 +749,9 @@ void DrawShapeTool::onPenClicked(QPointF pos, int pointIndex, int handleIndex) {
     }
     
     if (m_canvas->m_penPoints.size() >= 2) {
-        for (int i = 0; i < m_canvas->m_penPoints.size(); ++i) {
+        for (int i = 0; i + 1 < m_canvas->m_penPoints.size(); ++i) {
             SymbolCanvas::PenPoint& p1 = m_canvas->m_penPoints[i];
-            SymbolCanvas::PenPoint& p2 = m_canvas->m_penPoints[(i + 1) % m_canvas->m_penPoints.size()];
+            SymbolCanvas::PenPoint& p2 = m_canvas->m_penPoints[i + 1];
             QPointF midpoint = m_canvas->calculateBezierPoint(p1, p2, 0.5);
             qreal dist = QLineF(pos, midpoint).length();
             
@@ -795,7 +849,7 @@ void DrawShapeTool::onRightClicked() {
             m_canvas->m_editor->m_undoStack->push(new AddPrimitiveCommand(m_canvas->m_editor, prim, visual));
         }
     } else if (tool == 13 && m_canvas->m_penPoints.size() >= 2) { // Pen
-        m_canvas->finalizePenPath();
+        m_canvas->finalizePenPath(false);
     }
 }
 
@@ -817,6 +871,7 @@ SymbolToolManager::SymbolToolManager(SymbolCanvas* canvas, QObject* parent)
     m_tools[9] = shapeTool;
     m_tools[10] = shapeTool;
     m_tools[11] = shapeTool;
+    m_tools[12] = shapeTool;
     m_tools[13] = shapeTool;
 
     m_tools[6] = new DrawPinTool(canvas, this);
