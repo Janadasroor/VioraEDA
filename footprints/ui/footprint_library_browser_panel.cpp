@@ -10,7 +10,39 @@
 #include <QLineEdit>
 #include <QIcon>
 #include <QTreeWidgetItem>
+#include <QFile>
+#include <QPainter>
+#include <QPixmap>
+#include <QSvgRenderer>
+#include "../core/visuals/theme_manager.h"
 #include <algorithm>
+
+namespace {
+QIcon themedTreeIcon(const QString& path) {
+    PCBTheme* theme = ThemeManager::theme();
+    const bool isLight = theme && theme->type() == PCBTheme::Light;
+    const QColor fg = isLight ? QColor("#334155") : (theme ? theme->textColor() : QColor("#cbd5e1"));
+    QFile f(path);
+    if (f.open(QIODevice::ReadOnly)) {
+        QString svg = QString::fromUtf8(f.readAll());
+        f.close();
+        svg.replace("currentColor", fg.name(), Qt::CaseInsensitive);
+        svg.replace("#ffffff", fg.name(), Qt::CaseInsensitive);
+        svg.replace("#e0e0e0", fg.name(), Qt::CaseInsensitive);
+        QSvgRenderer renderer(svg.toUtf8());
+        if (renderer.isValid()) {
+            QPixmap px(32, 32);
+            px.fill(Qt::transparent);
+            px.setDevicePixelRatio(2.0);
+            QPainter p(&px);
+            p.setRenderHint(QPainter::Antialiasing);
+            renderer.render(&p, QRectF(0, 0, 16, 16));
+            return QIcon(px);
+        }
+    }
+    return QIcon(path);
+}
+} // namespace
 
 FootprintLibraryBrowserPanel::FootprintLibraryBrowserPanel(QWidget* parent)
     : QWidget(parent)
@@ -35,6 +67,7 @@ void FootprintLibraryBrowserPanel::setupUI() {
     m_libraryTree->setHeaderHidden(true);
     m_libraryTree->setFrameShape(QFrame::NoFrame);
     m_libraryTree->setIndentation(14);
+    m_libraryTree->setIconSize(QSize(16, 16));
     connect(m_libraryTree, &QTreeWidget::itemDoubleClicked, this, &FootprintLibraryBrowserPanel::onItemDoubleClicked);
 
     layout->addWidget(m_libSearchEdit);
@@ -44,8 +77,8 @@ void FootprintLibraryBrowserPanel::setupUI() {
 void FootprintLibraryBrowserPanel::populateLibraryTree() {
     m_libraryTree->clear();
     
-    QIcon libIcon(":/icons/folder_open.svg");
-    QIcon fpIcon(":/icons/component_file.svg");
+    QIcon libIcon = themedTreeIcon(":/icons/folder_open.svg");
+    QIcon fpIcon = themedTreeIcon(":/icons/component_file.svg");
 
     for (FootprintLibrary* lib : FootprintLibraryManager::instance().libraries()) {
         if (!lib) continue;
@@ -124,5 +157,21 @@ void FootprintLibraryBrowserPanel::onItemDoubleClicked(QTreeWidgetItem* item, in
     
     if (def.isValid()) {
         emit footprintSelected(def);
+    }
+}
+
+void FootprintLibraryBrowserPanel::applyTheme() {
+    if (!m_libraryTree) return;
+    QIcon libIcon = themedTreeIcon(":/icons/folder_open.svg");
+    QIcon fpIcon = themedTreeIcon(":/icons/component_file.svg");
+    for (int i = 0; i < m_libraryTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* libItem = m_libraryTree->topLevelItem(i);
+        if (!libItem) continue;
+        libItem->setIcon(0, libIcon);
+        for (int j = 0; j < libItem->childCount(); ++j) {
+            if (QTreeWidgetItem* fpItem = libItem->child(j)) {
+                fpItem->setIcon(0, fpIcon);
+            }
+        }
     }
 }

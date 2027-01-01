@@ -36,21 +36,7 @@ void FootprintWizardPanel::setupUI() {
     m_wizPadW = new QDoubleSpinBox(this); m_wizPadW->setRange(0.1, 10); m_wizPadW->setValue(1.5);
     m_wizPadH = new QDoubleSpinBox(this); m_wizPadH->setRange(0.1, 10); m_wizPadH->setValue(1.5);
     
-    QString wizInputStyle = "QSpinBox, QDoubleSpinBox, QComboBox { "
-                            "background-color: #2d2d2d; color: #ececec; "
-                            "border: 1px solid #3c3c3c; border-radius: 4px; "
-                            "padding: 4px; min-height: 24px; }"
-                            "QSpinBox::up-button, QDoubleSpinBox::up-button, "
-                            "QSpinBox::down-button, QDoubleSpinBox::down-button { "
-                            "background-color: #3d3d3d; width: 16px; border-left: 1px solid #3c3c3c; }"
-                            "QComboBox::drop-down { border-left: 1px solid #3c3c3c; width: 20px; }";
-    
-    m_wizType->setStyleSheet(wizInputStyle);
-    m_wizPins->setStyleSheet(wizInputStyle);
-    m_wizPitch->setStyleSheet(wizInputStyle);
-    m_wizSpan->setStyleSheet(wizInputStyle);
-    m_wizPadW->setStyleSheet(wizInputStyle);
-    m_wizPadH->setStyleSheet(wizInputStyle);
+    // Inputs inherit active theme styling from FootprintEditor::applyTheme()
 
     wizForm->addRow("Type:", m_wizType);
     wizForm->addRow("Pins:", m_wizPins);

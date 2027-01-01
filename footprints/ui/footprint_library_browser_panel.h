@@ -23,6 +23,7 @@ public:
     ~FootprintLibraryBrowserPanel() override = default;
 
     void populateLibraryTree();
+    void applyTheme();
 
 signals:
     void footprintSelected(const FootprintDefinition& def);

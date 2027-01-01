@@ -68,6 +68,11 @@
         <file>icons/tool_via.svg</file>
         <file>icons/tool_pad_settings.svg</file>
         <file>icons/tool_footprint_wizard.svg</file>
+        <file>icons/tool_polar_grid.svg</file>
+        <file>icons/tool_fab_outline.svg</file>
+        <file>icons/tool_courtyard.svg</file>
+        <file>icons/tool_renumber.svg</file>
+        <file>icons/tool_exact_dimensions.svg</file>
         <file>icons/pad_rect.svg</file>
         <file>icons/pad_circle.svg</file>
         <file>icons/pad_oblong.svg</file>
