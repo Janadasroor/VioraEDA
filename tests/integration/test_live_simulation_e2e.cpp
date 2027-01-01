@@ -264,16 +264,16 @@ int main(int argc, char** argv) {
 
             SimAnalysisConfig rtCfg;
             rtCfg.type = SimAnalysisType::RealTime;
-            rtCfg.tStep = 5e-6;
+            rtCfg.tStep = 1e-6;
             rtCfg.tStop = 100e-3;
-            rtCfg.rtMaxTime = 0.015; // 15ms auto-pause (~3000 steps -> ~3s)
+            rtCfg.rtMaxTime = 0.025; // 25ms auto-pause (~25k steps -> stays mid-run on fast Release CI)
             const QString rtNetlist =
                 "RealTime divider E2E\n"
                 "V1 1 0 DC 10\n"
                 "R1 1 2 1k\n"
                 "R2 2 0 1k\n"
                 "C1 2 0 0.1u\n"
-                ".tran 5u 100m\n"
+                ".tran 1u 100m\n"
                 ".end\n";
 
             bridge.runNgspiceSimulation(rtNetlist, rtCfg);
@@ -287,7 +287,7 @@ int main(int argc, char** argv) {
                 altered = true;
                 sim.queueParameterUpdate("R1", 2000.0);
                 // Wait for rtMaxTime (0.04s) auto-pause to stop the run automatically
-                if (!waitUntil([&]() { return !bridge.isRunning(); }, 10000)) {
+                if (!waitUntil([&]() { return !bridge.isRunning(); }, 30000)) {
                     fprintf(stderr, "PHASE-4: rtMaxTime auto-pause did not stop RealTime run\n");
                     bridge.stopAll();
                     ok = false;
@@ -373,8 +373,8 @@ int main(int argc, char** argv) {
 
         SimAnalysisConfig cfg5;
         cfg5.type = SimAnalysisType::RealTime;
-        cfg5.tStep = 5e-6;
-        cfg5.tStop = 500e-3;
+        cfg5.tStep = 1e-6;
+        cfg5.tStop = 2.0;
         cfg5.rtMaxTime = 0.0; // unlimited (manual stop)
         const QString net5 =
             "RealTime stress E2E\n"
@@ -382,7 +382,7 @@ int main(int argc, char** argv) {
             "R1 1 2 1k\n"
             "R2 2 0 1k\n"
             "C1 2 0 0.05u\n"
-            ".tran 5u 500m\n"
+            ".tran 1u 2\n"
             ".end\n";
 
         panel5.addProbe("V(2)");
