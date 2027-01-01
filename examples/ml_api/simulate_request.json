@@ -1,5 +1,5 @@
 {
-  "schematic_path": "/home/jnd/qt_projects/viospice/templates/circuits/basics/voltage_divider.sch",
+  "schematic_path": "templates/circuits/basics/voltage_divider.sch",
   "analysis": "tran",
   "stop": "10m",
   "step": "10u",

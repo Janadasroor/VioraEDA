@@ -204,7 +204,7 @@ int main(int argc, char* argv[]) {
         require(out.value("issues").isArray(), "symbol-validate missing issues array");
     }
 
-    // smart-signal native JIT path: output node must toggle on OUT
+    // Legacy smart-signal fixture must still run cleanly without crashing
     {
         const QJsonObject out = runJsonCommand({
             "netlist-run", smartSignalPath,
@@ -222,6 +222,36 @@ int main(int argc, char* argv[]) {
             outValues = findSignalValues(signalList, "OUT");
         }
         require(!outValues.isEmpty(), "smart-signal missing OUT waveform");
+    }
+
+    // Native SPICE behavioral B-source PWM path: output node must toggle 0V <-> 5V on OUT
+    {
+        QTemporaryDir tempDir;
+        require(tempDir.isValid(), "failed to create temp dir for behavioral PWM cir");
+        const QString cirPath = QDir(tempDir.path()).filePath("behavioral_pwm.cir");
+        QFile f(cirPath);
+        require(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "failed to write behavioral PWM cir");
+        f.write("Behavioral PWM CLI regression\n"
+                "V1 IN1 0 PULSE(0 5 0 1u 1u 0.5m 1m)\n"
+                "B1 OUT 0 V=v(IN1) > 2.5 ? 5 : 0\n"
+                "R1 OUT 0 1k\n"
+                ".tran 20u 2m\n"
+                ".end\n");
+        f.close();
+
+        const QJsonObject out = runJsonCommand({
+            "netlist-run", cirPath,
+            "--export-raw", "json",
+            "--json"
+        });
+        require(out.value("ok").toBool(), "behavioral PWM run returned ok=false");
+        const QJsonObject raw = out.value("raw").toObject();
+        const QJsonArray signalList = raw.value("signals").toArray();
+        QJsonArray outValues = findSignalValues(signalList, "V(OUT)");
+        if (outValues.isEmpty()) {
+            outValues = findSignalValues(signalList, "OUT");
+        }
+        require(!outValues.isEmpty(), "behavioral PWM missing OUT waveform");
 
         double minV = std::numeric_limits<double>::infinity();
         double maxV = -std::numeric_limits<double>::infinity();
@@ -230,8 +260,8 @@ int main(int argc, char* argv[]) {
             if (dv < minV) minV = dv;
             if (dv > maxV) maxV = dv;
         }
-        require(minV < 0.1, "smart-signal OUT low-level check failed");
-        require(maxV > 4.0, "smart-signal OUT high-level check failed");
+        require(minV < 0.1, "behavioral PWM OUT low-level check failed");
+        require(maxV > 4.0, "behavioral PWM OUT high-level check failed");
     }
 
     // symbol-search built-in query

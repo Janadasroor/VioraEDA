@@ -28,6 +28,8 @@
 #include <QListWidgetItem>
 #include <QMessageBox>
 #include <QPainter>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -366,8 +368,10 @@ void CircuitTemplateGallery::onSearchTextChanged(const QString& text) {
 void CircuitTemplateGallery::onInsertClicked() {
     m_customParameters.clear();
     for (int row = 0; row < m_paramsTable->rowCount(); ++row) {
-        QString name = m_paramsTable->item(row, 1)->data(Qt::UserRole).toString();
-        QString value = m_paramsTable->item(row, 1)->text();
+        QTableWidgetItem* valItem = m_paramsTable->item(row, 1);
+        if (!valItem) continue;
+        QString name = valItem->data(Qt::UserRole).toString();
+        QString value = valItem->text();
         if (!name.isEmpty() && !value.isEmpty()) {
             m_customParameters[name] = value;
         }
@@ -391,6 +395,11 @@ void CircuitTemplateGallery::saveUserTemplate(const QString& sourceSchematic) {
     if (!ok || name.isEmpty()) return;
     
     QString id = name.toLower().replace(" ", "_");
+    id.remove(QRegularExpression("[^a-z0-9_\\-]"));
+    if (id.isEmpty()) {
+        QMessageBox::warning(this, "Invalid Name", "Template name must contain letters or numbers.");
+        return;
+    }
     QString category = "user";
     
     QString destDir = userTemplatesDirectory() + "/" + category;
@@ -427,9 +436,10 @@ void CircuitTemplateGallery::saveUserTemplate(const QString& sourceSchematic) {
     tplMeta["tags"] = QJsonArray{"user", "custom"};
     meta[id] = tplMeta;
     
-    if (metaFile.open(QIODevice::WriteOnly)) {
-        metaFile.write(QJsonDocument(meta).toJson(QJsonDocument::Indented));
-        metaFile.close();
+    QSaveFile saveMeta(metaPath);
+    if (saveMeta.open(QIODevice::WriteOnly)) {
+        saveMeta.write(QJsonDocument(meta).toJson(QJsonDocument::Indented));
+        saveMeta.commit();
     }
     
     loadTemplates();

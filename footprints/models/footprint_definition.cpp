@@ -5,6 +5,7 @@
 
 #include "footprint_definition.h"
 #include <algorithm>
+#include <cmath>
 
 namespace Flux {
 namespace Model {
@@ -35,7 +36,8 @@ QJsonObject Footprint3DModel::toJson() const {
 Footprint3DModel Footprint3DModel::fromJson(const QJsonObject& json) {
     Footprint3DModel model;
     model.filename = json["filename"].toString();
-    model.opacity = float(std::clamp(json["opacity"].toDouble(1.0), 0.0, 1.0));
+    const double rawOpacity = json["opacity"].toDouble(1.0);
+    model.opacity = std::isfinite(rawOpacity) ? float(std::clamp(rawOpacity, 0.0, 1.0)) : 1.0f;
     model.visible = json["visible"].toBool(true);
     
     QJsonObject off = json["offset"].toObject();
@@ -45,8 +47,11 @@ Footprint3DModel Footprint3DModel::fromJson(const QJsonObject& json) {
     model.rotation = QVector3D(rot["x"].toDouble(), rot["y"].toDouble(), rot["z"].toDouble());
     
     QJsonObject scl = json["scale"].toObject();
-    if (scl.isEmpty()) model.scale = QVector3D(1,1,1);
-    else model.scale = QVector3D(scl["x"].toDouble(), scl["y"].toDouble(), scl["z"].toDouble());
+    if (scl.isEmpty()) {
+        model.scale = QVector3D(1.0f, 1.0f, 1.0f);
+    } else {
+        model.scale = QVector3D(scl["x"].toDouble(1.0), scl["y"].toDouble(1.0), scl["z"].toDouble(1.0));
+    }
     
     return model;
 }
@@ -120,39 +125,67 @@ QRectF FootprintDefinition::boundingRect() const {
     
     for (const auto& prim : m_primitives) {
         QRectF primRect;
+        bool hasBounds = false;
         if (prim.type == FootprintPrimitive::Line) {
             primRect = QRectF(prim.data["x1"].toDouble(), prim.data["y1"].toDouble(), 0, 0);
             primRect = primRect.united(QRectF(prim.data["x2"].toDouble(), prim.data["y2"].toDouble(), 0, 0));
             qreal w = prim.data["width"].toDouble();
             primRect.adjust(-w/2, -w/2, w/2, w/2);
+            hasBounds = true;
         } else if (prim.type == FootprintPrimitive::Rect) {
             primRect = QRectF(prim.data["x"].toDouble(), prim.data["y"].toDouble(), 
-                              prim.data["width"].toDouble(), prim.data["height"].toDouble());
+                              prim.data["width"].toDouble(), prim.data["height"].toDouble()).normalized();
+            hasBounds = true;
         } else if (prim.type == FootprintPrimitive::Circle || prim.type == FootprintPrimitive::Arc) {
-            qreal r = prim.data["radius"].toDouble();
+            const qreal rawR = prim.data["radius"].toDouble();
+            const qreal r = std::isfinite(rawR) ? std::abs(rawR) : 0.0;
             primRect = QRectF(prim.data["cx"].toDouble() - r, prim.data["cy"].toDouble() - r, r*2, r*2);
+            hasBounds = true;
+        } else if (prim.type == FootprintPrimitive::Via) {
+            const qreal x = prim.data["x"].toDouble();
+            const qreal y = prim.data["y"].toDouble();
+            const qreal w = std::abs(prim.data["width"].toDouble());
+            const qreal drill = std::abs(prim.data["drill_size"].toDouble());
+            const qreal d = std::max(w, drill);
+            primRect = QRectF(x - d / 2.0, y - d / 2.0, d, d);
+            hasBounds = true;
         } else if (prim.type == FootprintPrimitive::Pad) {
             const QString shape = prim.data["shape"].toString();
+            const qreal px = prim.data["x"].toDouble();
+            const qreal py = prim.data["y"].toDouble();
             if (shape == "Custom") {
                 const QJsonArray pts = prim.data["points"].toArray();
                 if (!pts.isEmpty()) {
-                    QJsonObject first = pts.first().toObject();
-                    primRect = QRectF(first["x"].toDouble(), first["y"].toDouble(), 0.0, 0.0);
+                    const QJsonObject firstPt = pts.first().toObject();
+                    primRect = QRectF(firstPt["x"].toDouble(), firstPt["y"].toDouble(), 0.0, 0.0);
                     for (const QJsonValue& v : pts) {
                         const QJsonObject o = v.toObject();
                         primRect = primRect.united(QRectF(o["x"].toDouble(), o["y"].toDouble(), 0.0, 0.0));
                     }
+                    hasBounds = true;
                 }
             }
-            if (primRect.isNull() || !primRect.isValid()) {
-                qreal w = prim.data["width"].toDouble();
-                qreal h = prim.data["height"].toDouble();
-                primRect = QRectF(prim.data["x"].toDouble() - w/2, prim.data["y"].toDouble() - h/2, w, h);
+            if (!hasBounds) {
+                const qreal rawW = std::abs(prim.data["width"].toDouble());
+                const qreal rawH = std::abs(prim.data["height"].toDouble());
+                const qreal drillX = std::abs(prim.data["drill_size"].toDouble());
+                const qreal drillY = std::abs(prim.data["drill_size_y"].toDouble());
+                const qreal w = std::max(rawW, drillX);
+                const qreal h = std::max(rawH, drillY > 0.0 ? drillY : drillX);
+                const qreal rotDeg = prim.data["rotation"].toDouble();
+                const qreal rotRad = std::isfinite(rotDeg) ? (rotDeg * M_PI / 180.0) : 0.0;
+                const qreal c = std::abs(std::cos(rotRad));
+                const qreal s = std::abs(std::sin(rotRad));
+                const qreal rw = w * c + h * s;
+                const qreal rh = w * s + h * c;
+                primRect = QRectF(px - rw / 2.0, py - rh / 2.0, rw, rh);
+                hasBounds = true;
             }
         } else if (prim.type == FootprintPrimitive::Text) {
             // Approximation for text
-            qreal h = prim.data["height"].toDouble();
+            qreal h = std::abs(prim.data["height"].toDouble());
             primRect = QRectF(prim.data["x"].toDouble(), prim.data["y"].toDouble(), h * 5, h);
+            hasBounds = true;
         } else if (prim.type == FootprintPrimitive::Polygon) {
             const QJsonArray pts = prim.data["points"].toArray();
             if (!pts.isEmpty()) {
@@ -164,13 +197,16 @@ QRectF FootprintDefinition::boundingRect() const {
                 }
                 qreal w = prim.data["lineWidth"].toDouble(0.15);
                 primRect.adjust(-w/2, -w/2, w/2, w/2);
+                hasBounds = true;
             }
         } else if (prim.type == FootprintPrimitive::Dimension) {
             primRect = QRectF(prim.data["x1"].toDouble(), prim.data["y1"].toDouble(), 0, 0);
             primRect = primRect.united(QRectF(prim.data["x2"].toDouble(), prim.data["y2"].toDouble(), 0, 0));
             primRect.adjust(-0.5, -0.5, 0.5, 0.5);
+            hasBounds = true;
         }
 
+        if (!hasBounds) continue;
         if (first) {
             rect = primRect;
             first = false;
@@ -197,7 +233,9 @@ QJsonObject FootprintDefinition::toJson() const {
         if (!keyword.trimmed().isEmpty()) keywordsArray.append(keyword.trimmed());
     }
     json["keywords"] = keywordsArray;
-    json["model3D"] = m_model3D.toJson();
+    if (!m_models3D.isEmpty()) {
+        json["model3D"] = m_model3D.toJson();
+    }
     QJsonArray models3DArray;
     for (const Footprint3DModel& model : m_models3D) {
         models3DArray.append(model.toJson());
@@ -231,20 +269,21 @@ FootprintDefinition FootprintDefinition::fromJson(const QJsonObject& json) {
     }
     def.setKeywords(keywords);
     
-    QList<Footprint3DModel> models3D;
-    const QJsonArray models3DArray = json["models3D"].toArray();
-    for (const QJsonValue& value : models3DArray) {
-        if (!value.isObject()) continue;
-        models3D.append(Footprint3DModel::fromJson(value.toObject()));
-    }
-    if (!models3D.isEmpty()) {
+    if (json.contains("models3D")) {
+        QList<Footprint3DModel> models3D;
+        const QJsonArray models3DArray = json["models3D"].toArray();
+        for (const QJsonValue& value : models3DArray) {
+            if (!value.isObject()) continue;
+            models3D.append(Footprint3DModel::fromJson(value.toObject()));
+        }
         def.setModels3D(models3D);
-    } else if (json.contains("model3D")) {
+    } else if (json.contains("model3D") && json["model3D"].isObject()) {
         def.setModel3D(Footprint3DModel::fromJson(json["model3D"].toObject()));
     }
     
     QJsonArray primsArray = json["primitives"].toArray();
     for (const auto& val : primsArray) {
+        if (!val.isObject()) continue;
         def.addPrimitive(FootprintPrimitive::fromJson(val.toObject()));
     }
     
@@ -252,7 +291,7 @@ FootprintDefinition FootprintDefinition::fromJson(const QJsonObject& json) {
 }
 
 bool FootprintDefinition::isValid() const {
-    return !m_name.isEmpty();
+    return !m_name.trimmed().isEmpty();
 }
 
 FootprintDefinition FootprintDefinition::clone() const {

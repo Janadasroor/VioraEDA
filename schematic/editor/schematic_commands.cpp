@@ -87,7 +87,7 @@ void refreshSceneViews(QGraphicsScene* scene, const QRectF& dirtyRect = QRectF()
 // ============================================================================
 
 AddItemCommand::AddItemCommand(QGraphicsScene* scene, SchematicItem* item, QUndoCommand* parent)
-    : SchematicCommand(scene, QString("Add %1").arg(item->itemTypeName()), parent)
+    : SchematicCommand(scene, QString("Add %1").arg(item ? item->itemTypeName() : QStringLiteral("Item")), parent)
     , m_item(item)
     , m_ownsItem(false) {
 }
@@ -983,12 +983,12 @@ ReplaceItemCommand::ReplaceItemCommand(QGraphicsScene* scene, SchematicItem* old
     , m_oldItem(oldItem)
     , m_newItem(newItem)
     , m_ownsOldItem(false)
-    , m_ownsNewItem(true) {
+    , m_ownsNewItem(newItem != oldItem) {
 }
 
 ReplaceItemCommand::~ReplaceItemCommand() {
     if (m_ownsOldItem) delete m_oldItem;
-    if (m_ownsNewItem) delete m_newItem;
+    if (m_ownsNewItem && m_newItem != m_oldItem) delete m_newItem;
 }
 
 void ReplaceItemCommand::undo() {

@@ -917,6 +917,7 @@ double (*TrampolineManager::allocate(std::unique_ptr<EvalNode> node))(double, co
         if (!m_slots[i].inUse) {
             m_slots[i].node = std::move(node);
             m_slots[i].inUse = true;
+            m_slots[i].generation++;
             m_slots[i].func = g_trampolines[i];
             m_count++;
             return m_slots[i].func;
@@ -931,6 +932,7 @@ void TrampolineManager::free(double (*func)(double, const double*)) {
     for (int i = 0; i < kMaxNodes; ++i) {
         if (m_slots[i].inUse && m_slots[i].func == func) {
             m_slots[i].inUse = false;
+            m_slots[i].generation++;
             m_slots[i].node.reset();
             m_slots[i].func = nullptr;
             m_count--;

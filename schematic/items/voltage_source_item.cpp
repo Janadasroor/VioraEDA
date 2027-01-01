@@ -562,7 +562,9 @@ void VoltageSourceItem::onInteractiveDoubleClick(const QPointF&) {
 
 SchematicItem* VoltageSourceItem::clone() const {
     VoltageSourceItem* newItem = new VoltageSourceItem(pos(), m_value, m_sourceType, parentItem());
+    const QUuid freshId = newItem->id();
     newItem->fromJson(toJson());
+    newItem->setId(freshId);
     return newItem;
 }
 

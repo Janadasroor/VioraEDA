@@ -39,6 +39,7 @@ public:
     // Bezier editing
     virtual void onBezierEditPointClicked(QPointF pos) { Q_UNUSED(pos); }
     virtual void onBezierEditPointDragged(QPointF newPos) { Q_UNUSED(newPos); }
+    virtual void onBezierEditPointFinished() {}
 
     // Rect resize
     virtual void onRectResizeStarted(const QString& corner, QPointF scenePos) { Q_UNUSED(corner); Q_UNUSED(scenePos); }
@@ -68,6 +69,7 @@ public:
     void onSelectionChanged() override;
     void onBezierEditPointClicked(QPointF pos) override;
     void onBezierEditPointDragged(QPointF newPos) override;
+    void onBezierEditPointFinished() override;
     void onRectResizeStarted(const QString& corner, QPointF scenePos) override;
     void onRectResizeUpdated(QPointF scenePos) override;
     void onRectResizeFinished(QPointF scenePos) override;
@@ -94,16 +96,18 @@ class DrawLineTool : public SymbolTool {
 public:
     using SymbolTool::SymbolTool;
 
+    void deactivate() override;
     void onPointClicked(QPointF pos) override;
     void onMouseMoved(QPointF pos) override;
 };
 
-// DrawShapeTool (for tool types 5, 7, 8, 9, 10, 11, 13)
+// DrawShapeTool (for tool types 5, 7, 8, 9, 10, 11, 12, 13)
 class DrawShapeTool : public SymbolTool {
     Q_OBJECT
 public:
     using SymbolTool::SymbolTool;
 
+    void deactivate() override;
     void onPointClicked(QPointF pos) override;
     void onMouseMoved(QPointF pos) override;
     void onDrawingFinished(QPointF start, QPointF end) override;

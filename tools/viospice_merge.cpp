@@ -56,6 +56,7 @@ int main(int argc, char* argv[]) {
     
     // Load JSON files
     auto loadJson = [](const QString& path, QString* error) -> QJsonObject {
+        if (error) error->clear();
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) {
             if (error) *error = "Cannot open: " + path;
@@ -79,6 +80,7 @@ int main(int argc, char* argv[]) {
     if (!error.isEmpty()) {
         // Base might not exist (new file) - use empty object
         if (!QFileInfo::exists(basePath)) {
+            error.clear();
             base = QJsonObject();
         } else {
             qWarning() << error;
@@ -109,10 +111,17 @@ int main(int argc, char* argv[]) {
     // Handle conflicts
     if (result.hasConflicts) {
         if (autoResolve) {
-            // Auto-resolve all conflicts using ours
+            // Auto-resolve all conflicts using ours and apply resolved fields back
             for (auto& change : result.changes) {
                 if (change.type == ChangeType::Conflict && !change.resolved) {
                     SemanticMergeEngine::resolveConflict(change, true);
+                    if (!change.path.isEmpty() && !change.path.contains('.') && !change.path.contains('[')) {
+                        if (change.mergedValue.isValid()) {
+                            result.mergedDocument[change.path] = QJsonValue::fromVariant(change.mergedValue);
+                        } else {
+                            result.mergedDocument.remove(change.path);
+                        }
+                    }
                 }
             }
             result.hasConflicts = false;

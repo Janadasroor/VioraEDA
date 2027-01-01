@@ -113,20 +113,22 @@ void VisualPinMapper::mouseMoveEvent(QMouseEvent* event) {
 
 void VisualPinMapper::mouseReleaseEvent(QMouseEvent* event) {
     if (m_dragIdx != -1) {
-        // Find new index based on Y position
-        int newIdx = (event->pos().y() - (m_blockRect.top() + 20)) / 30;
         qsizetype count = m_dragIsInput ? m_inputs.size() : m_outputs.size();
-        newIdx = (int)std::max((qsizetype)0, std::min((qsizetype)newIdx, count - 1));
-        
-        if (newIdx != m_dragIdx) {
-            if (m_dragIsInput) {
-                QString name = m_inputs.takeAt(m_dragIdx);
-                m_inputs.insert(newIdx, name);
-            } else {
-                QString name = m_outputs.takeAt(m_dragIdx);
-                m_outputs.insert(newIdx, name);
+        if (count > 0 && m_dragIdx >= 0 && m_dragIdx < count) {
+            // Find new index based on Y position
+            int newIdx = (event->pos().y() - (m_blockRect.top() + 20)) / 30;
+            newIdx = (int)std::max((qsizetype)0, std::min((qsizetype)newIdx, count - 1));
+            
+            if (newIdx != m_dragIdx) {
+                if (m_dragIsInput) {
+                    QString name = m_inputs.takeAt(m_dragIdx);
+                    m_inputs.insert(newIdx, name);
+                } else {
+                    QString name = m_outputs.takeAt(m_dragIdx);
+                    m_outputs.insert(newIdx, name);
+                }
+                Q_EMIT pinsChanged();
             }
-            Q_EMIT pinsChanged();
         }
         
         m_dragIdx = -1;

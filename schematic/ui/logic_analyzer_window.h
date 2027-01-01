@@ -38,6 +38,7 @@ private:
     
     QDoubleSpinBox* m_timeDivSpin;
     QDoubleSpinBox* m_hPosSpin;
+    qint64 m_lastBroadcast = 0;
 };
 
 #endif // LOGIC_ANALYZER_WINDOW_H

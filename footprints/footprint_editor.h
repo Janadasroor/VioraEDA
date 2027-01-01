@@ -53,6 +53,7 @@ class FootprintModel3DPanel;
 class FootprintEditor : public QDialog {
     Q_OBJECT
     friend class FootprintModel3DPanel;
+    friend class TestFootprintEditorE2E;
 
 public:
     explicit FootprintEditor(QWidget* parent = nullptr);
@@ -61,6 +62,7 @@ public:
     
     FootprintDefinition footprintDefinition() const;
     void setFootprintDefinition(const FootprintDefinition& def);
+    class QUndoStack* undoStack() const { return m_undoStack; }
 
     struct Preview3DCallbacks {
         std::function<void(FootprintEditor* editor, const QString& previewName,
@@ -187,15 +189,15 @@ private:
     Tool m_currentTool;
     
     // UI Components
-    QGraphicsScene* m_scene;
-    FootprintEditorView* m_view;
-    QToolBar* m_toolbar;
-    QToolBar* m_leftToolbar;
+    QGraphicsScene* m_scene = nullptr;
+    FootprintEditorView* m_view = nullptr;
+    QToolBar* m_toolbar = nullptr;
+    QToolBar* m_leftToolbar = nullptr;
     QWidget* m_bottomPanel = nullptr;
     QWidget* m_leftNavigatorPanel = nullptr;
     QWidget* m_rightPanel = nullptr;
-    QDockWidget* m_propertiesDock;
-    PropertyEditor* m_propertyEditor;
+    QDockWidget* m_propertiesDock = nullptr;
+    PropertyEditor* m_propertyEditor = nullptr;
     QTabWidget* m_leftTabWidget = nullptr;
     QTabWidget* m_rightTabWidget = nullptr;
     QTabWidget* m_bottomTabWidget = nullptr;
@@ -203,15 +205,15 @@ private:
     QListWidget* m_ruleList = nullptr;
     
     // Footprint info
-    QLineEdit* m_nameEdit;
-    QLineEdit* m_descriptionEdit;
-    QComboBox* m_categoryCombo;
-    QComboBox* m_classificationCombo;
-    QCheckBox* m_excludeBOMCheck;
-    QCheckBox* m_excludePosCheck;
-    QCheckBox* m_dnpCheck;
-    QCheckBox* m_netTieCheck;
-    QLineEdit* m_keywordsEdit;
+    QLineEdit* m_nameEdit = nullptr;
+    QLineEdit* m_descriptionEdit = nullptr;
+    QComboBox* m_categoryCombo = nullptr;
+    QComboBox* m_classificationCombo = nullptr;
+    QCheckBox* m_excludeBOMCheck = nullptr;
+    QCheckBox* m_excludePosCheck = nullptr;
+    QCheckBox* m_dnpCheck = nullptr;
+    QCheckBox* m_netTieCheck = nullptr;
+    QLineEdit* m_keywordsEdit = nullptr;
     
     // 3D Model Settings
     FootprintModel3DPanel* m_model3DPanel = nullptr;
@@ -228,9 +230,9 @@ private:
     QAction* m_redoAction = nullptr;
     
     // Drawing state
-    bool m_isDrawing;
+    bool m_isDrawing = false;
     QPointF m_startPoint;
-    QGraphicsItem* m_previewItem;
+    QGraphicsItem* m_previewItem = nullptr;
     QList<QPointF> m_polyPoints;
     QList<QGraphicsItem*> m_resizeHandles;
     bool m_rectResizeSessionActive = false;
@@ -254,17 +256,17 @@ private:
     double m_padTrapezoidDeltaX = 0.0;
 
     // Layer settings
-    FootprintPrimitive::Layer m_activeLayer;
-    QComboBox* m_layerCombo;
+    FootprintPrimitive::Layer m_activeLayer = FootprintPrimitive::Top_Silkscreen;
+    QComboBox* m_layerCombo = nullptr;
     QWidget* m_layerChipsBar = nullptr;
     QMap<int, QToolButton*> m_layerChipButtons;
     QSet<int> m_visibleLayers;
 
     // Panels
-    FootprintLibraryBrowserPanel* m_libraryBrowserPanel;
-    FootprintWizardPanel* m_wizardPanel;
+    FootprintLibraryBrowserPanel* m_libraryBrowserPanel = nullptr;
+    FootprintWizardPanel* m_wizardPanel = nullptr;
 
-    QLabel* m_statusLabel; // Status information
+    QLabel* m_statusLabel = nullptr; // Status information
     QFrame* m_statusBarFrame = nullptr;
     QPushButton* m_consoleToggleBtn = nullptr;
     QAction* m_bottomToggleAction = nullptr;

@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QBuffer>
 #include <QByteArray>
+#include <QDateTime>
 
 QByteArray SchematicUrlEncoder::serializeToCompact(const QString& schematicPath) {
     QFile file(schematicPath);
@@ -39,12 +40,12 @@ QByteArray SchematicUrlEncoder::serializeToCompact(const QString& schematicPath)
 
 QString SchematicUrlEncoder::encodeForUrl(const QByteArray& data) {
     QByteArray compressed = qCompress(data, 9);
-    return QString::fromLatin1(compressed.toBase64());
+    return QString::fromLatin1(compressed.toBase64(QByteArray::Base64UrlEncoding));
 }
 
 QByteArray SchematicUrlEncoder::decodeFromUrl(const QString& urlData) {
     QByteArray base64Data = urlData.toLatin1();
-    QByteArray compressed = QByteArray::fromBase64(base64Data);
+    QByteArray compressed = QByteArray::fromBase64(base64Data, QByteArray::Base64UrlEncoding);
     return qUncompress(compressed);
 }
 

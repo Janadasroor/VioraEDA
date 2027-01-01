@@ -27,6 +27,7 @@ void BusPropertiesDialog::onApply() {
     if (!validateAll()) return;
     if (!m_undoStack || !m_scene || m_items.isEmpty()) return;
 
+    revertToOriginal();
     m_undoStack->beginMacro("Update Bus Properties");
     
     QString newName = getPropertyValue("busName").toString();

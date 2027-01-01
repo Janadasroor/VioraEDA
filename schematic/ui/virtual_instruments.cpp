@@ -49,16 +49,21 @@ void LogicAnalyzerWidget::endBatchUpdate() { m_batchMode = false; update(); }
 void LogicAnalyzerWidget::clear() { m_channels.clear(); m_decodedData.clear(); update(); }
 
 void LogicAnalyzerWidget::addDigitalData(const QString& channel, double time, bool level) {
+    if (!std::isfinite(time)) return;
     m_channels[channel].append({time, level});
     if (m_channels[channel].size() > 5000) m_channels[channel].removeFirst();
-    update();
+    if (!m_batchMode) update();
 }
 
 void LogicAnalyzerWidget::setChannelData(const QString& channel, const QVector<QPointF>& points) {
     QVector<DigitalSample> trace;
-    for (const auto& p : points) trace.append({p.x(), p.y() > m_threshold});
+    trace.reserve(points.size());
+    for (const auto& p : points) {
+        if (!std::isfinite(p.x()) || !std::isfinite(p.y())) continue;
+        trace.append({p.x(), p.y() > m_threshold});
+    }
     m_channels[channel] = trace;
-    update();
+    if (!m_batchMode) update();
 }
 
 void LogicAnalyzerWidget::addDecoder(const DecoderConfig& config) {

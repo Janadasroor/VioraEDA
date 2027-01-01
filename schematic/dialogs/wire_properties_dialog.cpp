@@ -57,6 +57,7 @@ void WirePropertiesDialog::onApply() {
     if (!validateAll()) return;
     if (!m_undoStack || !m_scene || m_items.isEmpty()) return;
 
+    revertToOriginal();
     m_undoStack->beginMacro("Update Wire Properties");
     
     double newWidth = getPropertyValue("width").toDouble();

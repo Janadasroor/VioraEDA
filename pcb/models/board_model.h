@@ -40,6 +40,9 @@ public:
         clear();
     }
 
+    BoardModel(const BoardModel&) = delete;
+    BoardModel& operator=(const BoardModel&) = delete;
+
     void clear() {
         qDeleteAll(m_traces); m_traces.clear();
         qDeleteAll(m_vias); m_vias.clear();

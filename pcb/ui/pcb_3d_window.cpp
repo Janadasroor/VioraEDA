@@ -13,6 +13,7 @@
 #include "../items/component_item.h"
 #include "../items/pcb_item.h"
 
+#include <QPointer>
 #include <QAction>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -151,10 +152,11 @@ PCB3DWindow::PCB3DWindow(QGraphicsScene* scene, QWidget* parent)
     drcToggle->setProperty("themeIconPath", QStringLiteral(":/icons/tool_drc.svg"));
     drcToggle->setCheckable(true);
     drcToggle->setToolTip(QStringLiteral("Overlay 3D DRC violation markers"));
-    connect(drcToggle, &QAction::toggled, this, [this, scene](bool on) {
-        if (on && scene) {
+    QPointer<QGraphicsScene> safeScene(scene);
+    connect(drcToggle, &QAction::toggled, this, [this, safeScene](bool on) {
+        if (on && safeScene) {
             PCBDRC drc;
-            drc.runQuickCheck(scene);
+            drc.runQuickCheck(safeScene.data());
             m_view->setDrcViolations(drc.violations());
             m_view->setShowDrcMarkers(true);
         } else {
@@ -235,7 +237,10 @@ PCB3DWindow::PCB3DWindow(QGraphicsScene* scene, QWidget* parent)
         if (img.size() != targetSize) {
             img = img.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         }
-        img.save(path, fmt.toUtf8().constData());
+        if (!img.save(path, fmt.toUtf8().constData())) {
+            statusBar()->showMessage(QStringLiteral("Failed to save snapshot: ") + path, 6000);
+            return;
+        }
         statusBar()->showMessage(QStringLiteral("Snapshot saved: ") + path, 6000);
     });
 

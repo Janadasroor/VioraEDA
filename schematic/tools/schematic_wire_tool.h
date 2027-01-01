@@ -13,6 +13,7 @@
 
 class WireItem;
 class QGraphicsEllipseItem;
+class QGraphicsScene;
 class QLabel;
 
 class SchematicWireTool : public SchematicTool {
@@ -99,6 +100,7 @@ private:
     
     // --- Router & visual helpers ---
     mutable std::unique_ptr<WireRouter> m_router;
+    QPointer<QGraphicsScene> m_routerScene;
     QGraphicsEllipseItem* m_snapIndicator = nullptr;
     QList<QGraphicsEllipseItem*> m_committedMarkers; // Visual dots at committed points
     QPointF m_lastPreviewTarget;
@@ -107,7 +109,7 @@ private:
     CaptureType m_captureType = GridCapture;
     RoutingMode m_routingMode = ManhattanMode;
     Qt::KeyboardModifiers m_lastModifiers = Qt::NoModifier;
-    QLabel* m_modeBadge = nullptr;
+    QPointer<QLabel> m_modeBadge;
 };
 
 #endif // SCHEMATICWIRETOOL_H

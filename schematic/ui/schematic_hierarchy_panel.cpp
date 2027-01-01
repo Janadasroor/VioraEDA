@@ -52,8 +52,10 @@ void SchematicHierarchyPanel::refresh() {
 }
 
 void SchematicHierarchyPanel::scanHierarchy(const QString& filePath, QStandardItem* parentItem, QSet<QString>& visited) {
-    if (visited.contains(filePath)) return;
-    visited.insert(filePath);
+    const QString canon = QFileInfo(filePath).canonicalFilePath();
+    const QString visitKey = canon.isEmpty() ? QFileInfo(filePath).absoluteFilePath() : canon;
+    if (visited.contains(visitKey)) return;
+    visited.insert(visitKey);
 
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) return;

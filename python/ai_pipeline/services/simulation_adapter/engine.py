@@ -40,7 +40,10 @@ class SimulationAdapter:
             "json",
         ]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            if result.returncode != 0:
+                self.last_error = f"schematic-netlist failed (rc={result.returncode}): {(result.stderr or '').strip()}"
+                return []
             output = (result.stdout or "").strip()
             if not output:
                 self.last_error = f"schematic-netlist produced no output. Error: {(result.stderr or '').strip()}"
@@ -92,7 +95,7 @@ class SimulationAdapter:
                 log.write(f"\n--- Simulation Run: {analysis_type} ---\n")
                 log.write(f"Cmd: {' '.join(cmd)}\n")
 
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
 
             with open(LOG_FILE_PATH, "a", encoding="utf-8") as log:
                 log.write(f"Return code: {result.returncode}\n")
@@ -104,8 +107,12 @@ class SimulationAdapter:
 
             if "Unknown option 'json'" in (result.stderr or ""):
                 cmd = [c for c in cmd if c != "--json"]
-                result = subprocess.run(cmd, capture_output=True, text=True)
-                
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+            if result.returncode != 0:
+                self.last_error = f"Simulation failed (rc={result.returncode}): {(result.stderr or '').strip()}"
+                return None
+
             output = result.stdout.strip()
             if not output:
                 self.last_error = f"Simulation produced no output. Error: {(result.stderr or '').strip()}"

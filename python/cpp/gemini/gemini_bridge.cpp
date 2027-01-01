@@ -286,12 +286,17 @@ void GeminiBridge::updateToolResult(const QString& toolName, const QVariantMap& 
     // Find the LAST tool with this name that is still 'pending' or 'running'
     for (int i = m_toolCalls.size() - 1; i >= 0; --i) {
         QVariantMap tool = m_toolCalls[i].toMap();
-        if (tool["name"].toString() == toolName) {
-            // Update the tool entry
+        const QString curStatus = tool["status"].toString();
+        if (tool["name"].toString() == toolName &&
+            (curStatus.isEmpty() || curStatus == "pending" || curStatus == "running")) {
+            const bool hadStatus = result.contains("status") && !result.value("status").toString().isEmpty();
+            const bool hasError = result.contains("error") && !result.value("error").toString().isEmpty();
             for (auto it = result.begin(); it != result.end(); ++it) {
                 tool[it.key()] = it.value();
             }
-            tool["status"] = "success";
+            if (!hadStatus) {
+                tool["status"] = hasError ? "error" : "success";
+            }
             m_toolCalls[i] = tool;
             Q_EMIT toolCallsChanged();
             return;

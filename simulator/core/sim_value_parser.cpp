@@ -181,8 +181,7 @@ bool parseSpiceNumber(const std::string& text, double& outValue) {
         } else if (std::isspace(c)) {
             // Ignore
         } else {
-            // Junk: stop parsing suffix (but don't fail, e.g. "1,5" -> 1.0)
-            break;
+            return false;
         }
         ++pos;
     }
@@ -191,7 +190,11 @@ bool parseSpiceNumber(const std::string& text, double& outValue) {
     std::string unit;
     splitSuffix(suffix, factor, unit);
 
-    outValue = base * factor;
+    const double result = base * factor;
+    if (!std::isfinite(result)) {
+        return false;
+    }
+    outValue = result;
     return true;
 }
 

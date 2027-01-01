@@ -10,6 +10,7 @@
 #include <QPointF>
 #include <QString>
 #include <QJsonObject>
+#include <cmath>
 
 namespace Flux {
 namespace Model {

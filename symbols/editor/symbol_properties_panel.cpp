@@ -375,7 +375,7 @@ void SymbolPropertiesPanel::updateModelPathState() {
     const bool isEmbedded = (src == "embedded");
     const bool isNone = (src == "none");
     if (m_modelFileRow) m_modelFileRow->setVisible(!isEmbedded && !isNone);
-    if (m_modelNameRow) m_modelNameRow->setVisible(!isEmbedded);
+    if (m_modelNameRow) m_modelNameRow->setVisible(!isEmbedded && !isNone);
     if (m_embeddedCodeWidget) m_embeddedCodeWidget->setVisible(isEmbedded);
     if (m_modelPathEdit) m_modelPathEdit->setEnabled(!isNone && !isEmbedded);
 }

@@ -51,7 +51,7 @@ public:
     void setMinWidth(double width) { m_model->setMinWidth(width); rebuild(); }
 
     bool filled() const { return m_model->filled(); }
-    void setFilled(bool filled) { m_model->setFilled(filled); update(); }
+    void setFilled(bool filled) { prepareGeometryChange(); m_model->setFilled(filled); update(); }
 
     bool isSolid() const { return m_model->pourType() == Flux::Model::CopperPourModel::SolidPour; }
     void setSolid(bool solid) { m_model->setPourType(solid ? Flux::Model::CopperPourModel::SolidPour : Flux::Model::CopperPourModel::HatchPour); rebuild(); }

@@ -6,6 +6,7 @@
 #include "recent_projects.h"
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QStandardPaths>
@@ -103,16 +104,20 @@ void RecentProjects::save() {
         array.append(path);
     }
 
-    QJsonDocument doc(array);
+    const QByteArray payload = QJsonDocument(array).toJson();
+    const QString targetPath = settingsFilePath();
 
-    QFile file(settingsFilePath());
+    QSaveFile file(targetPath);
     if (!file.open(QIODevice::WriteOnly)) {
-        qWarning() << "Cannot save recent projects file:" << settingsFilePath();
+        qWarning() << "Cannot save recent projects file:" << targetPath;
         return;
     }
 
-    file.write(doc.toJson());
-    file.close();
+    if (file.write(payload) != payload.size() || !file.commit()) {
+        file.cancelWriting();
+        qWarning() << "Failed to write/commit recent projects file:" << targetPath;
+        return;
+    }
 
     qDebug() << "Saved" << m_projects.size() << "recent projects";
 }

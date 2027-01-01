@@ -97,55 +97,25 @@ QProcessEnvironment PythonScriptManager::getConfiguredEnvironment() {
 }
 
 void PythonScriptManager::runScript(const QString &scriptName, const QVariantMap &args) {
-    QString scriptPath = QDir(getScriptsDir()).absoluteFilePath(scriptName);
-    if (!QFile::exists(scriptPath)) {
-        emit errorOccurred(QString("Script not found: %1").arg(scriptPath));
-        emit scriptError(QString("Script not found: %1").arg(scriptPath));
-        return;
-    }
-
     QStringList processArgs;
-    processArgs << scriptPath;
-    
     if (!args.isEmpty()) {
         QJsonDocument doc = QJsonDocument::fromVariant(args);
         processArgs << QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
     }
-
-    QProcess *process = new QProcess(this);
-    process->setProcessEnvironment(getConfiguredEnvironment());
-    
-    connect(process, &QProcess::readyReadStandardOutput, this, [this, process]() {
-        QString out = QString::fromUtf8(process->readAllStandardOutput());
-        emit outputReceived(out);
-        emit scriptOutput(out);
-    });
-
-    connect(process, &QProcess::readyReadStandardError, this, [this, process]() {
-        QString err = QString::fromUtf8(process->readAllStandardError());
-        emit errorOccurred(err);
-        emit scriptError(err);
-    });
-
-    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, [this, process](int exitCode, QProcess::ExitStatus exitStatus) {
-        if (exitStatus == QProcess::CrashExit) {
-            emit errorOccurred("Process crashed");
-            emit scriptError("Process crashed");
-        }
-        emit finished(exitCode);
-        emit scriptFinished(exitCode);
-        process->deleteLater();
-    });
-
-    process->start(getPythonExecutable(), processArgs);
+    runScript(scriptName, processArgs);
 }
 
 void PythonScriptManager::runScript(const QString &scriptName, const QStringList &args) {
-    QString scriptPath = QDir(getScriptsDir()).absoluteFilePath(scriptName);
-    if (!QFile::exists(scriptPath)) {
-        emit errorOccurred(QString("Script not found: %1").arg(scriptPath));
-        emit scriptError(QString("Script not found: %1").arg(scriptPath));
+    const QString scriptsRootCanon = QDir(getScriptsDir()).canonicalPath();
+    const QString rawPath = QDir(getScriptsDir()).absoluteFilePath(scriptName);
+    const QString scriptPath = QFileInfo(rawPath).canonicalFilePath();
+    const QString rootPrefix = scriptsRootCanon.endsWith('/') ? scriptsRootCanon : (scriptsRootCanon + '/');
+
+    if (scriptsRootCanon.isEmpty() || scriptPath.isEmpty() ||
+        !scriptPath.startsWith(rootPrefix) || !QFileInfo(scriptPath).isFile()) {
+        const QString msg = QString("Script not found or outside scripts directory: %1").arg(scriptName);
+        emit errorOccurred(msg);
+        emit scriptError(msg);
         return;
     }
 
@@ -154,7 +124,7 @@ void PythonScriptManager::runScript(const QString &scriptName, const QStringList
 
     QProcess *process = new QProcess(this);
     process->setProcessEnvironment(getConfiguredEnvironment());
-    
+
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process]() {
         QString out = QString::fromUtf8(process->readAllStandardOutput());
         emit outputReceived(out);
@@ -165,6 +135,15 @@ void PythonScriptManager::runScript(const QString &scriptName, const QStringList
         QString err = QString::fromUtf8(process->readAllStandardError());
         emit errorOccurred(err);
         emit scriptError(err);
+    });
+
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError err) {
+        const QString msg = QString("Script process error (%1): %2").arg(static_cast<int>(err)).arg(process->errorString());
+        emit errorOccurred(msg);
+        emit scriptError(msg);
+        if (process->state() == QProcess::NotRunning) {
+            process->deleteLater();
+        }
     });
 
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),

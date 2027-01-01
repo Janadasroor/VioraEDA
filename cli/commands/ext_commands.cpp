@@ -25,6 +25,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -42,7 +43,7 @@
 namespace ExtCli {
     static void info(const QString& text) { std::cout << "  " << text.toStdString() << std::endl; }
     static void success(const QString& text) { std::cout << "✓ " << text.toStdString() << std::endl; }
-    static void error(const QString& text) { std::cout << "✗ " << text.toStdString() << std::endl; }
+    static void error(const QString& text) { std::cerr << "✗ " << text.toStdString() << std::endl; }
     static void header(const QString& text) { std::cout << text.toStdString() << std::endl; }
 }
 
@@ -78,10 +79,10 @@ static void printColor(const QString& text, const QString& color) {
     }
 }
 
-static void printWarn(const QString& text) { printColor("âš  " + text, "\033[93m"); }
+static void printWarn(const QString& text) { printColor("! " + text, "\033[93m"); }
 
 // ============================================================================
-// ext create â€” Create new extension
+// ext create - Create new extension
 // ============================================================================
 
 class ExtCreateCommand : public CLICommand {
@@ -104,7 +105,11 @@ public:
             return 1;
         }
 
-        QString id = args[0];
+        QString id = args[0].trimmed();
+        if (id.isEmpty() || id.startsWith('-') || id.contains('/') || id.contains('\\') || id.contains("..") || id == ".") {
+            ExtCli::error("Invalid extension id: '" + id + "' (must not contain path separators, '..', or leading '-')");
+            return 1;
+        }
         QString name = parser.value("name").isEmpty() ? id : parser.value("name");
         QString author = parser.value("author");
         QString desc = parser.value("desc");
@@ -123,7 +128,19 @@ public:
         ExtCli::info("Author: " + (author.isEmpty() ? "(none)" : author));
 
         // Create directory
-        QDir().mkpath(extDir);
+        if (!QDir().mkpath(extDir)) {
+            ExtCli::error("Failed to create directory: " + extDir);
+            return 1;
+        }
+
+        auto writeAtomic = [&](const QString& path, const QByteArray& bytes) -> bool {
+            QSaveFile f(path);
+            if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
+                ExtCli::error("Failed to write " + path + ": " + f.errorString());
+                return false;
+            }
+            return true;
+        };
 
         // Write manifest.json
         QJsonObject manifest;
@@ -132,7 +149,7 @@ public:
         manifest["version"] = version;
         manifest["author"] = author;
         manifest["description"] = desc;
-        manifest["main"] = "main.flux";
+        manifest["main"] = "main.py";
         QJsonObject hooks;
         hooks["onActivate"] = "init";
         manifest["hooks"] = hooks;
@@ -143,25 +160,25 @@ public:
         menuArr.append(menuEntry);
         manifest["menu"] = menuArr;
 
-        QFile manifestFile(extDir + "/manifest.json");
-        manifestFile.open(QIODevice::WriteOnly);
-        manifestFile.write(QJsonDocument(manifest).toJson(QJsonDocument::Indented));
+        if (!writeAtomic(extDir + "/manifest.json", QJsonDocument(manifest).toJson(QJsonDocument::Indented))) {
+            return 1;
+        }
 
-        // Write main.flux
-        QString mainFlux = generateTemplate(name, tmpl);
-        QFile mainFile(extDir + "/main.flux");
-        mainFile.open(QIODevice::WriteOnly);
-        mainFile.write(mainFlux.toUtf8());
+        // Write main.py
+        QString mainCode = generateTemplate(name, tmpl);
+        if (!writeAtomic(extDir + "/main.py", mainCode.toUtf8())) {
+            return 1;
+        }
 
         // Write config.json with defaults
         QJsonObject config;
         config["theme"] = "auto";
-        QFile configFile(extDir + "/config.json");
-        configFile.open(QIODevice::WriteOnly);
-        configFile.write(QJsonDocument(config).toJson(QJsonDocument::Indented));
+        if (!writeAtomic(extDir + "/config.json", QJsonDocument(config).toJson(QJsonDocument::Indented))) {
+            return 1;
+        }
 
         ExtCli::success("Created extension at " + extDir);
-        ExtCli::info("Files: manifest.json, main.flux, config.json");
+        ExtCli::info("Files: manifest.json, main.py, config.json");
         ExtCli::info("Run: viora ext-run " + extDir);
         return 0;
     }
@@ -453,6 +470,8 @@ public:
         QJsonObject result;
 
         // Check manifest.json
+        QJsonObject manifestObj;
+        bool hasManifest = false;
         QFile mf(extDir + "/manifest.json");
         if (mf.exists() && mf.open(QIODevice::ReadOnly)) {
             QJsonParseError err;
@@ -463,17 +482,18 @@ public:
                 result["manifest"] = "invalid";
                 valid = false;
             } else {
-                QJsonObject obj = doc.object();
-                if (obj["id"].toString().isEmpty()) {
+                manifestObj = doc.object();
+                hasManifest = true;
+                if (manifestObj["id"].toString().isEmpty()) {
                     ExtCli::error("manifest.json missing 'id'");
                     result["manifest"] = "missing-id";
                     valid = false;
                 } else {
-                    ExtCli::success("manifest.json valid (" + obj["id"].toString() + ")");
+                    ExtCli::success("manifest.json valid (" + manifestObj["id"].toString() + ")");
                     result["manifest"] = "valid";
-                    result["id"] = obj["id"];
-                    result["version"] = obj["version"];
-                    QJsonObject deps = obj["dependencies"].toObject();
+                    result["id"] = manifestObj["id"];
+                    result["version"] = manifestObj["version"];
+                    QJsonObject deps = manifestObj["dependencies"].toObject();
                     if (!deps.isEmpty()) {
                         ExtCli::info("Dependencies: " + QString::number(deps.size()));
                         for (auto it = deps.constBegin(); it != deps.constEnd(); ++it)
@@ -487,26 +507,37 @@ public:
             valid = false;
         }
 
-        // Check main.flux or declared main
-        QString mainFile = QJsonDocument::fromJson(QFile(extDir + "/manifest.json").readAll()).object().value("main").toString("main.flux");
-        QFile sf(extDir + "/" + mainFile);
-        if (sf.exists() && sf.open(QIODevice::ReadOnly)) {
-            sf.close();
-            if (mainFile.endsWith(".flux", Qt::CaseInsensitive)) {
-                ExtCli::error(mainFile + " uses removed FluxScript format; migrate to main.py");
-                result["main"] = "deprecated-fluxscript";
-                valid = false;
-            } else {
-                ExtCli::success(mainFile + " exists");
-                result["main"] = "valid";
-            }
-        } else if (!QJsonDocument::fromJson(QFile(extDir + "/manifest.json").readAll()).object().value("main").toString().isEmpty() || mainFile == "main.flux") {
-            ExtCli::error(mainFile + " declared in manifest but not found");
-            result["main"] = "missing";
+        // Check declared main (default main.py)
+        const QString declaredMain = hasManifest ? manifestObj.value("main").toString() : QString();
+        const QString mainFile = declaredMain.isEmpty() ? QStringLiteral("main.py") : declaredMain;
+        const QString extDirCanon = QDir(extDir).canonicalPath();
+        const QString mainCanon = QFileInfo(QDir(extDir).filePath(mainFile)).canonicalFilePath();
+        const QString extPrefix = extDirCanon.endsWith('/') ? extDirCanon : (extDirCanon + '/');
+        if (QDir::isAbsolutePath(mainFile) || mainFile.contains("..") ||
+            (!mainCanon.isEmpty() && !mainCanon.startsWith(extPrefix))) {
+            ExtCli::error("Invalid manifest 'main' path (escapes extension directory): " + mainFile);
+            result["main"] = "invalid-path";
             valid = false;
         } else {
-            ExtCli::info(mainFile + " not found (optional)");
-            result["main"] = "missing";
+            QFile sf(QDir(extDir).filePath(mainFile));
+            if (sf.exists() && sf.open(QIODevice::ReadOnly)) {
+                sf.close();
+                if (mainFile.endsWith(".flux", Qt::CaseInsensitive)) {
+                    ExtCli::error(mainFile + " uses removed FluxScript format; migrate to main.py");
+                    result["main"] = "deprecated-fluxscript";
+                    valid = false;
+                } else {
+                    ExtCli::success(mainFile + " exists");
+                    result["main"] = "valid";
+                }
+            } else if (!declaredMain.isEmpty()) {
+                ExtCli::error(mainFile + " declared in manifest but not found");
+                result["main"] = "missing";
+                valid = false;
+            } else {
+                ExtCli::info(mainFile + " not found (optional)");
+                result["main"] = "missing";
+            }
         }
 
         // Check config.json
@@ -562,8 +593,12 @@ public:
         }
 
         QJsonObject manifest = QJsonDocument::fromJson(mf.readAll()).object();
-        QString id = manifest["id"].toString();
-        QString version = manifest["version"].toString();
+        QString id = manifest["id"].toString().trimmed();
+        QString version = manifest["version"].toString().trimmed();
+        if (id.isEmpty() || version.isEmpty()) {
+            ExtCli::error("manifest.json must specify non-empty 'id' and 'version'");
+            return 1;
+        }
 
         QString outputPath = parser.value("output");
         if (outputPath.isEmpty()) {
@@ -583,26 +618,27 @@ public:
         QDir dir(extDir);
         for (const auto& f : dir.entryList(QDir::Files | QDir::NoDotAndDotDot)) {
             QFile file(dir.filePath(f));
-            if (file.open(QIODevice::ReadOnly)) {
-                QByteArray data = file.readAll();
-                QJsonObject fileInfo;
-                fileInfo["sizeBytes"] = static_cast<qint64>(data.size());
-                fileInfo["sha256"] = QString::fromLatin1(
-                    QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
-                fileInfo["contentBase64"] = QString::fromLatin1(data.toBase64());
-                files[f] = fileInfo;
+            if (!file.open(QIODevice::ReadOnly)) {
+                ExtCli::error("Cannot read extension file: " + dir.filePath(f));
+                return 1;
             }
+            QByteArray data = file.readAll();
+            QJsonObject fileInfo;
+            fileInfo["sizeBytes"] = static_cast<qint64>(data.size());
+            fileInfo["sha256"] = QString::fromLatin1(
+                QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
+            fileInfo["contentBase64"] = QString::fromLatin1(data.toBase64());
+            files[f] = fileInfo;
         }
         package["files"] = files;
 
-        // Write package
-        QFile outFile(outputPath);
-        if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            ExtCli::error("Cannot write " + outputPath);
+        // Write package atomically
+        QSaveFile outFile(outputPath);
+        const QByteArray pkgBytes = QJsonDocument(package).toJson(QJsonDocument::Indented);
+        if (!outFile.open(QIODevice::WriteOnly) || outFile.write(pkgBytes) != pkgBytes.size() || !outFile.commit()) {
+            ExtCli::error("Cannot write " + outputPath + ": " + outFile.errorString());
             return 1;
         }
-        outFile.write(QJsonDocument(package).toJson(QJsonDocument::Indented));
-        outFile.close();
 
         ExtCli::success("Packaged to " + outputPath);
         ExtCli::info("Files: " + QString::number(files.size()));
@@ -772,9 +808,12 @@ public:
                 config[key] = value;
             }
 
-            QFile outFile(configPath);
-            outFile.open(QIODevice::WriteOnly);
-            outFile.write(QJsonDocument(config).toJson(QJsonDocument::Indented));
+            QSaveFile outFile(configPath);
+            const QByteArray cfgBytes = QJsonDocument(config).toJson(QJsonDocument::Indented);
+            if (!outFile.open(QIODevice::WriteOnly) || outFile.write(cfgBytes) != cfgBytes.size() || !outFile.commit()) {
+                ExtCli::error("Failed to write " + configPath + ": " + outFile.errorString());
+                return 1;
+            }
 
             ExtCli::success("Set " + key + " = " + value);
             return 0;

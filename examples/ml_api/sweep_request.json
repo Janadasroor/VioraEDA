@@ -1,5 +1,5 @@
 {
-  "template_schematic_path": "/home/jnd/qt_projects/viospice/templates/circuits/basics/voltage_divider.sch",
+  "template_schematic_path": "templates/circuits/basics/voltage_divider.sch",
   "variant_dir": "/tmp/viospice-variants/divider",
   "output_path": "/tmp/viospice-datasets/divider_sweep.jsonl",
   "concurrency": 8,

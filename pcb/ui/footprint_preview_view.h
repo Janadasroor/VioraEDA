@@ -25,6 +25,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
+    void fitPreview();
     QGraphicsScene* m_scene;
 };
 

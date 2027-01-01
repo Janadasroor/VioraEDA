@@ -40,6 +40,7 @@ void BlinkingLEDItem::setValue(const QString& value) {
 
 void BlinkingLEDItem::setBlinkEnabled(bool on) {
     m_blinkEnabled = on;
+    updateBlinkTimer();
     update();
 }
 
@@ -85,6 +86,10 @@ void BlinkingLEDItem::updateValueString() {
 
 void BlinkingLEDItem::updateBlinkTimer() {
     if (!m_blinkTimer) return;
+    if (!m_blinkEnabled || !m_powered) {
+        if (m_blinkTimer->isActive()) m_blinkTimer->stop();
+        return;
+    }
     double hz = m_blinkHz;
     if (hz < 0.1) hz = 0.1;
     int intervalMs = static_cast<int>(1000.0 / hz);
@@ -219,6 +224,8 @@ bool BlinkingLEDItem::fromJson(const QJsonObject& j) {
 
 SchematicItem* BlinkingLEDItem::clone() const {
     auto* item = new BlinkingLEDItem(pos());
+    const QUuid freshId = item->id();
     item->fromJson(this->toJson());
+    item->setId(freshId);
     return item;
 }

@@ -34,8 +34,8 @@ ViaItem::ViaItem(QPointF pos, double diameter, QGraphicsItem *parent)
     m_model->setEndLayer(PCBLayerManager::BottomCopper);
     
     PCBTheme* theme = ThemeManager::theme();
-    m_brush = QBrush(theme->viaFill());
-    m_pen = QPen(theme->viaStroke(), 2);
+    m_brush = QBrush(theme ? theme->viaFill() : QColor(200, 180, 100));
+    m_pen = QPen(theme ? theme->viaStroke() : QColor(120, 100, 40), 2);
     m_pen.setCosmetic(true);
     setPos(pos);
     setCacheMode(QGraphicsItem::DeviceCoordinateCache);
@@ -47,8 +47,8 @@ ViaItem::ViaItem(ViaModel* model, QGraphicsItem *parent)
     , m_ownsModel(false) {
     
     PCBTheme* theme = ThemeManager::theme();
-    m_brush = QBrush(theme->viaFill());
-    m_pen = QPen(theme->viaStroke(), 2);
+    m_brush = QBrush(theme ? theme->viaFill() : QColor(200, 180, 100));
+    m_pen = QPen(theme ? theme->viaStroke() : QColor(120, 100, 40), 2);
     m_pen.setCosmetic(true);
     setPos(model->pos());
     setLayer(model->startLayer());
@@ -220,6 +220,7 @@ bool ViaItem::fromJson(const QJsonObject& json) {
         return false;
     }
 
+    prepareGeometryChange();
     PCBItem::fromJson(json);
     m_model->fromJson(json);
 

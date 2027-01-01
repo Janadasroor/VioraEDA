@@ -33,6 +33,16 @@ SchematicMiniMap::SchematicMiniMap(SchematicView* parentView, QWidget* parent)
     }
 }
 
+SchematicMiniMap::~SchematicMiniMap() {
+    if (m_viewportRectItem) {
+        if (QGraphicsScene* sc = m_viewportRectItem->scene()) {
+            sc->removeItem(m_viewportRectItem);
+        }
+        delete m_viewportRectItem;
+        m_viewportRectItem = nullptr;
+    }
+}
+
 void SchematicMiniMap::updateViewportRect() {
     if (!m_mainView || !m_viewportRectItem || !scene()) return;
 

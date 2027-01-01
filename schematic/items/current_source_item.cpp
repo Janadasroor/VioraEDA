@@ -509,7 +509,9 @@ void CurrentSourceItem::onInteractiveDoubleClick(const QPointF&) {
 
 SchematicItem* CurrentSourceItem::clone() const {
     CurrentSourceItem* newItem = new CurrentSourceItem(pos(), m_value, m_sourceType, parentItem());
+    const QUuid freshId = newItem->id();
     newItem->fromJson(toJson());
+    newItem->setId(freshId);
     return newItem;
 }
 

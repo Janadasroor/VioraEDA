@@ -19,6 +19,7 @@
 #include <QCoreApplication>
 #include <QCommandLineParser>
 #include <QCommandLineOption>
+#include <QElapsedTimer>
 #include <QLoggingCategory>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -570,15 +571,31 @@ QProcess*& workerProcess() {
 }
 
 // Reads one newline-terminated frame from the worker's stdout. Returns false
-// if the worker died without producing a complete frame.
+// if the worker died without producing a complete frame, exceeded the frame
+// size cap, or timed out.
 bool readWorkerFrame(QProcess* worker, QByteArray* line) {
+    constexpr qint64 kMaxWorkerFrameBytes = 256LL * 1024 * 1024;
+    constexpr qint64 kFrameDeadlineMs = 300LL * 1000;
+    QElapsedTimer deadline;
+    deadline.start();
     QByteArray& buf = workerOutBuffer();
     for (;;) {
         const int nl = buf.indexOf('\n');
         if (nl >= 0) {
+            if (nl > kMaxWorkerFrameBytes) {
+                buf.clear();
+                return false;
+            }
             *line = buf.left(nl);
             buf = buf.mid(nl + 1);
             return true;
+        }
+        if (buf.size() > kMaxWorkerFrameBytes) {
+            buf.clear();
+            return false;
+        }
+        if (deadline.elapsed() >= kFrameDeadlineMs) {
+            return false;
         }
         const QByteArray more = worker->readAllStandardOutput();
         if (!more.isEmpty()) {
@@ -588,12 +605,13 @@ bool readWorkerFrame(QProcess* worker, QByteArray* line) {
         if (worker->state() == QProcess::NotRunning) {
             return false; // worker crashed / exited without the frame
         }
-        if (worker->waitForReadyRead(kWorkerInitAllowanceMs)) {
+        const qint64 remaining = kFrameDeadlineMs - deadline.elapsed();
+        const int waitMs = static_cast<int>(qMin<qint64>(remaining, kWorkerInitAllowanceMs));
+        if (waitMs > 0 && worker->waitForReadyRead(waitMs)) {
             continue;
         }
         // Ready-read timed out or the pipe closed. If the process has since
-        // exited we treat it as a crash; otherwise the command is still
-        // running and we keep waiting.
+        // exited we treat it as a crash; otherwise check deadline and keep waiting.
         if (worker->waitForFinished(1) ||
             worker->state() == QProcess::NotRunning) {
             return false;
@@ -812,6 +830,14 @@ void onClientData(ClientSession* cs) {
     resp["stderr"] = "viora: malformed request";
     if (parseError.error == QJsonParseError::NoError && doc.isObject()) {
         cs->request = doc.object();
+        if (cs->request.value("proto").toInt() != kDaemonProtocol) {
+            QJsonObject resp;
+            resp["exit"] = 2;
+            resp["stderr"] =
+                "viora: daemon protocol mismatch (stale client or daemon)";
+            sendResponse(cs, resp);
+            return;
+        }
         if (cs->request.contains("stop")) {
             QJsonObject ok;
             ok["exit"] = 0;
@@ -819,14 +845,6 @@ void onClientData(ClientSession* cs) {
             killWorker();
             QTimer::singleShot(50, QCoreApplication::instance(),
                                &QCoreApplication::quit);
-            return;
-        }
-        if (cs->request.value("proto").toInt() != kDaemonProtocol) {
-            QJsonObject resp;
-            resp["exit"] = 2;
-            resp["stderr"] =
-                "viora: daemon protocol mismatch (stale client or daemon)";
-            sendResponse(cs, resp);
             return;
         }
         g_pending.append(cs);

@@ -98,7 +98,7 @@ QString pinNumberString(const SymbolPrimitive& prim) {
 void writePrimitive(QTextStream& out, const SymbolPrimitive& prim, const QString& indent) {
     const double strokeW = prim.data.contains("lineWidth")
         ? prim.data.value("lineWidth").toDouble(1.5) / kKiCadScale
-        : prim.data.value("width").toDouble(1.5) / kKiCadScale;
+        : 1.5 / kKiCadScale;
     const QString strokeStyle = strokeTypeToKiCad(
         prim.data.contains("lineStyle") ? prim.data.value("lineStyle").toString() : prim.data.value("style").toString());
     const QString fillStr = prim.data.value("filled").toBool() ? QStringLiteral("background") : QStringLiteral("none");
@@ -175,7 +175,7 @@ void writePrimitive(QTextStream& out, const SymbolPrimitive& prim, const QString
             const double ry = std::abs(h * 0.5);
             double startDeg = prim.data.value("startAngle").toDouble();
             double spanDeg = prim.data.value("spanAngle").toDouble();
-            if (std::abs(startDeg) >= 360.0 || std::abs(spanDeg) >= 360.0) {
+            if (std::abs(startDeg) > 360.0 || std::abs(spanDeg) > 360.0) {
                 startDeg /= 16.0;
                 spanDeg /= 16.0;
             }
@@ -215,7 +215,7 @@ void writePrimitive(QTextStream& out, const SymbolPrimitive& prim, const QString
             const QString text = prim.data.value("text").toString();
             const double x = prim.data.value("x").toDouble() / kKiCadScale;
             const double y = -prim.data.value("y").toDouble() / kKiCadScale;
-            const double fontSize = prim.data.value("fontSize").toDouble(12.7) / kKiCadScale;
+            const double fontSize = prim.data.value("fontSize").toDouble(10.0) * (25.4 / 72.0);
             const double rot = prim.data.value("rotation").toDouble(0.0);
             out << indent << "(text \"" << escapeQuoted(text) << "\" (at " << fmtNum(x) << " " << fmtNum(y) << " " << fmtNum(rot) << ")\n"
                 << indent << "  (effects (font (size " << fmtNum(fontSize) << " " << fmtNum(fontSize) << ")))\n"

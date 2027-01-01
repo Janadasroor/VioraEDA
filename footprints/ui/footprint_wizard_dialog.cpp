@@ -5,6 +5,7 @@
 
 #include "footprint_wizard_dialog.h"
 #include "../footprint_editor.h"
+#include "../footprint_commands.h"
 #include "../footprint_library.h"
 #include "items/footprint_primitive_item.h"
 #include <QVBoxLayout>
@@ -13,6 +14,8 @@
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QGraphicsItem>
+#include <QSignalBlocker>
+#include <QUndoStack>
 #include <algorithm>
 
 using namespace Flux::Model;
@@ -147,7 +150,7 @@ void FootprintWizardDialog::setupUI() {
     m_previewView = new QGraphicsView(m_previewScene);
     m_previewView->setRenderHint(QPainter::Antialiasing);
     m_previewView->setMinimumSize(350, 350);
-    m_previewView->scale(15, -15); // Flip Y for PCB coords
+    m_previewView->scale(15, 15); // Match FootprintEditorView Y-down coords
     previewLayout->addWidget(m_previewView);
 
     m_summaryLabel = new QLabel();
@@ -178,7 +181,7 @@ void FootprintWizardDialog::setupUI() {
     connect(m_packageList, &QListWidget::currentRowChanged, this, &FootprintWizardDialog::onPackageSelected);
     connect(m_generateBtn, &QPushButton::clicked, this, &FootprintWizardDialog::onGenerate);
     connect(m_saveBtn, &QPushButton::clicked, this, &FootprintWizardDialog::onSaveToLibrary);
-    connect(m_closeBtn, &QPushButton::clicked, this, &QDialog::accept);
+    connect(m_closeBtn, &QPushButton::clicked, this, &QDialog::reject);
 }
 
 void FootprintWizardDialog::populatePackageList() {
@@ -226,17 +229,30 @@ void FootprintWizardDialog::onPackageSelected(int index) {
     // Load predefined params
     FootprintWizard::WizardParams p = FootprintWizard::getPredefined(pkg);
 
-    // Update form fields
-    m_nameEdit->setText(pkg.toLower().replace(" ", "_"));
-    m_pinCountSpin->setValue(p.pinCount);
-    m_pitchSpin->setValue(p.pitch);
-    m_padWidthSpin->setValue(p.padWidth);
-    m_padHeightSpin->setValue(p.padHeight);
-    m_bodyWidthSpin->setValue(p.bodyWidth);
-    m_bodyHeightSpin->setValue(p.bodyHeight);
-    m_rowSpanSpin->setValue(p.rowSpan);
-    m_drillSizeSpin->setValue(p.drillSize);
-    m_courtyardExtraSpin->setValue(p.courtyardExtra);
+    // Update form fields without triggering redundant preview rebuilds
+    {
+        const QSignalBlocker bName(m_nameEdit);
+        const QSignalBlocker bPins(m_pinCountSpin);
+        const QSignalBlocker bPitch(m_pitchSpin);
+        const QSignalBlocker bPadW(m_padWidthSpin);
+        const QSignalBlocker bPadH(m_padHeightSpin);
+        const QSignalBlocker bBodyW(m_bodyWidthSpin);
+        const QSignalBlocker bBodyH(m_bodyHeightSpin);
+        const QSignalBlocker bSpan(m_rowSpanSpin);
+        const QSignalBlocker bDrill(m_drillSizeSpin);
+        const QSignalBlocker bCy(m_courtyardExtraSpin);
+
+        m_nameEdit->setText(pkg.toLower().replace(" ", "_"));
+        m_pinCountSpin->setValue(p.pinCount);
+        m_pitchSpin->setValue(p.pitch);
+        m_padWidthSpin->setValue(p.padWidth);
+        m_padHeightSpin->setValue(p.padHeight);
+        m_bodyWidthSpin->setValue(p.bodyWidth);
+        m_bodyHeightSpin->setValue(p.bodyHeight);
+        m_rowSpanSpin->setValue(p.rowSpan);
+        m_drillSizeSpin->setValue(p.drillSize);
+        m_courtyardExtraSpin->setValue(p.courtyardExtra);
+    }
 
     updatePreview();
 }
@@ -255,6 +271,9 @@ void FootprintWizardDialog::updatePreview() {
 
     FootprintWizard::WizardParams params = collectParams();
     FootprintDefinition def = FootprintWizard::generate(params);
+    if (m_nameEdit && !m_nameEdit->text().trimmed().isEmpty()) {
+        def.setName(m_nameEdit->text().trimmed());
+    }
 
     // Render primitives to preview scene
     for (const auto& prim : def.primitives()) {
@@ -320,9 +339,18 @@ void FootprintWizardDialog::updatePreview() {
 void FootprintWizardDialog::onGenerate() {
     FootprintWizard::WizardParams params = collectParams();
     FootprintDefinition def = FootprintWizard::generate(params);
+    if (m_nameEdit && !m_nameEdit->text().trimmed().isEmpty()) {
+        def.setName(m_nameEdit->text().trimmed());
+    }
 
     if (m_editor) {
-        m_editor->setFootprintDefinition(def);
+        if (QUndoStack* stack = m_editor->undoStack()) {
+            const FootprintDefinition oldDef = m_editor->footprintDefinition();
+            stack->push(new UpdateFootprintCommand(
+                m_editor, oldDef, def, QString("Generate %1").arg(def.name())));
+        } else {
+            m_editor->setFootprintDefinition(def);
+        }
     }
 
     QMessageBox::information(this, "Generated",
@@ -343,7 +371,16 @@ void FootprintWizardDialog::onSaveToLibrary() {
     // Generate and load into editor first
     FootprintWizard::WizardParams params = collectParams();
     FootprintDefinition def = FootprintWizard::generate(params);
-    m_editor->setFootprintDefinition(def);
+    if (m_nameEdit && !m_nameEdit->text().trimmed().isEmpty()) {
+        def.setName(m_nameEdit->text().trimmed());
+    }
+    if (QUndoStack* stack = m_editor->undoStack()) {
+        const FootprintDefinition oldDef = m_editor->footprintDefinition();
+        stack->push(new UpdateFootprintCommand(
+            m_editor, oldDef, def, QString("Generate %1").arg(def.name())));
+    } else {
+        m_editor->setFootprintDefinition(def);
+    }
 
     // Now save via editor's save mechanism
     QString fpName = def.name();
@@ -396,7 +433,8 @@ FootprintWizard::WizardParams FootprintWizardDialog::collectParams() {
     p.rowSpan = m_rowSpanSpin->value();
     p.drillSize = m_drillSizeSpin->value();
     p.courtyardExtra = m_courtyardExtraSpin->value();
-    p.classification = FootprintWizard::getCategory(p.packageType) == "Through-Hole" ? "Through-Hole" : "SMD";
+    const FootprintWizard::WizardParams preset = FootprintWizard::getPredefined(p.packageType);
+    p.classification = preset.classification.isEmpty() ? "SMD" : preset.classification;
     p.category = FootprintWizard::getCategory(p.packageType);
 
     return p;

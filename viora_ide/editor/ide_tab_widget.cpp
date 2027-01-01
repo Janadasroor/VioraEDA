@@ -123,9 +123,9 @@ bool IdeTabWidget::saveFileAs(int index) {
     return editor->saveFile(target);
 }
 
-void IdeTabWidget::closeTab(int index) {
+bool IdeTabWidget::closeTab(int index) {
     auto* editor = editorAt(index);
-    if (!editor) return;
+    if (!editor) return false;
 
     if (editor->isModified()) {
         QMessageBox::StandardButton reply = QMessageBox::question(this,
@@ -134,8 +134,8 @@ void IdeTabWidget::closeTab(int index) {
                 QFileInfo(editor->filePath()).fileName()),
             QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
 
-        if (reply == QMessageBox::Cancel) return;
-        if (reply == QMessageBox::Save && !editor->saveFile()) return;
+        if (reply == QMessageBox::Cancel) return false;
+        if (reply == QMessageBox::Save && !editor->saveFile()) return false;
     }
 
     if (!editor->filePath().isEmpty()) {
@@ -153,12 +153,13 @@ void IdeTabWidget::closeTab(int index) {
         int welcomeIdx = indexOf(m_welcomeWidget);
         if (welcomeIdx >= 0) setTabVisible(welcomeIdx, true);
     }
+    return true;
 }
 
 void IdeTabWidget::closeAllTabs() {
     for (int i = count() - 1; i >= 0; --i) {
         auto* editor = editorAt(i);
-        if (editor) closeTab(i);
+        if (editor && !closeTab(i)) return;
     }
     int welcomeIdx = indexOf(m_welcomeWidget);
     if (welcomeIdx >= 0) setTabVisible(welcomeIdx, true);
@@ -166,7 +167,7 @@ void IdeTabWidget::closeAllTabs() {
 
 void IdeTabWidget::closeOtherTabs(int keepIndex) {
     for (int i = count() - 1; i >= 0; --i) {
-        if (i != keepIndex) closeTab(i);
+        if (i != keepIndex && !closeTab(i)) return;
     }
 }
 

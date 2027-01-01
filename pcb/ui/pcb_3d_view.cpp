@@ -1278,6 +1278,9 @@ void PCB3DView::initShadowMap() {
     }
     if (!m_shadowShader.link()) qWarning() << "PCB3DView: shadow link failed:" << m_shadowShader.log();
 
+    delete m_shadowFbo;
+    m_shadowFbo = nullptr;
+
     QOpenGLFramebufferObjectFormat format;
     format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
     format.setInternalTextureFormat(GL_RGBA32F);
@@ -4489,13 +4492,17 @@ bool PCB3DView::gpuPickAt(const QPoint& pos, QUuid& outId) {
     if (m_componentDraws.isEmpty()) return false;
     makeCurrent();
     ensurePickFbo();
-    if (!m_pickFbo) {
+    if (!m_pickFbo || !m_pickShader.isLinked()) {
+        doneCurrent();
+        return false;
+    }
+    const int pw = m_pickFbo->width();
+    const int ph = m_pickFbo->height();
+    if (pw <= 0 || ph <= 0) {
         doneCurrent();
         return false;
     }
     m_pickFbo->bind();
-    const int pw = m_pickFbo->width();
-    const int ph = m_pickFbo->height();
     glViewport(0, 0, pw, ph);
     glDisable(GL_BLEND);
     glClearColor(0.f, 0.f, 0.f, 1.f);

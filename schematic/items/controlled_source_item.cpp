@@ -189,6 +189,8 @@ bool ControlledSourceItem::fromJson(const QJsonObject& json) {
 
 SchematicItem* ControlledSourceItem::clone() const {
     auto* item = new ControlledSourceItem(m_type, pos(), parentItem());
+    const QUuid freshId = item->id();
     item->fromJson(toJson());
+    item->setId(freshId);
     return item;
 }

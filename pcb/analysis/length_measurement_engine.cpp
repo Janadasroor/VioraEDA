@@ -176,11 +176,15 @@ QMap<QString, QPair<QString, QString>> LengthMeasurementEngine::detectDiffPairs(
 // ============================================================================
 
 double LengthMeasurementEngine::computePropagationDelay(double lengthMm, double effectiveEr) {
+    if (!std::isfinite(lengthMm) || !std::isfinite(effectiveEr) ||
+        lengthMm <= 0.0 || effectiveEr <= 0.0) {
+        return 0.0;
+    }
     // v = c / sqrt(Er), delay = length / v
     // delay_ps = length_mm / (c_mm_ps / sqrt(Er))
     // c = 0.299792458 mm/ps
     double velocity = SPEED_OF_LIGHT_MM_PER_PS / qSqrt(effectiveEr);
-    return lengthMm / velocity;
+    return (velocity > 0.0 && std::isfinite(velocity)) ? (lengthMm / velocity) : 0.0;
 }
 
 double LengthMeasurementEngine::computeViaLength(double boardThicknessMm, int startLayer, int endLayer) {

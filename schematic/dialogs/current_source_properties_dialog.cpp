@@ -97,7 +97,8 @@ void CurrentSourcePropertiesDialog::onApply() {
     m_undoStack->beginMacro("Update Current Source");
     
     QJsonObject newState = m_item->toJson();
-    newState["sourceType"] = getPropertyValue("sourceType").toInt();
+    const int sourceTypeIdx = qMax(0, getChoiceIndex("sourceType"));
+    newState["sourceType"] = sourceTypeIdx;
     newState["dcCurrent"] = getPropertyValue("dcCurrent").toString();
     
     newState["excludeFromSim"] = getPropertyValue("exclude_simulation").toBool();
@@ -127,7 +128,7 @@ void CurrentSourcePropertiesDialog::onApply() {
 }
 
 void CurrentSourcePropertiesDialog::applyPreview() {
-    auto type = static_cast<CurrentSourceItem::SourceType>(getPropertyValue("sourceType").toInt());
+    auto type = static_cast<CurrentSourceItem::SourceType>(qMax(0, getChoiceIndex("sourceType")));
     m_item->setSourceType(type);
     
     m_item->setExcludeFromSimulation(getPropertyValue("exclude_simulation").toBool());

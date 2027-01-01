@@ -40,7 +40,7 @@ void WireItem::updatePen() {
 
     switch (m_wireType) {
     case PowerWire:
-        wireColor = theme->powerWire();
+        wireColor = theme ? theme->powerWire() : QColor("#ef4444");
         wireWidth = 4.5;
         m_pen = QPen(wireColor, wireWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         break;
@@ -163,7 +163,8 @@ void WireItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, 
     const bool selected = isSelected();
     
     if (selected) {
-        painter->setPen(QPen(theme->selectionBox(), m_pen.widthF() + 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        const QColor selColor = theme ? theme->selectionBox() : QColor("#38bdf8");
+        painter->setPen(QPen(selColor, m_pen.widthF() + 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         for (int i = 0; i < m_points.size() - 1; ++i) painter->drawLine(m_points[i], m_points[i+1]);
     }
 
@@ -245,11 +246,13 @@ bool WireItem::fromJson(const QJsonObject& json) {
             m_wireType = static_cast<WireType>(val.toInt(0));
         }
     }
+    prepareGeometryChange();
     m_points.clear();
     QJsonArray pts = json["points"].toArray();
     for (const auto& v : pts) m_points.append(QPointF(v.toObject()["x"].toDouble(), v.toObject()["y"].toDouble()));
     setPos(0, 0);
     updatePen();
+    update();
     return true;
 }
 

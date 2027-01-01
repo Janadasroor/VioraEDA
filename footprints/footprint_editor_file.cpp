@@ -81,6 +81,15 @@ void FootprintEditor::onLoadFootprint(const FootprintDefinition& def) {
         if (m_undoStack) m_undoStack->clear();
         
         // Also update info fields in case they differ from definition
+        const QSignalBlocker b1(m_nameEdit);
+        const QSignalBlocker b2(m_descriptionEdit);
+        const QSignalBlocker b3(m_categoryCombo);
+        const QSignalBlocker b4(m_classificationCombo);
+        const QSignalBlocker b5(m_keywordsEdit);
+        const QSignalBlocker b6(m_excludeBOMCheck);
+        const QSignalBlocker b7(m_excludePosCheck);
+        const QSignalBlocker b8(m_dnpCheck);
+        const QSignalBlocker b9(m_netTieCheck);
         m_nameEdit->setText(def.name());
         m_descriptionEdit->setText(def.description());
         m_categoryCombo->setCurrentText(def.category());
@@ -349,7 +358,10 @@ bool FootprintEditor::saveFootprintToLibrary() {
     libName = libName.trimmed();
     if (libName.isEmpty()) return false;
 
-    FootprintLibrary* lib = FootprintLibraryManager::instance().createLibrary(libName);
+    FootprintLibrary* lib = FootprintLibraryManager::instance().findLibrary(libName);
+    if (!lib) {
+        lib = FootprintLibraryManager::instance().createLibrary(libName);
+    }
     if (!lib) return false;
 
     if (!lib->saveFootprint(m_footprint)) {
@@ -398,7 +410,7 @@ bool FootprintEditor::hasUnsavedChanges() const {
     }();
 
     const bool metadataDirty =
-        (m_nameEdit && m_footprint.name() != m_nameEdit->text()) ||
+        (m_nameEdit && m_footprint.name() != m_nameEdit->text().trimmed()) ||
         (m_descriptionEdit && m_footprint.description() != m_descriptionEdit->text()) ||
         (m_categoryCombo && m_footprint.category() != m_categoryCombo->currentText()) ||
         (m_classificationCombo && m_footprint.classification() != m_classificationCombo->currentText()) ||

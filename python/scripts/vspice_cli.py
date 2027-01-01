@@ -77,7 +77,11 @@ def cmd_netlist_run(args):
     if args.compat:
         cmd += ["--compat"]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        print("Error: simulation command timed out after 120s.", file=sys.stderr)
+        sys.exit(124)
     if result.returncode != 0 and not args.json:
         print(result.stderr, file=sys.stderr)
     if result.stdout:
@@ -152,7 +156,11 @@ def cmd_netlist_info(args):
     cmd = [viora, "schematic-netlist", args.file, "--format", "json"]
     if args.analysis:
         cmd += ["--analysis", args.analysis]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        print("Error: netlist-info command timed out after 60s.", file=sys.stderr)
+        sys.exit(124)
     if result.returncode != 0:
         print(result.stderr, file=sys.stderr)
         sys.exit(result.returncode)
@@ -170,7 +178,11 @@ def cmd_raw_info(args):
     cmd = [viora, "raw-info", args.file, "--json"]
     if args.summary:
         cmd += ["--summary"]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        print("Error: raw-info command timed out after 60s.", file=sys.stderr)
+        sys.exit(124)
     if result.returncode != 0:
         print(result.stderr, file=sys.stderr)
         sys.exit(result.returncode)
@@ -197,7 +209,11 @@ def cmd_raw_export(args):
         cmd += ["--max-points", str(args.max_points)]
     if args.range:
         cmd += ["--range", args.range]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        print("Error: raw-export command timed out after 120s.", file=sys.stderr)
+        sys.exit(124)
     if result.returncode != 0:
         print(result.stderr, file=sys.stderr)
         sys.exit(result.returncode)

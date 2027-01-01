@@ -79,7 +79,7 @@ public:
     static QString convertToFluxScript(QGraphicsScene* scene, class NetManager* netManager = nullptr);
 
 private:
-    static QString s_lastError;
+    static void setLastError(const QString& err);
     
     /**
      * @brief Serialize all items in the scene to JSON

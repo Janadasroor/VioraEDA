@@ -281,12 +281,16 @@ public:
     QList<SymbolPrimitive> m_copyBuffer;
     QMap<QString, QAction*> m_toolActions;
     
-    // Undo/Redo
+    // Undo/Redo & Shared Actions
     class QUndoStack* m_undoStack = nullptr;
+    QAction* m_newSymAction = nullptr;
+    QAction* m_saveAction = nullptr;
     QAction* m_undoAction = nullptr;
     QAction* m_redoAction = nullptr;
     QAction* m_deleteAction = nullptr;
     QAction* m_rotateCWAct = nullptr;
+    QAction* m_flipHAct = nullptr;
+    QAction* m_flipVAct = nullptr;
 
     bool m_editingUnlocked = false;
     QString m_targetLibraryName;

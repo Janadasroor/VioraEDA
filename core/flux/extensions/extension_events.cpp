@@ -59,24 +59,26 @@ void ExtensionEventBus::emitEvent(const QString& senderId, const QString& eventN
 
     qDebug() << "[EventBus]" << senderId << "emitted" << eventName;
 
-    // Notify all subscribers for this event
-    auto it = m_subscriptions.find(eventName);
-    if (it != m_subscriptions.end()) {
-        for (const auto& sub : it.value()) {
-            // Don't send event back to sender
-            if (sub.extensionId != senderId) {
-                sub.callback(event);
-            }
+    // Snapshot subscriber lists before invoking callbacks to prevent re-entrant iterator invalidation
+    QList<EventSubscription> directSubs;
+    auto it = m_subscriptions.constFind(eventName);
+    if (it != m_subscriptions.constEnd()) {
+        directSubs = it.value();
+    }
+    for (const auto& sub : directSubs) {
+        if (sub.extensionId != senderId && sub.callback) {
+            sub.callback(event);
         }
     }
 
-    // Also notify wildcard subscribers (subscribed to "*")
-    auto wildcard = m_subscriptions.find("*");
-    if (wildcard != m_subscriptions.end()) {
-        for (const auto& sub : wildcard.value()) {
-            if (sub.extensionId != senderId) {
-                sub.callback(event);
-            }
+    QList<EventSubscription> wildcardSubs;
+    auto wildcard = m_subscriptions.constFind("*");
+    if (wildcard != m_subscriptions.constEnd()) {
+        wildcardSubs = wildcard.value();
+    }
+    for (const auto& sub : wildcardSubs) {
+        if (sub.extensionId != senderId && sub.callback) {
+            sub.callback(event);
         }
     }
 

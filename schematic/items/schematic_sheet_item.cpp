@@ -19,7 +19,10 @@ SheetPinItem::SheetPinItem(const QString& name, HierarchicalPortItem::PortType t
 }
 
 QRectF SheetPinItem::boundingRect() const {
-    return QRectF(-8, -8, 16, 16);
+    const bool isLeft = (pos().x() < 5);
+    const QRectF arrow(-8, -8, 16, 16);
+    const QRectF label = isLeft ? QRectF(8, -10, 120, 20) : QRectF(-128, -10, 120, 20);
+    return arrow.united(label).adjusted(-2, -2, 2, 2);
 }
 
 void SheetPinItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -232,7 +235,8 @@ QList<QPointF> SchematicSheetItem::connectionPoints() const {
 }
 
 QRectF SchematicSheetItem::boundingRect() const {
-    return QRectF(-PIN_TAIL, 0, m_size.width() + PIN_TAIL * 2, m_size.height());
+    const qreal pad = 4.0;
+    return QRectF(-PIN_TAIL - pad, -pad, m_size.width() + (PIN_TAIL + pad) * 2.0, m_size.height() + pad * 2.0);
 }
 
 void SchematicSheetItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -297,7 +301,9 @@ bool SchematicSheetItem::fromJson(const QJsonObject& json) {
     setPos(json["x"].toDouble(), json["y"].toDouble());
     setSheetName(json["sheetName"].toString());
     setFileName(json["fileName"].toString());
+    prepareGeometryChange();
     m_size = QSizeF(json["width"].toDouble(100), json["height"].toDouble(60));
+    update();
     return true;
 }
 
@@ -306,5 +312,11 @@ SchematicItem* SchematicSheetItem::clone() const {
     copy->setSheetName(m_sheetName);
     copy->setFileName(m_fileName);
     copy->m_size = m_size;
+    for (SheetPinItem* pin : m_pins) {
+        if (!pin) continue;
+        auto* pinCopy = new SheetPinItem(pin->name(), pin->portType(), copy);
+        pinCopy->setPos(pin->pos());
+        copy->m_pins.append(pinCopy);
+    }
     return copy;
 }

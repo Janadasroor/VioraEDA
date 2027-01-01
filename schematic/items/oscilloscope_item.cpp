@@ -28,6 +28,7 @@ OscilloscopeItem::OscilloscopeItem(QPointF pos, QGraphicsItem *parent) : Schemat
 }
 
 void OscilloscopeItem::setConfig(const Config& cfg) {
+    prepareGeometryChange();
     m_config = cfg;
     if (m_config.channelCount < 1) m_config.channelCount = 1;
     if (m_config.channelCount > 8) m_config.channelCount = 8;
@@ -42,7 +43,6 @@ void OscilloscopeItem::setConfig(const Config& cfg) {
             m_config.channels[i].floatingGround = false;
         }
     }
-    prepareGeometryChange();
     Q_EMIT configChanged();
     update();
 }

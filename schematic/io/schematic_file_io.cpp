@@ -122,7 +122,16 @@ void normalizeSchematicPaths(QJsonValue& value, const QString& baseDir, bool for
 
 } // namespace
 
-QString SchematicFileIO::s_lastError;
+namespace {
+QString& threadLocalLastError() {
+    thread_local QString err;
+    return err;
+}
+} // namespace
+
+void SchematicFileIO::setLastError(const QString& err) {
+    threadLocalLastError() = err;
+}
 
 bool SchematicFileIO::saveSchematic(QGraphicsScene* scene, const QString& filePath,
                                     const QString& pageSize, const QString& script,
@@ -131,7 +140,7 @@ bool SchematicFileIO::saveSchematic(QGraphicsScene* scene, const QString& filePa
                                     const QSet<QString>& ercExclusions,
                                     const QJsonObject* simulationSetup) {
     if (!scene) {
-        s_lastError = "Invalid scene pointer";
+        setLastError("Invalid scene pointer");
         return false;
     }
     
@@ -186,18 +195,18 @@ bool SchematicFileIO::saveSchematic(QGraphicsScene* scene, const QString& filePa
     QSaveFile file(filePath);
 
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        s_lastError = QString("Failed to open file for writing: %1").arg(file.errorString());
+        threadLocalLastError() = QString("Failed to open file for writing: %1").arg(file.errorString());
         return false;
     }
 
     const qint64 bytesWritten = file.write(payload);
     if (bytesWritten != payload.size()) {
-        s_lastError = QString("Failed to write file: %1").arg(file.errorString());
+        threadLocalLastError() = QString("Failed to write file: %1").arg(file.errorString());
         file.cancelWriting();
         return false;
     }
     if (!file.commit()) {
-        s_lastError = QString("Failed to commit saved file: %1").arg(file.errorString());
+        threadLocalLastError() = QString("Failed to commit saved file: %1").arg(file.errorString());
         return false;
     }
     
@@ -213,7 +222,7 @@ bool SchematicFileIO::saveSchematicAI(QGraphicsScene* scene, const QString& file
                                       const QSet<QString>& ercExclusions,
                                       const QJsonObject* simulationSetup) {
     if (!scene) {
-        s_lastError = "Invalid scene pointer";
+        threadLocalLastError() = "Invalid scene pointer";
         return false;
     }
 
@@ -263,17 +272,17 @@ bool SchematicFileIO::saveSchematicAI(QGraphicsScene* scene, const QString& file
     const QByteArray payload = doc.toJson(QJsonDocument::Indented);
     QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        s_lastError = QString("Failed to open file for writing: %1").arg(file.errorString());
+        threadLocalLastError() = QString("Failed to open file for writing: %1").arg(file.errorString());
         return false;
     }
     const qint64 bytesWritten = file.write(payload);
     if (bytesWritten != payload.size()) {
-        s_lastError = QString("Failed to write file: %1").arg(file.errorString());
+        threadLocalLastError() = QString("Failed to write file: %1").arg(file.errorString());
         file.cancelWriting();
         return false;
     }
     if (!file.commit()) {
-        s_lastError = QString("Failed to commit saved file: %1").arg(file.errorString());
+        threadLocalLastError() = QString("Failed to commit saved file: %1").arg(file.errorString());
         return false;
     }
     return true;
@@ -286,21 +295,29 @@ bool SchematicFileIO::loadSchematic(QGraphicsScene* scene, const QString& filePa
                               QJsonObject* simulationSetup) {
     FLUX_DIAG_SCOPE("SchematicFileIO::loadSchematic");
     if (!scene) {
-        s_lastError = "Invalid scene pointer";
+        threadLocalLastError() = "Invalid scene pointer";
         return false;
     }
 
     if (filePath.endsWith(".kicad_sch", Qt::CaseInsensitive) || 
         filePath.endsWith(".SchDoc", Qt::CaseInsensitive)) {
-        s_lastError = "Importing this file format is not yet supported.";
+        threadLocalLastError() = "Importing this file format is not yet supported.";
         return false;
     }
 
     if (filePath.endsWith(".asc", Qt::CaseInsensitive)) {
-        scene->clear();
+        QGraphicsScene tempScene;
         QString importedPageSize;
-        if (!LtspiceAscImporter::importFile(scene, filePath, importedPageSize, &s_lastError)) {
+        if (!LtspiceAscImporter::importFile(&tempScene, filePath, importedPageSize, &threadLocalLastError())) {
             return false;
+        }
+        scene->clear();
+        const QList<QGraphicsItem*> imported = tempScene.items();
+        for (QGraphicsItem* gi : imported) {
+            if (!gi->parentItem()) {
+                tempScene.removeItem(gi);
+                scene->addItem(gi);
+            }
         }
         pageSize = importedPageSize.isEmpty() ? "A4" : importedPageSize;
         titleBlock = TitleBlockData();
@@ -313,7 +330,7 @@ bool SchematicFileIO::loadSchematic(QGraphicsScene* scene, const QString& filePa
     
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        s_lastError = QString("Failed to open file: %1").arg(file.errorString());
+        threadLocalLastError() = QString("Failed to open file: %1").arg(file.errorString());
         return false;
     }
     
@@ -324,14 +341,14 @@ bool SchematicFileIO::loadSchematic(QGraphicsScene* scene, const QString& filePa
     QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
     
     if (parseError.error != QJsonParseError::NoError) {
-        s_lastError = QString("JSON parse error at offset %1: %2")
+        threadLocalLastError() = QString("JSON parse error at offset %1: %2")
                         .arg(parseError.offset)
                         .arg(parseError.errorString());
         return false;
     }
     
     if (!doc.isObject()) {
-        s_lastError = "Invalid file format: root is not an object";
+        threadLocalLastError() = "Invalid file format: root is not an object";
         return false;
     }
     
@@ -341,7 +358,7 @@ bool SchematicFileIO::loadSchematic(QGraphicsScene* scene, const QString& filePa
     QJsonObject metadata = root["metadata"].toObject();
     int version = metadata["version"].toInt(0);
     if (version > FILE_FORMAT_VERSION) {
-        s_lastError = QString("File version %1 is newer than supported version %2")
+        threadLocalLastError() = QString("File version %1 is newer than supported version %2")
                         .arg(version)
                         .arg(FILE_FORMAT_VERSION);
         return false;
@@ -351,7 +368,7 @@ bool SchematicFileIO::loadSchematic(QGraphicsScene* scene, const QString& filePa
     if (version < FILE_FORMAT_VERSION) {
         QString migrationError;
         if (!SchematicMigrations::applyMigrations(root, version, migrationError)) {
-            s_lastError = QString("Failed to migrate file from version %1: %2")
+            threadLocalLastError() = QString("Failed to migrate file from version %1: %2")
                             .arg(version)
                             .arg(migrationError);
             return false;
@@ -402,16 +419,23 @@ bool SchematicFileIO::loadSchematic(QGraphicsScene* scene, const QString& filePa
         }
     }
     
-    // Clear scene and load items
-    scene->clear();
-    
+    // Load items into a temporary scene first so failures never wipe the user's open scene
     {
         QJsonValue itemsVal = root["items"];
         normalizeSchematicPaths(itemsVal, QString(), false);
         root["items"] = itemsVal;
     }
-    if (!deserializeItems(scene, root["items"].toArray())) {
+    QGraphicsScene tempScene;
+    if (!deserializeItems(&tempScene, root["items"].toArray())) {
         return false;
+    }
+    scene->clear();
+    const QList<QGraphicsItem*> loadedItems = tempScene.items();
+    for (QGraphicsItem* gi : loadedItems) {
+        if (!gi->parentItem()) {
+            tempScene.removeItem(gi);
+            scene->addItem(gi);
+        }
     }
 
     // Pin state is not serialized: rebuild sheet pins from each child file so
@@ -443,14 +467,14 @@ bool SchematicFileIO::loadSchematicFromJson(QGraphicsScene* scene, const QJsonOb
     QJsonValue itemsVal = root.value("items").toArray();
     normalizeSchematicPaths(itemsVal, QString(), false);
     if (!deserializeItems(scene, itemsVal.toArray())) {
-        if (errorOut) *errorOut = s_lastError;
+        if (errorOut) *errorOut = threadLocalLastError();
         return false;
     }
     return true;
 }
 
 QString SchematicFileIO::lastError() {
-    return s_lastError;
+    return threadLocalLastError();
 }
 
 QJsonArray SchematicFileIO::serializeItems(QGraphicsScene* scene) {
@@ -533,7 +557,7 @@ bool SchematicFileIO::deserializeItems(QGraphicsScene* scene, const QJsonArray& 
     qDebug() << "Loaded" << loadedCount << "items," << errorCount << "errors";
     
     if (errorCount > 0 && loadedCount == 0) {
-        s_lastError = "Failed to load any items from file";
+        threadLocalLastError() = "Failed to load any items from file";
         return false;
     }
     
@@ -552,17 +576,12 @@ SchematicItem* SchematicFileIO::createItemFromJson(const QJsonObject& json) {
     // symbolDef: a GenericComponentItem is not interactive, so its clicks
     // fall into probing and the control can never be toggled. Custom library
     // symbols are unaffected (the factory has no creator for them).
-    {
-        QPointF pos(json["x"].toDouble(), json["y"].toDouble());
-        SchematicItem* candidate = SchematicItemFactory::instance().createItem(type, pos, json);
-        if (candidate) {
-            if (candidate->isInteractive()) {
-                if (candidate->fromJson(json)) return candidate;
-                delete candidate;
-            } else {
-                delete candidate;
-            }
-        }
+    QPointF pos(json["x"].toDouble(), json["y"].toDouble());
+    SchematicItem* factoryCandidate = SchematicItemFactory::instance().createItem(type, pos, json);
+    if (factoryCandidate && factoryCandidate->isInteractive()) {
+        if (factoryCandidate->fromJson(json)) return factoryCandidate;
+        delete factoryCandidate;
+        factoryCandidate = nullptr;
     }
 
     // If the JSON carries an inline symbol definition, create a GenericComponentItem
@@ -575,22 +594,24 @@ SchematicItem* SchematicFileIO::createItemFromJson(const QJsonObject& json) {
             SymbolDefinition saved = SymbolDefinition::fromJson(symObj);
             if (!saved.name().isEmpty()) {
                 auto* item = new GenericComponentItem(saved);
-                if (item->fromJson(json)) return item;
+                if (item->fromJson(json)) {
+                    delete factoryCandidate;
+                    return item;
+                }
                 delete item;
                 qWarning() << "Inline symbolDef present but fromJson failed for type" << type;
             }
         }
     }
     
-    // Use factory to create the item
-    QPointF pos(json["x"].toDouble(), json["y"].toDouble());
-    SchematicItem* item = SchematicItemFactory::instance().createItem(type, pos, json);
-    
+    // Reuse the factory-created item if available
+    SchematicItem* item = factoryCandidate;
     if (item) {
         // Let the item restore its specific properties from JSON
         if (!item->fromJson(json)) {
             qWarning() << "Item of type" << type << "failed to load its properties from JSON";
-            // We keep it anyway as factory created it, but fromJson should be robust
+            delete item;
+            return nullptr;
         }
     } else {
         qWarning() << "Unknown item type:" << type;
@@ -641,8 +662,12 @@ QString SchematicFileIO::convertToFluxScript(QGraphicsScene* scene, NetManager* 
             varName.replace("-", "_").replace(" ", "_");
             itemVars[schItem] = varName;
 
+            auto escapeFs = [](QString s) {
+                s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r");
+                return s;
+            };
             code += QString("%1 = component(\"%2\", \"%3\")\n")
-                    .arg(varName, schItem->itemTypeName(), schItem->value());
+                    .arg(varName, escapeFs(schItem->itemTypeName()), escapeFs(schItem->value()));
         }
     }
     code += "\n";

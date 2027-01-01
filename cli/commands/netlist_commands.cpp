@@ -18,6 +18,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSaveFile>
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QThread>
@@ -732,14 +733,21 @@ public:
             const QString requestedOut = parser.value("out").trimmed();
             if (!requestedOut.isEmpty() && QFile::exists(rawPath)) {
                 QFileInfo outInfo(requestedOut);
-                QDir().mkpath(outInfo.absolutePath());
-                if (QFileInfo(rawPath).absoluteFilePath() != outInfo.absoluteFilePath()) {
-                    QFile::remove(outInfo.absoluteFilePath());
-                    if (QFile::copy(rawPath, outInfo.absoluteFilePath())) {
-                        QFile::remove(rawPath);
+                if (!QDir().mkpath(outInfo.absolutePath())) {
+                    errorMsg = "Failed to create output directory " + outInfo.absolutePath();
+                } else if (QFileInfo(rawPath).absoluteFilePath() != outInfo.absoluteFilePath()) {
+                    if (QFile::rename(rawPath, outInfo.absoluteFilePath())) {
                         rawPath = outInfo.absoluteFilePath();
                     } else {
-                        errorMsg = "Failed to copy raw output to " + outInfo.absoluteFilePath();
+                        const QString tmpPath = outInfo.absoluteFilePath() + ".tmp." + QString::number(QCoreApplication::applicationPid());
+                        QFile::remove(tmpPath);
+                        if (QFile::copy(rawPath, tmpPath) && (QFile::remove(outInfo.absoluteFilePath()), QFile::rename(tmpPath, outInfo.absoluteFilePath()))) {
+                            QFile::remove(rawPath);
+                            rawPath = outInfo.absoluteFilePath();
+                        } else {
+                            QFile::remove(tmpPath);
+                            errorMsg = "Failed to move raw output to " + outInfo.absoluteFilePath();
+                        }
                     }
                 }
             }
@@ -1742,6 +1750,8 @@ public:
             QString pythonExe = PythonScriptManager::getPythonExecutable();
             proc.start(pythonExe, procArgs);
             if (!proc.waitForFinished(60000)) {
+                proc.kill();
+                proc.waitForFinished(3000);
                 std::cerr << "Error: parquet export timed out." << std::endl;
                 return 1;
             }
@@ -1767,12 +1777,14 @@ public:
             QJsonObject out = rawToJson(data, signalNames, indices, maxPointsValue, tStart, tEnd, baseSignalIndex);
             out["file"] = filePath;
             if (!outPath.isEmpty()) {
-                QFile f(outPath);
-                if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                    std::cerr << "Error: Failed to open output file: " << outPath.toStdString() << std::endl;
+                QSaveFile f(outPath);
+                const QByteArray bytes = QJsonDocument(out).toJson(QJsonDocument::Indented);
+                if (!f.open(QIODevice::WriteOnly | QIODevice::Text) ||
+                    f.write(bytes) != bytes.size() || !f.commit()) {
+                    std::cerr << "Error: Failed to write output file: " << outPath.toStdString()
+                              << " (" << f.errorString().toStdString() << ")" << std::endl;
                     return 1;
                 }
-                f.write(QJsonDocument(out).toJson(QJsonDocument::Indented));
             } else {
                 printJsonValue(out);
             }
@@ -1781,12 +1793,14 @@ public:
 
         const QString csvStr = rawToCsv(data, signalNames, indices, maxPointsValue, tStart, tEnd, baseSignalIndex);
         if (!outPath.isEmpty()) {
-            QFile f(outPath);
-            if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                std::cerr << "Error: Failed to open output file: " << outPath.toStdString() << std::endl;
+            QSaveFile f(outPath);
+            const QByteArray bytes = csvStr.toUtf8();
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Text) ||
+                f.write(bytes) != bytes.size() || !f.commit()) {
+                std::cerr << "Error: Failed to write output file: " << outPath.toStdString()
+                          << " (" << f.errorString().toStdString() << ")" << std::endl;
                 return 1;
             }
-            f.write(csvStr.toUtf8());
         } else {
             std::cout << csvStr.toStdString();
         }
@@ -2228,8 +2242,12 @@ public:
         QFile::remove(tempNetlist.fileName() + ".raw");
 
         if (!success) {
-            std::cerr << "Simulation failed: " << lastError.toStdString() << std::endl;
             SimulationManager::instance().shutdown();
+            if (parser.isSet("json")) {
+                printJsonValue(QJsonObject{{"ok", false}, {"error", lastError}});
+            } else {
+                std::cerr << "Simulation failed: " << lastError.toStdString() << std::endl;
+            }
             return 1;
         }
 
@@ -2237,12 +2255,12 @@ public:
             printJsonValue(resultsToJson(results));
             std::cout.flush();
             std::cerr.flush();
-            std::_Exit(0);
+            return 0;
         }
 
         if (results.waveforms.empty() && results.nodeVoltages.empty()) {
-            std::cerr << "Simulation failed to produce results." << std::endl;
             SimulationManager::instance().shutdown();
+            std::cerr << "Simulation failed to produce results." << std::endl;
             return 1;
         }
 

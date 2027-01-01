@@ -186,6 +186,9 @@ if(VIOSPICE_DEV_MODE OR VIOSPICE_BUILD_VIOMATRIXC)
                 RESULT_VARIABLE res
             )
         endif()
+        if(NOT res EQUAL 0)
+            message(FATAL_ERROR "Failed to run VioMATRIXC autogen.sh!")
+        endif()
         set(VIOMATRIXC_CONFIGURE_ARGS --with-ngshared --enable-cider --enable-vicompat --prefix=${CMAKE_BINARY_DIR}/viospice_engine)
         if(CMAKE_C_COMPILER_ID MATCHES "Clang" OR APPLE OR WIN32)
             # ngspice's AC_OPENMP enables OpenMP for any compiler that accepts
@@ -200,6 +203,9 @@ if(VIOSPICE_DEV_MODE OR VIOSPICE_BUILD_VIOMATRIXC)
             WORKING_DIRECTORY ${viomatrixc_SOURCE_DIR}
             RESULT_VARIABLE res
         )
+        if(NOT res EQUAL 0)
+            message(FATAL_ERROR "Failed to configure VioMATRIXC!")
+        endif()
         execute_process(
             COMMAND make -j8
             WORKING_DIRECTORY ${viomatrixc_SOURCE_DIR}
@@ -695,7 +701,6 @@ add_executable(VioraEDA_Setup WIN32
     tools/installer/installer_window.cpp
     tools/installer/installer_worker.h
     tools/installer/installer_worker.cpp
-    ${RESOURCES_RCC}
 )
 target_link_libraries(VioraEDA_Setup PRIVATE
     Qt${QT_VERSION_MAJOR}::Widgets

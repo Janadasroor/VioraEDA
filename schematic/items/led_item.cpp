@@ -145,6 +145,8 @@ bool LEDItem::fromJson(const QJsonObject& j) {
 
 SchematicItem* LEDItem::clone() const {
     auto* item = new LEDItem(pos());
+    const QUuid freshId = item->id();
     item->fromJson(this->toJson());
+    item->setId(freshId);
     return item;
 }

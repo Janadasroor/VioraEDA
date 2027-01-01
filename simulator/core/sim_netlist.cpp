@@ -75,7 +75,20 @@ void SimNetlist::addSubcircuit(const SimSubcircuit& sub) {
 
 const SimModel* SimNetlist::findModel(const std::string& name) const {
     auto it = m_models.find(name);
-    return (it != m_models.end()) ? &it->second : nullptr;
+    if (it != m_models.end()) return &it->second;
+
+    std::string needle = name;
+    std::transform(needle.begin(), needle.end(), needle.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    for (const auto& [modelName, model] : m_models) {
+        std::string hay = modelName;
+        std::transform(hay.begin(), hay.end(), hay.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (hay == needle) return &model;
+    }
+    return nullptr;
 }
 
 const SimSubcircuit* SimNetlist::findSubcircuit(const std::string& name) const {
@@ -100,7 +113,6 @@ const SimSubcircuit* SimNetlist::findSubcircuit(const std::string& name) const {
 void SimNetlist::flatten() {
     std::vector<SimComponentInstance> flatComponents;
     
-    // Recursive expansion function
     // Recursive expansion function
     std::function<void(const std::vector<SimComponentInstance>&, const std::string&, const std::map<int, int>&, std::map<std::string, double>, const SimSubcircuit*, int)> expand;
     
@@ -148,6 +160,30 @@ void SimNetlist::flatten() {
             } else {
                 SimComponentInstance flatInst = inst;
                 flatInst.name = prefix + inst.name;
+
+                // Preserve subcircuit-scoped parameters for expression evaluation
+                // and downstream netlist emission; instance-level params win.
+                for (const auto& [k, v] : scopeParams) {
+                    if (flatInst.params.find(k) == flatInst.params.end()) {
+                        flatInst.params[k] = v;
+                    }
+                }
+                if (!flatInst.paramExpressions.empty()) {
+                    for (const auto& [pName, exprStr] : flatInst.paramExpressions) {
+                        std::string clean = exprStr;
+                        if (clean.size() >= 2 && clean.front() == '{' && clean.back() == '}') {
+                            clean = clean.substr(1, clean.size() - 2);
+                        }
+                        try {
+                            Sim::Expression expr(clean);
+                            if (expr.isValid()) {
+                                flatInst.params[pName] = expr.evaluate(scopeParams);
+                            }
+                        } catch (const std::exception& e) {
+                            addDiagnostic("Expression error in " + flatInst.name + "." + pName + ": " + std::string(e.what()));
+                        }
+                    }
+                }
                 
                 for (size_t i = 0; i < flatInst.nodes.size(); ++i) {
                     if (nodeMapping.count(flatInst.nodes[i])) {

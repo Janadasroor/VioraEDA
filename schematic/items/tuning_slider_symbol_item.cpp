@@ -256,6 +256,8 @@ bool TuningSliderSymbolItem::fromJson(const QJsonObject& json) {
 
 SchematicItem* TuningSliderSymbolItem::clone() const {
     auto* item = new TuningSliderSymbolItem(pos());
+    const QUuid freshId = item->id();
     item->fromJson(toJson());
+    item->setId(freshId);
     return item;
 }

@@ -1,9 +1,12 @@
 # Copyright 2026 Janada Sroor
 # SPDX-License-Identifier: Apache-2.0
 
+import hmac
 import json
+import logging
 import os
 from pathlib import Path
+import tempfile
 import time
 import threading
 import traceback
@@ -87,7 +90,8 @@ class InMemoryJobStore:
             return
         try:
             loaded = json.loads(self._persist_path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Failed to load job store %s: %s", self._persist_path, exc)
             return
         if not isinstance(loaded, dict):
             return
@@ -104,7 +108,6 @@ class InMemoryJobStore:
                 restored["finished_at"] = _utc_now_iso()
                 restored["error"] = {
                     "message": "Job was interrupted by a previous process shutdown.",
-                    "traceback": "",
                 }
             repaired[str(job_id)] = restored
         self._jobs = repaired
@@ -117,7 +120,16 @@ class InMemoryJobStore:
             "saved_at": _utc_now_iso(),
             "jobs": self._jobs,
         }
-        self._persist_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding="utf-8")
+        data = json.dumps(payload, ensure_ascii=True, indent=2)
+        fd, tmp_name = tempfile.mkstemp(prefix=".jobs_", suffix=".tmp", dir=str(self._persist_path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(data)
+            os.replace(tmp_name, self._persist_path)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
 
     def create_job(self, kind: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         job_id = str(uuid.uuid4())
@@ -209,11 +221,12 @@ def _start_background_job(
             result = runner(payload)
             store.update_job(job_id, status="completed", finished_at=_utc_now_iso(), result=result)
         except Exception as exc:
+            logging.getLogger(__name__).exception("ML job %s failed", job_id)
             store.update_job(
                 job_id,
                 status="failed",
                 finished_at=_utc_now_iso(),
-                error={"message": str(exc), "traceback": traceback.format_exc()},
+                error={"message": str(exc)},
             )
 
     thread = threading.Thread(target=target, daemon=True, name=f"viospice-ml-job-{job_id[:8]}")
@@ -247,7 +260,9 @@ def create_app(
     )
 
     def require_access(request: Request, x_api_key: Optional[str] = Header(default=None)) -> None:
-        if security.api_key and x_api_key != security.api_key:
+        if not security.api_key:
+            raise HTTPException(status_code=503, detail="API key is not configured on server")
+        if not x_api_key or not hmac.compare_digest(x_api_key, security.api_key):
             raise HTTPException(status_code=401, detail="Invalid or missing API key")
         client_host = request.client.host if request.client else "unknown"
         key = x_api_key or client_host

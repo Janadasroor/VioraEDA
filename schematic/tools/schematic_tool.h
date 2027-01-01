@@ -11,7 +11,7 @@
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QCursor>
-#include <QCursor>
+#include <QPointer>
 #include <QString>
 
 class SchematicView;
@@ -29,7 +29,7 @@ public:
     };
 
     explicit SchematicTool(const QString& name, QObject* parent = nullptr);
-    virtual ~SchematicTool() = default;
+    virtual ~SchematicTool();
 
     QString name() const { return m_name; }
 
@@ -39,7 +39,7 @@ public:
     // Tool lifecycle
     virtual void activate(SchematicView* view);
     virtual void deactivate();
-    void ensureView(SchematicView* view) { if (m_view != view) m_view = view; }
+    void ensureView(SchematicView* view);
 
     // Event handling
     virtual void mousePressEvent(QMouseEvent* event) { Q_UNUSED(event) }
@@ -64,12 +64,12 @@ public:
     virtual void setToolProperty(const QString& name, const QVariant& value) { Q_UNUSED(name) Q_UNUSED(value) }
 
 protected:
-    SchematicView* view() const { return m_view; }
-    void setView(SchematicView* view) { m_view = view; }
+    SchematicView* view() const;
+    void setView(SchematicView* view);
 
 private:
     QString m_name;
-    SchematicView* m_view;
+    QPointer<SchematicView> m_view;
 };
 
 #endif // SCHEMATICTOOL_H

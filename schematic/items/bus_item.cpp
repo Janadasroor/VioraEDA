@@ -31,28 +31,28 @@ void BusItem::updatePen() {
 }
 
 void BusItem::setStartPoint(const QPointF& point) {
+    prepareGeometryChange();
     if (m_points.isEmpty()) m_points << point << point;
     else m_points[0] = point;
-    prepareGeometryChange();
     update();
 }
 
 void BusItem::setEndPoint(const QPointF& point) {
+    prepareGeometryChange();
     if (m_points.isEmpty()) m_points << point << point;
     else m_points.last() = point;
-    prepareGeometryChange();
     update();
 }
 
 void BusItem::addSegment(const QPointF& point) {
-    m_points << point;
     prepareGeometryChange();
+    m_points << point;
     update();
 }
 
 void BusItem::setPoints(const QList<QPointF>& points) {
-    m_points = points;
     prepareGeometryChange();
+    m_points = points;
     update();
 }
 
@@ -169,6 +169,19 @@ QRectF BusItem::boundingRect() const {
     return rect;
 }
 
+QPainterPath BusItem::shape() const {
+    if (m_points.size() < 2) return QPainterPath();
+    QPainterPath path;
+    path.moveTo(m_points.first());
+    for (int i = 1; i < m_points.size(); ++i) path.lineTo(m_points[i]);
+    QPainterPathStroker stroker;
+    stroker.setWidth(qMax(m_pen.widthF() + 4.0, 8.0));
+    QPainterPath stroked = stroker.createStroke(path);
+    const QRectF lr = labelRect();
+    if (lr.isValid()) stroked.addRect(lr);
+    return stroked;
+}
+
 void BusItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) {
     Q_UNUSED(option)
     Q_UNUSED(widget)
@@ -263,11 +276,15 @@ QJsonObject BusItem::toJson() const {
         junctionsArray.append(jo);
     }
     json["junctions"] = junctionsArray;
+    if (!netName().isEmpty()) {
+        json["netName"] = netName();
+    }
     
     return json;
 }
 
 bool BusItem::fromJson(const QJsonObject& json) {
+    prepareGeometryChange();
     if (json.contains("id")) m_id = QUuid(json["id"].toString());
     
     // Restore visual properties
@@ -277,6 +294,10 @@ bool BusItem::fromJson(const QJsonObject& json) {
         qreal width = json["width"].toDouble(m_pen.widthF());
         Qt::PenStyle style = static_cast<Qt::PenStyle>(json["lineStyle"].toInt(Qt::SolidLine));
         m_pen = QPen(color, width, style, Qt::RoundCap, Qt::RoundJoin);
+    }
+
+    if (json.contains("netName")) {
+        setNetName(json["netName"].toString());
     }
 
     m_points.clear();
@@ -293,12 +314,15 @@ bool BusItem::fromJson(const QJsonObject& json) {
         m_junctions.append(QPointF(jo["x"].toDouble(), jo["y"].toDouble()));
     }
     
-    updatePen();
+    update();
     return true;
 }
 
 SchematicItem* BusItem::clone() const {
     BusItem* item = new BusItem();
     item->setPoints(m_points);
+    item->setPen(m_pen);
+    item->setNetName(netName());
+    for (const QPointF& j : m_junctions) item->addJunction(j);
     return item;
 }

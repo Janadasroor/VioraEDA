@@ -10,7 +10,10 @@
 #include "symbols/models/symbol_definition.h"
 #include "symbols/symbol_library.h"
 #include "symbols/kicad_symbol_importer.h"
+#include "symbols/kicad_symbol_exporter.h"
 #include "symbols/ltspice_symbol_importer.h"
+#include "symbols/analysis/symbol_engine.h"
+#include "symbols/editor/pin_array_dialog.h"
 
 #include <QFile>
 #include <QJsonDocument>
@@ -166,7 +169,17 @@ void normalizeSymbolToStandardSize(SymbolDefinition& symbol) {
     symbol.setNamePos(scalePoint(symbol.namePos(), fromCenter, toCenter, scale));
 }
 
-bool renderSymbolToPng(const SymbolDefinition& symbol, const QString& outPath, bool transparent = false, qreal scale = 4.0) {
+bool renderSymbolToPng(const SymbolDefinition& inputSymbol, const QString& outPath, bool transparent = false, qreal scale = 4.0,
+                       int filterUnit = 0, int filterBodyStyle = 0) {
+    SymbolDefinition symbol = inputSymbol;
+    if (filterUnit > 0 || filterBodyStyle > 0) {
+        symbol.clearPrimitives();
+        for (const auto& prim : inputSymbol.primitives()) {
+            if (filterUnit > 0 && prim.unit() != 0 && prim.unit() != filterUnit) continue;
+            if (filterBodyStyle > 0 && prim.bodyStyle() != 0 && prim.bodyStyle() != filterBodyStyle) continue;
+            symbol.addPrimitive(prim);
+        }
+    }
     QRectF rect = symbol.boundingRect();
     if (rect.isNull() || rect.width() <= 0 || rect.height() <= 0) {
         rect = QRectF(-20, -20, 40, 40);
@@ -181,6 +194,7 @@ bool renderSymbolToPng(const SymbolDefinition& symbol, const QString& outPath, b
 
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
     
     // Scale and translate painter to center the symbol
     painter.scale(scale, scale);
@@ -234,12 +248,14 @@ bool renderSymbolToPng(const SymbolDefinition& symbol, const QString& outPath, b
             if (prim.data.contains("style")) {
                 pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
             }
-            if (prim.data.contains("width")) {
-                pen.setWidthF(prim.data.value("width").toDouble(1.5));
+            if (prim.data.contains("strokeWidth")) {
+                pen.setWidthF(prim.data.value("strokeWidth").toDouble(1.5));
+            } else if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.5));
             }
             painter.setPen(pen);
             if (prim.data.value("fill").toBool(false)) {
-                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(40, 40, 45))));
+                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(36, 44, 58))));
             } else {
                 painter.setBrush(Qt::NoBrush);
             }
@@ -276,13 +292,33 @@ bool renderSymbolToPng(const SymbolDefinition& symbol, const QString& outPath, b
             if (prim.data.contains("color")) {
                 pen.setColor(parseColorOrDefault(prim.data, "color", bodyColor));
             }
+            if (prim.data.contains("style")) {
+                pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
+            }
+            if (prim.data.contains("strokeWidth")) {
+                pen.setWidthF(prim.data.value("strokeWidth").toDouble(1.5));
+            } else if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.5));
+            }
             painter.setPen(pen);
             const qreal w = prim.data.contains("width") ? prim.data["width"].toDouble() : prim.data["w"].toDouble();
             const qreal h = prim.data.contains("height") ? prim.data["height"].toDouble() : prim.data["h"].toDouble();
             QRectF r(prim.data["x"].toDouble(), prim.data["y"].toDouble(), w, h);
-            int startAngle = prim.data.value("startAngle").toInt(0);
-            int spanAngle = prim.data.value("spanAngle").toInt(5760);
-            painter.drawArc(r, startAngle, spanAngle);
+            int startAngle = prim.data.contains("startAngle") ? prim.data.value("startAngle").toInt(0)
+                                                             : prim.data.value("start").toInt(0);
+            int spanAngle = prim.data.contains("spanAngle") ? prim.data.value("spanAngle").toInt(5760)
+                                                            : prim.data.value("span").toInt(5760);
+            if (prim.data.value("fill").toBool(false)) {
+                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(36, 44, 58, 180))));
+                if (prim.data.value("pie").toBool(false)) {
+                    painter.drawPie(r, startAngle, spanAngle);
+                } else {
+                    painter.drawChord(r, startAngle, spanAngle);
+                }
+            } else {
+                painter.setBrush(Qt::NoBrush);
+                painter.drawArc(r, startAngle, spanAngle);
+            }
             break;
         }
         case SymbolPrimitive::Polygon: {
@@ -290,38 +326,111 @@ bool renderSymbolToPng(const SymbolDefinition& symbol, const QString& outPath, b
             if (prim.data.contains("color")) {
                 pen.setColor(parseColorOrDefault(prim.data, "color", bodyColor));
             }
+            if (prim.data.contains("style")) {
+                pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
+            }
+            if (prim.data.contains("strokeWidth")) {
+                pen.setWidthF(prim.data.value("strokeWidth").toDouble(1.5));
+            } else if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.5));
+            }
             painter.setPen(pen);
             if (prim.data.value("fill").toBool(false)) {
-                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(40, 40, 45))));
+                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(36, 44, 58))));
             } else {
                 painter.setBrush(Qt::NoBrush);
             }
             QPolygonF poly;
             QJsonArray pts = prim.data.value("points").toArray();
             for (const auto& pt : pts) {
-                poly << QPointF(pt.toObject().value("x").toDouble(), pt.toObject().value("y").toDouble());
+                if (pt.isArray()) {
+                    const QJsonArray a = pt.toArray();
+                    if (a.size() >= 2) poly << QPointF(a.at(0).toDouble(), a.at(1).toDouble());
+                } else {
+                    poly << QPointF(pt.toObject().value("x").toDouble(), pt.toObject().value("y").toDouble());
+                }
             }
             painter.drawPolygon(poly);
             break;
         }
+        case SymbolPrimitive::Bezier: {
+            QPen pen = linePen;
+            pen.setColor(parseColorOrDefault(prim.data, "color", QColor(56, 189, 248)));
+            if (prim.data.contains("style")) {
+                pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
+            }
+            if (prim.data.contains("strokeWidth")) {
+                pen.setWidthF(prim.data.value("strokeWidth").toDouble(1.5));
+            } else if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.5));
+            }
+            painter.setPen(pen);
+            if (prim.data.value("fill").toBool(false)) {
+                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(56, 189, 248, 55))));
+            } else {
+                painter.setBrush(Qt::NoBrush);
+            }
+            QPainterPath path(QPointF(prim.data.value("x1").toDouble(), prim.data.value("y1").toDouble()));
+            path.cubicTo(
+                QPointF(prim.data.value("x2").toDouble(), prim.data.value("y2").toDouble()),
+                QPointF(prim.data.value("x3").toDouble(), prim.data.value("y3").toDouble()),
+                QPointF(prim.data.value("x4").toDouble(), prim.data.value("y4").toDouble()));
+            painter.drawPath(path);
+            break;
+        }
+        case SymbolPrimitive::Image: {
+            QString b64 = prim.data.value("image").toString();
+            if (b64.isEmpty()) b64 = prim.data.value("base64").toString();
+            if (b64.isEmpty()) b64 = prim.data.value("data").toString();
+            const int commaIdx = b64.indexOf(QLatin1String("base64,"));
+            if (commaIdx >= 0) b64 = b64.mid(commaIdx + 7);
+            if (!b64.isEmpty()) {
+                QImage img;
+                if (img.loadFromData(QByteArray::fromBase64(b64.toUtf8()))) {
+                    const qreal w = prim.data.contains("w") ? prim.data["w"].toDouble() : prim.data["width"].toDouble();
+                    const qreal h = prim.data.contains("h") ? prim.data["h"].toDouble() : prim.data["height"].toDouble();
+                    if (w > 0.0 && h > 0.0) {
+                        QRectF dst(prim.data["x"].toDouble(), prim.data["y"].toDouble(), w, h);
+                        const qreal prevOpacity = painter.opacity();
+                        if (prim.data.contains("opacity")) {
+                            painter.setOpacity(qBound(0.0, prim.data.value("opacity").toDouble(1.0), 1.0));
+                        }
+                        painter.drawImage(dst, img);
+                        painter.setOpacity(prevOpacity);
+                        if (prim.data.contains("borderColor")) {
+                            QPen bp(parseColorOrDefault(prim.data, "borderColor", QColor(148, 163, 184)),
+                                    prim.data.value("strokeWidth").toDouble(0.8));
+                            painter.setPen(bp);
+                            painter.setBrush(Qt::NoBrush);
+                            painter.drawRect(dst);
+                        }
+                    }
+                }
+            }
+            break;
+        }
         case SymbolPrimitive::Text: {
             QPen pen = linePen;
-            pen.setColor(parseColorOrDefault(prim.data, "color", QColor(180, 180, 190)));
+            pen.setColor(parseColorOrDefault(prim.data, "color", QColor(203, 213, 225)));
             painter.setPen(pen);
-            QFont font("Outfit", prim.data.value("fontSize").toDouble(8));
+            QFont font("DejaVu Sans", qMax(4, qRound(prim.data.value("fontSize").toDouble(prim.data.value("size").toDouble(7.0)))));
+            font.setBold(true);
             painter.setFont(font);
             painter.drawText(QPointF(prim.data["x"].toDouble(), prim.data["y"].toDouble()),
                              prim.data.value("text").toString());
             break;
         }
         case SymbolPrimitive::Pin: {
-            // Draw pin line
-            QPen pen(QColor(100, 150, 255), 1.25);
+            QPen pen(QColor(96, 165, 250), 1.35);
             painter.setPen(pen);
             qreal px = prim.data.value("x").toDouble();
             qreal py = prim.data.value("y").toDouble();
             qreal len = prim.data.value("length").toDouble(15.0);
             QString orient = prim.data.value("orientation").toString("Right");
+            QString pinName = prim.data.value("name").toString();
+            const QJsonValue numVal = prim.data.value("number");
+            QString pinNum = numVal.isString() ? numVal.toString() : numVal.toVariant().toString();
+            QString pinShape = prim.data.value("pinShape").toString("Line");
             QPointF p1(px, py);
             QPointF p2 = p1;
             if (orient == "Right") p2.rx() += len;
@@ -329,6 +438,52 @@ bool renderSymbolToPng(const SymbolDefinition& symbol, const QString& outPath, b
             else if (orient == "Up") p2.ry() -= len;
             else if (orient == "Down") p2.ry() += len;
             painter.drawLine(p1, p2);
+
+            // Connection endpoint dot
+            painter.setBrush(QColor(52, 211, 153));
+            painter.setPen(Qt::NoPen);
+            painter.drawEllipse(p1, 1.6, 1.6);
+
+            // Pin shape indicator (Clock chevron / Inverted bubble)
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            if (pinShape == "Clock" || pinShape == "InvertedClock") {
+                const qreal dir = (orient == "Left") ? -1.0 : 1.0;
+                QPolygonF chev;
+                chev << QPointF(p2.x(), p2.y() - 3.0)
+                     << QPointF(p2.x() + dir * 4.5, p2.y())
+                     << QPointF(p2.x(), p2.y() + 3.0);
+                painter.drawPolyline(chev);
+            }
+            if (pinShape == "Inverted" || pinShape == "InvertedClock") {
+                const qreal dir = (orient == "Left") ? 1.0 : -1.0;
+                painter.setBrush(QColor(30, 30, 30));
+                painter.drawEllipse(QPointF(p2.x() + dir * 2.2, p2.y()), 2.2, 2.2);
+            }
+
+            // Pin name & alphanumeric number labels
+            QFont nameFont("DejaVu Sans", 5);
+            nameFont.setPointSizeF(5.5);
+            painter.setFont(nameFont);
+            painter.setPen(QColor(226, 232, 240));
+            const qreal namePad = (pinShape == "Clock" || pinShape == "InvertedClock") ? 6.5 : 3.5;
+            if (orient == "Right") {
+                painter.drawText(QRectF(p2.x() + namePad, p2.y() - 6.0, 62.0, 12.0), Qt::AlignVCenter | Qt::AlignLeft, pinName);
+                painter.setPen(QColor(148, 163, 184));
+                painter.drawText(QRectF(p1.x() + 1.0, p1.y() - 9.5, len - 2.0, 8.5), Qt::AlignBottom | Qt::AlignHCenter, pinNum);
+            } else if (orient == "Left") {
+                painter.drawText(QRectF(p2.x() - 62.0 - namePad, p2.y() - 6.0, 62.0, 12.0), Qt::AlignVCenter | Qt::AlignRight, pinName);
+                painter.setPen(QColor(148, 163, 184));
+                painter.drawText(QRectF(p2.x() + 1.0, p1.y() - 9.5, len - 2.0, 8.5), Qt::AlignBottom | Qt::AlignHCenter, pinNum);
+            } else if (orient == "Down") {
+                painter.drawText(QRectF(p2.x() - 25.0, p2.y() + 2.0, 50.0, 10.0), Qt::AlignTop | Qt::AlignHCenter, pinName);
+                painter.setPen(QColor(148, 163, 184));
+                painter.drawText(QRectF(p1.x() + 2.0, p1.y(), 20.0, len), Qt::AlignVCenter | Qt::AlignLeft, pinNum);
+            } else if (orient == "Up") {
+                painter.drawText(QRectF(p2.x() - 25.0, p2.y() - 12.0, 50.0, 10.0), Qt::AlignBottom | Qt::AlignHCenter, pinName);
+                painter.setPen(QColor(148, 163, 184));
+                painter.drawText(QRectF(p1.x() + 2.0, p2.y(), 20.0, len), Qt::AlignVCenter | Qt::AlignLeft, pinNum);
+            }
             break;
         }
         default:
@@ -1667,6 +1822,8 @@ public:
     void setupParser(QCommandLineParser& parser) override {
         parser.addOption(QCommandLineOption("transparent", "Render PNG with transparent background"));
         parser.addOption(QCommandLineOption("scale", "Render scale (default 4.0)", "scale", "4"));
+        parser.addOption(QCommandLineOption("unit", "Render only a specific unit (1=Unit A, 2=Unit B, ...; 0=all)", "unit", "0"));
+        parser.addOption(QCommandLineOption("body-style", "Render only a specific body style (1=Standard, 2=De Morgan; 0=all)", "style", "0"));
     }
     QJsonObject inputSchema() const override {
         return QJsonObject{{"args", QJsonArray{"file.viosym", "out.png"}}, {"options", QJsonObject{{"transparent", "bool"}, {"json", "bool"}, {"scale", "number"}}}};
@@ -1721,7 +1878,9 @@ public:
 
         const bool transparent = parser.isSet("transparent");
         const qreal scale = qMax(0.1, parser.value("scale").toDouble());
-        if (!renderSymbolToPng(symbol, outPath, transparent, scale)) {
+        const int unitFilter = qMax(0, parser.value("unit").toInt());
+        const int bodyStyleFilter = qMax(0, parser.value("body-style").toInt());
+        if (!renderSymbolToPng(symbol, outPath, transparent, scale, unitFilter, bodyStyleFilter)) {
             std::cerr << "Error: Failed to render symbol to " << outPath.toStdString() << std::endl;
             return 1;
         }
@@ -1731,6 +1890,8 @@ public:
             out["output"] = outPath;
             out["transparent"] = transparent;
             out["scale"] = scale;
+            out["unit"] = unitFilter;
+            out["bodyStyle"] = bodyStyleFilter;
             printJsonValue(out);
         } else {
             printInfoStd("Rendered symbol to " + outPath.toStdString());
@@ -1857,52 +2018,88 @@ public:
 class SymbolExportCommand : public CLICommand {
 public:
     QString name() const override { return "symbol-export"; }
-    QString description() const override { return "Extract a symbol definition from a library file."; }
+    QString description() const override { return "Export a symbol from .viosym or .sclib to .viosym or .kicad_sym."; }
     void setupParser(QCommandLineParser& parser) override {}
     QJsonObject inputSchema() const override {
-        return QJsonObject{{"args", QJsonArray{"symbolName", "library.sclib", "out.viosym"}}};
+        return QJsonObject{{"args", QJsonArray{"<in.viosym> <out.kicad_sym> | <symbolName> <library.sclib> <out.viosym|out.kicad_sym>"}}};
     }
     QJsonObject outputSchema() const override {
-        return QJsonObject{{"ok", "bool"}, {"output", "string"}};
+        return QJsonObject{{"ok", "bool"}, {"name", "string"}, {"output", "string"}, {"format", "string"}};
     }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
-        if (args.size() < 3) {
-            std::cerr << "Usage: viora symbol-export <symbolName> <library.sclib> <out.viosym>" << std::endl;
+        SymbolDefinition sym;
+        QString outPath;
+        if (args.size() == 2 && args.at(0).endsWith(".viosym", Qt::CaseInsensitive)) {
+            const QString inPath = args.at(0);
+            outPath = args.at(1);
+            QFile inFile(inPath);
+            if (!inFile.open(QIODevice::ReadOnly)) {
+                std::cerr << "Error: Cannot read symbol file: " << inPath.toStdString() << std::endl;
+                return 1;
+            }
+            QJsonParseError parseErr;
+            const QJsonDocument doc = QJsonDocument::fromJson(inFile.readAll(), &parseErr);
+            if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+                std::cerr << "Error: Invalid .viosym JSON: " << parseErr.errorString().toStdString() << std::endl;
+                return 1;
+            }
+            sym = SymbolDefinition::fromJson(doc.object());
+            if (sym.name().trimmed().isEmpty()) sym.setName(QFileInfo(inPath).completeBaseName());
+        } else if (args.size() >= 3) {
+            const QString symName = args.at(0);
+            const QString libPath = args.at(1);
+            outPath = args.at(2);
+            if (!QFileInfo::exists(libPath)) {
+                std::cerr << "Error: Library not found: " << libPath.toStdString() << std::endl;
+                return 1;
+            }
+            SymbolLibrary lib;
+            if (!lib.load(libPath)) {
+                std::cerr << "Error: Failed to load library: " << libPath.toStdString() << std::endl;
+                return 1;
+            }
+            SymbolDefinition* found = lib.findSymbol(symName);
+            if (!found) {
+                std::cerr << "Error: Symbol not found: " << symName.toStdString() << std::endl;
+                return 1;
+            }
+            sym = *found;
+        } else {
+            std::cerr << "Usage: viora symbol-export <in.viosym> <out.kicad_sym> | <symbolName> <library.sclib> <out.viosym|out.kicad_sym>" << std::endl;
             return 1;
         }
-        const QString symName = args.at(0);
-        const QString libPath = args.at(1);
-        const QString outPath = args.at(2);
 
-        if (!QFileInfo::exists(libPath)) {
-            std::cerr << "Error: Library not found: " << libPath.toStdString() << std::endl;
-            return 1;
-        }
-
-        SymbolLibrary lib;
-        if (!lib.load(libPath)) {
-            std::cerr << "Error: Failed to load library: " << libPath.toStdString() << std::endl;
-            return 1;
-        }
-
-        SymbolDefinition* sym = lib.findSymbol(symName);
-        if (!sym) {
-            std::cerr << "Error: Symbol not found: " << symName.toStdString() << std::endl;
-            return 1;
-        }
-
+        const bool isKiCad = outPath.endsWith(".kicad_sym", Qt::CaseInsensitive);
         QString finalOut = outPath;
-        if (!finalOut.endsWith(".viosym", Qt::CaseInsensitive)) finalOut += ".viosym";
+        if (!isKiCad && !finalOut.endsWith(".viosym", Qt::CaseInsensitive)) finalOut += ".viosym";
 
-        QJsonDocument doc(sortJsonValue(sym->toJson()).toObject());
-        QFile file(finalOut);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            std::cerr << "Error: Cannot write " << finalOut.toStdString() << std::endl;
-            return 1;
+        if (isKiCad) {
+            QString exportErr;
+            if (!KicadSymbolExporter::exportSymbol(sym, finalOut, &exportErr)) {
+                std::cerr << "Error: Failed to export KiCad symbol: " << exportErr.toStdString() << std::endl;
+                return 1;
+            }
+        } else {
+            QJsonDocument doc(sortJsonValue(sym.toJson()).toObject());
+            QFile file(finalOut);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                std::cerr << "Error: Cannot write " << finalOut.toStdString() << std::endl;
+                return 1;
+            }
+            file.write(doc.toJson(QJsonDocument::Indented));
+            file.close();
         }
-        file.write(doc.toJson(QJsonDocument::Indented));
-        file.close();
-        printInfoStd("Exported " + symName.toStdString() + " to " + finalOut.toStdString());
+
+        if (parser.isSet("json")) {
+            QJsonObject out;
+            out["ok"] = true;
+            out["name"] = sym.name();
+            out["output"] = finalOut;
+            out["format"] = isKiCad ? "kicad_sym" : "viosym";
+            printJsonValue(out);
+        } else {
+            printInfoStd("Exported " + sym.name().toStdString() + " to " + finalOut.toStdString());
+        }
         return 0;
     }
 };
@@ -1910,7 +2107,7 @@ public:
 class SymbolImportCommand : public CLICommand {
 public:
     QString name() const override { return "symbol-import"; }
-    QString description() const override { return "Import KiCad (.kicad_sym) or LTspice (.asy) symbols."; }
+    QString description() const override { return "Import KiCad (.kicad_sym) or Legacy SPICE (.asy) symbols."; }
     void setupParser(QCommandLineParser& parser) override {
         parser.addOption(QCommandLineOption("symbol-name", "Symbol name (for KiCad .kicad_sym import)", "symname"));
     }
@@ -1942,7 +2139,7 @@ public:
             auto result = LtspiceSymbolImporter::importSymbolDetailed(inPath);
             if (!result.success || !result.symbol.isValid()) {
                 const QString msg = result.errorMessage.isEmpty()
-                                        ? "Failed to import LTspice symbol."
+                                        ? "Failed to import SPICE Symbol."
                                         : result.errorMessage;
                 std::cerr << "Error: " << msg.toStdString() << std::endl;
                 return 1;
@@ -2068,9 +2265,33 @@ public:
         out["category"] = symbol.category();
         out["referencePrefix"] = symbol.referencePrefix();
         out["defaultValue"] = symbol.defaultValue();
+        out["defaultFootprint"] = symbol.defaultFootprint();
+        out["datasheet"] = symbol.datasheet();
+        out["unitCount"] = symbol.unitCount();
+        out["unitsInterchangeable"] = symbol.unitsInterchangeable();
+        out["spiceModelName"] = symbol.spiceModelName();
         out["modelSource"] = symbol.modelSource();
         out["modelPath"] = symbol.modelPath();
         out["modelName"] = symbol.modelName();
+        out["hasEmbeddedSubcircuit"] = !symbol.spiceSubcircuitCode().trimmed().isEmpty();
+        out["primitiveCount"] = symbol.primitives().size();
+        if (!symbol.aliases().isEmpty()) {
+            QJsonArray arr;
+            for (const QString& a : symbol.aliases()) arr.append(a);
+            out["aliases"] = arr;
+        }
+        if (!symbol.footprintFilters().isEmpty()) {
+            QJsonArray arr;
+            for (const QString& ff : symbol.footprintFilters()) arr.append(ff);
+            out["footprintFilters"] = arr;
+        }
+        if (!symbol.customFields().isEmpty()) {
+            QJsonObject cf;
+            for (auto it = symbol.customFields().constBegin(); it != symbol.customFields().constEnd(); ++it) {
+                cf[it.key()] = it.value();
+            }
+            out["customFields"] = cf;
+        }
         int pinCount = 0;
         for (const auto& prim : symbol.primitives()) {
             if (prim.type == SymbolPrimitive::Pin) pinCount++;
@@ -2081,13 +2302,22 @@ public:
         for (const auto& prim : symbol.primitives()) {
             if (prim.type != SymbolPrimitive::Pin) continue;
             QJsonObject p;
-            p["number"] = prim.data.value("number").toInt();
+            const QJsonValue numVal = prim.data.value("number");
+            const QString numStr = numVal.isString() ? numVal.toString().trimmed() : numVal.toVariant().toString().trimmed();
+            bool isInt = false;
+            const int numInt = numStr.toInt(&isInt);
+            if (isInt) p["number"] = numInt;
+            else p["number"] = numStr;
             p["name"] = prim.data.value("name").toString();
             p["x"] = prim.data.value("x").toDouble();
             p["y"] = prim.data.value("y").toDouble();
             p["orientation"] = prim.data.value("orientation").toString();
             p["length"] = prim.data.value("length").toDouble(15.0);
             p["visible"] = prim.data.value("visible").toBool(true);
+            p["electricalType"] = prim.data.value("electricalType").toString("Passive");
+            p["pinShape"] = prim.data.value("pinShape").toString("Line");
+            p["unit"] = prim.unit();
+            p["bodyStyle"] = prim.bodyStyle();
             pins.append(p);
         }
         out["pins"] = pins;
@@ -2108,8 +2338,10 @@ public:
 class SymbolValidateCommand : public CLICommand {
 public:
     QString name() const override { return "symbol-validate"; }
-    QString description() const override { return "Validate symbol file compliance."; }
-    void setupParser(QCommandLineParser& parser) override {}
+    QString description() const override { return "Validate symbol file compliance and run SymbolEngine SRC checks."; }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("strict", "Exit with non-zero status if any Error-level issue is found"));
+    }
     QJsonObject inputSchema() const override {
         return QJsonObject{{"args", QJsonArray{"file.viosym"}}};
     }
@@ -2167,50 +2399,79 @@ public:
             if (prim.type != SymbolPrimitive::Pin) continue;
             pinCount++;
             const QString pinName = prim.data.value("name").toString().trimmed();
-            const int number = prim.data.value("number").toInt();
+            const QJsonValue numVal = prim.data.value("number");
+            const QString numStr = numVal.isString() ? numVal.toString().trimmed() : numVal.toVariant().toString().trimmed();
+            bool isInt = false;
+            const int numInt = numStr.toInt(&isInt);
+            const bool validPinNum = !numStr.isEmpty() && (!isInt || numInt > 0);
             const QString orient = prim.data.value("orientation").toString("Right");
             const qreal len = prim.data.value("length").toDouble(15.0);
-            if (number <= 0) {
-                addIssue("Warning", QString("Pin has invalid number (%1).").arg(number));
+            if (!validPinNum) {
+                addIssue("Warning", QString("Pin has invalid number ('%1').").arg(numStr));
             }
             if (pinName.isEmpty()) {
-                addIssue("Warning", QString("Pin %1 has empty name.").arg(number > 0 ? QString::number(number) : "?"));
+                addIssue("Warning", QString("Pin %1 has empty name.").arg(validPinNum ? numStr : "?"));
             }
             if (orient != "Left" && orient != "Right" && orient != "Up" && orient != "Down") {
-                addIssue("Warning", QString("Pin %1 has invalid orientation '%2'.").arg(number > 0 ? QString::number(number) : "?", orient));
+                addIssue("Warning", QString("Pin %1 has invalid orientation '%2'.").arg(validPinNum ? numStr : "?", orient));
             }
             if (len <= 0.0) {
-                addIssue("Warning", QString("Pin %1 has non-positive length.").arg(number > 0 ? QString::number(number) : "?"));
+                addIssue("Warning", QString("Pin %1 has non-positive length.").arg(validPinNum ? numStr : "?"));
             }
         }
         if (pinCount == 0) {
             addIssue("Error", "Symbol has no pins.");
         }
 
+        // Run SymbolEngine SRC (multi-unit & De Morgan aware duplicate pins, overlaps, grid checks)
+        const auto srcViolations = Flux::Analysis::SymbolEngine::checkSymbol(symbol);
+        for (const auto& v : srcViolations) {
+            const QString sev = (v.severity == Flux::Analysis::SymbolViolation::Error)
+                ? QStringLiteral("Error")
+                : (v.severity == Flux::Analysis::SymbolViolation::Warning ? QStringLiteral("Warning") : QStringLiteral("Info"));
+            addIssue(sev, v.message);
+        }
+
         const QString modelName = symbol.modelName().trimmed();
         const QString modelPath = symbol.modelPath().trimmed();
         const QString modelSource = symbol.modelSource().trimmed().toLower();
-        const QSet<QString> validSources = {"", "none", "library", "project", "absolute"};
+        const bool hasInlineSubckt = !symbol.spiceSubcircuitCode().trimmed().isEmpty();
+        const QSet<QString> validSources = {"", "none", "library", "project", "absolute", "cmp", "sub", "lib", "builtin", "embedded"};
         if (!modelSource.isEmpty() && !validSources.contains(modelSource)) {
             addIssue("Warning", QString("Model source '%1' is not recognized.").arg(symbol.modelSource()));
         }
-        if (!modelName.isEmpty() && modelPath.isEmpty()) {
+        if (!modelName.isEmpty() && modelPath.isEmpty() && !hasInlineSubckt && modelSource != "builtin" && modelSource != "embedded") {
             addIssue("Warning", "Model name is set but model file path is empty.");
         }
         if (modelName.isEmpty() && !modelPath.isEmpty()) {
             addIssue("Warning", "Model file path is set but model name is empty.");
         }
 
+        int errorCount = 0;
+        int warningCount = 0;
+        for (const QJsonValue& iv : issues) {
+            const QString sev = iv.toObject().value("severity").toString();
+            if (sev == "Error") ++errorCount;
+            else if (sev == "Warning") ++warningCount;
+        }
+
         QJsonObject out;
         out["file"] = filePath;
         out["name"] = symbol.name();
+        out["unitCount"] = symbol.unitCount();
         out["pinCount"] = pinCount;
         out["issues"] = issues;
         QJsonObject summary;
         summary["count"] = issues.size();
+        summary["errors"] = errorCount;
+        summary["warnings"] = warningCount;
+        summary["valid"] = (errorCount == 0);
         out["summary"] = summary;
 
         printJsonValue(out);
+        if (parser.isSet("strict") && errorCount > 0) {
+            return 2;
+        }
         return 0;
     }
 };
@@ -2567,8 +2828,178 @@ public:
 
 } // namespace
 
+
+class SymbolCreateCommand : public CLICommand {
+public:
+    QString name() const override { return "symbol-create"; }
+    QString description() const override { return "Create a simple or complex multi-unit symbol (.viosym or .sclib) from a JSON spec or CLI flags."; }
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption("spec", "Path to JSON symbol specification (supports primitives, pinArrays, multi-unit, BGA prefixes, customFields, spiceSubcircuitCode)", "spec.json"));
+        parser.addOption(QCommandLineOption("name", "Symbol name (overrides spec)", "name"));
+        parser.addOption(QCommandLineOption("prefix", "Reference prefix (default U)", "prefix", "U"));
+        parser.addOption(QCommandLineOption("category", "Symbol category", "category", "IC"));
+        parser.addOption(QCommandLineOption("footprint", "Default footprint", "footprint"));
+        parser.addOption(QCommandLineOption("units", "Number of units (default 1)", "units", "1"));
+        parser.addOption(QCommandLineOption("render", "Optional PNG preview output path", "out.png"));
+        parser.addOption(QCommandLineOption("kicad-out", "Optional .kicad_sym export path", "out.kicad_sym"));
+    }
+    QJsonObject inputSchema() const override {
+        return QJsonObject{{"args", QJsonArray{"out.viosym|out.sclib"}}, {"options", QJsonObject{{"spec", "path"}, {"name", "string"}, {"prefix", "string"}, {"units", "int"}, {"render", "path"}, {"kicad-out", "path"}}}};
+    }
+    QJsonObject outputSchema() const override {
+        return QJsonObject{{"ok", "bool"}, {"name", "string"}, {"output", "string"}, {"unitCount", "int"}, {"pinCount", "int"}, {"srcErrors", "int"}};
+    }
+    int execute(const QStringList& args, const QCommandLineParser& parser) override {
+        if (args.isEmpty()) {
+            std::cerr << "Usage: viora symbol-create <out.viosym|out.sclib> [--spec spec.json] [--name NAME] [--prefix U] [--units N] [--render out.png] [--kicad-out out.kicad_sym]" << std::endl;
+            return 1;
+        }
+        const QString outPath = args.at(0);
+        SymbolDefinition sym;
+        sym.setReferencePrefix(parser.value("prefix").trimmed().isEmpty() ? QStringLiteral("U") : parser.value("prefix").trimmed());
+        sym.setCategory(parser.value("category").trimmed().isEmpty() ? QStringLiteral("IC") : parser.value("category").trimmed());
+        sym.setUnitCount(qMax(1, parser.value("units").toInt()));
+
+        const QString specPath = parser.value("spec").trimmed();
+        if (!specPath.isEmpty()) {
+            QFile sf(specPath);
+            if (!sf.open(QIODevice::ReadOnly)) {
+                std::cerr << "Error: Cannot read spec file: " << specPath.toStdString() << std::endl;
+                return 1;
+            }
+            QJsonParseError parseErr;
+            const QJsonDocument doc = QJsonDocument::fromJson(sf.readAll(), &parseErr);
+            if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+                std::cerr << "Error: Invalid spec JSON: " << parseErr.errorString().toStdString() << std::endl;
+                return 1;
+            }
+            const QJsonObject obj = doc.object();
+            sym = SymbolDefinition::fromJson(obj);
+
+            // Auto-encode external imageFile paths into embedded base64 for Image primitives
+            const QDir specDir = QFileInfo(specPath).absoluteDir();
+            for (SymbolPrimitive& prim : sym.primitives()) {
+                if (prim.type == SymbolPrimitive::Image &&
+                    prim.data.value("image").toString().isEmpty() &&
+                    prim.data.contains("imageFile")) {
+                    const QString rawPath = prim.data.value("imageFile").toString();
+                    const QString resolved = QFileInfo(rawPath).isAbsolute() ? rawPath : specDir.filePath(rawPath);
+                    QFile imgFile(resolved);
+                    if (imgFile.open(QIODevice::ReadOnly)) {
+                        prim.data["image"] = QString::fromLatin1(imgFile.readAll().toBase64());
+                        prim.data.remove("imageFile");
+                    } else {
+                        std::cerr << "Warning: Cannot read imageFile: " << resolved.toStdString() << std::endl;
+                    }
+                }
+            }
+
+            // Expand declarative pinArrays via PinArrayDialog::generatePins
+            if (obj.contains("pinArrays") && obj.value("pinArrays").isArray()) {
+                for (const QJsonValue& arrVal : obj.value("pinArrays").toArray()) {
+                    if (!arrVal.isObject()) continue;
+                    const QJsonObject a = arrVal.toObject();
+                    PinArrayConfig cfg;
+                    cfg.namePattern = a.value("namePattern").toString("P{i}");
+                    cfg.count = a.value("count").toInt(1);
+                    cfg.startIndex = a.value("startIndex").toInt(0);
+                    cfg.indexStep = a.value("indexStep").toInt(1);
+                    cfg.pinNumberPrefix = a.value("pinNumberPrefix").toString();
+                    cfg.startPinNumber = a.value("startPinNumber").toInt(1);
+                    cfg.pinNumberStep = a.value("pinNumberStep").toInt(1);
+                    cfg.side = a.value("side").toString("Left");
+                    cfg.electricalType = a.value("electricalType").toString("Bidirectional");
+                    cfg.pinShape = a.value("pinShape").toString("Line");
+                    cfg.length = a.value("length").toDouble(20.0);
+                    cfg.pitch = a.value("pitch").toDouble(15.0);
+                    cfg.startX = a.value("startX").toDouble(-90.0);
+                    cfg.startY = a.value("startY").toDouble(-45.0);
+                    cfg.unit = a.value("unit").toInt(0);
+                    cfg.bodyStyle = a.value("bodyStyle").toInt(0);
+                    for (const auto& pin : PinArrayDialog::generatePins(cfg)) {
+                        sym.addPrimitive(pin);
+                    }
+                }
+            }
+        }
+
+        if (!parser.value("name").trimmed().isEmpty()) sym.setName(parser.value("name").trimmed());
+        if (sym.name().trimmed().isEmpty()) sym.setName(QFileInfo(outPath).completeBaseName());
+        if (!parser.value("footprint").trimmed().isEmpty()) sym.setDefaultFootprint(parser.value("footprint").trimmed());
+        if (parser.isSet("units")) sym.setUnitCount(qMax(1, parser.value("units").toInt()));
+
+        if (outPath.endsWith(".sclib", Qt::CaseInsensitive)) {
+            SymbolLibrary lib;
+            if (QFileInfo::exists(outPath)) {
+                if (!lib.load(outPath)) {
+                    std::cerr << "Error: Failed to load library: " << outPath.toStdString() << std::endl;
+                    return 1;
+                }
+            } else {
+                lib.setName(QFileInfo(outPath).completeBaseName());
+                lib.setBuiltIn(false);
+                lib.setPath(outPath);
+            }
+            lib.addSymbol(sym);
+            if (!lib.save(outPath)) {
+                std::cerr << "Error: Failed to save library: " << outPath.toStdString() << std::endl;
+                return 1;
+            }
+        } else {
+            QString finalOut = outPath;
+            if (!finalOut.endsWith(".viosym", Qt::CaseInsensitive)) finalOut += ".viosym";
+            QFile f(finalOut);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                std::cerr << "Error: Cannot write " << finalOut.toStdString() << std::endl;
+                return 1;
+            }
+            f.write(QJsonDocument(sortJsonValue(sym.toJson()).toObject()).toJson(QJsonDocument::Indented));
+            f.close();
+        }
+
+        const QString renderPath = parser.value("render").trimmed();
+        if (!renderPath.isEmpty()) {
+            if (!renderSymbolToPng(sym, renderPath, false, 4.0, sym.unitCount() > 1 ? 1 : 0, 1)) {
+                std::cerr << "Error: Failed to render preview to " << renderPath.toStdString() << std::endl;
+                return 1;
+            }
+        }
+        const QString kicadPath = parser.value("kicad-out").trimmed();
+        if (!kicadPath.isEmpty()) {
+            QString exportErr;
+            if (!KicadSymbolExporter::exportSymbol(sym, kicadPath, &exportErr)) {
+                std::cerr << "Error: Failed to export .kicad_sym: " << exportErr.toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        int pinCount = 0;
+        for (const auto& pr : sym.primitives()) {
+            if (pr.type == SymbolPrimitive::Pin) ++pinCount;
+        }
+        int srcErrors = 0;
+        for (const auto& v : Flux::Analysis::SymbolEngine::checkSymbol(sym)) {
+            if (v.severity == Flux::Analysis::SymbolViolation::Error) ++srcErrors;
+        }
+
+        QJsonObject out;
+        out["ok"] = true;
+        out["name"] = sym.name();
+        out["output"] = outPath;
+        out["unitCount"] = sym.unitCount();
+        out["pinCount"] = pinCount;
+        out["primitiveCount"] = sym.primitives().size();
+        out["srcErrors"] = srcErrors;
+        if (!renderPath.isEmpty()) out["render"] = renderPath;
+        if (!kicadPath.isEmpty()) out["kicadOut"] = kicadPath;
+        printJsonValue(out);
+        return 0;
+    }
+};
+
 void registerSymbolCommands() {
     auto& reg = CommandRegistry::instance();
+    reg.registerCommand(std::make_unique<SymbolCreateCommand>());
     reg.registerCommand(std::make_unique<SymbolRenderCommand>());
     reg.registerCommand(std::make_unique<SymbolSearchCommand>());
     reg.registerCommand(std::make_unique<SymbolListCommand>());

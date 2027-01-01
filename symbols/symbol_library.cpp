@@ -966,7 +966,7 @@ void SymbolLibraryManager::loadUserLibraries(const QString& userLibPath, bool as
         if (!shouldWrite) return;
 
         SymbolDefinition sym("nmos4");
-        sym.setDescription("LTspice-style 4-terminal NMOS");
+        sym.setDescription("SPICE-style 4-terminal NMOS");
         sym.setCategory("Semiconductors");
         sym.setReferencePrefix("M");
         sym.setDefaultValue("2N7000");
@@ -1041,7 +1041,7 @@ void SymbolLibraryManager::loadUserLibraries(const QString& userLibPath, bool as
         if (!shouldWrite) return;
 
         SymbolDefinition sym("pmos4");
-        sym.setDescription("LTspice-style 4-terminal PMOS");
+        sym.setDescription("SPICE-style 4-terminal PMOS");
         sym.setCategory("Semiconductors");
         sym.setReferencePrefix("M");
         sym.setDefaultValue("BS250");
@@ -1116,7 +1116,7 @@ void SymbolLibraryManager::loadUserLibraries(const QString& userLibPath, bool as
         if (!shouldWrite) return;
 
         SymbolDefinition sym("npn4");
-        sym.setDescription("LTspice-style 4-terminal NPN BJT");
+        sym.setDescription("SPICE-style 4-terminal NPN BJT");
         sym.setCategory("Semiconductors");
         sym.setReferencePrefix("Q");
         sym.setDefaultValue("2N2222");
@@ -1189,7 +1189,7 @@ void SymbolLibraryManager::loadUserLibraries(const QString& userLibPath, bool as
         if (!shouldWrite) return;
 
         SymbolDefinition sym("pnp4");
-        sym.setDescription("LTspice-style 4-terminal PNP BJT");
+        sym.setDescription("SPICE-style 4-terminal PNP BJT");
         sym.setCategory("Semiconductors");
         sym.setReferencePrefix("Q");
         sym.setDefaultValue("2N3906");

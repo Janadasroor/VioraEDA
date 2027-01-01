@@ -221,8 +221,23 @@ void PCBSyncDialog::accept() {
     QDialog::accept();
 }
 
+namespace {
+QString syncExcludesGroup(const QWidget* dialog) {
+    if (dialog && dialog->parentWidget() && dialog->parentWidget()->window()) {
+        QString title = dialog->parentWidget()->window()->windowTitle().trimmed();
+        if (!title.isEmpty()) {
+            title.replace(QLatin1Char('/'), QLatin1Char('_'));
+            title.replace(QLatin1Char('\\'), QLatin1Char('_'));
+            return title;
+        }
+    }
+    return QStringLiteral("default");
+}
+} // namespace
+
 void PCBSyncDialog::loadSavedExcludes() {
     QSettings settings("VioraEDA", "PCBSyncExcludes");
+    settings.beginGroup(syncExcludesGroup(this));
     for (int i = 0; i < m_package.components.size(); ++i) {
         const auto& comp = m_package.components[i];
         const QString key = comp.reference;
@@ -240,13 +255,15 @@ void PCBSyncDialog::loadSavedExcludes() {
             }
         }
     }
+    settings.endGroup();
     validatePackage();
 }
 
 void PCBSyncDialog::saveExcludes() {
     QSettings settings("VioraEDA", "PCBSyncExcludes");
-    // Clear previous settings for this project
-    settings.clear();
+    settings.beginGroup(syncExcludesGroup(this));
+    // Clear only this project's excludes
+    settings.remove(QString());
 
     for (const auto& comp : m_package.components) {
         const QString key = comp.reference;
@@ -254,5 +271,6 @@ void PCBSyncDialog::saveExcludes() {
             settings.setValue(key, comp.excludeFromPcb);
         }
     }
+    settings.endGroup();
     settings.sync();
 }

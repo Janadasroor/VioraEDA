@@ -58,9 +58,9 @@ int main(int argc, char** argv) {
     {
         QFile f(deckPath);
         if (f.open(QIODevice::WriteOnly)) {
-            // Long enough that bg_halt/stop always hit mid-run on fast CI runners,
-            // while still completing well inside the 150s finish timeout.
-            f.write("Pause resume test\nV1 1 0 SIN(0 10 1k)\nR1 1 2 1k\nC1 2 0 1u\n.tran 1u 200m\n.end\n");
+            // Nonlinear diode + 20k steps so bg_halt/stop always hit mid-run on fast Release CI,
+            // while still completing in seconds locally and under sanitizers.
+            f.write("Pause resume test\nV1 1 0 SIN(0 10 1k)\nD1 1 2 DMOD\nR1 2 3 1k\nC1 3 0 1u\n.model DMOD D(IS=1e-14 N=1)\n.tran 5u 100m\n.end\n");
             f.close();
         }
     }
@@ -81,9 +81,9 @@ int main(int argc, char** argv) {
         ok = false;
     } else {
         // Give the ngspice bg thread a brief window to dispatch bg_run,
-        // without sleeping long enough for the transient to finish.
+        // without sleeping long enough for the transient to finish on Release builds.
         QEventLoop spin;
-        QTimer::singleShot(250, &spin, &QEventLoop::quit);
+        QTimer::singleShot(50, &spin, &QEventLoop::quit);
         spin.exec();
         sim.sendInternalCommand("bg_halt");
         if (!waitState(sim, SimulationState::Halted, 10000)) {
@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
         ok = false;
     } else {
         QEventLoop tick;
-        QTimer::singleShot(250, &tick, &QEventLoop::quit);
+        QTimer::singleShot(50, &tick, &QEventLoop::quit);
         tick.exec();
         sim.stopSimulation();
     }

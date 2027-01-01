@@ -36,21 +36,7 @@ void FootprintWizardPanel::setupUI() {
     m_wizPadW = new QDoubleSpinBox(this); m_wizPadW->setRange(0.1, 10); m_wizPadW->setValue(1.5);
     m_wizPadH = new QDoubleSpinBox(this); m_wizPadH->setRange(0.1, 10); m_wizPadH->setValue(1.5);
     
-    QString wizInputStyle = "QSpinBox, QDoubleSpinBox, QComboBox { "
-                            "background-color: #2d2d2d; color: #ececec; "
-                            "border: 1px solid #3c3c3c; border-radius: 4px; "
-                            "padding: 4px; min-height: 24px; }"
-                            "QSpinBox::up-button, QDoubleSpinBox::up-button, "
-                            "QSpinBox::down-button, QDoubleSpinBox::down-button { "
-                            "background-color: #3d3d3d; width: 16px; border-left: 1px solid #3c3c3c; }"
-                            "QComboBox::drop-down { border-left: 1px solid #3c3c3c; width: 20px; }";
-    
-    m_wizType->setStyleSheet(wizInputStyle);
-    m_wizPins->setStyleSheet(wizInputStyle);
-    m_wizPitch->setStyleSheet(wizInputStyle);
-    m_wizSpan->setStyleSheet(wizInputStyle);
-    m_wizPadW->setStyleSheet(wizInputStyle);
-    m_wizPadH->setStyleSheet(wizInputStyle);
+    // Inputs inherit active theme styling from FootprintEditor::applyTheme()
 
     wizForm->addRow("Type:", m_wizType);
     wizForm->addRow("Pins:", m_wizPins);
@@ -59,7 +45,7 @@ void FootprintWizardPanel::setupUI() {
     wizForm->addRow("Pad W:", m_wizPadW);
     wizForm->addRow("Pad H:", m_wizPadH);
 
-    QPushButton* wizBtn = new QPushButton("Generate & Save", this);
+    QPushButton* wizBtn = new QPushButton("Generate && Save", this);
     wizBtn->setCursor(Qt::PointingHandCursor);
     wizBtn->setStyleSheet("QPushButton { background-color: #059669; color: white; font-weight: bold; padding: 8px; border-radius: 4px; border: none; }"
                           "QPushButton:hover { background-color: #047857; }"
@@ -101,6 +87,8 @@ void FootprintWizardPanel::onGenerate() {
             if (type == "DIP") {
                 p1.data["drill_size"] = 0.8;
                 p2.data["drill_size"] = 0.8;
+                p1.data["pad_type"] = "Through-Hole";
+                p2.data["pad_type"] = "Through-Hole";
             }
             
             newDef.addPrimitive(p1);
@@ -118,18 +106,26 @@ void FootprintWizardPanel::onGenerate() {
 
         newDef.setName(QString("%1-%2").arg(type).arg(pins));
     } else if (type == "Passive (TH Axial)") {
-        auto p1 = FootprintPrimitive::createPad(QPointF(-pitch/2, 0), "1", "Rect", padSize);
+        auto p1 = FootprintPrimitive::createPad(QPointF(-span/2, 0), "1", "Rect", padSize);
+        p1.layer = FootprintPrimitive::Top_Copper;
         p1.data["drill_size"] = 0.8;
-        auto p2 = FootprintPrimitive::createPad(QPointF(pitch/2, 0), "2", "Round", padSize);
+        p1.data["pad_type"] = "Through-Hole";
+        auto p2 = FootprintPrimitive::createPad(QPointF(span/2, 0), "2", "Round", padSize);
+        p2.layer = FootprintPrimitive::Top_Copper;
         p2.data["drill_size"] = 0.8;
+        p2.data["pad_type"] = "Through-Hole";
         
         newDef.addPrimitive(p1);
         newDef.addPrimitive(p2);
-        newDef.setName("R_Axial_TH");
+        newDef.setName(QString("R_Axial_TH_P%1mm").arg(span, 0, 'f', 2));
     } else if (type.startsWith("Passive")) {
-        newDef.addPrimitive(FootprintPrimitive::createPad(QPointF(-pitch/2, 0), "1", "Rect", padSize));
-        newDef.addPrimitive(FootprintPrimitive::createPad(QPointF(pitch/2, 0), "2", "Rect", padSize));
-        newDef.setName("R_0805");
+        auto p1 = FootprintPrimitive::createPad(QPointF(-pitch/2, 0), "1", "Rect", padSize);
+        p1.layer = FootprintPrimitive::Top_Copper;
+        auto p2 = FootprintPrimitive::createPad(QPointF(pitch/2, 0), "2", "Rect", padSize);
+        p2.layer = FootprintPrimitive::Top_Copper;
+        newDef.addPrimitive(p1);
+        newDef.addPrimitive(p2);
+        newDef.setName(QString("R_SMD_P%1mm").arg(pitch, 0, 'f', 2));
     }
 
     emit footprintGenerated(newDef);

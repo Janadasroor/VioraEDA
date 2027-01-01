@@ -56,18 +56,27 @@ void SchematicConnectivity::updateVisualConnections(QGraphicsScene* scene) {
 
     QMap<QString, int> connectionCounts;
 
+    auto scenePoints = [](SchematicItem* item) {
+        QList<QPointF> out;
+        if (!item) return out;
+        for (const QPointF& p : item->connectionPoints()) {
+            out.append(item->mapToScene(p));
+        }
+        return out;
+    };
+
     // Count endpoints across all conductive segments (wire + bus).
     for (SchematicItem* item : conductiveItems) {
-        const QList<QPointF> pts = item->connectionPoints();
+        const QList<QPointF> pts = scenePoints(item);
         if (pts.size() < 2) continue;
         for (const QPointF& p : pts) {
             connectionCounts[NetlistEngine::pointKey(p)]++;
         }
     }
 
-    auto addJunction = [](SchematicItem* item, const QPointF& p) {
-        if (WireItem* w = dynamic_cast<WireItem*>(item)) w->addJunction(p);
-        else if (BusItem* b = dynamic_cast<BusItem*>(item)) b->addJunction(p);
+    auto addJunction = [](SchematicItem* item, const QPointF& scenePt) {
+        if (WireItem* w = dynamic_cast<WireItem*>(item)) w->addJunction(scenePt);
+        else if (BusItem* b = dynamic_cast<BusItem*>(item)) b->addJunction(scenePt);
     };
 
     // Detect Junctions: 
@@ -75,7 +84,7 @@ void SchematicConnectivity::updateVisualConnections(QGraphicsScene* scene) {
     // 1. Three or more endpoints meet at the same location.
     // 2. An endpoint of one wire touches the middle of a segment of another wire (T-Junction).
     for (SchematicItem* item : conductiveItems) {
-        const QList<QPointF> wPts = item->connectionPoints();
+        const QList<QPointF> wPts = scenePoints(item);
         if (wPts.size() < 2) continue;
         
         // Rule 1: 3+ way connections at any vertex
@@ -85,11 +94,10 @@ void SchematicConnectivity::updateVisualConnections(QGraphicsScene* scene) {
 
         // Rule 2: T-Junctions (Endpoint of 'other' on segment of 'item')
         for (int i = 0; i < wPts.size() - 1; ++i) {
-            QLineF segment(wPts[i], wPts[i+1]);
             for (SchematicItem* other : conductiveItems) {
                 if (item == other) continue;
                 
-                const QList<QPointF> otherPts = other->connectionPoints();
+                const QList<QPointF> otherPts = scenePoints(other);
                 if (otherPts.size() < 2) continue;
                 
                 for (const QPointF& end : otherPts) {

@@ -6,6 +6,7 @@
 #include "project.h"
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QStandardPaths>
 #include <QDebug>
@@ -109,7 +110,7 @@ QJsonObject Project::toJson() const {
     json["author"] = m_author;
     json["created"] = m_created.toString(Qt::ISODate);
     json["modified"] = m_modified.toString(Qt::ISODate);
-    json["schematicFile"] = m_name + ".flxsch";
+    json["schematicFile"] = sanitizeProjectFileStem(m_name) + QStringLiteral(".flxsch");
     return json;
 }
 
@@ -129,21 +130,30 @@ bool Project::fromJson(const QJsonObject& json) {
 }
 
 bool Project::save() {
-    QJsonObject json = toJson();
-    QJsonDocument doc(json);
-
-    QFile file(projectFilePath());
-    if (!file.open(QIODevice::WriteOnly)) {
-        qWarning() << "Cannot open project file for writing:" << projectFilePath();
+    const QString targetPath = projectFilePath();
+    if (targetPath.isEmpty()) {
+        qWarning() << "Cannot save project with empty path";
         return false;
     }
 
-    file.write(doc.toJson());
-    file.close();
+    QJsonObject json = toJson();
+    const QByteArray payload = QJsonDocument(json).toJson();
+
+    QSaveFile file(targetPath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        qWarning() << "Cannot open project file for writing:" << targetPath;
+        return false;
+    }
+
+    if (file.write(payload) != payload.size() || !file.commit()) {
+        file.cancelWriting();
+        qWarning() << "Failed to write/commit project file:" << targetPath;
+        return false;
+    }
 
     m_modifiedFlag = false;
     Q_EMIT projectSaved();
-    qDebug() << "Project saved:" << projectFilePath();
+    qDebug() << "Project saved:" << targetPath;
 
     return true;
 }

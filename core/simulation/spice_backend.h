@@ -28,12 +28,12 @@ public:
     
     bool isPaused() const;
     void* resolveSymbol(const char* name);
-    bool isInitialized() const { return m_initialized; }
-    void setInitialized(bool val) { m_initialized = val; }
+    bool isInitialized() const { return m_initialized.load(); }
+    void setInitialized(bool val) { m_initialized.store(val); }
 
 private:
     SpiceBackend();
-    bool m_initialized;
+    std::atomic<bool> m_initialized{false};
     mutable std::mutex m_mutex;
     using IsPausedFn = bool (*)();
     mutable std::atomic<IsPausedFn> m_isPausedFn{nullptr};

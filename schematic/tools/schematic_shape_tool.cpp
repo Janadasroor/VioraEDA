@@ -30,15 +30,17 @@ void SchematicShapeTool::activate(SchematicView* view) {
 
 void SchematicShapeTool::deactivate() {
     if (m_previewItem) {
-        view()->scene()->removeItem(m_previewItem);
+        if (m_previewItem->scene()) m_previewItem->scene()->removeItem(m_previewItem);
         delete m_previewItem;
         m_previewItem = nullptr;
     }
     m_points.clear();
     m_isDragging = false;
+    SchematicTool::deactivate();
 }
 
 void SchematicShapeTool::mousePressEvent(QMouseEvent* event) {
+    if (!view() || !view()->scene() || !view()->undoStack()) return;
     if (event->button() == Qt::RightButton) {
         if (m_type == SchematicShapeItem::Polygon && m_points.size() > 2) {
             // Finalize polygon
@@ -91,6 +93,11 @@ void SchematicShapeTool::mousePressEvent(QMouseEvent* event) {
             }
         } else {
             // 2-Click shapes
+            if (m_previewItem) {
+                if (m_previewItem->scene()) m_previewItem->scene()->removeItem(m_previewItem);
+                delete m_previewItem;
+                m_previewItem = nullptr;
+            }
             m_startPos = pos;
             m_isDragging = true;
             m_previewItem = new SchematicShapeItem(m_type, m_startPos, m_startPos);

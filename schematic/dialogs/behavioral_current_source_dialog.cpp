@@ -189,7 +189,9 @@ void BehavioralCurrentSourceDialog::updateUi() {
     QString preview = "Preview: ";
     QString normalized = normalizeExpr(expr);
     QString evalExpr = normalized;
-    evalExpr.remove(0, 2); // strip I=
+    if (evalExpr.startsWith("I=", Qt::CaseInsensitive)) {
+        evalExpr.remove(0, 2); // strip I=
+    }
     if (evalExpr.contains("if(", Qt::CaseInsensitive) || evalExpr.contains("table(", Qt::CaseInsensitive)) {
         m_preview->setText(preview + "not available for if()/table().");
         return;
@@ -202,16 +204,12 @@ void BehavioralCurrentSourceDialog::updateUi() {
     evalExpr.replace(QRegularExpression("\\btime\\b", QRegularExpression::CaseInsensitiveOption),
                      QString::number(m_previewTime->value(), 'g', 8));
 
-    evalExpr.replace("abs(", "Math.abs(");
-    evalExpr.replace("sin(", "Math.sin(");
-    evalExpr.replace("cos(", "Math.cos(");
-    evalExpr.replace("tan(", "Math.tan(");
-    evalExpr.replace("sqrt(", "Math.sqrt(");
-    evalExpr.replace("exp(", "Math.exp(");
-    evalExpr.replace("log(", "Math.log(");
-    evalExpr.replace("min(", "Math.min(");
-    evalExpr.replace("max(", "Math.max(");
-    evalExpr.replace("pow(", "Math.pow(");
+    static const QStringList kMathFuncs = {
+        "abs", "sin", "cos", "tan", "sqrt", "exp", "log", "min", "max", "pow"
+    };
+    for (const QString& fn : kMathFuncs) {
+        evalExpr.replace(QRegularExpression("\\b" + fn + "\\s*\\("), "Math." + fn + "(");
+    }
 
     QJSEngine engine;
     QJSValue result = engine.evaluate(evalExpr);

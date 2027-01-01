@@ -126,6 +126,15 @@ void SmartPropertiesDialog::createFieldWidget(const PropertyField& field, QFormL
         case PropertyField::Choice: {
             auto* combo = new QComboBox();
             combo->addItems(field.choices);
+            if (field.defaultValue.isValid()) {
+                if (field.defaultValue.typeId() == QMetaType::QString) {
+                    int idx = combo->findText(field.defaultValue.toString());
+                    if (idx >= 0) combo->setCurrentIndex(idx);
+                } else {
+                    int idx = field.defaultValue.toInt();
+                    if (idx >= 0 && idx < combo->count()) combo->setCurrentIndex(idx);
+                }
+            }
             widget = combo;
             break;
         }
@@ -184,6 +193,13 @@ QVariant SmartPropertiesDialog::getPropertyValue(const QString& name) const {
     return QVariant();
 }
 
+int SmartPropertiesDialog::getChoiceIndex(const QString& name) const {
+    if (auto* cmb = qobject_cast<QComboBox*>(m_widgets.value(name))) {
+        return cmb->currentIndex();
+    }
+    return -1;
+}
+
 void SmartPropertiesDialog::setPropertyValue(const QString& name, const QVariant& value) {
     QWidget* w = m_widgets.value(name);
     if (!w) return;
@@ -212,9 +228,11 @@ bool SmartPropertiesDialog::validateAll() {
             if (field.type == PropertyField::EngineeringValue) {
                 QString s = value.toString().trimmed();
                 if (!s.isEmpty()) {
-                    QRegularExpression re("^([\\-+]?\\d*\\.?\\d+)([kMGTunpfμ]?[ΩFHV]?)$");
+                    static const QRegularExpression re(
+                        "^[\\-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][\\-+]?\\d+)?(?:MEG|meg|mil|[kKmMgGtTuUnNpPfFμµ])?(?:Hz|hz|OHM|ohm|[ΩFHVASWs])?$"
+                    );
                     if (!re.match(s).hasMatch()) {
-                        err = "Invalid engineering value (e.g., 10k, 4.7u)";
+                        err = "Invalid engineering value (e.g., 10k, 4.7u, 1MEG)";
                     }
                 }
             }
@@ -265,6 +283,9 @@ void SmartPropertiesDialog::onApply() {
 }
 
 void SmartPropertiesDialog::accept() {
+    if (!validateAll()) {
+        return;
+    }
     onApply();
     QDialog::accept();
 }

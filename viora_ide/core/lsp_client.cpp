@@ -67,9 +67,11 @@ bool LspClient::startServer(const QString& serverPath) {
 #ifdef Q_OS_WIN
         env.insert("PATH", serverDir + QDir::listSeparator() + env.value("PATH"));
 #elif defined(Q_OS_MACOS)
-        env.insert("DYLD_LIBRARY_PATH", serverDir);
+        const QString existingDyld = env.value("DYLD_LIBRARY_PATH");
+        env.insert("DYLD_LIBRARY_PATH", existingDyld.isEmpty() ? serverDir : serverDir + ":" + existingDyld);
 #else
-        env.insert("LD_LIBRARY_PATH", serverDir);
+        const QString existingLd = env.value("LD_LIBRARY_PATH");
+        env.insert("LD_LIBRARY_PATH", existingLd.isEmpty() ? serverDir : serverDir + ":" + existingLd);
 #endif
     }
     m_process->setProcessEnvironment(env);
@@ -118,8 +120,10 @@ void LspClient::onReadReady() {
         int contentLength = -1;
         for (const QByteArray& line : header.split('\n')) {
             QByteArray trimmed = line.trimmed();
-            if (trimmed.startsWith("Content-Length:")) {
-                contentLength = trimmed.mid(15).trimmed().toInt();
+            if (trimmed.toLower().startsWith("content-length:")) {
+                bool ok = false;
+                int parsed = trimmed.mid(15).trimmed().toInt(&ok);
+                if (ok) contentLength = parsed;
             }
         }
 
@@ -144,6 +148,7 @@ void LspClient::stopServer() {
         m_process->terminate();
         if (!m_process->waitForFinished(2000)) {
             m_process->kill();
+            m_process->waitForFinished(1000);
         }
         m_process->deleteLater();
         m_process = nullptr;

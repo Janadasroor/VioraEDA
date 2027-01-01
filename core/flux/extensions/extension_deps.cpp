@@ -163,33 +163,56 @@ QStringList ExtensionDeps::validateDependencies(const QString& id,
     return errors;
 }
 
+static int compareSemver(const QString& a, const QString& b) {
+    auto parseParts = [](const QString& v) -> QVector<int> {
+        QVector<int> parts;
+        const QStringList tokens = v.trimmed().split('.');
+        for (const QString& t : tokens) {
+            QString digits;
+            for (const QChar& c : t) {
+                if (c.isDigit()) digits.append(c);
+                else break;
+            }
+            parts.append(digits.isEmpty() ? 0 : digits.toInt());
+        }
+        while (parts.size() < 3) parts.append(0);
+        return parts;
+    };
+    const QVector<int> pa = parseParts(a);
+    const QVector<int> pb = parseParts(b);
+    const int n = qMax(pa.size(), pb.size());
+    for (int i = 0; i < n; ++i) {
+        const int va = (i < pa.size()) ? pa[i] : 0;
+        const int vb = (i < pb.size()) ? pb[i] : 0;
+        if (va != vb) return (va < vb) ? -1 : 1;
+    }
+    return 0;
+}
+
 bool ExtensionDeps::isVersionCompatible(const QString& required, const QString& actual) {
     if (required.isEmpty() || required == "*") return true;
     if (actual.isEmpty()) return false;
 
-    // Simple version comparison: ">=1.0.0", "~1.0.0", "1.0.0"
-    QString req = required.trimmed();
-    QString act = actual.trimmed();
+    const QString req = required.trimmed();
+    const QString act = actual.trimmed();
 
     if (req.startsWith(">=")) {
-        return act >= req.mid(2);
+        return compareSemver(act, req.mid(2)) >= 0;
     } else if (req.startsWith(">")) {
-        return act > req.mid(1);
+        return compareSemver(act, req.mid(1)) > 0;
     } else if (req.startsWith("<=")) {
-        return act <= req.mid(2);
+        return compareSemver(act, req.mid(2)) <= 0;
     } else if (req.startsWith("<")) {
-        return act < req.mid(1);
+        return compareSemver(act, req.mid(1)) < 0;
     } else if (req.startsWith("~")) {
-        // Compatible: same major.minor
-        QString base = req.mid(1);
-        QString baseMajor = base.section('.', 0, 0);
-        QString baseMinor = base.section('.', 1, 1);
-        QString actMajor = act.section('.', 0, 0);
-        QString actMinor = act.section('.', 1, 1);
-        return (actMajor == baseMajor && actMinor == baseMinor);
+        const QString base = req.mid(1).trimmed();
+        const int baseMajor = base.section('.', 0, 0).toInt();
+        const int baseMinor = base.section('.', 1, 1).toInt();
+        const int actMajor = act.section('.', 0, 0).toInt();
+        const int actMinor = act.section('.', 1, 1).toInt();
+        return (actMajor == baseMajor && actMinor == baseMinor && compareSemver(act, base) >= 0);
     } else {
-        // Exact match
-        return act == req;
+        return compareSemver(act, req) == 0;
     }
 }
 

@@ -671,7 +671,7 @@ void SchematicView::mousePressEvent(QMouseEvent *event) {
         if (!toolIsInstrument && (m_simulationRunning || m_probingEnabled)) {
             m_probeClickActive = true;
 
-            // Alt+Click (LTspice standard) or Shift+Click on a component body probes instantaneous power P(ref)
+            // Alt+Click (Legacy SPICE Standard) or Shift+Click on a component body probes instantaneous power P(ref)
             // directly, taking priority over nearby wire/pin net detection.
             const bool powerHeldEarly = (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) != 0;
             if (powerHeldEarly) {

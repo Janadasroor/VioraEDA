@@ -215,6 +215,24 @@ void PCBRatsnestManager::calculateMST(const QString& netName, const QList<PCBIte
         return QLineF(p, QPointF(a.x() + t * dx, a.y() + t * dy)).length();
     };
 
+    auto segToSegDist = [&](QPointF a1, QPointF a2, QPointF b1, QPointF b2) {
+        auto cross = [](QPointF u, QPointF v) { return u.x() * v.y() - u.y() * v.x(); };
+        const QPointF r = a2 - a1;
+        const QPointF s = b2 - b1;
+        const double denom = cross(r, s);
+        if (std::abs(denom) > 1e-9) {
+            const double t = cross(b1 - a1, s) / denom;
+            const double u = cross(b1 - a1, r) / denom;
+            if (t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0) {
+                return 0.0;
+            }
+        }
+        return std::min({pointToSegDist(a1, b1, b2),
+                         pointToSegDist(a2, b1, b2),
+                         pointToSegDist(b1, a1, a2),
+                         pointToSegDist(b2, a1, a2)});
+    };
+
     QVector<QPointF> trA(nTr), trB(nTr);
     for (int i = 0; i < nTr; ++i) {
         trA[i] = netTraces[i]->mapToScene(netTraces[i]->startPoint());
@@ -222,15 +240,42 @@ void PCBRatsnestManager::calculateMST(const QString& netName, const QList<PCBIte
     }
 
     const double tol = 0.05;
-    // Trace - Trace (same layer, shared endpoint or touching)
+    // Target - Target (Pad/Via overlapping on shared layer)
+    for (int i = 0; i < nT; ++i) {
+        auto* p1 = dynamic_cast<PadItem*>(targets[i]);
+        auto* v1 = dynamic_cast<ViaItem*>(targets[i]);
+        const double r1 = p1 ? std::max(p1->size().width(), p1->size().height()) * 0.5
+                             : (v1 ? v1->diameter() * 0.5 : 0.0);
+        const QPointF pos1 = targets[i]->scenePos();
+        for (int j = i + 1; j < nT; ++j) {
+            auto* p2 = dynamic_cast<PadItem*>(targets[j]);
+            auto* v2 = dynamic_cast<ViaItem*>(targets[j]);
+            bool sharedLayer = false;
+            if (p1 && p2) {
+                sharedLayer = (p1->layer() == p2->layer()) || (p1->drillSize() > 0.001) || (p2->drillSize() > 0.001);
+            } else if (p1 && v2) {
+                sharedLayer = (p1->drillSize() > 0.001) || v2->spansLayer(p1->layer());
+            } else if (v1 && p2) {
+                sharedLayer = (p2->drillSize() > 0.001) || v1->spansLayer(p2->layer());
+            } else if (v1 && v2) {
+                sharedLayer = v1->spansLayer(v2->startLayer()) || v1->spansLayer(v2->endLayer()) ||
+                              v2->spansLayer(v1->startLayer()) || v2->spansLayer(v1->endLayer());
+            }
+            if (!sharedLayer) continue;
+            const double r2 = p2 ? std::max(p2->size().width(), p2->size().height()) * 0.5
+                                 : (v2 ? v2->diameter() * 0.5 : 0.0);
+            if (QLineF(pos1, targets[j]->scenePos()).length() <= r1 + r2 + tol) {
+                dsu.unite(i, j);
+            }
+        }
+    }
+
+    // Trace - Trace (same layer, shared endpoint, touching, or X-crossing)
     for (int i = 0; i < nTr; ++i) {
         for (int j = i + 1; j < nTr; ++j) {
             if (netTraces[i]->layer() != netTraces[j]->layer()) continue;
             const double thr = (netTraces[i]->width() + netTraces[j]->width()) * 0.5 + tol;
-            if (pointToSegDist(trA[i], trA[j], trB[j]) <= thr ||
-                pointToSegDist(trB[i], trA[j], trB[j]) <= thr ||
-                pointToSegDist(trA[j], trA[i], trB[i]) <= thr ||
-                pointToSegDist(trB[j], trA[i], trB[i]) <= thr) {
+            if (segToSegDist(trA[i], trB[i], trA[j], trB[j]) <= thr) {
                 dsu.unite(nT + i, nT + j);
             }
         }
@@ -264,13 +309,13 @@ void PCBRatsnestManager::calculateMST(const QString& netName, const QList<PCBIte
         const QPainterPath shape = pour->shape();
         for (int i = 0; i < nT; ++i) {
             bool onLayer = false;
-            double hitRad = 0.25;
+            double hitRad = 0.05;
             if (auto* pad = dynamic_cast<PadItem*>(targets[i])) {
                 onLayer = (pad->layer() == pour->layer() || pad->drillSize() > 0.001);
-                hitRad = std::max(0.25, std::max(pad->size().width(), pad->size().height()) * 0.5 + pour->clearance() + 0.1);
+                hitRad = std::max(0.05, std::max(pad->size().width(), pad->size().height()) * 0.5);
             } else if (auto* via = dynamic_cast<ViaItem*>(targets[i])) {
                 onLayer = via->spansLayer(pour->layer());
-                hitRad = std::max(0.25, via->diameter() * 0.5 + 0.05);
+                hitRad = std::max(0.05, via->diameter() * 0.5);
             }
             if (onLayer) {
                 const QPointF lp = pour->mapFromScene(targets[i]->scenePos());
@@ -282,7 +327,9 @@ void PCBRatsnestManager::calculateMST(const QString& netName, const QList<PCBIte
         }
         for (int j = 0; j < nTr; ++j) {
             if (netTraces[j]->layer() == pour->layer() &&
-                (shape.contains(pour->mapFromScene(trA[j])) || shape.contains(pour->mapFromScene(trB[j])))) {
+                (shape.contains(pour->mapFromScene(trA[j])) ||
+                 shape.contains(pour->mapFromScene(trB[j])) ||
+                 shape.contains(pour->mapFromScene((trA[j] + trB[j]) * 0.5)))) {
                 dsu.unite(nT + j, nT + nTr + p);
             }
         }

@@ -268,8 +268,14 @@ void SymbolEditorView::mousePressEvent(QMouseEvent* event) {
           } else {
               // Select tool - check for bezier edit point clicks
               m_bezierEditPressPos = snapToGrid(mapToScene(event->pos()));
+              m_bezierHandlePressed = isBezierHandleAt(m_bezierEditPressPos);
               Q_EMIT bezierEditPointClicked(m_bezierEditPressPos);
               m_bezierEditIsDragging = false;
+              if (m_bezierHandlePressed) {
+                  setDragMode(QGraphicsView::NoDrag);
+                  event->accept();
+                  return;
+              }
               
               m_snapPressPos  = snapToGrid(mapToScene(event->pos()));
               QGraphicsItem* hit = itemAt(event->pos());
@@ -333,17 +339,14 @@ void SymbolEditorView::mouseMoveEvent(QMouseEvent* event) {
         }
     }
     
-    // Check if we should start bezier edit dragging (Select mode)
-    if (m_currentTool == 0 && (event->buttons() & Qt::LeftButton)) {
-        QPointF currentPos = mapToScene(event->pos());
-        if (QLineF(m_bezierEditPressPos, snapToGrid(currentPos)).length() > PEN_DRAG_THRESHOLD) {
+    // Only drag Bezier edit points when an actual handle was pressed
+    if (m_currentTool == 0 && m_bezierHandlePressed && (event->buttons() & Qt::LeftButton)) {
+        QPointF currentPos = snapToGrid(mapToScene(event->pos()));
+        if (m_bezierEditIsDragging || QLineF(m_bezierEditPressPos, currentPos).length() > PEN_DRAG_THRESHOLD) {
             m_bezierEditIsDragging = true;
-            Q_EMIT bezierEditPointDragged(snapToGrid(currentPos));
-        }
-    } else if (m_bezierEditIsDragging) {
-        // Continue dragging if button still pressed
-        if (event->buttons() & Qt::LeftButton) {
-            Q_EMIT bezierEditPointDragged(snapToGrid(mapToScene(event->pos())));
+            Q_EMIT bezierEditPointDragged(currentPos);
+            event->accept();
+            return;
         }
     }
 
@@ -385,8 +388,17 @@ void SymbolEditorView::mouseMoveEvent(QMouseEvent* event) {
             return;
         }
 
-        // Reset bezier edit dragging state
+        // Finish bezier edit dragging session
+        if (m_bezierEditIsDragging) {
+            Q_EMIT bezierEditPointFinished();
+        }
+        const bool wasBezierHandle = m_bezierHandlePressed;
+        m_bezierHandlePressed = false;
         m_bezierEditIsDragging = false;
+        if (wasBezierHandle) {
+            event->accept();
+            return;
+        }
 
         if (m_currentTool == 0 && dragMode() != QGraphicsView::RubberBandDrag) {
             QPointF snapEnd = snapToGrid(mapToScene(event->pos()));
@@ -401,6 +413,15 @@ void SymbolEditorView::mouseMoveEvent(QMouseEvent* event) {
     }
 
     QGraphicsView::mouseReleaseEvent(event);
+}
+
+void SymbolEditorView::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && m_currentTool == 13) {
+        Q_EMIT penDoubleClicked(snapToGrid(mapToScene(event->pos())));
+        event->accept();
+        return;
+    }
+    QGraphicsView::mouseDoubleClickEvent(event);
 }
 
 void SymbolEditorView::wheelEvent(QWheelEvent* event) {
@@ -426,8 +447,13 @@ void SymbolEditorView::zoomByFactor(qreal factor) {
 
 void SymbolEditorView::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Escape) {
+        if (m_isDrawing || m_rectResizeActive) {
+            Q_EMIT rightClicked();
+            event->accept();
+            return;
+        }
         Q_EMIT rightClicked();
-        event->accept();
+        event->ignore();
         return;
     }
     QGraphicsView::keyPressEvent(event);

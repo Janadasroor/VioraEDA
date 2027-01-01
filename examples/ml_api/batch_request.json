@@ -3,7 +3,7 @@
   "output_path": "/tmp/viospice-datasets/manual_batch.jsonl",
   "jobs": [
     {
-      "schematic_path": "/home/jnd/qt_projects/viospice/templates/circuits/basics/voltage_divider.sch",
+      "schematic_path": "templates/circuits/basics/voltage_divider.sch",
       "analysis": "tran",
       "stop": "5m",
       "step": "5u",

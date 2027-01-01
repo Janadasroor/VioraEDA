@@ -16,8 +16,7 @@ namespace {
 
 int normalizeArcAngle16(int angle) {
     // Accept degrees for legacy call sites and convert to Qt's 1/16 degree unit.
-    // Use < 360 to avoid ambiguity: 360 in 1/16 units (22.5°) must not be doubled.
-    return (qAbs(angle) < 360) ? angle * 16 : angle;
+    return (qAbs(angle) <= 360) ? angle * 16 : angle;
 }
 
 int readArcAngle16(const QJsonObject& data, const char* primaryKey, const char* aliasKey, int defaultValue16) {
@@ -206,6 +205,8 @@ void SymbolPrimitive::rotateCW(QPointF center) {
         qreal y = data["y"].toDouble();
         qreal w = data.contains("width")  ? data["width"].toDouble() : data["w"].toDouble();
         qreal h = data.contains("height") ? data["height"].toDouble() : data["h"].toDouble();
+        if (w < 0) { x += w; w = -w; }
+        if (h < 0) { y += h; h = -h; }
         QPointF p = rot(x, y);
         data["x"] = p.x() - h; data["y"] = p.y();
         data["width"] = h; data["w"] = h;
@@ -251,6 +252,9 @@ void SymbolPrimitive::rotateCW(QPointF center) {
     case Text: {
         QPointF p = rot(data["x"].toDouble(), data["y"].toDouble());
         data["x"] = p.x(); data["y"] = p.y();
+        double ang = data.value("rotation").toDouble(0.0);
+        ang = std::fmod(ang - 90.0 + 360.0, 360.0);
+        data["rotation"] = ang;
         break;
     }
     case Bezier: {
@@ -269,6 +273,8 @@ void SymbolPrimitive::rotateCW(QPointF center) {
         qreal y = data["y"].toDouble();
         qreal w = data.contains("width") ? data["width"].toDouble() : data["w"].toDouble();
         qreal h = data.contains("height") ? data["height"].toDouble() : data["h"].toDouble();
+        if (w < 0) { x += w; w = -w; }
+        if (h < 0) { y += h; h = -h; }
         QPointF p = rot(x, y);
         data["x"] = p.x() - h; data["y"] = p.y();
         data["width"] = h; data["w"] = h;
@@ -300,6 +306,8 @@ void SymbolPrimitive::rotateCCW(QPointF center) {
         qreal y = data["y"].toDouble();
         qreal w = data.contains("width")  ? data["width"].toDouble() : data["w"].toDouble();
         qreal h = data.contains("height") ? data["height"].toDouble() : data["h"].toDouble();
+        if (w < 0) { x += w; w = -w; }
+        if (h < 0) { y += h; h = -h; }
         QPointF p = rot(x, y);
         data["x"] = p.x(); data["y"] = p.y() - w;
         data["width"] = h; data["w"] = h;
@@ -345,6 +353,9 @@ void SymbolPrimitive::rotateCCW(QPointF center) {
     case Text: {
         QPointF p = rot(data["x"].toDouble(), data["y"].toDouble());
         data["x"] = p.x(); data["y"] = p.y();
+        double ang = data.value("rotation").toDouble(0.0);
+        ang = std::fmod(ang + 90.0 + 360.0, 360.0);
+        data["rotation"] = ang;
         break;
     }
     case Bezier: {
@@ -363,6 +374,8 @@ void SymbolPrimitive::rotateCCW(QPointF center) {
         qreal y = data["y"].toDouble();
         qreal w = data.contains("width") ? data["width"].toDouble() : data["w"].toDouble();
         qreal h = data.contains("height") ? data["height"].toDouble() : data["h"].toDouble();
+        if (w < 0) { x += w; w = -w; }
+        if (h < 0) { y += h; h = -h; }
         QPointF p = rot(x, y);
         data["x"] = p.x(); data["y"] = p.y() - w;
         data["width"] = h; data["w"] = h;
@@ -383,8 +396,10 @@ void SymbolPrimitive::flipH(QPointF center) {
         break;
     case Rect:
     case Arc: {
+        qreal x = data["x"].toDouble();
         qreal w = data.contains("width") ? data["width"].toDouble() : data["w"].toDouble();
-        data["x"] = flipX(data["x"].toDouble()) - w;
+        if (w < 0) { x += w; w = -w; data["width"] = w; data["w"] = w; }
+        data["x"] = flipX(x) - w;
         if (type == Arc) {
             const int sa = readArcAngle16(data, "startAngle", "start", 0);
             const int sp = readArcAngle16(data, "spanAngle", "span", 180 * 16);
@@ -415,9 +430,13 @@ void SymbolPrimitive::flipH(QPointF center) {
         else if (o == "Left")  data["orientation"] = "Right";
         break;
     }
-    case Text:
+    case Text: {
         data["x"] = flipX(data["x"].toDouble());
+        const QString hAlign = data.value("hAlign").toString("left").toLower();
+        if (hAlign == "left") data["hAlign"] = "right";
+        else if (hAlign == "right") data["hAlign"] = "left";
         break;
+    }
     case Bezier:
         data["x1"] = flipX(data["x1"].toDouble());
         data["x2"] = flipX(data["x2"].toDouble());
@@ -425,8 +444,10 @@ void SymbolPrimitive::flipH(QPointF center) {
         data["x4"] = flipX(data["x4"].toDouble());
         break;
     case Image: {
+        qreal x = data["x"].toDouble();
         qreal w = data.contains("width") ? data["width"].toDouble() : data["w"].toDouble();
-        data["x"] = flipX(data["x"].toDouble()) - w;
+        if (w < 0) { x += w; w = -w; data["width"] = w; data["w"] = w; }
+        data["x"] = flipX(x) - w;
         break;
     }
     default: break;
@@ -443,8 +464,10 @@ void SymbolPrimitive::flipV(QPointF center) {
         break;
     case Rect:
     case Arc: {
+        qreal y = data["y"].toDouble();
         qreal h = data.contains("height") ? data["height"].toDouble() : data["h"].toDouble();
-        data["y"] = flipY(data["y"].toDouble()) - h;
+        if (h < 0) { y += h; h = -h; data["height"] = h; data["h"] = h; }
+        data["y"] = flipY(y) - h;
         if (type == Arc) {
             const int sa = readArcAngle16(data, "startAngle", "start", 0);
             const int sp = readArcAngle16(data, "spanAngle", "span", 180 * 16);
@@ -485,8 +508,10 @@ void SymbolPrimitive::flipV(QPointF center) {
         data["y4"] = flipY(data["y4"].toDouble());
         break;
     case Image: {
+        qreal y = data["y"].toDouble();
         qreal h = data.contains("height") ? data["height"].toDouble() : data["h"].toDouble();
-        data["y"] = flipY(data["y"].toDouble()) - h;
+        if (h < 0) { y += h; h = -h; data["height"] = h; data["h"] = h; }
+        data["y"] = flipY(y) - h;
         break;
     }
     default: break;

@@ -99,11 +99,11 @@ class UIProxy:
         self._connected = False
         if self.ws:
             try: self.ws.close()
-            except: pass
+            except Exception: pass
             self.ws = None
         if hasattr(self, 'sock') and self.sock:
             try: self.sock.close()
-            except: pass
+            except Exception: pass
             self.sock = None
 
     def is_connected(self) -> bool:
@@ -125,7 +125,7 @@ class UIProxy:
         if self.ws:
             self.ws.send(data)
         elif hasattr(self, 'sock') and self.sock:
-            self.sock.sendall(data.encode('utf-8'))
+            self.sock.sendall((data + "\n").encode('utf-8'))
 
         # Wait for response with timeout
         start = time.time()
@@ -138,12 +138,25 @@ class UIProxy:
         raise TimeoutError(f"No response for command '{cmd}' within 10 seconds")
 
     def _recv_loop_tcp(self):
-        """Background thread to receive messages over TCP."""
+        """Background thread to receive newline-framed JSON messages over TCP."""
+        buf = bytearray()
+        max_frame_bytes = 16 * 1024 * 1024
         while self._connected and hasattr(self, 'sock') and self.sock:
             try:
-                msg = self.sock.recv(16384).decode('utf-8')
-                if not msg: break
-                self._handle_message(msg)
+                chunk = self.sock.recv(16384)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > max_frame_bytes:
+                    break
+                while True:
+                    nl = buf.find(b"\n")
+                    if nl < 0:
+                        break
+                    line = bytes(buf[:nl]).strip()
+                    del buf[:nl + 1]
+                    if line:
+                        self._handle_message(line.decode('utf-8', errors='replace'))
             except Exception:
                 break
         self._connected = False
@@ -172,11 +185,11 @@ class UIProxy:
                 if msg_type == "menu_item_triggered":
                     for cb in self._menu_item_callbacks:
                         try: cb(data)
-                        except: pass
+                        except Exception: pass
                 else:
                     for cb in self._callbacks:
                         try: cb(data)
-                        except: pass
+                        except Exception: pass
         except Exception:
             pass
 

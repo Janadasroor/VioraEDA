@@ -165,6 +165,7 @@ QColor ERCDiagnosticsPanel::colorForSeverity(ERCViolation::Severity severity) {
 }
 
 void ERCDiagnosticsPanel::onItemDoubleClicked(QTreeWidgetItem* item, int) {
+    if (!item) return;
     int idx = item->data(0, Qt::UserRole).toInt();
     if (idx >= 0 && idx < m_violations.size()) {
         Q_EMIT violationSelected(m_violations[idx]);

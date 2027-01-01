@@ -165,6 +165,7 @@ void VirtualTerminalWindow::processSerialData(const std::vector<double>& times, 
     unsigned char& currentChar = isRx ? m_currentChar : m_txCurrentChar;
     double& nextBitTime = isRx ? m_nextBitTime : m_txNextBitTime;
 
+    if (config.baudRate <= 0) return;
     double bitPeriod = 1.0 / (double)config.baudRate;
     double threshold = 2.5;
 
@@ -214,8 +215,7 @@ void VirtualTerminalWindow::processSerialData(const std::vector<double>& times, 
                             text = QString(QChar(currentChar));
                         }
                         if (!isRx) {
-    m_terminal->insertPlainText(QString("<TX: %1>").arg(text));
-                            m_terminal->insertPlainText(">");
+                            m_terminal->insertPlainText(QString("<TX: %1>").arg(text));
                         } else {
                             m_terminal->insertPlainText(text);
                         }
@@ -243,7 +243,7 @@ void VirtualTerminalWindow::sendData() {
     QByteArray data = text.toUtf8();
     m_txInput->clear();
 
-    m_terminal->insertPlainText(QString("<TX: %1").arg(text));
+    m_terminal->insertPlainText(QString("<TX: %1>").arg(text));
 
     QVector<QPair<double, double>> waveform = generateTxWaveform(data);
     if (!waveform.isEmpty()) {
@@ -253,7 +253,7 @@ void VirtualTerminalWindow::sendData() {
 
 QVector<QPair<double, double>> VirtualTerminalWindow::generateTxWaveform(const QByteArray& data) const {
     QVector<QPair<double, double>> waveform;
-    if (data.isEmpty()) return waveform;
+    if (data.isEmpty() || m_config.baudRate <= 0) return waveform;
 
     double bitPeriod = 1.0 / m_config.baudRate;
     double t = 0.0;

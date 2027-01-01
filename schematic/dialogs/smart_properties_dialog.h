@@ -59,6 +59,7 @@ public:
     void addTab(const PropertyTab& tab);
     
     QVariant getPropertyValue(const QString& name) const;
+    int getChoiceIndex(const QString& name) const;
     void setPropertyValue(const QString& name, const QVariant& value);
 
     void setTabVisible(int index, bool visible);

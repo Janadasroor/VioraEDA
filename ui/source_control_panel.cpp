@@ -909,6 +909,7 @@ void SourceControlPanel::onTimelineClicked() {
     if (workingDir.isEmpty()) return;
 
     SchematicTimelineView* timeline = new SchematicTimelineView(this);
+    timeline->setAttribute(Qt::WA_DeleteOnClose);
     timeline->setWorkingDir(workingDir);
 
     QString projectDir = workingDir;
@@ -924,14 +925,13 @@ void SourceControlPanel::onCompareBranchesClicked() {
     QString workingDir = m_mgr.projectDir();
     if (workingDir.isEmpty()) return;
 
-    BranchComparisonDialog* dialog = new BranchComparisonDialog(workingDir, this);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    BranchComparisonDialog dialog(workingDir, this);
 
-    connect(dialog, &BranchComparisonDialog::mergeRequested, this, [this](const QString& source, const QString& target) {
+    connect(&dialog, &BranchComparisonDialog::mergeRequested, this, [this](const QString& source, const QString& target) {
         Q_UNUSED(target);
         // target is the current branch (merged INTO); git merge <source> handles it
         m_mgr.mergeBranch(source);
     });
 
-    dialog->exec();
+    dialog.exec();
 }

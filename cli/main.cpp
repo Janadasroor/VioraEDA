@@ -34,9 +34,9 @@ int main(int argc, char *argv[]) {
     // not require a QCoreApplication/QApplication or the QPA platform).
     registerAllCommands();
 
-    // 1. Handle --help and --version before QApplication (avoids slow offscreen init)
-    for (int i = 1; i < argc; ++i) {
-        std::string a(argv[i]);
+    // 1. Handle global --help and --version before QApplication (avoids slow offscreen init)
+    if (argc >= 2) {
+        std::string a(argv[1]);
         if (a == "--help" || a == "-h") {
             CliDaemon::cliPrintGeneralHelp();
             return 0;

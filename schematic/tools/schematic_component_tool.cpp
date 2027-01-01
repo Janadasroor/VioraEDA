@@ -90,9 +90,9 @@ void SchematicComponentTool::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void SchematicComponentTool::clearPreviewWires() {
-    if (!view() || !view()->scene()) return;
     for (WireItem* wire : m_previewWires) {
-        if (wire->scene()) view()->scene()->removeItem(wire);
+        if (!wire) continue;
+        if (wire->scene()) wire->scene()->removeItem(wire);
         wire->deleteLater();
     }
     m_previewWires.clear();
@@ -100,9 +100,9 @@ void SchematicComponentTool::clearPreviewWires() {
 
 void SchematicComponentTool::deactivate() {
     clearPreviewWires();
-    if (m_previewItem && view()) {
-        if (view()->scene()) {
-            view()->scene()->removeItem(m_previewItem);
+    if (m_previewItem) {
+        if (m_previewItem->scene()) {
+            m_previewItem->scene()->removeItem(m_previewItem);
         }
         delete m_previewItem;
         m_previewItem = nullptr;

@@ -103,7 +103,8 @@ void VoltageSourcePropertiesDialog::onApply() {
     m_undoStack->beginMacro("Update Voltage Source");
     
     QJsonObject newState = m_item->toJson();
-    newState["sourceType"] = getPropertyValue("sourceType").toInt();
+    const int sourceTypeIdx = qMax(0, getChoiceIndex("sourceType"));
+    newState["sourceType"] = sourceTypeIdx;
     newState["dcVoltage"] = getPropertyValue("dcVoltage").toString();
     
     newState["excludeFromSim"] = getPropertyValue("exclude_simulation").toBool();
@@ -133,7 +134,7 @@ void VoltageSourcePropertiesDialog::onApply() {
 }
 
 void VoltageSourcePropertiesDialog::applyPreview() {
-    auto type = static_cast<VoltageSourceItem::SourceType>(getPropertyValue("sourceType").toInt());
+    auto type = static_cast<VoltageSourceItem::SourceType>(qMax(0, getChoiceIndex("sourceType")));
     m_item->setSourceType(type);
     
     m_item->setExcludeFromSimulation(getPropertyValue("exclude_simulation").toBool());

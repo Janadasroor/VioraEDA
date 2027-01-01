@@ -15,6 +15,7 @@ class PCBComponentTool : public PCBTool {
 
 public:
     explicit PCBComponentTool(QObject* parent = nullptr);
+    ~PCBComponentTool() override;
 
     QCursor cursor() const override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -28,9 +29,11 @@ public:
 
 private:
     void updatePreview();
+    void clearPreview();
 
     QString m_componentType;
     class PCBItem* m_previewItem;
+    class QGraphicsScene* m_previewScene = nullptr;
 };
 
 #endif // PCB_COMPONENT_TOOL_H

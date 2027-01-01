@@ -462,7 +462,16 @@ QList<ERCViolation> SchematicERC::runLive(QGraphicsScene* scene, const QList<Sch
                 if (QLineF(conn.item->mapToScene(pts[i]), conn.connectionPoint).length() < 5.0) {
                     SchematicItem::PinElectricalType t = (i < types.size()) ? types[i] : SchematicItem::PassivePin;
                     allPins.append({conn.item, conn.connectionPoint, t, conn.pinName});
-                    if (t == SchematicItem::OutputPin || t == SchematicItem::PowerOutputPin) drivers++;
+                    if (t == SchematicItem::OutputPin ||
+                        t == SchematicItem::PowerOutputPin ||
+                        t == SchematicItem::PassivePin ||
+                        t == SchematicItem::OpenCollectorPin ||
+                        t == SchematicItem::OpenEmitterPin ||
+                        t == SchematicItem::BidirectionalPin ||
+                        t == SchematicItem::TriStatePin ||
+                        conn.item->itemType() == SchematicItem::PowerType) {
+                        drivers++;
+                    }
                     break;
                 }
             }

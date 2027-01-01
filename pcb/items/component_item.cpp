@@ -270,7 +270,7 @@ void ComponentItem::createBody() {
                                    size.width(), size.height(), this);
     PCBTheme* theme = ThemeManager::theme();
     m_body->setBrush(Qt::NoBrush);
-    m_body->setPen(QPen(theme->componentOutline(), 0.15));
+    m_body->setPen(QPen(theme ? theme->componentOutline() : QColor(220, 220, 220), 0.15));
 }
 
 void ComponentItem::createLabel() {
@@ -279,7 +279,7 @@ void ComponentItem::createLabel() {
     m_label = new QGraphicsSimpleTextItem(labelText, this);
     
     PCBTheme* theme = ThemeManager::theme();
-    m_label->setBrush(QBrush(theme->componentOutline()));
+    m_label->setBrush(QBrush(theme ? theme->componentOutline() : QColor(220, 220, 220)));
     m_label->setPen(Qt::NoPen);
     
     qreal targetHeight = 1.5;
@@ -329,7 +329,6 @@ void ComponentItem::createPads() {
     // Now create UI wrappers for all PadModels in the model
     for (auto* pm : m_model->pads()) {
         PadItem* pad = new PadItem(pm, this);
-        pad->setLayer(m_model->layer());
         pad->setZValue(1.0);
     }
 
@@ -435,6 +434,7 @@ QJsonObject ComponentItem::toJson() const {
 bool ComponentItem::fromJson(const QJsonObject& json) {
     if (json["type"].toString() != itemTypeName()) return false;
 
+    prepareGeometryChange();
     PCBItem::fromJson(json);
     m_model->fromJson(json);
     setId(m_model->id());

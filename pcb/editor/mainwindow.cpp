@@ -256,6 +256,9 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow() {
     SyncManager::instance().disconnect(this);
+    if (m_undoStack) {
+        m_undoStack->clear();
+    }
     if (m_scene) {
         m_scene->blockSignals(true);
         m_scene->disconnect(this);

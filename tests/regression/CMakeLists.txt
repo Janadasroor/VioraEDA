@@ -33,7 +33,7 @@ if(BUILD_VIOSPICE_CLI)
         ${VIORAEDA_CLI_MODULE_OBJECTS}
     )
     vioraeda_configure_cli_target(test_interactive_hang)
-    target_link_libraries(test_interactive_hang PRIVATE Qt6::Test VioVioraIDE)
+    target_link_libraries(test_interactive_hang PRIVATE Qt${QT_VERSION_MAJOR}::Test VioVioraIDE)
     
     add_test(
         NAME regression.interactive_hang
@@ -46,7 +46,7 @@ if(BUILD_VIOSPICE_CLI)
         ${VIORAEDA_CLI_MODULE_OBJECTS}
     )
     vioraeda_configure_cli_target(test_interactive_stress)
-    target_link_libraries(test_interactive_stress PRIVATE Qt6::Test VioVioraIDE)
+    target_link_libraries(test_interactive_stress PRIVATE Qt${QT_VERSION_MAJOR}::Test VioVioraIDE)
 
     add_test(
         NAME regression.interactive_stress
@@ -54,12 +54,23 @@ if(BUILD_VIOSPICE_CLI)
     )
     set_tests_properties(regression.interactive_stress PROPERTIES LABELS "regression;interactive")
 
-    add_test(
-        NAME regression.cli.py
-        COMMAND ${Python_EXECUTABLE} -m pytest ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.py
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    )
-    set_tests_properties(regression.cli.py PROPERTIES LABELS "regression;cli;python")
+    if(VIOSPICE_ENABLE_PYTHON AND Python_EXECUTABLE)
+        execute_process(
+            COMMAND ${Python_EXECUTABLE} -c "import pytest"
+            RESULT_VARIABLE _viora_pytest_rc
+            OUTPUT_QUIET ERROR_QUIET
+        )
+        if(_viora_pytest_rc EQUAL 0)
+            add_test(
+                NAME regression.cli.py
+                COMMAND ${Python_EXECUTABLE} -m pytest ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.py
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            )
+            set_tests_properties(regression.cli.py PROPERTIES LABELS "regression;cli;python")
+        else()
+            message(STATUS "pytest not available for ${Python_EXECUTABLE}; skipping regression.cli.py CTest")
+        endif()
+    endif()
 
     add_executable(test_cli_daemon
         test_cli_daemon.cpp

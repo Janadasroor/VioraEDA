@@ -40,6 +40,7 @@ void NetLabelPropertiesDialog::onApply() {
     if (!validateAll()) return;
     if (!m_undoStack || !m_scene || m_items.isEmpty()) return;
 
+    revertToOriginal();
     m_undoStack->beginMacro("Update Net Label Properties");
     
     QString newLabel = getPropertyValue("label").toString();

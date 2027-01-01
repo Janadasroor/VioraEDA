@@ -156,25 +156,31 @@ PCBItem* PCBSelectTool::selectedSingleResizableItem() const {
 }
 
 void PCBSelectTool::cleanupTraceEditHandles() {
-    if (!view() || !view()->scene()) return;
-    if (m_traceStartHandle) {
-        view()->scene()->removeItem(m_traceStartHandle);
-        delete m_traceStartHandle;
-        m_traceStartHandle = nullptr;
+    if (view() && view()->scene()) {
+        QGraphicsScene* scene = view()->scene();
+        if (m_traceStartHandle && m_traceStartHandle->scene() == scene) {
+            scene->removeItem(m_traceStartHandle);
+            delete m_traceStartHandle;
+        }
+        if (m_traceEndHandle && m_traceEndHandle->scene() == scene) {
+            scene->removeItem(m_traceEndHandle);
+            delete m_traceEndHandle;
+        }
     }
-    if (m_traceEndHandle) {
-        view()->scene()->removeItem(m_traceEndHandle);
-        delete m_traceEndHandle;
-        m_traceEndHandle = nullptr;
-    }
+    m_traceStartHandle = nullptr;
+    m_traceEndHandle = nullptr;
 }
 
 void PCBSelectTool::cleanupResizeHandles() {
-    if (!view() || !view()->scene()) return;
-    for (QGraphicsRectItem* handle : std::as_const(m_resizeHandles)) {
-        if (!handle) continue;
-        view()->scene()->removeItem(handle);
-        delete handle;
+    if (view() && view()->scene()) {
+        QGraphicsScene* scene = view()->scene();
+        for (QGraphicsRectItem* handle : std::as_const(m_resizeHandles)) {
+            if (!handle) continue;
+            if (handle->scene() == scene) {
+                scene->removeItem(handle);
+                delete handle;
+            }
+        }
     }
     m_resizeHandles.clear();
 }

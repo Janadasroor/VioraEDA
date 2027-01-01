@@ -10,10 +10,12 @@
 #include <QPainter>
 #include <QApplication>
 #include <QScreen>
+#include <QPointer>
 #include <QStyledItemDelegate>
 
 class PaletteResultDelegate : public QStyledItemDelegate {
  public:
+     explicit PaletteResultDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
      void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
          QStyleOptionViewItem opt = option;
          initStyleOption(&opt, index);
@@ -94,7 +96,7 @@ class PaletteResultDelegate : public QStyledItemDelegate {
      m_resultsList = new QListWidget(container);
      m_resultsList->setObjectName("resultsList");
      m_resultsList->setMinimumHeight(300);
-     m_resultsList->setItemDelegate(new PaletteResultDelegate());
+     m_resultsList->setItemDelegate(new PaletteResultDelegate(m_resultsList));
      m_resultsList->setStyleSheet("border: none; background: transparent;");
      m_resultsList->setFocusPolicy(Qt::NoFocus);
 
@@ -153,7 +155,10 @@ class PaletteResultDelegate : public QStyledItemDelegate {
      res.title = action->text().remove("&");
      res.description = "Command (" + action->shortcut().toString() + ")";
      res.icon = action->icon();
-     res.action = [action]() { action->trigger(); };
+     QPointer<QAction> safeAction(action);
+     res.action = [safeAction]() {
+         if (safeAction) safeAction->trigger();
+     };
      addResult(res);
  }
 
@@ -183,7 +188,7 @@ void CommandPalette::onSearchTextChanged(const QString& text) {
 void CommandPalette::updateList() {
     m_resultsList->clear();
     
-    // Limit to top 10 for performance if list is huge
+    // Limit to top 20 for performance if list is huge
     int count = 0;
     const auto& listToShow = m_searchEdit->text().isEmpty() ? m_allResults : m_filteredResults;
 
@@ -208,13 +213,17 @@ void CommandPalette::onItemSelected(QListWidgetItem* item) {
     int row = m_resultsList->row(item);
     const auto& list = m_searchEdit->text().isEmpty() ? m_allResults : m_filteredResults;
     
+    QPointer<CommandPalette> self(this);
     if (row >= 0 && row < list.size()) {
-        const auto& res = list[row];
-        if (res.action) res.action();
-        Q_EMIT resultSelected(res.data);
+        const auto action = list[row].action;
+        const auto data = list[row].data;
+        if (action) action();
+        if (!self) return;
+        Q_EMIT self->resultSelected(data);
+        if (!self) return;
     }
     
-    QDialog::accept();
+    if (self) QDialog::accept();
 }
 
 void CommandPalette::accept() {
@@ -255,14 +264,15 @@ void CommandPalette::showEvent(QShowEvent* event) {
     
     // Center on screen
     QScreen* screen = QApplication::primaryScreen();
-    if (parentWidget() && parentWidget()->window()) {
+    if (parentWidget() && parentWidget()->window() && parentWidget()->window()->screen()) {
         screen = parentWidget()->window()->screen();
     }
-    
-    QRect screenGeometry = screen->geometry();
-    int x = (screenGeometry.width() - width()) / 2;
-    int y = screenGeometry.height() / 4;
-    move(x, y);
+    if (screen) {
+        QRect screenGeometry = screen->geometry();
+        int x = screenGeometry.x() + (screenGeometry.width() - width()) / 2;
+        int y = screenGeometry.y() + screenGeometry.height() / 4;
+        move(x, y);
+    }
     
     m_searchEdit->setFocus();
     updateList();

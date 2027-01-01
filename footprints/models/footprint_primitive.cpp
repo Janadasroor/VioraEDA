@@ -70,6 +70,7 @@ FootprintPrimitive FootprintPrimitive::createText(const QString& text, QPointF p
 FootprintPrimitive FootprintPrimitive::createPad(QPointF pos, const QString& number, const QString& shape, QSizeF size, qreal cornerRadius) {
     FootprintPrimitive p;
     p.type = Pad;
+    p.layer = Top_Copper;
     p.data[Schema::Number] = number;
     p.data[Schema::X] = pos.x();
     p.data[Schema::Y] = pos.y();
@@ -168,7 +169,8 @@ FootprintPrimitive FootprintPrimitive::fromJson(const QJsonObject& json) {
             bool isInt;
             int typeInt = typeStr.toInt(&isInt);
             if (isInt) {
-                p.type = static_cast<Type>(typeInt);
+                p.type = (typeInt >= static_cast<int>(Line) && typeInt <= static_cast<int>(Dimension))
+                    ? static_cast<Type>(typeInt) : Line;
             } else {
                 bool ok;
                 p.type = stringToType(typeStr, &ok);
@@ -186,7 +188,9 @@ FootprintPrimitive FootprintPrimitive::fromJson(const QJsonObject& json) {
                 }
             }
         } else if (val.isDouble()) {
-            p.type = static_cast<Type>(val.toInt());
+            const int typeInt = val.toInt(-1);
+            p.type = (typeInt >= static_cast<int>(Line) && typeInt <= static_cast<int>(Dimension))
+                ? static_cast<Type>(typeInt) : Line;
         } else {
             p.type = Line;
         }
@@ -202,11 +206,15 @@ FootprintPrimitive FootprintPrimitive::fromJson(const QJsonObject& json) {
             if (!ok) {
                 bool isInt;
                 int layerInt = val.toString().toInt(&isInt);
-                if (isInt) p.layer = static_cast<Layer>(layerInt);
-                else p.layer = Top_Silkscreen;
+                if (isInt && layerInt >= static_cast<int>(Top_Silkscreen) && layerInt <= static_cast<int>(Inner_Copper_4))
+                    p.layer = static_cast<Layer>(layerInt);
+                else
+                    p.layer = Top_Silkscreen;
             }
         } else if (val.isDouble()) {
-            p.layer = static_cast<Layer>(val.toInt());
+            const int layerInt = val.toInt(-1);
+            p.layer = (layerInt >= static_cast<int>(Top_Silkscreen) && layerInt <= static_cast<int>(Inner_Copper_4))
+                ? static_cast<Layer>(layerInt) : Top_Silkscreen;
         } else {
             p.layer = Top_Silkscreen;
         }
@@ -220,6 +228,7 @@ FootprintPrimitive FootprintPrimitive::fromJson(const QJsonObject& json) {
         p.data = json;
         p.data.remove("type");
         p.data.remove("layer");
+        p.data.remove("data");
     }
     
     return p;
@@ -312,6 +321,17 @@ void FootprintPrimitive::move(qreal dx, qreal dy) {
     } else if (type == Circle || type == Arc) {
         data["cx"] = data["cx"].toDouble() + dx;
         data["cy"] = data["cy"].toDouble() + dy;
+    } else if (type == Polygon) {
+        QJsonArray pts = data["points"].toArray();
+        QJsonArray newPts;
+        for (const auto& v : pts) {
+            if (!v.isObject()) continue;
+            QJsonObject o = v.toObject();
+            o["x"] = o["x"].toDouble() + dx;
+            o["y"] = o["y"].toDouble() + dy;
+            newPts.append(o);
+        }
+        data["points"] = newPts;
     } else if (type == Pad && data["shape"].toString() == "Custom") {
         QJsonArray pts = data["points"].toArray();
         QJsonArray newPts;

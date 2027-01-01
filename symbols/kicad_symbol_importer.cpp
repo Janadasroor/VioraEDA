@@ -812,7 +812,7 @@ SymbolDefinition importSymbolFromContent(const QString& content, const QString& 
             const qreal y1 = -m.captured(2).toDouble() * KICAD_SCALE;
             const qreal x2 = m.captured(3).toDouble() * KICAD_SCALE;
             const qreal y2 = -m.captured(4).toDouble() * KICAD_SCALE;
-            const QRectF box(QPointF(x1, y1), QPointF(x2, y2));
+            const QRectF box = QRectF(QPointF(x1, y1), QPointF(x2, y2)).normalized();
             const QPointF anchor = box.topLeft();
 
             QString txt = decodeKiCadEscapes(match.captured(1));
@@ -879,10 +879,11 @@ SymbolDefinition importSymbolFromContent(const QString& content, const QString& 
             QRegularExpressionMatch mHead = headRe.match(pinS);
 
             QRegularExpression atRe("\\(at\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\s+([\\-0-9.]+)\\)");
-            QRegularExpression nameLabelRe("^\\(name\\s+\"([^\"]*)\"");
-            QRegularExpression numLabelRe("^\\(number\\s+\"([^\"]*)\"");
+            QRegularExpression nameLabelRe("^\\(name\\s+\"((?:\\\\.|[^\"])*)\"");
+            QRegularExpression numLabelRe("^\\(number\\s+\"((?:\\\\.|[^\"])*)\"");
             QRegularExpression lenRe("\\(length\\s+([0-9.]+)\\)");
-            static const QRegularExpression hideFlagRe("\\(hide\\s+yes\\)|\\bhide\\b");
+            static const QRegularExpression hideFlagRe("\\(hide\\s+yes\\)|(?:^|[\\s(])hide(?=[\\s)])");
+            static const QRegularExpression quotedStrRe("\"(?:\\\\.|[^\"])*\"");
 
             QRegularExpressionMatch mAt = atRe.match(pinS);
             QRegularExpressionMatch mLen = lenRe.match(pinS);
@@ -898,27 +899,32 @@ SymbolDefinition importSymbolFromContent(const QString& content, const QString& 
             if (mAt.hasMatch()) {
                 qreal x = mAt.captured(1).toDouble() * KICAD_SCALE;
                 qreal y = -mAt.captured(2).toDouble() * KICAD_SCALE;
-                qreal angle = mAt.captured(3).toDouble();
+                qreal angle = std::fmod(mAt.captured(3).toDouble(), 360.0);
+                if (angle < 0.0) angle += 360.0;
                 qreal len = mLen.hasMatch() ? mLen.captured(1).toDouble() * KICAD_SCALE : 20.0;
 
                 QString orient = "Right";
-                if (angle == 180) orient = "Left";
-                else if (angle == 90) orient = "Up";
-                else if (angle == 270 || angle == -90) orient = "Down";
+                if (std::abs(angle - 180.0) < 0.5) orient = "Left";
+                else if (std::abs(angle - 90.0) < 0.5) orient = "Up";
+                else if (std::abs(angle - 270.0) < 0.5) orient = "Down";
 
-                QString pinNumStr = mNum.hasMatch() ? mNum.captured(1) : "0";
-                QString pinNameStr = mName.hasMatch() ? mName.captured(1) : "";
+                QString pinNumStr = mNum.hasMatch() ? mNum.captured(1).replace("\\\"", "\"").replace("\\\\", "\\") : "0";
+                QString pinNameStr = mName.hasMatch() ? mName.captured(1).replace("\\\"", "\"").replace("\\\\", "\\") : "";
+
+                const QString nameUnquoted = QString(nameBlock).replace(quotedStrRe, QString());
+                const QString numUnquoted = QString(numBlock).replace(quotedStrRe, QString());
 
                 bool thisHideName = hidePinNames;
-                if (!nameBlock.isEmpty() && hideFlagRe.match(nameBlock).hasMatch()) thisHideName = true;
+                if (!nameBlock.isEmpty() && hideFlagRe.match(nameUnquoted).hasMatch()) thisHideName = true;
 
                 bool thisHideNum = hidePinNumbers;
-                if (!numBlock.isEmpty() && hideFlagRe.match(numBlock).hasMatch()) thisHideNum = true;
+                if (!numBlock.isEmpty() && hideFlagRe.match(numUnquoted).hasMatch()) thisHideNum = true;
 
                 // Only hide the pin itself if a top-level hide flag exists outside (name ...) / (number ...)
                 QString pinTopLevel = pinS;
                 if (!nameBlock.isEmpty()) pinTopLevel.replace(nameBlock, QString());
                 if (!numBlock.isEmpty()) pinTopLevel.replace(numBlock, QString());
+                pinTopLevel.replace(quotedStrRe, QString());
 
                 int pinNum = pinNumStr.toInt();
 

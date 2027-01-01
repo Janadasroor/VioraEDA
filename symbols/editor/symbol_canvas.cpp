@@ -206,6 +206,7 @@ SymbolCanvas::SymbolCanvas(SymbolEditor* editor, QWidget* parent)
     // Bezier edit signals (Select mode)
     connect(this, &SymbolEditorView::bezierEditPointClicked, this, &SymbolCanvas::onBezierEditPointClicked);
     connect(this, &SymbolEditorView::bezierEditPointDragged, this, &SymbolCanvas::onBezierEditPointDragged);
+    connect(this, &SymbolEditorView::bezierEditPointFinished, this, &SymbolCanvas::onBezierEditPointFinished);
     connect(this, &SymbolEditorView::rectResizeStarted, this, &SymbolCanvas::onRectResizeStarted);
     connect(this, &SymbolEditorView::rectResizeUpdated, this, &SymbolCanvas::onRectResizeUpdated);
     connect(this, &SymbolEditorView::rectResizeFinished, this, &SymbolCanvas::onRectResizeFinished);
@@ -268,6 +269,9 @@ void SymbolCanvas::removeVisualItem(int index) {
         m_scene->removeItem(item);
         m_drawnItems.removeAt(index);
         delete item;
+        for (int i = index; i < m_drawnItems.size(); ++i) {
+            if (m_drawnItems[i]) m_drawnItems[i]->setData(1, i);
+        }
     }
 }
 
@@ -277,25 +281,23 @@ void SymbolCanvas::insertVisualItem(int index, QGraphicsItem* visual) {
     visual->setData(1, safeIdx);
     m_scene->addItem(visual);
     m_drawnItems.insert(safeIdx, visual);
+    for (int i = safeIdx + 1; i < m_drawnItems.size(); ++i) {
+        if (m_drawnItems[i]) m_drawnItems[i]->setData(1, i);
+    }
 }
 
 int SymbolCanvas::primitiveIndex(QGraphicsItem* item) const {
+    if (!m_editor) return -1;
+    const int inheritedCount = m_editor->m_symbol.effectivePrimitives().size() - m_editor->m_symbol.primitives().size();
+    const int localCount = m_editor->m_symbol.primitives().size();
     while (item) {
         if (item->data(10).toString() == "inherited") return -1; // Block inherited items
 
-        const int drawnIdx = m_drawnItems.indexOf(item);
-        if (drawnIdx >= 0) {
-            int inheritedCount = m_editor->m_symbol.effectivePrimitives().size() - m_editor->m_symbol.primitives().size();
-            int localIdx = drawnIdx - inheritedCount;
-            if (localIdx >= 0 && localIdx < m_editor->m_symbol.primitives().size()) return localIdx;
-        }
-
         bool ok = false;
-        int idx = item->data(1).toInt(&ok);
+        const int idx = item->data(1).toInt(&ok);
         if (ok) {
-            int inheritedCount = m_editor->m_symbol.effectivePrimitives().size() - m_editor->m_symbol.primitives().size();
-            int localIdx = idx - inheritedCount;
-            if (localIdx >= 0 && localIdx < m_editor->m_symbol.primitives().size()) return localIdx;
+            const int localIdx = idx - inheritedCount;
+            if (localIdx >= 0 && localIdx < localCount) return localIdx;
             return -1;
         }
         item = item->parentItem();
@@ -616,10 +618,11 @@ QGraphicsItem* SymbolCanvas::buildVisual(const SymbolPrimitive& prim, int index)
                                                        : prim.data.value("w").toDouble();
         const qreal h  = prim.data.contains("height") ? prim.data.value("height").toDouble()
                                                        : prim.data.value("h").toDouble();
-        const int sa   = prim.data.value("startAngle").toInt(0);
-        const int span = prim.data.value("spanAngle").toInt(180 * 16);
+        auto normArc16 = [](int angle) { return (qAbs(angle) <= 360) ? angle * 16 : angle; };
+        const int sa   = normArc16(prim.data.value("startAngle").toInt(0));
+        const int span = normArc16(prim.data.value("spanAngle").toInt(180 * 16));
         QPainterPath path;
-        QRectF rect(x, y, w, h);
+        QRectF rect = QRectF(x, y, w, h).normalized();
         path.arcMoveTo(rect, sa / 16.0);
         path.arcTo(rect, sa / 16.0, span / 16.0);
         auto* item = new FilteredPathItem(path);
@@ -861,17 +864,19 @@ QGraphicsItem* SymbolCanvas::buildVisual(const SymbolPrimitive& prim, int index)
 
     case SymbolPrimitive::Image: {
         QByteArray ba = QByteArray::fromBase64(prim.data["image"].toString().toLatin1());
+        if (ba.isEmpty()) break;
         QPixmap pix;
-        pix.loadFromData(ba);
-        if (pix.isNull()) break;
+        if (!pix.loadFromData(ba) || pix.isNull()) break;
 
         qreal x = prim.data["x"].toDouble();
         qreal y = prim.data["y"].toDouble();
         qreal w = prim.data.contains("width") ? prim.data["width"].toDouble() : prim.data["w"].toDouble();
         qreal h = prim.data.contains("height") ? prim.data["height"].toDouble() : prim.data["h"].toDouble();
+        QRectF r = QRectF(x, y, w, h).normalized();
+        if (r.width() <= 0.0 || r.height() <= 0.0) break;
 
-        auto* item = new FilteredPixmapItem(pix.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-        item->setPos(x, y);
+        auto* item = new FilteredPixmapItem(pix.scaled(r.size().toSize(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+        item->setPos(r.topLeft());
         visual = item;
         break;
     }
@@ -898,12 +903,14 @@ void SymbolCanvas::updateVisualForPrimitive(int index, const SymbolPrimitive& pr
     if (index < 0 || index >= m_drawnItems.size()) return;
     QGraphicsItem* old = m_drawnItems[index];
     QGraphicsItem* fresh = buildVisual(prim, index);
-    if (fresh) {
-        m_scene->removeItem(old);
+    if (old) {
+        if (old->scene()) m_scene->removeItem(old);
         delete old;
-        m_scene->addItem(fresh);
-        m_drawnItems[index] = fresh;
     }
+    if (fresh) {
+        m_scene->addItem(fresh);
+    }
+    m_drawnItems[index] = fresh;
 }
 
 QColor SymbolCanvas::themeLineColor() const {
@@ -1012,7 +1019,7 @@ void SymbolCanvas::onPenPathClosed() {
     }
 }
 
-void SymbolCanvas::finalizePenPath() {
+void SymbolCanvas::finalizePenPath(bool closed) {
     if (m_penFinalizing) return;
     if (m_penPoints.size() < 2) {
         clearPenState();
@@ -1023,9 +1030,11 @@ void SymbolCanvas::finalizePenPath() {
         m_editor->m_undoStack->beginMacro("Draw Pen Path");
     }
     
-    for (int i = 0; i < m_penPoints.size(); ++i) {
+    const int n = m_penPoints.size();
+    const int segCount = (closed && n >= 3) ? n : (n - 1);
+    for (int i = 0; i < segCount; ++i) {
         PenPoint& p1 = m_penPoints[i];
-        PenPoint& p2 = m_penPoints[(i + 1) % m_penPoints.size()];
+        PenPoint& p2 = m_penPoints[(i + 1) % n];
         
         QPointF cp1 = p1.pos + p1.handleOut;
         QPointF cp2 = p2.pos + p2.handleIn;
@@ -1128,9 +1137,9 @@ void SymbolCanvas::updatePenPreview() {
     QPainterPath path;
     path.moveTo(m_penPoints.first().pos);
     
-    for (int i = 0; i < m_penPoints.size(); ++i) {
+    for (int i = 0; i + 1 < m_penPoints.size(); ++i) {
         PenPoint& p = m_penPoints[i];
-        PenPoint& next = m_penPoints[(i + 1) % m_penPoints.size()];
+        PenPoint& next = m_penPoints[i + 1];
         
         QPointF cp1 = p.pos + p.handleOut;
         QPointF cp2 = next.pos + next.handleIn;
@@ -1197,9 +1206,9 @@ void SymbolCanvas::updatePenPreview() {
          }
      }
      
-     for (int i = 0; i < m_penPoints.size(); ++i) {
+     for (int i = 0; i + 1 < m_penPoints.size(); ++i) {
          PenPoint& p1 = m_penPoints[i];
-         PenPoint& p2 = m_penPoints[(i + 1) % m_penPoints.size()];
+         PenPoint& p2 = m_penPoints[i + 1];
          QPointF midpoint = calculateBezierPoint(p1, p2, 0.5);
          QColor midpointColor = (i == m_selectedPenMidpoint) 
                                ? QColor(0, 255, 255)
@@ -1321,6 +1330,17 @@ void SymbolCanvas::updateBezierEditPreview() {
     }
 }
 
+bool SymbolCanvas::isBezierHandleAt(QPointF scenePos) const {
+    if (m_editingBezierIndex < 0 || m_bezierEditPoints.isEmpty()) return false;
+    const double HIT_RADIUS = 10.0;
+    for (const auto& bp : m_bezierEditPoints) {
+        if (QLineF(bp.pos, scenePos).length() <= HIT_RADIUS) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void SymbolCanvas::onBezierEditPointClicked(QPointF pos) {
     if (m_toolManager && m_toolManager->activeTool()) {
         m_toolManager->activeTool()->onBezierEditPointClicked(pos);
@@ -1330,6 +1350,12 @@ void SymbolCanvas::onBezierEditPointClicked(QPointF pos) {
 void SymbolCanvas::onBezierEditPointDragged(QPointF newPos) {
     if (m_toolManager && m_toolManager->activeTool()) {
         m_toolManager->activeTool()->onBezierEditPointDragged(newPos);
+    }
+}
+
+void SymbolCanvas::onBezierEditPointFinished() {
+    if (m_toolManager && m_toolManager->activeTool()) {
+        m_toolManager->activeTool()->onBezierEditPointFinished();
     }
 }
 

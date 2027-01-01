@@ -8,6 +8,7 @@
 #include "../command_registry.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -304,15 +305,89 @@ QJsonObject extractLastJsonLine(const QString& text) {
     return QJsonObject();
 }
 
+QJsonObject mcpError(const QString& msg) {
+    return QJsonObject{
+        {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", msg}}}},
+        {"isError", true}
+    };
+}
+
+bool isSafeCliToken(const QString& v) {
+    return !v.isEmpty() && !v.startsWith('-') && !v.contains(QChar('\0'));
+}
+
+// Resolve a user-supplied path and verify it stays within an allowed root
+// (workspace cwd, optional VIORA_MCP_ROOT, or system temp dir).
+bool resolveConfinedPath(const QString& raw, QString& outPath, QString& errOut) {
+    if (raw.isEmpty() || raw.startsWith('-') || raw.contains(QChar('\0'))) {
+        errOut = "Invalid path argument: " + raw;
+        return false;
+    }
+    const QString abs = QDir::isAbsolutePath(raw)
+        ? QDir::cleanPath(raw)
+        : QDir::cleanPath(QDir::current().absoluteFilePath(raw));
+    // Walk up to the nearest existing ancestor to resolve symlinks safely.
+    QFileInfo probe(abs);
+    QString suffix;
+    while (!probe.exists() && probe.absoluteFilePath() != probe.absolutePath()) {
+        suffix = suffix.isEmpty() ? probe.fileName() : (probe.fileName() + "/" + suffix);
+        probe.setFile(probe.absolutePath());
+    }
+    const QString baseCanon = probe.exists() ? probe.canonicalFilePath() : probe.absoluteFilePath();
+    const QString resolved = suffix.isEmpty() ? baseCanon : QDir::cleanPath(baseCanon + "/" + suffix);
+
+    auto isWithinRoot = [&](const QString& rootPath) -> bool {
+        if (rootPath.isEmpty()) return false;
+        const QString canon = QDir(rootPath).canonicalPath();
+        if (canon.isEmpty()) return false;
+        const QString prefix = canon.endsWith('/') ? canon : (canon + '/');
+        return resolved == canon || resolved.startsWith(prefix);
+    };
+
+    const QString envRoot = qEnvironmentVariable("VIORA_MCP_ROOT");
+    const bool allowed = (!envRoot.isEmpty() && isWithinRoot(envRoot)) ||
+                         isWithinRoot(QDir::currentPath()) ||
+                         isWithinRoot(QDir::tempPath());
+    if (!allowed) {
+        errOut = "Path escapes allowed workspace root: " + raw;
+        return false;
+    }
+    outPath = resolved;
+    return true;
+}
+
 QJsonObject handleToolCall(const QString& toolName, const QJsonObject& args) {
     QStringList cliArgs;
     QByteArray stdIn;
     QString imagePath;
+    QString err;
 
-    auto addOptStr = [&](const QString& flag, const QString& key) {
-        if (args.contains(key) && !args.value(key).toString().isEmpty()) {
-            cliArgs << flag << args.value(key).toString();
+    auto requirePath = [&](const QString& key, QString& dst) -> bool {
+        if (!resolveConfinedPath(args.value(key).toString(), dst, err)) {
+            return false;
         }
+        return true;
+    };
+    auto addOptStr = [&](const QString& flag, const QString& key) -> bool {
+        if (args.contains(key) && !args.value(key).toString().isEmpty()) {
+            const QString val = args.value(key).toString();
+            if (val.contains(QChar('\0'))) {
+                err = "Invalid NUL byte in option: " + key;
+                return false;
+            }
+            cliArgs << flag << val;
+        }
+        return true;
+    };
+    auto addOptPath = [&](const QString& flag, const QString& key) -> bool {
+        if (args.contains(key) && !args.value(key).toString().isEmpty()) {
+            QString safePath;
+            if (!resolveConfinedPath(args.value(key).toString(), safePath, err)) {
+                return false;
+            }
+            cliArgs << flag << safePath;
+        }
+        return true;
     };
     auto addOptNum = [&](const QString& flag, const QString& key) {
         if (args.contains(key) && !args.value(key).isNull()) {
@@ -328,60 +403,79 @@ QJsonObject handleToolCall(const QString& toolName, const QJsonObject& args) {
     if (toolName == "schematic_parts") {
         cliArgs << "schematic-parts";
         if (args.contains("search") && !args.value("search").toString().isEmpty()) {
-            cliArgs << args.value("search").toString();
+            const QString q = args.value("search").toString();
+            if (!isSafeCliToken(q)) return mcpError("Invalid search argument");
+            cliArgs << "--" << q;
         }
         cliArgs << "--json";
     } else if (toolName == "schematic_new") {
-        cliArgs << "schematic-new" << args.value("file").toString();
-        addOptStr("--title", "title");
-        addOptStr("--author", "author");
-        addOptStr("--page", "page");
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        cliArgs << "schematic-new" << file;
+        if (!addOptStr("--title", "title") || !addOptStr("--author", "author") || !addOptStr("--page", "page"))
+            return mcpError(err);
         cliArgs << "--json";
     } else if (toolName == "schematic_add") {
-        cliArgs << "schematic-add" << args.value("file").toString() << args.value("type").toString();
-        addOptStr("--ref", "ref");
-        addOptStr("--value", "value");
-        addOptStr("--at", "at");
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        const QString type = args.value("type").toString();
+        if (!isSafeCliToken(type)) return mcpError("Invalid component type");
+        cliArgs << "schematic-add" << file << type;
+        if (!addOptStr("--ref", "ref") || !addOptStr("--value", "value") || !addOptStr("--at", "at") ||
+            !addOptStr("--footprint", "footprint") || !addOptStr("--model", "model"))
+            return mcpError(err);
         addOptNum("--rot", "rot");
-        addOptStr("--footprint", "footprint");
-        addOptStr("--model", "model");
         cliArgs << "--json";
     } else if (toolName == "schematic_connect") {
-        cliArgs << "schematic-connect" << args.value("file").toString()
-                << args.value("from").toString() << args.value("to").toString();
-        addOptStr("--style", "style");
-        addOptStr("--net", "net");
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        const QString from = args.value("from").toString();
+        const QString to = args.value("to").toString();
+        if (!isSafeCliToken(from) || !isSafeCliToken(to)) return mcpError("Invalid pin identifier");
+        cliArgs << "schematic-connect" << file << from << to;
+        if (!addOptStr("--style", "style") || !addOptStr("--net", "net")) return mcpError(err);
         cliArgs << "--json";
     } else if (toolName == "schematic_label") {
-        cliArgs << "schematic-label" << args.value("file").toString()
-                << args.value("pin").toString() << args.value("net").toString();
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        const QString pin = args.value("pin").toString();
+        const QString net = args.value("net").toString();
+        if (!isSafeCliToken(pin) || !isSafeCliToken(net)) return mcpError("Invalid pin/net identifier");
+        cliArgs << "schematic-label" << file << pin << net;
         addOptBool("--power", "power");
         cliArgs << "--json";
     } else if (toolName == "schematic_edit") {
-        cliArgs << "schematic-edit" << args.value("file").toString() << args.value("ref").toString();
-        addOptStr("--value", "value");
-        addOptStr("--rename", "rename");
-        addOptStr("--move", "move");
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        const QString ref = args.value("ref").toString();
+        if (!isSafeCliToken(ref)) return mcpError("Invalid component ref");
+        cliArgs << "schematic-edit" << file << ref;
+        if (!addOptStr("--value", "value") || !addOptStr("--rename", "rename") || !addOptStr("--move", "move") ||
+            !addOptStr("--footprint", "footprint") || !addOptStr("--model", "model"))
+            return mcpError(err);
         addOptNum("--rot", "rot");
-        addOptStr("--footprint", "footprint");
-        addOptStr("--model", "model");
         cliArgs << "--json";
     } else if (toolName == "schematic_rm") {
-        cliArgs << "schematic-rm" << args.value("file").toString() << args.value("ref").toString() << "--json";
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        const QString ref = args.value("ref").toString();
+        if (!isSafeCliToken(ref)) return mcpError("Invalid component ref");
+        cliArgs << "schematic-rm" << file << ref << "--json";
     } else if (toolName == "schematic_build") {
-        cliArgs << "schematic-build" << "-" << "-o" << args.value("out").toString();
+        QString out;
+        if (!requirePath("out", out)) return mcpError(err);
+        cliArgs << "schematic-build" << "-" << "-o" << out;
         addOptBool("--wire-nets", "wire_nets");
         addOptBool("--auto-layout", "auto_layout");
         addOptBool("--erc", "erc");
         if (args.contains("render") && !args.value("render").toString().isEmpty()) {
-            imagePath = args.value("render").toString();
+            if (!requirePath("render", imagePath)) return mcpError(err);
             cliArgs << "--render" << imagePath;
         }
-        addOptStr("--netlist", "netlist");
+        if (!addOptPath("--netlist", "netlist")) return mcpError(err);
         addOptBool("--simulate", "simulate");
-        addOptStr("-a", "analysis");
-        addOptStr("--step", "step");
-        addOptStr("--stop", "stop");
+        if (!addOptStr("-a", "analysis") || !addOptStr("--step", "step") || !addOptStr("--stop", "stop"))
+            return mcpError(err);
         cliArgs << "--json";
         stdIn = QJsonDocument(args.value("spec").toObject()).toJson(QJsonDocument::Compact);
     } else if (toolName == "schematic_template") {
@@ -389,42 +483,56 @@ QJsonObject handleToolCall(const QString& toolName, const QJsonObject& args) {
         if (args.value("list").toBool(false)) {
             cliArgs << "--list" << "--json";
         } else {
-            cliArgs << args.value("template").toString() << "-o" << args.value("out").toString();
+            const QString tmpl = args.value("template").toString();
+            if (!isSafeCliToken(tmpl)) return mcpError("Invalid template name");
+            QString out;
+            if (!requirePath("out", out)) return mcpError(err);
+            cliArgs << tmpl << "-o" << out;
             const QJsonObject params = args.value("params").toObject();
             for (auto it = params.begin(); it != params.end(); ++it) {
                 cliArgs << "--param" << (it.key() + "=" + it.value().toVariant().toString());
             }
             addOptBool("--erc", "erc");
             if (args.contains("render") && !args.value("render").toString().isEmpty()) {
-                imagePath = args.value("render").toString();
+                if (!requirePath("render", imagePath)) return mcpError(err);
                 cliArgs << "--render" << imagePath;
             }
             addOptBool("--simulate", "simulate");
-            addOptStr("-a", "analysis");
+            if (!addOptStr("-a", "analysis")) return mcpError(err);
             cliArgs << "--json";
         }
     } else if (toolName == "schematic_query") {
-        cliArgs << "schematic-query" << args.value("file").toString();
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        cliArgs << "schematic-query" << file;
     } else if (toolName == "schematic_erc") {
-        cliArgs << "erc" << args.value("file").toString() << "--json";
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        cliArgs << "erc" << file << "--json";
     } else if (toolName == "schematic_netlist") {
-        cliArgs << "schematic-netlist" << args.value("file").toString();
-        addOptStr("-f", "format");
-        addOptStr("-a", "analysis");
-        addOptStr("--out", "out");
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        cliArgs << "schematic-netlist" << file;
+        if (!addOptStr("-f", "format") || !addOptStr("-a", "analysis") || !addOptPath("--out", "out"))
+            return mcpError(err);
     } else if (toolName == "schematic_render") {
-        imagePath = args.value("out").toString();
-        cliArgs << "schematic-render" << args.value("file").toString() << imagePath;
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        if (!requirePath("out", imagePath)) return mcpError(err);
+        cliArgs << "schematic-render" << file << imagePath;
         addOptNum("--scale", "scale");
         cliArgs << "--json";
     } else if (toolName == "schematic_bom") {
-        cliArgs << "schematic-bom" << args.value("file").toString() << "--json";
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
+        cliArgs << "schematic-bom" << file << "--json";
     } else if (toolName == "simulate") {
+        QString file;
+        if (!requirePath("file", file)) return mcpError(err);
         const QString an = args.value("analysis").toString("op").trimmed().toLower();
-        cliArgs << "netlist-run" << args.value("file").toString() << "-a" << an;
+        cliArgs << "netlist-run" << file << "-a" << an;
         if (an == "tran") {
-            addOptStr("-s", "step");
-            addOptStr("-t", "stop");
+            if (!addOptStr("-s", "step") || !addOptStr("-t", "stop")) return mcpError(err);
         }
         cliArgs << "--json";
         const ExecOut simOut = execVioraCli(cliArgs);
@@ -444,38 +552,37 @@ QJsonObject handleToolCall(const QString& toolName, const QJsonObject& args) {
             {"isError", !ok}
         };
     } else if (toolName == "pcb_init") {
-        cliArgs << "pcb-init" << args.value("out").toString()
-                << "--schematic" << args.value("schematic").toString();
+        QString out, schematic;
+        if (!requirePath("out", out) || !requirePath("schematic", schematic)) return mcpError(err);
+        cliArgs << "pcb-init" << out << "--schematic" << schematic;
         addOptNum("--width", "width");
         addOptNum("--height", "height");
         addOptNum("--layers", "layers");
         cliArgs << "--json";
     } else if (toolName == "pcb_render") {
-        imagePath = args.value("out").toString();
-        cliArgs << "pcb-render" << args.value("file").toString() << imagePath << "--json";
+        QString file;
+        if (!requirePath("file", file) || !requirePath("out", imagePath)) return mcpError(err);
+        cliArgs << "pcb-render" << file << imagePath << "--json";
     } else if (toolName == "eda_flow") {
         cliArgs << "flow";
         if (args.contains("schematic") && !args.value("schematic").toString().isEmpty()) {
-            cliArgs << args.value("schematic").toString();
+            QString sch;
+            if (!requirePath("schematic", sch)) return mcpError(err);
+            cliArgs << sch;
         }
-        addOptStr("--template", "template");
+        if (!addOptStr("--template", "template")) return mcpError(err);
         const QJsonObject params = args.value("params").toObject();
         for (auto it = params.begin(); it != params.end(); ++it) {
             cliArgs << "--param" << (it.key() + "=" + it.value().toVariant().toString());
         }
-        addOptStr("--spec", "spec");
-        addOptStr("-o", "out");
-        addOptStr("-a", "analysis");
-        addOptStr("--board-size", "board_size");
-        addOptStr("--export-format", "export_format");
+        if (!addOptPath("--spec", "spec") || !addOptPath("-o", "out") || !addOptStr("-a", "analysis") ||
+            !addOptStr("--board-size", "board_size") || !addOptStr("--export-format", "export_format"))
+            return mcpError(err);
         addOptBool("--skip-pcb", "skip_pcb");
         addOptBool("--skip-sim", "skip_sim");
         cliArgs << "--json";
     } else {
-        return QJsonObject{
-            {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", "Unknown MCP tool: " + toolName}}}},
-            {"isError", true}
-        };
+        return mcpError("Unknown MCP tool: " + toolName);
     }
 
     const ExecOut res = execVioraCli(cliArgs, stdIn);
@@ -483,14 +590,18 @@ QJsonObject handleToolCall(const QString& toolName, const QJsonObject& args) {
     const QString outText = !res.stdOut.trimmed().isEmpty() ? res.stdOut.trimmed() : res.stdErr.trimmed();
     content.append(QJsonObject{{"type", "text"}, {"text", outText}});
 
+    constexpr qint64 kMaxImageBytes = 16LL * 1024 * 1024;
     if (res.exitCode == 0 && !imagePath.isEmpty() && QFileInfo::exists(imagePath)) {
-        QFile imgFile(imagePath);
-        if (imgFile.open(QIODevice::ReadOnly)) {
-            content.append(QJsonObject{
-                {"type", "image"},
-                {"data", QString::fromLatin1(imgFile.readAll().toBase64())},
-                {"mimeType", "image/png"}
-            });
+        const QFileInfo imgInfo(imagePath);
+        if (imgInfo.isFile() && !imgInfo.isSymLink() && imgInfo.size() > 0 && imgInfo.size() <= kMaxImageBytes) {
+            QFile imgFile(imagePath);
+            if (imgFile.open(QIODevice::ReadOnly)) {
+                content.append(QJsonObject{
+                    {"type", "image"},
+                    {"data", QString::fromLatin1(imgFile.read(kMaxImageBytes).toBase64())},
+                    {"mimeType", "image/png"}
+                });
+            }
         }
     }
 
@@ -527,10 +638,14 @@ bool readJsonRpcMessage(QByteArray& payloadOut) {
             }
             const size_t len = static_cast<size_t>(parsedLen);
             std::string body(len, '\0');
-            std::cin.read(body.data(), static_cast<std::streamsize>(len));
-            const std::streamsize got = std::cin.gcount();
-            if (got <= 0) return false;
-            payloadOut = QByteArray(body.data(), static_cast<int>(got));
+            size_t totalGot = 0;
+            while (totalGot < len) {
+                std::cin.read(body.data() + totalGot, static_cast<std::streamsize>(len - totalGot));
+                const std::streamsize got = std::cin.gcount();
+                if (got <= 0) return false;
+                totalGot += static_cast<size_t>(got);
+            }
+            payloadOut = QByteArray(body.data(), static_cast<int>(totalGot));
             return !payloadOut.isEmpty();
         }
 

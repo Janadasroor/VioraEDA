@@ -11,6 +11,7 @@
 #include <QHeaderView>
 #include <QFileInfo>
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QMessageBox>
@@ -255,13 +256,16 @@ void SymbolFieldEditorDialog::onSave() {
     int savedFiles = 0;
     QStringList failedFiles;
     for (auto it = m_fileRoots.begin(); it != m_fileRoots.end(); ++it) {
-        QFile file(it.key());
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QSaveFile file(it.key());
+        if (!file.open(QIODevice::WriteOnly)) {
             failedFiles.append(QFileInfo(it.key()).fileName());
             continue;
         }
-        file.write(QJsonDocument(it.value()).toJson(QJsonDocument::Indented));
-        file.close();
+        const QByteArray payload = QJsonDocument(it.value()).toJson(QJsonDocument::Indented);
+        if (file.write(payload) != payload.size() || !file.commit()) {
+            failedFiles.append(QFileInfo(it.key()).fileName());
+            continue;
+        }
         ++savedFiles;
     }
 

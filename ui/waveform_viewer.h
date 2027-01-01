@@ -359,7 +359,8 @@ private:
 
     struct ZoomState {
         double xMin, xMax;
-        QList<QPair<double, double>> yRanges; // One for each pane
+        QList<QPair<double, double>> yRanges;  // Left Y-axis range per pane
+        QList<QPair<double, double>> y2Ranges; // Right Y2-axis range per pane
     };
     QStack<ZoomState> m_zoomUndo;
     QStack<ZoomState> m_zoomRedo;

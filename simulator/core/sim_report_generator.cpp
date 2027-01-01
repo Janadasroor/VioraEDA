@@ -336,17 +336,18 @@ QString SimReportGenerator::waveformToSvg(const SimWaveform& wf, const QString& 
         return "<p style=\"color: var(--text-secondary);\">No data</p>";
     }
 
-    int numPoints = qMin(static_cast<int>(wf.xData.size()), m_options.maxWaveformPoints);
-    if (numPoints < 2) {
+    const size_t totalPoints = std::min(wf.xData.size(), wf.yData.size());
+    int numPoints = qMin(static_cast<int>(totalPoints), qMax(2, m_options.maxWaveformPoints));
+    if (totalPoints < 2 || numPoints < 2) {
         return "<p style=\"color: var(--text-secondary);\">Insufficient data points</p>";
     }
 
     double minX = wf.xData[0];
-    double maxX = wf.xData[wf.xData.size() - 1];
+    double maxX = wf.xData[totalPoints - 1];
     double minY = wf.yData[0];
     double maxY = wf.yData[0];
     
-    for (int i = 0; i < wf.xData.size(); ++i) {
+    for (size_t i = 0; i < totalPoints; ++i) {
         minX = qMin(minX, wf.xData[i]);
         maxX = qMax(maxX, wf.xData[i]);
         minY = qMin(minY, wf.yData[i]);
@@ -366,10 +367,11 @@ QString SimReportGenerator::waveformToSvg(const SimWaveform& wf, const QString& 
     };
 
     QString path;
-    for (size_t i = 0; i < wf.xData.size(); ++i) {
+    for (int k = 0; k < numPoints; ++k) {
+        const size_t i = (static_cast<size_t>(k) * (totalPoints - 1)) / static_cast<size_t>(numPoints - 1);
         double x = scaleX(wf.xData[i]);
         double y = scaleY(wf.yData[i]);
-        if (i == 0) {
+        if (k == 0) {
             path += QString("M %1 %2").arg(x, 0, 'f', 2).arg(y, 0, 'f', 2);
         } else {
             path += QString(" L %1 %2").arg(x, 0, 'f', 2).arg(y, 0, 'f', 2);
@@ -417,10 +419,10 @@ QString SimReportGenerator::generateMeasurementsSection() {
         } else if (qAbs(value) >= 1e3) {
             unit = "k";
             value /= 1e3;
-        } else if (qAbs(value) < 1e-6) {
+        } else if (value != 0.0 && qAbs(value) < 1e-6) {
             unit = "u";
             value *= 1e6;
-        } else if (qAbs(value) < 1e-3) {
+        } else if (value != 0.0 && qAbs(value) < 1e-3) {
             unit = "m";
             value *= 1e3;
         }

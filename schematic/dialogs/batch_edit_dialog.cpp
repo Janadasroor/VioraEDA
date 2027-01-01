@@ -205,7 +205,8 @@ void BatchEditDialog::updatePreview() {
 
     // Count selected items
     for (int row = 0; row < m_items.size(); ++row) {
-        QCheckBox* check = qobject_cast<QCheckBox*>(m_tableWidget->cellWidget(row, 0));
+        QWidget* cell = m_tableWidget->cellWidget(row, 0);
+        QCheckBox* check = cell ? cell->findChild<QCheckBox*>() : nullptr;
         if (check && check->isChecked()) {
             totalSelected++;
         }
@@ -220,7 +221,8 @@ void BatchEditDialog::updatePreview() {
     QStringList previews;
     int shown = 0;
     for (int row = 0; row < m_items.size() && shown < 3; ++row) {
-        QCheckBox* check = qobject_cast<QCheckBox*>(m_tableWidget->cellWidget(row, 0));
+        QWidget* cell = m_tableWidget->cellWidget(row, 0);
+        QCheckBox* check = cell ? cell->findChild<QCheckBox*>() : nullptr;
         if (check && check->isChecked()) {
             QString preview = applyPattern(pattern, shown, totalSelected);
             previews.append(preview);
@@ -238,7 +240,8 @@ void BatchEditDialog::updatePreview() {
 
 void BatchEditDialog::onSelectAllToggled(bool checked) {
     for (int row = 0; row < m_items.size(); ++row) {
-        QCheckBox* check = qobject_cast<QCheckBox*>(m_tableWidget->cellWidget(row, 0));
+        QWidget* cell = m_tableWidget->cellWidget(row, 0);
+        QCheckBox* check = cell ? cell->findChild<QCheckBox*>() : nullptr;
         if (check) {
             check->setChecked(checked);
         }
@@ -263,7 +266,8 @@ void BatchEditDialog::onApply() {
     QStringList newValues;
 
     for (int row = 0; row < m_items.size(); ++row) {
-        QCheckBox* check = qobject_cast<QCheckBox*>(m_tableWidget->cellWidget(row, 0));
+        QWidget* cell = m_tableWidget->cellWidget(row, 0);
+        QCheckBox* check = cell ? cell->findChild<QCheckBox*>() : nullptr;
         if (check && check->isChecked()) {
             selectedItems.append(m_items[row]);
 

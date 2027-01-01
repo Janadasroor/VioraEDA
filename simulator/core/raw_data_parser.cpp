@@ -141,12 +141,22 @@ bool RawDataParser::loadRawAscii(const std::string& path, RawData* out, std::str
             std::string sub = trim(line.substr(14));
             char* endptr = nullptr;
             long val = std::strtol(sub.c_str(), &endptr, 10);
-            numVariables = (endptr != sub.c_str()) ? static_cast<int>(val) : 0;
+            if (endptr != sub.c_str() && val >= 0 && val <= 5000) {
+                numVariables = static_cast<int>(val);
+            } else {
+                if (error) *error = "Invalid or out-of-range variable count in raw file.";
+                return false;
+            }
         } else if (line.rfind("No. Points:", 0) == 0) {
             std::string sub = trim(line.substr(11));
             char* endptr = nullptr;
             long val = std::strtol(sub.c_str(), &endptr, 10);
-            numPoints = (endptr != sub.c_str()) ? static_cast<int>(val) : 0;
+            if (endptr != sub.c_str() && val >= 0 && val <= 100000000L) {
+                numPoints = static_cast<int>(val);
+            } else {
+                if (error) *error = "Invalid or out-of-range point count in raw file.";
+                return false;
+            }
         } else if (line.rfind("Command:", 0) == 0) {
             auto hasWord = [](const std::string& hay, const std::string& word) -> bool {
                 size_t pos = 0;
@@ -195,6 +205,10 @@ bool RawDataParser::loadRawAscii(const std::string& path, RawData* out, std::str
             std::string flags = toLower(line);
             if (flags.find("complex") != std::string::npos) isComplex = true;
         } else if (line.rfind("Variables:", 0) == 0) {
+            if (numVariables <= 0 || numVariables > 5000) {
+                if (error) *error = "Invalid or too many variables in raw file (>5000).";
+                return false;
+            }
             for (int i = 0; i < numVariables; ++i) {
                 std::string vLine = readHeaderLine();
                 auto parts = tokenize(vLine);
@@ -222,7 +236,7 @@ bool RawDataParser::loadRawAscii(const std::string& path, RawData* out, std::str
         }
     }
 
-    if (!collectingData || varNames.empty() || numVariables <= 0 || numVariables > 100000 ||
+    if (!collectingData || varNames.empty() || numVariables <= 0 || numVariables > 5000 ||
         static_cast<int>(varNames.size()) != numVariables) {
         if (error) {
             std::ostringstream oss;
@@ -236,11 +250,6 @@ bool RawDataParser::loadRawAscii(const std::string& path, RawData* out, std::str
     data.numVariables = numVariables;
     data.numPoints = numPoints;
     data.varNames = std::move(varNames);
-
-    if (numVariables > 5000) {
-        if (error) *error = "Too many variables in raw file (>5000).";
-        return false;
-    }
 
     try {
         if (numVariables > 0) {

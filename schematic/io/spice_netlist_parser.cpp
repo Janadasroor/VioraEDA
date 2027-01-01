@@ -262,10 +262,24 @@ SpiceNetlistParser::ParsedNetlist SpiceNetlistParser::parse(const QString& fileP
     }
     file.close();
 
-    // Collect directives first (need .model info before parsing components)
-    for (const QString& line : allLines) {
-        if (line.startsWith('.') && line.compare(".end", Qt::CaseInsensitive) != 0) {
-            netlist.directives.append(line);
+    // Collect directives first (need .model info before parsing components),
+    // skipping .control/.endc blocks and anything after .end.
+    {
+        bool inControl = false;
+        for (const QString& rawLine : allLines) {
+            if (rawLine.compare(".control", Qt::CaseInsensitive) == 0) {
+                inControl = true;
+                continue;
+            }
+            if (rawLine.compare(".endc", Qt::CaseInsensitive) == 0) {
+                inControl = false;
+                continue;
+            }
+            if (inControl) continue;
+            if (rawLine.compare(".end", Qt::CaseInsensitive) == 0) break;
+            if (rawLine.startsWith('.')) {
+                netlist.directives.append(rawLine);
+            }
         }
     }
 
@@ -274,8 +288,13 @@ SpiceNetlistParser::ParsedNetlist SpiceNetlistParser::parse(const QString& fileP
 
     // Second pass: parse component lines using model info
     bool inControlBlock = false;
-    for (const QString& line : allLines) {
-        if (line.startsWith('*')) continue;  // comment
+    for (const QString& rawLine : allLines) {
+        QString line = rawLine;
+        const int semiIdx = line.indexOf(';');
+        if (semiIdx >= 0) {
+            line = line.left(semiIdx).trimmed();
+        }
+        if (line.isEmpty() || line.startsWith('*')) continue;  // comment
         if (line.compare(".control", Qt::CaseInsensitive) == 0) {
             inControlBlock = true;
             continue;

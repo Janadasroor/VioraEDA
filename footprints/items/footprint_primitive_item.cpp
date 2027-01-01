@@ -9,6 +9,8 @@
 #include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <algorithm>
+#include <cmath>
 
 namespace Flux {
 namespace Item {
@@ -27,7 +29,7 @@ static QRectF getCustomPrimitivesBoundingRect(const QJsonArray& customPrims) {
             qreal y1 = data.value("y1").toDouble();
             qreal x2 = data.value("x2").toDouble();
             qreal y2 = data.value("y2").toDouble();
-            qreal w = data.value("width").toDouble(0.15);
+            qreal w = std::abs(data.value("width").toDouble(0.15));
             primRect = QRectF(QPointF(x1, y1), QPointF(x2, y2)).normalized();
             primRect.adjust(-w/2, -w/2, w/2, w/2);
         } else if (type == "rect") {
@@ -35,17 +37,14 @@ static QRectF getCustomPrimitivesBoundingRect(const QJsonArray& customPrims) {
             qreal y = data.value("y").toDouble();
             qreal w = data.value("width").toDouble();
             qreal h = data.value("height").toDouble();
-            primRect = QRectF(x, y, w, h);
-        } else if (type == "circle") {
+            qreal lw = std::abs(data.value("lineWidth").toDouble(0.15));
+            primRect = QRectF(x, y, w, h).normalized().adjusted(-lw/2, -lw/2, lw/2, lw/2);
+        } else if (type == "circle" || type == "arc") {
             qreal cx = data.value("cx").toDouble();
             qreal cy = data.value("cy").toDouble();
-            qreal r = data.value("radius").toDouble();
-            primRect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0);
-        } else if (type == "arc") {
-            qreal cx = data.value("cx").toDouble();
-            qreal cy = data.value("cy").toDouble();
-            qreal r = data.value("radius").toDouble();
-            primRect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0);
+            qreal r = std::abs(data.value("radius").toDouble());
+            qreal lw = std::abs(data.value("lineWidth").toDouble(0.15));
+            primRect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0).adjusted(-lw/2, -lw/2, lw/2, lw/2);
         } else if (type == "polygon") {
             QJsonArray pts = data.value("points").toArray();
             if (!pts.isEmpty()) {
@@ -55,6 +54,8 @@ static QRectF getCustomPrimitivesBoundingRect(const QJsonArray& customPrims) {
                     QJsonObject pt = v.toObject();
                     primRect = primRect.united(QRectF(pt["x"].toDouble(), pt["y"].toDouble(), 0, 0));
                 }
+                qreal lw = std::abs(data.value("lineWidth").toDouble(0.15));
+                primRect.adjust(-lw/2, -lw/2, lw/2, lw/2);
             }
         }
         if (primRect.isValid()) {
@@ -227,8 +228,22 @@ QRectF FootprintRectItem::boundingRect() const {
     qreal y = m_model.data.value("y").toDouble();
     qreal w = m_model.data.value("width").toDouble();
     qreal h = m_model.data.value("height").toDouble();
-    qreal lw = m_model.data.value("lineWidth").toDouble(0.1);
-    return QRectF(x, y, w, h).adjusted(-lw, -lw, lw, lw);
+    qreal lw = std::abs(m_model.data.value("lineWidth").toDouble(0.1));
+    return QRectF(x, y, w, h).normalized().adjusted(-lw, -lw, lw, lw);
+}
+
+QPainterPath FootprintRectItem::shape() const {
+    qreal x = m_model.data.value("x").toDouble();
+    qreal y = m_model.data.value("y").toDouble();
+    qreal w = m_model.data.value("width").toDouble();
+    qreal h = m_model.data.value("height").toDouble();
+    bool filled = m_model.data.value("filled").toBool();
+    QPainterPath path;
+    path.addRect(QRectF(x, y, w, h).normalized());
+    if (filled) return path;
+    QPainterPathStroker stroker;
+    stroker.setWidth(std::max(0.2, std::abs(m_model.data.value("lineWidth").toDouble(0.1))));
+    return stroker.createStroke(path);
 }
 
 void FootprintRectItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -248,7 +263,7 @@ void FootprintRectItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*
     if (filled) painter->setBrush(color);
     else painter->setBrush(Qt::NoBrush);
 
-    painter->drawRect(QRectF(x, y, w, h));
+    painter->drawRect(QRectF(x, y, w, h).normalized());
     paintSelectionBorder(painter, option);
 }
 
@@ -256,9 +271,22 @@ void FootprintRectItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*
 QRectF FootprintCircleItem::boundingRect() const {
     qreal cx = m_model.data.value("cx").toDouble();
     qreal cy = m_model.data.value("cy").toDouble();
-    qreal r = m_model.data.value("radius").toDouble();
-    qreal lw = m_model.data.value("lineWidth").toDouble(0.1);
+    qreal r = std::abs(m_model.data.value("radius").toDouble());
+    qreal lw = std::abs(m_model.data.value("lineWidth").toDouble(0.1));
     return QRectF(cx - r, cy - r, r * 2, r * 2).adjusted(-lw, -lw, lw, lw);
+}
+
+QPainterPath FootprintCircleItem::shape() const {
+    qreal cx = m_model.data.value("cx").toDouble();
+    qreal cy = m_model.data.value("cy").toDouble();
+    qreal r = std::abs(m_model.data.value("radius").toDouble());
+    bool filled = m_model.data.value("filled").toBool();
+    QPainterPath path;
+    path.addEllipse(QPointF(cx, cy), r, r);
+    if (filled) return path;
+    QPainterPathStroker stroker;
+    stroker.setWidth(std::max(0.2, std::abs(m_model.data.value("lineWidth").toDouble(0.1))));
+    return stroker.createStroke(path);
 }
 
 void FootprintCircleItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -268,7 +296,7 @@ void FootprintCircleItem::paint(QPainter* painter, const QStyleOptionGraphicsIte
 
     qreal cx = m_model.data.value("cx").toDouble();
     qreal cy = m_model.data.value("cy").toDouble();
-    qreal r = m_model.data.value("radius").toDouble();
+    qreal r = std::abs(m_model.data.value("radius").toDouble());
     qreal lw = m_model.data.value("lineWidth").toDouble(0.1);
     bool filled = m_model.data.value("filled").toBool();
 
@@ -285,15 +313,15 @@ void FootprintCircleItem::paint(QPainter* painter, const QStyleOptionGraphicsIte
 QRectF FootprintArcItem::boundingRect() const {
     qreal cx = m_model.data.value("cx").toDouble();
     qreal cy = m_model.data.value("cy").toDouble();
-    qreal r = m_model.data.value("radius").toDouble();
-    qreal lw = m_model.data.value("width").toDouble(0.1);
+    qreal r = std::abs(m_model.data.value("radius").toDouble());
+    qreal lw = std::abs(m_model.data.value("width").toDouble(0.1));
     return QRectF(cx - r, cy - r, r * 2, r * 2).adjusted(-lw, -lw, lw, lw);
 }
 
 QPainterPath FootprintArcItem::shape() const {
     qreal cx = m_model.data.value("cx").toDouble();
     qreal cy = m_model.data.value("cy").toDouble();
-    qreal r = m_model.data.value("radius").toDouble();
+    qreal r = std::abs(m_model.data.value("radius").toDouble());
     qreal start = m_model.data.value("startAngle").toDouble();
     qreal span = m_model.data.value("spanAngle").toDouble();
     
@@ -301,7 +329,7 @@ QPainterPath FootprintArcItem::shape() const {
     path.arcMoveTo(cx - r, cy - r, r * 2, r * 2, start);
     path.arcTo(cx - r, cy - r, r * 2, r * 2, start, span);
     QPainterPathStroker stroker;
-    stroker.setWidth(std::max(0.2, m_model.data.value("width").toDouble(0.1)));
+    stroker.setWidth(std::max(0.2, std::abs(m_model.data.value("width").toDouble(0.1))));
     return stroker.createStroke(path);
 }
 
@@ -312,24 +340,48 @@ void FootprintArcItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* 
 
     qreal cx = m_model.data.value("cx").toDouble();
     qreal cy = m_model.data.value("cy").toDouble();
-    qreal r = m_model.data.value("radius").toDouble();
+    qreal r = std::abs(m_model.data.value("radius").toDouble());
     qreal start = m_model.data.value("startAngle").toDouble();
     qreal span = m_model.data.value("spanAngle").toDouble();
     qreal lw = m_model.data.value("width").toDouble(0.1);
 
     painter->setPen(QPen(getLayerColor(m_model.layer), lw, Qt::SolidLine, Qt::RoundCap));
-    painter->drawArc(QRectF(cx - r, cy - r, r * 2, r * 2), start * 16, span * 16);
+    painter->drawArc(QRectF(cx - r, cy - r, r * 2, r * 2), qRound(start * 16.0), qRound(span * 16.0));
     paintSelectionBorder(painter, option);
 }
 
 // --- Pad ---
+static QPolygonF buildTrapezoidPolygon(qreal x, qreal y, qreal w, qreal h, qreal deltaX) {
+    const qreal hw = w / 2.0;
+    const qreal hh = h / 2.0;
+    const qreal topHalf = std::max<qreal>(0.0, hw - deltaX / 2.0);
+    const qreal botHalf = std::max<qreal>(0.0, hw + deltaX / 2.0);
+    QPolygonF poly;
+    poly << QPointF(x - topHalf, y - hh)
+         << QPointF(x + topHalf, y - hh)
+         << QPointF(x + botHalf, y + hh)
+         << QPointF(x - botHalf, y + hh);
+    return poly;
+}
+
 QRectF FootprintPadItem::boundingRect() const {
-    qreal x = m_model.data.value("x").toDouble();
-    qreal y = m_model.data.value("y").toDouble();
-    qreal w = m_model.data.value("width").toDouble();
-    qreal h = m_model.data.value("height").toDouble();
-    QRectF rect(x - w/2, y - h/2, w, h);
-    QString shape = m_model.data.value("shape").toString();
+    const qreal x = m_model.data.value("x").toDouble();
+    const qreal y = m_model.data.value("y").toDouble();
+    const qreal rawW = std::abs(m_model.data.value("width").toDouble());
+    const qreal rawH = std::abs(m_model.data.value("height").toDouble());
+    const qreal drillX = std::abs(m_model.data.value("drill_size").toDouble());
+    const qreal drillY = std::abs(m_model.data.value("drill_size_y").toDouble());
+    const qreal rot = m_model.data.value("rotation").toDouble();
+    const QString shape = m_model.data.value("shape").toString();
+
+    qreal w = std::max(rawW, drillX);
+    qreal h = std::max(rawH, drillY > 0.0 ? drillY : drillX);
+    if (shape == "Trapezoid") {
+        const qreal deltaX = m_model.data.value("trapezoid_delta_x").toDouble();
+        w = std::max(w, rawW + std::abs(deltaX));
+    }
+
+    QRectF rect = QRectF(x - w / 2.0, y - h / 2.0, w, h).normalized();
     if (shape.toLower() == "custom" && m_model.data.contains("custom_primitives")) {
         QRectF primsRect = getCustomPrimitivesBoundingRect(m_model.data.value("custom_primitives").toArray());
         if (primsRect.isValid()) {
@@ -337,19 +389,39 @@ QRectF FootprintPadItem::boundingRect() const {
             rect = rect.united(primsRect);
         }
     }
+    if (!qFuzzyIsNull(rot)) {
+        QTransform t;
+        t.translate(x, y);
+        t.rotate(rot);
+        t.translate(-x, -y);
+        rect = t.mapRect(rect);
+    }
     return rect.adjusted(-0.1, -0.1, 0.1, 0.1);
 }
 
 QPainterPath FootprintPadItem::shape() const {
-    qreal x = m_model.data.value("x").toDouble();
-    qreal y = m_model.data.value("y").toDouble();
-    qreal w = m_model.data.value("width").toDouble();
-    qreal h = m_model.data.value("height").toDouble();
-    QString shape = m_model.data.value("shape").toString();
+    const qreal x = m_model.data.value("x").toDouble();
+    const qreal y = m_model.data.value("y").toDouble();
+    const qreal w = std::abs(m_model.data.value("width").toDouble());
+    const qreal h = std::abs(m_model.data.value("height").toDouble());
+    const qreal rot = m_model.data.value("rotation").toDouble();
+    const QString shape = m_model.data.value("shape").toString();
     
     QPainterPath path;
     if (shape == "Circle" || shape == "Round") {
-        path.addEllipse(QPointF(x, y), w/2, h/2);
+        path.addEllipse(QPointF(x, y), w / 2.0, h / 2.0);
+    } else if (shape == "Oblong") {
+        const qreal r = std::min(w, h) / 2.0;
+        path.addRoundedRect(QRectF(x - w / 2.0, y - h / 2.0, w, h).normalized(), r, r);
+    } else if (shape == "RoundedRect") {
+        const qreal maxR = std::min(w, h) / 2.0;
+        const qreal cr = m_model.data.value("corner_radius").toDouble(-1.0);
+        const qreal r = (cr >= 0.0) ? std::min(cr, maxR) : (std::min(w, h) * 0.25);
+        path.addRoundedRect(QRectF(x - w / 2.0, y - h / 2.0, w, h).normalized(), r, r);
+    } else if (shape == "Trapezoid") {
+        const qreal deltaX = m_model.data.value("trapezoid_delta_x").toDouble();
+        path.addPolygon(buildTrapezoidPolygon(x, y, w, h, deltaX));
+        path.closeSubpath();
     } else if (shape.toLower() == "custom" && m_model.data.contains("custom_primitives")) {
         for (const auto& val : m_model.data.value("custom_primitives").toArray()) {
             QJsonObject primObj = val.toObject();
@@ -360,9 +432,9 @@ QPainterPath FootprintPadItem::shape() const {
                 qreal y1 = data.value("y1").toDouble() + y;
                 qreal x2 = data.value("x2").toDouble() + x;
                 qreal y2 = data.value("y2").toDouble() + y;
-                qreal w = data.value("width").toDouble(0.15);
+                qreal lw = std::abs(data.value("width").toDouble(0.15));
                 QPainterPathStroker stroker;
-                stroker.setWidth(w);
+                stroker.setWidth(lw);
                 stroker.setCapStyle(Qt::RoundCap);
                 stroker.setJoinStyle(Qt::RoundJoin);
                 QPainterPath lp;
@@ -374,17 +446,17 @@ QPainterPath FootprintPadItem::shape() const {
                 qreal ry = data.value("y").toDouble() + y;
                 qreal rw = data.value("width").toDouble();
                 qreal rh = data.value("height").toDouble();
-                path.addRect(rx, ry, rw, rh);
+                path.addRect(QRectF(rx, ry, rw, rh).normalized());
             } else if (type == "circle") {
                 qreal cx = data.value("cx").toDouble() + x;
                 qreal cy = data.value("cy").toDouble() + y;
-                qreal r = data.value("radius").toDouble();
+                qreal r = std::abs(data.value("radius").toDouble());
                 path.addEllipse(QPointF(cx, cy), r, r);
             } else if (type == "arc") {
                 qreal cx = data.value("cx").toDouble() + x;
                 qreal cy = data.value("cy").toDouble() + y;
-                qreal r = data.value("radius").toDouble();
-                qreal lw = data.value("lineWidth").toDouble(0.15);
+                qreal r = std::abs(data.value("radius").toDouble());
+                qreal lw = std::abs(data.value("lineWidth").toDouble(0.15));
                 QPainterPathStroker stroker;
                 stroker.setWidth(lw);
                 QPainterPath ap;
@@ -403,7 +475,15 @@ QPainterPath FootprintPadItem::shape() const {
             }
         }
     } else {
-        path.addRect(x - w/2, y - h/2, w, h);
+        path.addRect(QRectF(x - w / 2.0, y - h / 2.0, w, h).normalized());
+    }
+
+    if (!qFuzzyIsNull(rot)) {
+        QTransform t;
+        t.translate(x, y);
+        t.rotate(rot);
+        t.translate(-x, -y);
+        path = t.map(path);
     }
     return path;
 }
@@ -413,52 +493,125 @@ void FootprintPadItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* 
     QStyleOptionGraphicsItem opt = *option;
     prepareOption(&opt);
 
-    qreal x = m_model.data.value("x").toDouble();
-    qreal y = m_model.data.value("y").toDouble();
-    qreal w = m_model.data.value("width").toDouble();
-    qreal h = m_model.data.value("height").toDouble();
-    QString shape = m_model.data.value("shape").toString();
-    QString num = m_model.data.value("number").toString();
-    const bool isThroughHole = m_model.data.value("drill_size").toDouble() > 0.001;
+    const qreal x = m_model.data.value("x").toDouble();
+    const qreal y = m_model.data.value("y").toDouble();
+    const qreal w = std::abs(m_model.data.value("width").toDouble());
+    const qreal h = std::abs(m_model.data.value("height").toDouble());
+    const qreal rot = m_model.data.value("rotation").toDouble();
+    const QString shape = m_model.data.value("shape").toString();
+    const QString num = m_model.data.value("number").toString();
+    const qreal drillX = std::abs(m_model.data.value("drill_size").toDouble());
+    const qreal drillY = std::abs(m_model.data.value("drill_size_y").toDouble());
+    const bool isThroughHole = drillX > 0.001 || drillY > 0.001;
     const QColor color = isThroughHole && ThemeManager::theme()
         ? ThemeManager::theme()->multiLayer()
         : getLayerColor(m_model.layer);
+
+    painter->save();
+    if (!qFuzzyIsNull(rot)) {
+        painter->translate(x, y);
+        painter->rotate(rot);
+        painter->translate(-x, -y);
+    }
+
     painter->setPen(QPen(color.darker(150), 0));
     painter->setBrush(color);
 
+    const QRectF padRect = QRectF(x - w / 2.0, y - h / 2.0, w, h).normalized();
     if (shape == "Circle" || shape == "Round") {
-        painter->drawEllipse(QPointF(x, y), w/2, h/2);
+        painter->drawEllipse(QPointF(x, y), w / 2.0, h / 2.0);
     } else if (shape == "Oblong") {
-        qreal r = std::min(w, h) / 2.0;
-        painter->drawRoundedRect(QRectF(x - w/2, y - h/2, w, h), r, r);
+        const qreal r = std::min(w, h) / 2.0;
+        painter->drawRoundedRect(padRect, r, r);
     } else if (shape == "RoundedRect") {
-        qreal r = std::min(w, h) * 0.25;
-        painter->drawRoundedRect(QRectF(x - w/2, y - h/2, w, h), r, r);
+        const qreal maxR = std::min(w, h) / 2.0;
+        const qreal cr = m_model.data.value("corner_radius").toDouble(-1.0);
+        const qreal r = (cr >= 0.0) ? std::min(cr, maxR) : (std::min(w, h) * 0.25);
+        painter->drawRoundedRect(padRect, r, r);
+    } else if (shape == "Trapezoid") {
+        const qreal deltaX = m_model.data.value("trapezoid_delta_x").toDouble();
+        painter->drawPolygon(buildTrapezoidPolygon(x, y, w, h, deltaX));
     } else if (shape.toLower() == "custom" && m_model.data.contains("custom_primitives")) {
         painter->save();
         painter->translate(x, y);
         drawCustomPadPrimitives(painter, m_model.data.value("custom_primitives").toArray(), color);
         painter->restore();
     } else {
-        painter->drawRect(QRectF(x - w/2, y - h/2, w, h));
+        painter->drawRect(padRect);
     }
 
     if (isThroughHole) {
         painter->setPen(Qt::NoPen);
         painter->setBrush(QColor(30, 30, 30));
-        const qreal drill = m_model.data.value("drill_size").toDouble();
-        painter->drawEllipse(QPointF(x, y), drill / 2.0, drill / 2.0);
+        if (drillY > 0.001 && !qFuzzyCompare(drillX, drillY)) {
+            const qreal rx = drillX / 2.0;
+            const qreal ry = drillY / 2.0;
+            const qreal r = std::min(rx, ry);
+            painter->drawRoundedRect(QRectF(x - rx, y - ry, drillX, drillY), r, r);
+        } else {
+            const qreal d = drillX > 0.001 ? drillX : drillY;
+            painter->drawEllipse(QPointF(x, y), d / 2.0, d / 2.0);
+        }
+    }
+
+    painter->restore();
+
+    // Draw pad number label centered inside pad with legible contrast
+    if (!num.isEmpty()) {
+        QTransform trans = painter->transform();
+        const qreal viewScale = QLineF(trans.map(QPointF(0, 0)), trans.map(QPointF(1, 0))).length();
+        const qreal minDim = std::min(w, h);
+        if (minDim * viewScale >= 12.0) {
+            painter->save();
+            const QColor labelColor = (isThroughHole || color.lightness() < 128)
+                ? QColor(245, 248, 255)
+                : QColor(15, 23, 42);
+            painter->setPen(labelColor);
+            painter->translate(x, y);
+            const qreal inv = (viewScale > 1e-4) ? (1.0 / viewScale) : 1.0;
+            painter->scale(inv, inv);
+            const qreal pxSize = std::clamp(minDim * viewScale * 0.42, 7.0, 14.0);
+            QFont labelFont("Sans-Serif");
+            labelFont.setPixelSize(qRound(pxSize));
+            labelFont.setBold(true);
+            painter->setFont(labelFont);
+            const QRectF textBox(-w * viewScale * 0.5, -h * viewScale * 0.5,
+                                 w * viewScale, h * viewScale);
+            painter->drawText(textBox, Qt::AlignCenter, num);
+            painter->restore();
+        }
     }
 
     paintSelectionBorder(painter, option);
 }
 
 // --- Text ---
+static QFont buildFootprintTextFont(qreal h) {
+    QFont font("Sans-Serif");
+    font.setPointSizeF(qMax(6.0, std::abs(h) * 3.0));
+    return font;
+}
+
 QRectF FootprintTextItem::boundingRect() const {
-    qreal x = m_model.data.value("x").toDouble();
-    qreal y = m_model.data.value("y").toDouble();
-    qreal h = m_model.data.value("height").toDouble(1.0);
-    return QRectF(x, y, h * 5, h); // Approx
+    const qreal x = m_model.data.value("x").toDouble();
+    const qreal y = m_model.data.value("y").toDouble();
+    const qreal h = std::abs(m_model.data.value("height").toDouble(1.0));
+    const qreal rot = m_model.data.value("rotation").toDouble();
+    const QString text = m_model.data.value("text").toString();
+
+    const QFontMetricsF fm(buildFootprintTextFont(h));
+    QRectF r = fm.boundingRect(text).translated(x, y + h);
+    if (r.isEmpty()) {
+        r = QRectF(x, y, h, h);
+    }
+    if (!qFuzzyIsNull(rot)) {
+        QTransform t;
+        t.translate(x, y);
+        t.rotate(rot);
+        t.translate(-x, -y);
+        r = t.mapRect(r);
+    }
+    return r.adjusted(-0.2, -0.2, 0.2, 0.2);
 }
 
 void FootprintTextItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -466,10 +619,11 @@ void FootprintTextItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*
     QStyleOptionGraphicsItem opt = *option;
     prepareOption(&opt);
 
-    qreal x = m_model.data.value("x").toDouble();
-    qreal y = m_model.data.value("y").toDouble();
-    qreal h = m_model.data.value("height").toDouble(1.0);
-    QString text = m_model.data.value("text").toString();
+    const qreal x = m_model.data.value("x").toDouble();
+    const qreal y = m_model.data.value("y").toDouble();
+    const qreal h = std::abs(m_model.data.value("height").toDouble(1.0));
+    const qreal rot = m_model.data.value("rotation").toDouble();
+    const QString text = m_model.data.value("text").toString();
 
     painter->setPen(getLayerColor(m_model.layer));
     
@@ -477,10 +631,15 @@ void FootprintTextItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*
     QTransform trans = painter->transform();
     qreal viewScale = QLineF(trans.map(QPointF(0,0)), trans.map(QPointF(1,0))).length();
     if (h * viewScale >= 10.0) {
-        QFont font("Sans-Serif");
-        font.setPointSizeF(qMax(6.0, h * 3.0));
-        painter->setFont(font);
+        painter->save();
+        if (!qFuzzyIsNull(rot)) {
+            painter->translate(x, y);
+            painter->rotate(rot);
+            painter->translate(-x, -y);
+        }
+        painter->setFont(buildFootprintTextFont(h));
         painter->drawText(QPointF(x, y + h), text);
+        painter->restore();
     }
 
     paintSelectionBorder(painter, option);

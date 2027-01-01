@@ -75,8 +75,15 @@ void GerberParser::parseContent(const QString& content, GerberLayer* layer) {
                 else m_state.currentPolarity = GerberPrimitive::Dark;
             } else if (extended.startsWith("FSLAX") || extended.startsWith("FSTAX")) {
                 m_state.suppressTrailingZeros = extended.startsWith("FSTAX");
-                m_state.formatInt = extended.mid(5, 1).toInt();
-                m_state.formatDec = extended.mid(6, 1).toInt();
+                static const QRegularExpression fsRe("^FS[LT]AX(\\d)(\\d)Y(\\d)(\\d)");
+                const QRegularExpressionMatch fsMatch = fsRe.match(extended);
+                if (fsMatch.hasMatch()) {
+                    m_state.formatInt = fsMatch.captured(1).toInt();
+                    m_state.formatDec = fsMatch.captured(2).toInt();
+                } else {
+                    m_state.formatInt = extended.mid(5, 1).toInt();
+                    m_state.formatDec = extended.mid(6, 1).toInt();
+                }
             } else if (extended.startsWith("AD")) {
                 static const QRegularExpression re("ADD(\\d+)([A-Za-z_][A-Za-z0-9_]*)(?:,([\\d\\.X+-]+))?");
                 QRegularExpressionMatch match = re.match(extended);
@@ -168,17 +175,18 @@ void GerberParser::parseLine(const QString& line, GerberLayer* layer) {
             return;
         }
 
-        // Coordinates: X...Y... (supports both explicit decimal and integer LZ/TZ coordinates)
+        // Coordinates: X...Y... (supports explicit decimal, integer LZ/TZ, and modal single-axis hits)
         if (line.startsWith("X") || line.startsWith("Y")) {
-            static const QRegularExpression re("X([+-]?[\\d\\.]+)Y([+-]?[\\d\\.]+)");
+            static const QRegularExpression re("^(?:X([+-]?[\\d\\.]+))?(?:Y([+-]?[\\d\\.]+))?$");
             QRegularExpressionMatch match = re.match(line);
-            if (match.hasMatch()) {
+            if (match.hasMatch() && (!match.captured(1).isEmpty() || !match.captured(2).isEmpty())) {
                 auto parseExcellonCoord = [&](const QString& tok) -> double {
                     if (tok.contains('.')) return tok.toDouble() * m_state.unitFactor;
                     return parseCoordinate(tok) * m_state.unitFactor;
                 };
-                double x = parseExcellonCoord(match.captured(1));
-                double y = parseExcellonCoord(match.captured(2));
+                double x = match.captured(1).isEmpty() ? m_state.currentPos.x() : parseExcellonCoord(match.captured(1));
+                double y = match.captured(2).isEmpty() ? m_state.currentPos.y() : parseExcellonCoord(match.captured(2));
+                m_state.currentPos = QPointF(x, y);
 
                 GerberPrimitive prim;
                 prim.type = GerberPrimitive::Flash;
@@ -214,10 +222,23 @@ void GerberParser::parseLine(const QString& line, GerberLayer* layer) {
         return;
     }
 
-    if (line.startsWith("D") && line.length() > 2) {
+    if (line.startsWith("D") && line.length() >= 2) {
         int d = line.mid(1).toInt();
-        if (d >= 10) m_state.currentAperture = d;
-        return;
+        if (d >= 10) {
+            m_state.currentAperture = d;
+            return;
+        } else if (d == 1 || d == 2 || d == 3) {
+            m_state.lastDCode = d;
+            if (d == 3) {
+                GerberPrimitive prim;
+                prim.type = GerberPrimitive::Flash;
+                prim.polarity = m_state.currentPolarity;
+                prim.apertureId = m_state.currentAperture;
+                prim.center = m_state.currentPos;
+                layer->addPrimitive(prim);
+            }
+            return;
+        }
     }
 
     if (line == "G74") { m_state.multiQuadrant = false; return; }

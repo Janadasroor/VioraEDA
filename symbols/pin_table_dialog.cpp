@@ -10,6 +10,7 @@
 #include <QHeaderView>
 #include <QFileDialog>
 #include <QFile>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QMessageBox>
 #include <QSet>
@@ -29,7 +30,10 @@ PinTableDialog::PinTableDialog(const QList<SymbolPrimitive>& pins, QWidget* pare
         m_table->setItem(i, 0, new QTableWidgetItem(QString::number(i)));
         m_table->item(i, 0)->setFlags(m_table->item(i, 0)->flags() & ~Qt::ItemIsEditable);
         m_table->setItem(i, 1, new QTableWidgetItem(p.data.value("name").toString()));
-        m_table->setItem(i, 2, new QTableWidgetItem(QString::number(p.data.value("number").toInt())));
+        const QString numStr = p.data.value("number").toString().trimmed().isEmpty()
+            ? p.data.value("num").toString().trimmed()
+            : p.data.value("number").toString().trimmed();
+        m_table->setItem(i, 2, new QTableWidgetItem(numStr.isEmpty() ? QString::number(p.data.value("number").toInt()) : numStr));
         m_table->setItem(i, 3, new QTableWidgetItem(p.data.value("orientation").toString("Right")));
         m_table->setItem(i, 4, new QTableWidgetItem(p.data.value("electricalType").toString("Passive")));
         m_table->setItem(i, 5, new QTableWidgetItem(QString::number(p.data.value("swapGroup").toInt(0))));
@@ -101,24 +105,89 @@ void PinTableDialog::validate() {
     }
 }
 
+namespace {
+
+QStringList parseDelimitedLine(const QString& line, QChar delim) {
+    QStringList fields;
+    QString current;
+    bool inQuotes = false;
+    for (int i = 0; i < line.size(); ++i) {
+        const QChar ch = line[i];
+        if (inQuotes) {
+            if (ch == '"') {
+                if (i + 1 < line.size() && line[i + 1] == '"') {
+                    current.append('"');
+                    ++i;
+                } else {
+                    inQuotes = false;
+                }
+            } else {
+                current.append(ch);
+            }
+        } else if (ch == '"' && current.isEmpty()) {
+            inQuotes = true;
+        } else if (ch == delim) {
+            fields.append(current);
+            current.clear();
+        } else {
+            current.append(ch);
+        }
+    }
+    fields.append(current);
+    return fields;
+}
+
+QString quoteCsvField(const QString& field) {
+    if (field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r')) {
+        QString escaped = field;
+        escaped.replace('"', "\"\"");
+        return '"' + escaped + '"';
+    }
+    return field;
+}
+
+bool isCsvHeaderRow(const QStringList& fields) {
+    if (fields.isEmpty()) return false;
+    const QString c0 = fields.value(0).trimmed().toLower();
+    const QString c1 = fields.value(1).trimmed().toLower();
+    if (c0 == "number" || c0 == "pin" || c0 == "#") return true;
+    if (c0 == "name" && (c1 == "number" || c1 == "pin" || c1 == "pin number" || c1 == "#")) return true;
+    return false;
+}
+
+} // namespace
+
 void PinTableDialog::onImportCSV() {
     QString path = QFileDialog::getOpenFileName(this, "Import Pins", "", "CSV Files (*.csv);;TSV Files (*.tsv);;All Files (*.*)");
     if (path.isEmpty()) return;
 
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return;
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, "Import Pins", QString("Failed to open file for reading:\n%1\n%2").arg(path, file.errorString()));
+        return;
+    }
 
     QTextStream in(&file);
     QStringList lines;
-    while (!in.atEnd()) lines.append(in.readLine());
+    while (!in.atEnd()) {
+        const QString line = in.readLine();
+        if (!line.trimmed().isEmpty()) lines.append(line);
+    }
 
     if (lines.isEmpty()) return;
 
-    // Expecting CSV format: Name, Number, Type, Orientation, ...
+    const QChar delim = path.endsWith(".tsv", Qt::CaseInsensitive) ? QLatin1Char('\t') : QLatin1Char(',');
+    int startRow = 0;
+    const QStringList firstFields = parseDelimitedLine(lines.first(), delim);
+    if (isCsvHeaderRow(firstFields)) {
+        startRow = 1;
+    }
+
+    // Expecting CSV format: Name, Number, Orientation, Type, SwapGrp, JumperGrp, Vis, Stacked, Alternates
     m_table->blockSignals(true);
     m_table->setRowCount(0);
-    for (const QString& line : lines) {
-        QStringList fields = line.split(path.endsWith(".tsv") ? '\t' : ',');
+    for (int i = startRow; i < lines.size(); ++i) {
+        const QStringList fields = parseDelimitedLine(lines[i], delim);
         if (fields.size() < 2) continue;
 
         int r = m_table->rowCount();
@@ -147,21 +216,34 @@ void PinTableDialog::onExportCSV() {
     QString path = QFileDialog::getSaveFileName(this, "Export Pins", "", "CSV Files (*.csv)");
     if (path.isEmpty()) return;
 
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, "Export Pins", QString("Failed to open file for writing:\n%1\n%2").arg(path, file.errorString()));
+        return;
+    }
 
     QTextStream out(&file);
+    out << "Name,Number,Orientation,Type,SwapGrp,JumperGrp,Vis,Stacked,Alternates\n";
     for (int i = 0; i < m_table->rowCount(); ++i) {
         QStringList row;
         for (int j = 1; j < m_table->columnCount(); ++j) {
             if (auto* it = m_table->item(i, j)) {
                 if (j == 7) row.append(it->checkState() == Qt::Checked ? "true" : "false");
-                else row.append(it->text());
+                else row.append(quoteCsvField(it->text()));
             } else {
                 row.append("");
             }
         }
         out << row.join(",") << "\n";
+    }
+    out.flush();
+    if (out.status() == QTextStream::Ok) {
+        if (!file.commit()) {
+            QMessageBox::warning(this, "Export Pins", QString("Failed to commit exported file:\n%1\n%2").arg(path, file.errorString()));
+        }
+    } else {
+        file.cancelWriting();
+        QMessageBox::warning(this, "Export Pins", QString("Failed while writing exported file:\n%1").arg(path));
     }
 }
 
@@ -174,7 +256,7 @@ QList<QMap<QString, QVariant>> PinTableDialog::results() const {
     for (int i = 0; i < m_table->rowCount(); ++i) {
         QMap<QString, QVariant> m;
         m["name"] = cellText(i, 1);
-        m["number"] = cellText(i, 2).toInt();
+        m["number"] = cellText(i, 2).trimmed();
         m["orientation"] = cellText(i, 3);
         m["electricalType"] = cellText(i, 4);
         m["swapGroup"] = cellText(i, 5).toInt();

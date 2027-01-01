@@ -14,33 +14,37 @@ namespace Analysis {
 
 FftResult FftAnalyzer::compute(const std::vector<double>& time, const std::vector<double>& values) {
     FftResult res;
-    if (time.size() < 2) return res;
+    if (time.size() < 2 || values.size() != time.size()) return res;
 
     double t_total = time.back() - time.front();
-    if (t_total <= 0) return res;
+    if (t_total <= 0.0 || !std::isfinite(t_total)) return res;
 
     // Use a power of 2 for Radix-2 FFT
     size_t n = 1;
     while (n < time.size()) n <<= 1;
     if (n < 1024) n = 1024; // Minimum resolution
     
-    double dt = t_total / (time.size() - 1);
+    // Resampled uniform grid has n samples spanning t_total
+    double dt = t_total / static_cast<double>(n - 1);
     double fs = 1.0 / dt;
 
     // Resample to uniform grid for FFT
     std::vector<double> interp_values(n, 0.0);
     for (size_t i = 0; i < n; ++i) {
-        double ti = time.front() + (double)i * t_total / (n - 1);
+        double ti = time.front() + static_cast<double>(i) * dt;
         auto it = std::lower_bound(time.begin(), time.end(), ti);
         if (it == time.begin()) {
             interp_values[i] = values.front();
         } else if (it == time.end()) {
             interp_values[i] = values.back();
         } else {
-            size_t idx = std::distance(time.begin(), it);
+            size_t idx = static_cast<size_t>(std::distance(time.begin(), it));
             double t1 = time[idx - 1], t2 = time[idx];
             double v1 = values[idx - 1], v2 = values[idx];
-            interp_values[i] = v1 + (v2 - v1) * (ti - t1) / (t2 - t1);
+            double denom = t2 - t1;
+            interp_values[i] = (std::abs(denom) > 0.0)
+                ? (v1 + (v2 - v1) * (ti - t1) / denom)
+                : v1;
         }
     }
 

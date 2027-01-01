@@ -359,7 +359,7 @@ void ProjectExplorerWidget::setupUi() {
     m_searchBox->setClearButtonEnabled(true);
     
     // Add search icon to line edit
-    QAction* searchAction = new QAction(QIcon(":/icons/tool_select.svg"), "", m_searchBox);
+    QAction* searchAction = new QAction(QIcon(":/icons/tool_search.svg"), "", m_searchBox);
     m_searchBox->addAction(searchAction, QLineEdit::LeadingPosition);
     
     searchLayout->addWidget(m_searchBox);
@@ -394,7 +394,7 @@ void ProjectExplorerWidget::setupUi() {
 void ProjectExplorerWidget::onRefreshRequested() {
     if (!m_rootPath.isEmpty()) {
         m_model->setRootPath("");
-        m_model->setRootPath(QFileInfo(m_rootPath).absolutePath());
+        m_model->setRootPath(m_rootPath);
     }
 }
 
@@ -564,9 +564,8 @@ void ProjectExplorerWidget::onContextMenuRequested(const QPoint& pos) {
                     const QString projectDir = QFileInfo(path).absolutePath();
                     const QString baseName = QFileInfo(path).completeBaseName();
                     const QString outPath = projectDir + "/" + baseName + ".cir";
-
-                    // Remove stale output so we can detect fresh creation
-                    QFile::remove(outPath);
+                    const QString tmpOutPath = outPath + ".tmp";
+                    QFile::remove(tmpOutPath);
 
 #ifdef Q_OS_WIN
                     QString cliPath = QCoreApplication::applicationDirPath() + "/viora.exe";
@@ -583,13 +582,29 @@ void ProjectExplorerWidget::onContextMenuRequested(const QPoint& pos) {
 
                     QProcess proc;
                     proc.setWorkingDirectory(projectDir);
-                    proc.start(cliPath, {"schematic-netlist", path, "--out", outPath});
+                    proc.start(cliPath, {"schematic-netlist", path, "--out", tmpOutPath});
                     proc.waitForFinished(30000);
 
-                    if (QFile::exists(outPath) && QFileInfo(outPath).size() > 0) {
-                        QMessageBox::information(this, "Extract Netlist",
-                            "Netlist saved to:\n" + outPath);
+                    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0 &&
+                        QFile::exists(tmpOutPath) && QFileInfo(tmpOutPath).size() > 0) {
+                        const QString backupPath = outPath + ".bak";
+                        bool hadExisting = QFile::exists(outPath);
+                        if (hadExisting) {
+                            QFile::remove(backupPath);
+                            QFile::rename(outPath, backupPath);
+                        }
+                        if (QFile::rename(tmpOutPath, outPath)) {
+                            if (hadExisting) QFile::remove(backupPath);
+                            QMessageBox::information(this, "Extract Netlist",
+                                "Netlist saved to:\n" + outPath);
+                        } else {
+                            if (hadExisting) QFile::rename(backupPath, outPath);
+                            QFile::remove(tmpOutPath);
+                            QMessageBox::warning(this, "Extract Netlist",
+                                "Failed to replace existing netlist:\n" + outPath);
+                        }
                     } else {
+                        QFile::remove(tmpOutPath);
                         QString err = QString::fromUtf8(proc.readAllStandardError());
                         QMessageBox::warning(this, "Extract Netlist",
                             "Failed to extract netlist.\n" + err);
@@ -634,8 +649,12 @@ void ProjectExplorerWidget::onContextMenuRequested(const QPoint& pos) {
         connect(renameAct, &QAction::triggered, this, [this, path, info]() {
             const QString currentName = info.fileName();
             bool ok = false;
-            QString newName = QInputDialog::getText(this, "Rename", "New name:", QLineEdit::Normal, currentName, &ok);
+            QString newName = QInputDialog::getText(this, "Rename", "New name:", QLineEdit::Normal, currentName, &ok).trimmed();
             if (!ok || newName.isEmpty() || newName == currentName) return;
+            if (newName == "." || newName == ".." || newName.contains('/') || newName.contains('\\') || newName.contains("..")) {
+                QMessageBox::warning(this, "Rename Failed", "Invalid name: must not contain path separators or '..'.");
+                return;
+            }
 
             const QString newPath = info.absoluteDir().absoluteFilePath(newName);
             if (QFileInfo::exists(newPath)) {
@@ -698,8 +717,12 @@ void ProjectExplorerWidget::onContextMenuRequested(const QPoint& pos) {
 void ProjectExplorerWidget::createNewFile(const QString& dirPath, const QString& extension) {
     bool ok;
     QString defaultName = "untitled." + extension;
-    QString fileName = QInputDialog::getText(this, "New File", "File Name:", QLineEdit::Normal, defaultName, &ok);
+    QString fileName = QInputDialog::getText(this, "New File", "File Name:", QLineEdit::Normal, defaultName, &ok).trimmed();
     if (!ok || fileName.isEmpty()) return;
+    if (fileName == "." || fileName == ".." || fileName.contains('/') || fileName.contains('\\') || fileName.contains("..")) {
+        QMessageBox::warning(this, "Error", "Invalid file name: must not contain path separators or '..'.");
+        return;
+    }
 
     if (!fileName.contains('.')) fileName += "." + extension;
 
@@ -727,8 +750,12 @@ void ProjectExplorerWidget::createNewFile(const QString& dirPath, const QString&
 
 void ProjectExplorerWidget::createNewFolder(const QString& dirPath) {
     bool ok;
-    QString folderName = QInputDialog::getText(this, "New Folder", "Folder Name:", QLineEdit::Normal, "new_folder", &ok);
+    QString folderName = QInputDialog::getText(this, "New Folder", "Folder Name:", QLineEdit::Normal, "new_folder", &ok).trimmed();
     if (!ok || folderName.isEmpty()) return;
+    if (folderName == "." || folderName == ".." || folderName.contains('/') || folderName.contains('\\') || folderName.contains("..")) {
+        QMessageBox::warning(this, "Error", "Invalid folder name: must not contain path separators or '..'.");
+        return;
+    }
 
     QString fullPath = dirPath + "/" + folderName;
     if (QDir(fullPath).exists()) {
@@ -859,26 +886,29 @@ void ProjectExplorerWidget::applyTheme() {
     QString altRow = (theme->type() == PCBTheme::Light) ? "#eef2f7" : "#202025";
     QString selectionBg = (theme->type() == PCBTheme::Light) ? "#cfe2ff" : "#1f2a44";
 
-    // Generate SVGs for branch arrows and save them to temp files to bypass Qt's stylesheet URI parser bugs
-    QString tempPath = QDir::tempPath();
-    QString rightPath = tempPath + "/viospice_tree_right.svg";
-    QString downPath = tempPath + "/viospice_tree_down.svg";
+    // Generate SVGs for branch arrows inside a per-instance QTemporaryDir to bypass Qt's stylesheet URI parser bugs
+    QString rightPath;
+    QString downPath;
+    if (m_tempDir.isValid()) {
+        rightPath = m_tempDir.filePath("tree_right.svg");
+        downPath = m_tempDir.filePath("tree_down.svg");
 
-    QString rightSvg = QString("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='9 18 15 12 9 6'/></svg>").arg(fg);
-    QString downSvg = QString("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>").arg(fg);
-    
-    QFile rightFile(rightPath);
-    if (rightFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QTextStream out(&rightFile);
-        out << rightSvg;
-        rightFile.close();
-    }
-    
-    QFile downFile(downPath);
-    if (downFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QTextStream out(&downFile);
-        out << downSvg;
-        downFile.close();
+        QString rightSvg = QString("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='9 18 15 12 9 6'/></svg>").arg(fg);
+        QString downSvg = QString("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>").arg(fg);
+        
+        QFile rightFile(rightPath);
+        if (rightFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QTextStream out(&rightFile);
+            out << rightSvg;
+            rightFile.close();
+        }
+        
+        QFile downFile(downPath);
+        if (downFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QTextStream out(&downFile);
+            out << downSvg;
+            downFile.close();
+        }
     }
 
     setStyleSheet(QString(

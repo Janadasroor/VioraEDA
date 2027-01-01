@@ -47,9 +47,9 @@ QString IdealSwitchSynthesizer::synthesizeNetlist(const QString& subcktName,
     // We'll implement a Half-Bridge style similar to the MOS buffer
     stream << "* 3. Behavioral Output Stage (Smoothed Resistors)\n";
     // Upper Switch (High side) - Active when V(gate) is HIGH
-    stream << "B_sw_high vdd_node out V=I(B_sw_high) * ( (" << roff << ") - ((" << roff << ")-(" << ron << ")) * V(gate_node) )\n";
+    stream << "B_sw_high vdd_node out I=(V(vdd_node)-V(out)) / ( (" << roff << ") - ((" << roff << ")-(" << ron << ")) * V(gate_node) )\n";
     // Lower Switch (Low side) - Active when V(gate) is LOW
-    stream << "B_sw_low out gnd_node V=I(B_sw_low) * ( (" << ron << ") + ((" << roff << ")-(" << ron << ")) * V(gate_node) )\n\n";
+    stream << "B_sw_low out gnd_node I=(V(out)-V(gnd_node)) / ( (" << ron << ") + ((" << roff << ")-(" << ron << ")) * V(gate_node) )\n\n";
 
     stream << ".ends " << subcktName << "\n";
     

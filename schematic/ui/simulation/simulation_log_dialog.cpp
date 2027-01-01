@@ -11,7 +11,7 @@
 
 SimulationLogDialog::SimulationLogDialog(const QString& logText, QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle("Ngspice Detailed Simulation Log");
+    setWindowTitle("Simulation Log");
     resize(800, 600);
 
     QVBoxLayout* layout = new QVBoxLayout(this);

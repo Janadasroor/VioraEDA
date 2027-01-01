@@ -16,7 +16,7 @@ class FootprintEditorView : public QGraphicsView {
 public:
     explicit FootprintEditorView(QWidget* parent = nullptr);
     
-    void setCurrentTool(int tool) { m_currentTool = tool; }
+    void setCurrentTool(int tool);
     int currentTool() const { return m_currentTool; }
     
     QPointF snapToGrid(QPointF pos) const;

@@ -46,7 +46,7 @@ void SchematicBusTool::activate(SchematicView* view) {
 }
 
 void SchematicBusTool::deactivate() {
-    finishBus();
+    reset();
     SchematicTool::deactivate();
 }
 

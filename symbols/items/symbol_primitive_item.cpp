@@ -18,8 +18,7 @@ namespace {
 
 int normalizeArcAngle16(int angle) {
     // Accept legacy degrees or modern Qt 1/16 degree units.
-    // Use < 360 to avoid ambiguity: 360 in 1/16 units (22.5°) must not be doubled.
-    return (qAbs(angle) < 360) ? angle * 16 : angle;
+    return (qAbs(angle) <= 360) ? angle * 16 : angle;
 }
 
 int readArcAngle16(const QJsonObject& data, const char* primaryKey, const char* aliasKey, int defaultValue16) {
@@ -111,7 +110,7 @@ SymbolRectItem::SymbolRectItem(const Model::SymbolPrimitive& model, QGraphicsIte
 QRectF SymbolRectItem::boundingRect() const {
     const qreal w = m_model.data.contains("width") ? m_model.data.value("width").toDouble() : m_model.data.value("w").toDouble();
     const qreal h = m_model.data.contains("height") ? m_model.data.value("height").toDouble() : m_model.data.value("h").toDouble();
-    return QRectF(m_model.data.value("x").toDouble(), m_model.data.value("y").toDouble(), w, h).adjusted(-2, -2, 2, 2);
+    return QRectF(m_model.data.value("x").toDouble(), m_model.data.value("y").toDouble(), w, h).normalized().adjusted(-2, -2, 2, 2);
 }
 
 void SymbolRectItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -195,7 +194,7 @@ QRectF SymbolArcItem::boundingRect() const {
     const qreal y = m_model.data.value("y").toDouble();
     const qreal w = m_model.data.contains("width") ? m_model.data.value("width").toDouble() : m_model.data.value("w").toDouble();
     const qreal h = m_model.data.contains("height") ? m_model.data.value("height").toDouble() : m_model.data.value("h").toDouble();
-    return QRectF(x, y, w, h).adjusted(-2, -2, 2, 2);
+    return QRectF(x, y, w, h).normalized().adjusted(-2, -2, 2, 2);
 }
 
 QPainterPath SymbolArcItem::shape() const {
@@ -207,7 +206,7 @@ QPainterPath SymbolArcItem::shape() const {
     const int span = readArcAngle16(m_model.data, "spanAngle", "span", 180 * 16);
 
     QPainterPath path;
-    QRectF rect(x, y, w, h);
+    QRectF rect = QRectF(x, y, w, h).normalized();
     path.arcMoveTo(rect, sa / 16.0);
     path.arcTo(rect, sa / 16.0, span / 16.0);
     
@@ -321,8 +320,30 @@ QRectF SymbolTextItem::boundingRect() const {
     
     const qreal anchorX = m_model.data.value("x").toDouble();
     const qreal anchorY = m_model.data.value("y").toDouble();
-    
-    return r.translated(anchorX, anchorY);
+
+    qreal dx = 0.0;
+    const QString hAlign = m_model.data.value("hAlign").toString("left").toLower();
+    const QString vAlign = m_model.data.value("vAlign").toString("baseline").toLower();
+
+    if (hAlign == "center") dx = -(r.left() + r.width() * 0.5);
+    else if (hAlign == "right") dx = -r.right();
+    else dx = -r.left();
+
+    qreal py = anchorY;
+    if (vAlign == "center") py = anchorY - (r.top() + r.height() * 0.5);
+    else if (vAlign == "top") py = anchorY - r.top();
+    else if (vAlign == "bottom") py = anchorY - r.bottom();
+
+    QRectF localRect = r.translated(anchorX + dx, py);
+    const qreal rotDeg = m_model.data.value("rotation").toDouble(0.0);
+    if (!qFuzzyIsNull(rotDeg)) {
+        QTransform t;
+        t.translate(anchorX, anchorY);
+        t.rotate(-rotDeg);
+        t.translate(-anchorX, -anchorY);
+        localRect = t.mapRect(localRect);
+    }
+    return localRect;
 }
 
 void SymbolTextItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {
@@ -439,13 +460,19 @@ QPainterPath SymbolPinItem::shape() const {
     const qreal y = m_model.data.value("y").toDouble();
     qreal len = m_model.data.value("length").toDouble(15.0);
     const QString orient = m_model.data.value("orientation").toString("Right");
+    const QString pinShape = m_model.data.value("pinShape").toString("Line");
     
     QPainterPath path;
-    if      (orient == "Left")  path.addRect(x - len, y - 2, len, 4);
-    else if (orient == "Right") path.addRect(x, y - 2, len, 4);
-    else if (orient == "Up")    path.addRect(x - 2, y - len, 4, len);
-    else if (orient == "Down")  path.addRect(x - 2, y, 4, len);
-    
+    QPointF endPt(x + len, y);
+    if      (orient == "Left")  { path.addRect(x - len, y - 3, len, 6); endPt = QPointF(x - len, y); }
+    else if (orient == "Up")    { path.addRect(x - 3, y - len, 6, len); endPt = QPointF(x, y - len); }
+    else if (orient == "Down")  { path.addRect(x - 3, y, 6, len);       endPt = QPointF(x, y + len); }
+    else                        { path.addRect(x, y - 3, len, 6);       endPt = QPointF(x + len, y); }
+
+    path.addEllipse(QPointF(x, y), 4.0, 4.0);
+    if (pinShape == "Inverted" || pinShape == "Clock") {
+        path.addEllipse(endPt, 6.0, 6.0);
+    }
     return path;
 }
 
@@ -671,7 +698,7 @@ QRectF SymbolImageItem::boundingRect() const {
     qreal y = m_model.data["y"].toDouble();
     qreal w = m_model.data.value("width").toDouble(m_model.data.value("w").toDouble());
     qreal h = m_model.data.value("height").toDouble(m_model.data.value("h").toDouble());
-    return QRectF(x, y, w, h);
+    return QRectF(x, y, w, h).normalized();
 }
 
 void SymbolImageItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) {

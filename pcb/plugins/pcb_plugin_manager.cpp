@@ -75,6 +75,14 @@ bool PCBPluginManager::loadPlugin(const QString& pluginPath) {
 
     // Initialize plugin
     if (!plugin->initialize()) {
+        const QSet<QString> prevItems(itemsBefore.begin(), itemsBefore.end());
+        const QSet<QString> prevTools(toolsBefore.begin(), toolsBefore.end());
+        for (const QString& t : PCBItemFactory::instance().registeredTypes()) {
+            if (!prevItems.contains(t)) PCBItemFactory::instance().unregisterItemType(t);
+        }
+        for (const QString& t : PCBToolRegistry::instance().registeredTools()) {
+            if (!prevTools.contains(t)) PCBToolRegistry::instance().unregisterTool(t);
+        }
         const QString err = QStringLiteral("Plugin initialization failed");
         qWarning() << "Failed to initialize plugin" << pluginName;
         emit pluginError(pluginName, err);

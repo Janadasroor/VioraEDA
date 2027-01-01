@@ -121,11 +121,11 @@ void MainWindow::onNewProject() {
     PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
     if (activeTool) activeTool->deactivate();
     PCBRatsnestManager::instance().clearRatsnest();
-    m_scene->clear();
     if (m_undoStack) {
         m_undoStack->clear();
         m_undoStack->setClean();
     }
+    m_scene->clear();
     if (activeTool && m_view) activeTool->activate(m_view);
     m_currentFilePath.clear();
     setProperty("currentFilePath", QString());
@@ -165,11 +165,11 @@ bool MainWindow::openFile(const QString& filePath) {
     PCBTool* activeTool = m_view ? m_view->currentTool() : nullptr;
     if (activeTool) activeTool->deactivate();
 
+    if (m_undoStack) m_undoStack->clear();
     const bool loaded = PCBFileIO::loadPCB(m_scene, filePath);
     if (loaded) {
         PCBRatsnestManager::instance().clearRatsnest();
         if (m_undoStack) {
-            m_undoStack->clear();
             m_undoStack->setClean();
         }
         if (activeTool && m_view) activeTool->activate(m_view);
@@ -308,15 +308,19 @@ void MainWindow::onSaveProjectAs() {
     }
 
     QString filePath = QFileDialog::getSaveFileName(this, "Save PCB As", defaultPath, 
-        "Viora EDA PCB (*.pcb);;KiCad PCB (*.kicad_pcb);;Altium PCB (*.PcbDoc);;All Files (*)");
+        "Viora EDA PCB (*.pcb);;KiCad PCB (*.kicad_pcb);;All Files (*)");
         
     if (!filePath.isEmpty()) {
         // Ensure extension
         QFileInfo fi(filePath);
         if (fi.suffix().isEmpty()) filePath += ".pcb";
         
+        const QString prevPath = m_currentFilePath;
         m_currentFilePath = filePath;
         onSaveProject(); // Call save logic
+        if (m_undoStack && !m_undoStack->isClean()) {
+            m_currentFilePath = prevPath;
+        }
     }
 }
 

@@ -23,9 +23,10 @@ public:
     virtual ~SymbolPrimitiveItem() = default;
 
     const Model::SymbolPrimitive& model() const { return m_model; }
-    virtual void setModel(const Model::SymbolPrimitive& model) { 
-        m_model = model; 
-        update(); 
+    virtual void setModel(const Model::SymbolPrimitive& model) {
+        prepareGeometryChange();
+        m_model = model;
+        update();
     }
 
     // index in SymbolDefinition::primitives()
@@ -158,7 +159,12 @@ public:
 class SymbolImageItem : public SymbolPrimitiveItem {
 public:
     explicit SymbolImageItem(const Model::SymbolPrimitive& model, QGraphicsItem* parent = nullptr);
-    
+
+    void setModel(const Model::SymbolPrimitive& model) override {
+        m_pixmapLoaded = false;
+        SymbolPrimitiveItem::setModel(model);
+    }
+
     QRectF boundingRect() const override;
     void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
 

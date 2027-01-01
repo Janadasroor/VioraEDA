@@ -23,6 +23,7 @@ PCBMeasureTool::~PCBMeasureTool() {
 }
 
 void PCBMeasureTool::activate(PCBView* view) {
+    cleanup();
     PCBTool::activate(view);
     m_isMeasuring = false;
 }
@@ -33,11 +34,14 @@ void PCBMeasureTool::deactivate() {
 }
 
 void PCBMeasureTool::cleanup() {
-    if (view() && view()->scene()) {
-        if (m_line) { view()->scene()->removeItem(m_line); delete m_line; }
-        if (m_label) { view()->scene()->removeItem(m_label); delete m_label; }
-        if (m_labelBg) { view()->scene()->removeItem(m_labelBg); delete m_labelBg; }
-    }
+    auto disposeItem = [](QGraphicsItem* item) {
+        if (!item) return;
+        if (item->scene()) item->scene()->removeItem(item);
+        delete item;
+    };
+    disposeItem(m_line);
+    disposeItem(m_label);
+    disposeItem(m_labelBg);
     m_line = nullptr;
     m_label = nullptr;
     m_labelBg = nullptr;
@@ -45,7 +49,7 @@ void PCBMeasureTool::cleanup() {
 }
 
 void PCBMeasureTool::mousePressEvent(QMouseEvent* event) {
-    if (event->button() != Qt::LeftButton) return;
+    if (event->button() != Qt::LeftButton || !view() || !view()->scene()) return;
 
     cleanup();
     m_startPos = view()->snapToGrid(view()->mapToScene(event->pos()));
@@ -75,7 +79,7 @@ void PCBMeasureTool::mousePressEvent(QMouseEvent* event) {
 }
 
 void PCBMeasureTool::mouseMoveEvent(QMouseEvent* event) {
-    if (m_isMeasuring) {
+    if (m_isMeasuring && view()) {
         QPointF currentPos = view()->snapToGrid(view()->mapToScene(event->pos()));
         updateMeasureGraphics(currentPos);
         event->accept();
@@ -91,7 +95,7 @@ void PCBMeasureTool::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void PCBMeasureTool::updateMeasureGraphics(QPointF endPos) {
-    if (!m_line || !m_label) return;
+    if (!m_line || !m_label || !m_labelBg || !view()) return;
 
     m_line->setLine(QLineF(m_startPos, endPos));
 
@@ -108,9 +112,10 @@ void PCBMeasureTool::updateMeasureGraphics(QPointF endPos) {
     
     // Scale text to be readable
     double viewScale = view()->transform().m11();
-    if (viewScale > 0) {
-        m_label->setScale(1.2 / viewScale); // Constant size on screen
+    if (!std::isfinite(viewScale) || viewScale <= 1e-6) {
+        viewScale = 1.0;
     }
+    m_label->setScale(1.2 / viewScale); // Constant size on screen
 
     QRectF textRect = m_label->boundingRect();
     double s = m_label->scale();

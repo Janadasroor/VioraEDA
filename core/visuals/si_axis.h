@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#pragma once
+
 #include <QtCharts/QValueAxis>
 #include <QString>
 #include <cmath>

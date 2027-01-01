@@ -142,6 +142,7 @@ void DeveloperHelpWindow::scanDirectory(const QString& path, QTreeWidgetItem* pa
 
 void DeveloperHelpWindow::onDocSelected(QTreeWidgetItem* item, int column) {
     Q_UNUSED(column);
+    if (!item) return;
     QString path = item->data(0, Qt::UserRole).toString();
     if (!path.isEmpty()) {
         loadMarkdown(path);

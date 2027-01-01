@@ -49,8 +49,6 @@ DesignRuleEditor::DesignRuleEditor(DesignRule* rule, QWidget* parent)
 {
     if (m_isNewRule) {
         m_rule = new DesignRule("New Rule", RuleCategory::ERC, this);
-    } else {
-        m_rule->setParent(this);
     }
 
     setWindowTitle(m_isNewRule ? "Create Design Rule" : "Edit Design Rule");
@@ -296,7 +294,11 @@ void DesignRuleEditor::saveUIIntoRule() {
 
     QVariantMap params;
     for (int row = 0; row < m_paramsTable->rowCount(); ++row) {
-        params[m_paramsTable->item(row, 0)->text()] = m_paramsTable->item(row, 1)->text();
+        QTableWidgetItem* keyItem = m_paramsTable->item(row, 0);
+        QTableWidgetItem* valItem = m_paramsTable->item(row, 1);
+        if (keyItem && valItem) {
+            params[keyItem->text()] = valItem->text();
+        }
     }
     m_rule->setParameters(params);
 }

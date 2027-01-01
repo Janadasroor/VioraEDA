@@ -6,6 +6,7 @@
 #include "net_class.h"
 #include <QJsonArray>
 #include <algorithm>
+#include <cmath>
 
 QJsonObject NetClass::toJson() const {
     QJsonObject json;
@@ -18,13 +19,18 @@ QJsonObject NetClass::toJson() const {
 }
 
 NetClass NetClass::fromJson(const QJsonObject& json) {
-    return NetClass(
-        json["name"].toString(),
-        json["traceWidth"].toDouble(0.25),
-        json["clearance"].toDouble(0.2),
-        json["viaDiameter"].toDouble(0.6),
-        json["viaDrill"].toDouble(0.3)
-    );
+    const QString cleanName = json["name"].toString().trimmed();
+    auto positiveOrDefault = [](double v, double def) {
+        return (std::isfinite(v) && v > 0.0) ? v : def;
+    };
+    const double tw = positiveOrDefault(json["traceWidth"].toDouble(0.25), 0.25);
+    const double cl = positiveOrDefault(json["clearance"].toDouble(0.2), 0.2);
+    double vd = positiveOrDefault(json["viaDiameter"].toDouble(0.6), 0.6);
+    double vdr = positiveOrDefault(json["viaDrill"].toDouble(0.3), 0.3);
+    if (vdr >= vd) {
+        vd = std::max(vd, vdr + 0.1);
+    }
+    return NetClass(cleanName, tw, cl, vd, vdr);
 }
 
 QJsonObject ClearanceRule::toJson() const {
@@ -37,9 +43,10 @@ QJsonObject ClearanceRule::toJson() const {
 
 ClearanceRule ClearanceRule::fromJson(const QJsonObject& json) {
     ClearanceRule r;
-    r.lhs = json["lhs"].toString();
-    r.rhs = json["rhs"].toString();
-    r.clearance = json["clearance"].toDouble(0.2);
+    r.lhs = json["lhs"].toString().trimmed();
+    r.rhs = json["rhs"].toString().trimmed();
+    const double cl = json["clearance"].toDouble(0.2);
+    r.clearance = (std::isfinite(cl) && cl > 0.0) ? cl : 0.2;
     return r;
 }
 
@@ -57,7 +64,16 @@ NetClassManager::NetClassManager() {
 }
 
 void NetClassManager::addClass(const NetClass& netClass) {
-    m_classes[netClass.name] = netClass;
+    const QString cleanName = netClass.name.trimmed();
+    if (cleanName.isEmpty()) return;
+    NetClass sanitized = netClass;
+    sanitized.name = cleanName;
+    if (!std::isfinite(sanitized.traceWidth) || sanitized.traceWidth <= 0.0) sanitized.traceWidth = 0.25;
+    if (!std::isfinite(sanitized.clearance) || sanitized.clearance <= 0.0) sanitized.clearance = 0.2;
+    if (!std::isfinite(sanitized.viaDiameter) || sanitized.viaDiameter <= 0.0) sanitized.viaDiameter = 0.6;
+    if (!std::isfinite(sanitized.viaDrill) || sanitized.viaDrill <= 0.0) sanitized.viaDrill = 0.3;
+    if (sanitized.viaDrill >= sanitized.viaDiameter) sanitized.viaDiameter = sanitized.viaDrill + 0.1;
+    m_classes[sanitized.name] = sanitized;
 }
 
 void NetClassManager::removeClass(const QString& name) {

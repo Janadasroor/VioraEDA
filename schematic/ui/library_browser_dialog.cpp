@@ -569,10 +569,12 @@ void LibraryBrowserDialog::performSymbolSearch(const QString& query) {
 void LibraryBrowserDialog::onSearch() { performSymbolSearch(m_searchBox->text()); }
 
 void LibraryBrowserDialog::onCategorySelected(QTreeWidgetItem* item, int) {
+    if (!item) return;
     if (item->parent()) { m_searchBox->setText(item->text(0)); onSearch(); }
 }
 
 void LibraryBrowserDialog::onResultSelected(QListWidgetItem* item) {
+    if (!item) return;
     int row = m_resultsList->row(item);
     if (row >= 0 && row < m_searchResults.size()) {
         const SearchResult& result = m_searchResults[row];

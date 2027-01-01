@@ -22,6 +22,7 @@ SchematicTextItem::SchematicTextItem(QString text, QPointF pos, QGraphicsItem* p
     m_alignment = Qt::AlignLeft;
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
         applyThemeColor();
+        update();
     });
     recalcBounds();
 }

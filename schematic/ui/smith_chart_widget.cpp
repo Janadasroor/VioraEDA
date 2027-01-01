@@ -154,7 +154,10 @@ void SmithChartWidget::drawData(QPainter& painter) {
         painter.setPen(QPen(trace.color, 2));
         QPolygonF poly;
         for (const auto& s : trace.points) {
-            poly.append(complexToPoint(s));
+            if (!std::isfinite(s.real()) || !std::isfinite(s.imag())) continue;
+            const QPointF pt = complexToPoint(s);
+            if (!std::isfinite(pt.x()) || !std::isfinite(pt.y())) continue;
+            poly.append(pt);
         }
         
         if (poly.size() > 1) {
@@ -171,15 +174,18 @@ void SmithChartWidget::drawData(QPainter& painter) {
         }
         
         // Highlight current point
-        if (m_highlightIndex >= 0 && m_highlightIndex < poly.size()) {
+        if (m_highlightIndex >= 0 && m_highlightIndex < trace.points.size()) {
+            const std::complex<double> val = trace.points[m_highlightIndex];
+            if (!std::isfinite(val.real()) || !std::isfinite(val.imag())) continue;
+            const QPointF hiPt = complexToPoint(val);
+            if (!std::isfinite(hiPt.x()) || !std::isfinite(hiPt.y())) continue;
             painter.setBrush(Qt::red);
-            painter.setPen(QPen(Qt::white, 1.5));
-            painter.drawEllipse(poly[m_highlightIndex], 6, 6);
+            painter.setPen(QPen(palette().base().color(), 1.5));
+            painter.drawEllipse(hiPt, 6, 6);
             
             // Add a label for the highlighted point if it's the primary trace (S11)
             if (trace.name == "S11" || m_traces.size() == 1) {
-                painter.setPen(Qt::white);
-                std::complex<double> val = trace.points[m_highlightIndex];
+                painter.setPen(palette().text().color());
                 QString valStr;
                 if (trace.name == "S21" || trace.name == "S12") {
                     double db = 20.0 * std::log10(std::max(std::abs(val), 1e-12));
@@ -191,7 +197,7 @@ void SmithChartWidget::drawData(QPainter& painter) {
                                         .arg(val.imag() >= 0 ? "+" : "-")
                                         .arg(std::abs(val.imag()), 0, 'f', 2);
                 }
-                painter.drawText(poly[m_highlightIndex] + QPointF(10, -10), valStr);
+                painter.drawText(hiPt + QPointF(10, -10), valStr);
             }
         }
     }

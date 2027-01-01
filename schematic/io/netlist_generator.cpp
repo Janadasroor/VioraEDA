@@ -196,15 +196,17 @@ ECOPackage NetlistGenerator::generateECOPackage(QGraphicsScene* scene, const QSt
                 if (QFileInfo(childFile).isRelative() && !projectDir.isEmpty()) {
                     childFile = projectDir + "/" + childFile;
                 }
-                
-                if (QFile::exists(childFile)) {
+                const QString rootCanon = projectDir.isEmpty() ? QString() : QFileInfo(projectDir).canonicalFilePath();
+                const QString childCanon = QFileInfo(childFile).canonicalFilePath();
+                if (!childCanon.isEmpty() &&
+                    (rootCanon.isEmpty() || childCanon.startsWith(rootCanon + QDir::separator()) || childCanon == rootCanon)) {
                     QGraphicsScene* childScene = new QGraphicsScene();
                     QString dummySize;
                     TitleBlockData dummyTB;
                     QString dummyScript;
                     QMap<QString, QStringList> dummyBusAliases;
-                    if (SchematicFileIO::loadSchematic(childScene, childFile, dummySize, dummyTB, &dummyScript, &dummyBusAliases)) {
-                        collectComponents(childScene, prefix + sheet->sheetName() + "/", childFile, depth + 1);
+                    if (SchematicFileIO::loadSchematic(childScene, childCanon, dummySize, dummyTB, &dummyScript, &dummyBusAliases)) {
+                        collectComponents(childScene, prefix + sheet->sheetName() + "/", childCanon, depth + 1);
                     }
                     delete childScene;
                 }
@@ -488,15 +490,17 @@ QList<NetlistNet> NetlistGenerator::buildConnectivity(QGraphicsScene* scene, con
                 if (QFileInfo(childFile).isRelative() && !projectDir.isEmpty()) {
                     childFile = projectDir + "/" + childFile;
                 }
-                
-                if (QFile::exists(childFile)) {
+                const QString rootCanon = projectDir.isEmpty() ? QString() : QFileInfo(projectDir).canonicalFilePath();
+                const QString childCanon = QFileInfo(childFile).canonicalFilePath();
+                if (!childCanon.isEmpty() &&
+                    (rootCanon.isEmpty() || childCanon.startsWith(rootCanon + QDir::separator()) || childCanon == rootCanon)) {
                     QGraphicsScene* childScene = new QGraphicsScene();
                     QString dummySize;
                     TitleBlockData dummyTB;
                     QString dummyScript;
                     QMap<QString, QStringList> dummyBusAliases;
-                    if (SchematicFileIO::loadSchematic(childScene, childFile, dummySize, dummyTB, &dummyScript, &dummyBusAliases)) {
-                        traverse(childScene, prefix + sheet->sheetName() + "/", childFile, depth + 1);
+                    if (SchematicFileIO::loadSchematic(childScene, childCanon, dummySize, dummyTB, &dummyScript, &dummyBusAliases)) {
+                        traverse(childScene, prefix + sheet->sheetName() + "/", childCanon, depth + 1);
                     }
                     delete childScene;
                 }

@@ -12,6 +12,8 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QLabel>
+#include <QRegularExpression>
+#include <QSet>
 #include <algorithm>
 
 SymbolPinTablePanel::SymbolPinTablePanel(SymbolEditor* editor, QWidget* parent)
@@ -237,6 +239,26 @@ void SymbolPinTablePanel::onPinTableItemChanged(int row, int col) {
     switch (col) {
     case 0: {
         const QString txt = item->text().trimmed();
+        if (txt.isEmpty()) {
+            QSignalBlocker blocker(m_pinTable);
+            const QJsonValue oldVal = oldDef.primitives().at(primIdx).data.value("number");
+            item->setText(oldVal.isString() ? oldVal.toString() : QString::number(oldVal.toInt()));
+            return;
+        }
+        for (int i = 0; i < oldDef.primitives().size(); ++i) {
+            if (i == primIdx || oldDef.primitives().at(i).type != SymbolPrimitive::Pin) continue;
+            const QJsonValue otherVal = oldDef.primitives().at(i).data.value("number");
+            const QString otherStr = (otherVal.isString() ? otherVal.toString() : QString::number(otherVal.toInt())).trimmed();
+            if (otherStr == txt) {
+                if (m_editor->statusBar()) {
+                    m_editor->statusBar()->showMessage(QString("Duplicate pin number '%1' ignored.").arg(txt), 3000);
+                }
+                QSignalBlocker blocker(m_pinTable);
+                const QJsonValue oldVal = oldDef.primitives().at(primIdx).data.value("number");
+                item->setText(oldVal.isString() ? oldVal.toString() : QString::number(oldVal.toInt()));
+                return;
+            }
+        }
         bool isInt = false;
         const int intVal = txt.toInt(&isInt);
         if (isInt && QString::number(intVal) == txt) pin.data["number"] = intVal;
@@ -246,10 +268,43 @@ void SymbolPinTablePanel::onPinTableItemChanged(int row, int col) {
     case 1: pin.data["name"] = item->text(); break;
     case 2: pin.data["electricalType"] = item->text().trimmed(); break;
     case 3: pin.data["orientation"] = item->text().trimmed(); break;
-    case 4: pin.data["length"] = item->text().toDouble(); break;
+    case 4: {
+        bool ok = false;
+        const double len = item->text().trimmed().toDouble(&ok);
+        if (!ok || len <= 0.0) {
+            if (m_editor->statusBar()) {
+                m_editor->statusBar()->showMessage("Pin length must be a positive number.", 3000);
+            }
+            QSignalBlocker blocker(m_pinTable);
+            item->setText(QString::number(oldDef.primitives().at(primIdx).data.value("length").toDouble(15.0)));
+            return;
+        }
+        pin.data["length"] = len;
+        break;
+    }
     case 5: pin.data["visible"] = (item->checkState() == Qt::Checked); break;
-    case 6: pin.data["swapGroup"] = item->text().toInt(); break;
-    case 7: pin.data["jumperGroup"] = item->text().toInt(); break;
+    case 6: {
+        bool ok = false;
+        const int val = item->text().trimmed().toInt(&ok);
+        if (!ok) {
+            QSignalBlocker blocker(m_pinTable);
+            item->setText(QString::number(oldDef.primitives().at(primIdx).data.value("swapGroup").toInt(0)));
+            return;
+        }
+        pin.data["swapGroup"] = val;
+        break;
+    }
+    case 7: {
+        bool ok = false;
+        const int val = item->text().trimmed().toInt(&ok);
+        if (!ok) {
+            QSignalBlocker blocker(m_pinTable);
+            item->setText(QString::number(oldDef.primitives().at(primIdx).data.value("jumperGroup").toInt(0)));
+            return;
+        }
+        pin.data["jumperGroup"] = val;
+        break;
+    }
     case 8: pin.data["stackedNumbers"] = item->text(); break;
     case 9: pin.data["alternateNames"] = item->text(); break;
     default: return;
@@ -262,10 +317,16 @@ QList<int> SymbolPinTablePanel::selectedPinRows() const {
     QList<int> rows;
     if (!m_pinTable) return rows;
     for (const QModelIndex& idx : m_pinTable->selectionModel()->selectedRows()) {
-        rows.append(idx.row());
+        if (!m_pinTable->isRowHidden(idx.row())) {
+            rows.append(idx.row());
+        }
     }
     if (rows.isEmpty()) {
-        for (int r = 0; r < m_pinTable->rowCount(); ++r) rows.append(r);
+        for (int r = 0; r < m_pinTable->rowCount(); ++r) {
+            if (!m_pinTable->isRowHidden(r)) {
+                rows.append(r);
+            }
+        }
     }
     return rows;
 }
@@ -300,6 +361,25 @@ void SymbolPinTablePanel::onPinRenumberSequential() {
 
     SymbolDefinition oldDef = m_editor->symbolDefinition();
     SymbolDefinition newDef = oldDef;
+
+    QSet<int> selectedPrimIndices;
+    for (int row : rows) {
+        if (row < 0 || row >= m_pinTable->rowCount()) continue;
+        if (auto* item0 = m_pinTable->item(row, 0)) {
+            selectedPrimIndices.insert(item0->data(Qt::UserRole).toInt());
+        }
+    }
+
+    QSet<QString> usedNumbers;
+    for (int i = 0; i < newDef.primitives().size(); ++i) {
+        if (selectedPrimIndices.contains(i)) continue;
+        const SymbolPrimitive& p = newDef.primitives().at(i);
+        if (p.type != SymbolPrimitive::Pin) continue;
+        const QJsonValue nv = p.data.value("number");
+        const QString ns = (nv.isString() ? nv.toString() : QString::number(nv.toInt())).trimmed();
+        if (!ns.isEmpty()) usedNumbers.insert(ns);
+    }
+
     bool changed = false;
     int nextNum = 1;
     for (int row : rows) {
@@ -310,7 +390,12 @@ void SymbolPinTablePanel::onPinRenumberSequential() {
         if (primIdx < 0 || primIdx >= newDef.primitives().size()) continue;
         SymbolPrimitive& prim = newDef.primitives()[primIdx];
         if (prim.type != SymbolPrimitive::Pin) continue;
-        prim.data["number"] = nextNum++;
+        while (usedNumbers.contains(QString::number(nextNum))) {
+            ++nextNum;
+        }
+        prim.data["number"] = nextNum;
+        usedNumbers.insert(QString::number(nextNum));
+        ++nextNum;
         changed = true;
     }
 
@@ -397,11 +482,18 @@ void SymbolPinTablePanel::onPinSortByNumber() {
 
     struct PinRef {
         int primIdx;
-        int number;
+        QString numberText;
+        bool isPureInt;
+        int intValue;
+        QString prefix;
+        bool hasSuffixInt;
+        int suffixInt;
         QString orientation;
         qreal x;
         qreal y;
     };
+
+    static const QRegularExpression alnumRe(QStringLiteral("^([A-Za-z]+)(\\d+)$"));
 
     QList<PinRef> pins;
     SymbolDefinition oldDef = m_editor->symbolDefinition();
@@ -413,8 +505,31 @@ void SymbolPinTablePanel::onPinSortByNumber() {
         if (primIdx < 0 || primIdx >= oldDef.primitives().size()) continue;
         const SymbolPrimitive& p = oldDef.primitives().at(primIdx);
         if (p.type != SymbolPrimitive::Pin) continue;
+
+        const QJsonValue nv = p.data.value("number");
+        const QString numText = (nv.isString() ? nv.toString() : QString::number(nv.toInt())).trimmed();
+        bool isInt = false;
+        const int intVal = numText.toInt(&isInt);
+        const bool pureInt = isInt && (QString::number(intVal) == numText);
+
+        QString prefix;
+        bool hasSuffix = false;
+        int suffix = 0;
+        if (!pureInt) {
+            const auto m = alnumRe.match(numText);
+            if (m.hasMatch()) {
+                prefix = m.captured(1).toUpper();
+                suffix = m.captured(2).toInt(&hasSuffix);
+            }
+        }
+
         pins.append({primIdx,
-                     p.data.value("number").toInt(),
+                     numText,
+                     pureInt,
+                     pureInt ? intVal : 0,
+                     prefix,
+                     hasSuffix,
+                     suffix,
                      p.data.value("orientation").toString("Right"),
                      p.data.value("x").toDouble(),
                      p.data.value("y").toDouble()});
@@ -430,7 +545,13 @@ void SymbolPinTablePanel::onPinSortByNumber() {
     std::sort(positions.begin(), positions.end());
 
     std::sort(pins.begin(), pins.end(), [](const PinRef& a, const PinRef& b) {
-        return a.number < b.number;
+        if (a.isPureInt != b.isPureInt) return a.isPureInt;
+        if (a.isPureInt && b.isPureInt) return a.intValue < b.intValue;
+        if (a.hasSuffixInt && b.hasSuffixInt) {
+            if (a.prefix != b.prefix) return a.prefix < b.prefix;
+            if (a.suffixInt != b.suffixInt) return a.suffixInt < b.suffixInt;
+        }
+        return a.numberText.compare(b.numberText, Qt::CaseInsensitive) < 0;
     });
 
     SymbolDefinition newDef = oldDef;
@@ -506,9 +627,11 @@ void SymbolPinTablePanel::onPinStackSelected() {
     }
 
     m_editor->m_undoStack->push(new UpdateSymbolCommand(m_editor, oldDef, newDef, "Stack Pins"));
-    m_editor->statusBar()->showMessage(QString("Stacked %1 pins into Master Pin %2")
-        .arg(slaveNumbers.size())
-        .arg(masterNumber), 3000);
+    if (m_editor->statusBar()) {
+        m_editor->statusBar()->showMessage(QString("Stacked %1 pins into Master Pin %2")
+            .arg(slaveNumbers.size())
+            .arg(masterNumber), 3000);
+    }
 }
 
 void SymbolPinTablePanel::applyTheme() {

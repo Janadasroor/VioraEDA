@@ -9,6 +9,7 @@
 #include <QGraphicsView>
 #include <QGraphicsScene>
 #include <QGraphicsRectItem>
+#include <QPointer>
 
 class SchematicView;
 
@@ -16,6 +17,7 @@ class SchematicMiniMap : public QGraphicsView {
     Q_OBJECT
 public:
     explicit SchematicMiniMap(SchematicView* parentView, QWidget* parent = nullptr);
+    ~SchematicMiniMap() override;
 
     void updateViewportRect();
 
@@ -30,7 +32,7 @@ protected:
 private:
     void syncToMainView(const QPoint& pos);
 
-    SchematicView* m_mainView;
+    QPointer<SchematicView> m_mainView;
     QGraphicsRectItem* m_viewportRectItem = nullptr;
     bool m_isDragging;
 };

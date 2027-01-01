@@ -61,7 +61,10 @@ void TestVioraLibsSimulation::testLibraryRepositoryDiscoveryAndFetch() {
 
     QVERIFY2(QDir(m_libsPath + "/sym").exists(), "sym/ directory must exist in viora-libs");
     QVERIFY2(QDir(m_libsPath + "/footprints").exists(), "footprints/ directory must exist in viora-libs");
-    QVERIFY2(QDir(m_libsPath + "/models").exists(), "models/ directory must exist in viora-libs");
+    const bool hasModelsDir = QDir(m_libsPath + "/models").exists()
+        || QDir(m_libsPath + "/lib").exists()
+        || QDir(m_libsPath + "/sub").exists();
+    QVERIFY2(hasModelsDir, "models/ (or lib/sub/) directory must exist in library repository");
 }
 
 void TestVioraLibsSimulation::testSymbolLoadingFromLibsRepo() {

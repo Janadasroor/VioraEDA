@@ -262,7 +262,9 @@ bool SmartSignalItem::fromJson(const QJsonObject& json) {
 
 SchematicItem* SmartSignalItem::clone() const {
     auto* copy = new SmartSignalItem(pos());
+    const QUuid freshId = copy->id();
     copy->fromJson(toJson());
+    copy->setId(freshId);
     return copy;
 }
 

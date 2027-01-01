@@ -5,11 +5,13 @@
 
 #include "footprint_editor_view.h"
 #include "../footprint_editor.h"
+#include "../items/footprint_primitive_item.h"
 #include "theme_manager.h"
 #include <QGraphicsScene>
 #include <QGraphicsItem>
 #include <QAbstractGraphicsShapeItem>
 #include <QScrollBar>
+#include <cmath>
 
 namespace {
 QGraphicsItem* findResizeHandleItem(QGraphicsItem* item) {
@@ -35,6 +37,15 @@ FootprintEditorView::FootprintEditorView(QWidget* parent)
     scale(10.0, 10.0); // improved zoom level for mm units
 }
 
+void FootprintEditorView::setCurrentTool(int tool) {
+    m_currentTool = tool;
+    m_isDrawing = false;
+    m_isMeasuring = false;
+    m_rectResizeActive = false;
+    m_originDragActive = false;
+    viewport()->update();
+}
+
 void FootprintEditorView::setGridSize(qreal size) {
     m_gridSize = size;
     update(); // Redraw
@@ -49,21 +60,24 @@ QPointF FootprintEditorView::effectiveScenePos(const QPoint& viewPos, Qt::Keyboa
 }
 
 QPointF FootprintEditorView::snapToGrid(QPointF pos) const {
+    if (!scene()) return pos;
+
     // Priority 1: Snap to existing pad centers (Always enabled for precision)
-    qreal snapRadius = 1.0; // mm
-    QList<QGraphicsItem*> items = scene()->items(QRectF(pos.x() - snapRadius, pos.y() - snapRadius, 
-                                                       snapRadius * 2, snapRadius * 2));
+    const qreal snapRadius = 1.0; // mm
+    QList<QGraphicsItem*> items = scene()->items(QRectF(pos.x() - snapRadius, pos.y() - snapRadius,
+                                                        snapRadius * 2.0, snapRadius * 2.0));
     for (auto* item : items) {
-        if (qgraphicsitem_cast<QAbstractGraphicsShapeItem*>(item)) {
-            // Check if it's likely a pad (pads have children like numbers)
-            if (!item->childItems().isEmpty()) {
-                return item->scenePos();
+        if (auto* pad = dynamic_cast<Flux::Item::FootprintPadItem*>(item)) {
+            const QPointF center(pad->model().data.value("x").toDouble(),
+                                 pad->model().data.value("y").toDouble());
+            if (QLineF(pos, center).length() <= snapRadius) {
+                return center;
             }
         }
     }
 
     // Priority 2: Standard Grid Snapping (if enabled)
-    if (!m_snapToGrid) return pos;
+    if (!m_snapToGrid || m_gridSize <= 0.0) return pos;
 
     qreal x = std::round(pos.x() / m_gridSize) * m_gridSize;
     qreal y = std::round(pos.y() / m_gridSize) * m_gridSize;
@@ -92,7 +106,9 @@ void FootprintEditorView::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
         if (m_currentTool == 0) {
             const qreal originDistancePx = QLineF(mapFromScene(QPointF(0, 0)), event->pos()).length();
-            if (originDistancePx <= 14.0) {
+            QGraphicsItem* underCursor = itemAt(event->pos());
+            const bool selectableUnderCursor = underCursor && (underCursor->flags() & QGraphicsItem::ItemIsSelectable);
+            if (originDistancePx <= 14.0 && !selectableUnderCursor) {
                 m_originDragActive = true;
                 m_originDragPos = effectiveScenePos(event->pos(), event->modifiers());
                 viewport()->update();
@@ -195,9 +211,20 @@ void FootprintEditorView::mouseReleaseEvent(QMouseEvent* event) {
 
 void FootprintEditorView::wheelEvent(QWheelEvent* event) {
     if (event->modifiers() & Qt::ControlModifier) {
-        // Zoom
+        // Zoom clamped between 0.5 and 500.0
         double scaleFactor = 1.15;
         if (event->angleDelta().y() < 0) scaleFactor = 1.0 / scaleFactor;
+        const double currentScale = std::abs(transform().m11());
+        const double nextScale = currentScale * scaleFactor;
+        constexpr double kMinScale = 0.5;
+        constexpr double kMaxScale = 500.0;
+        if (nextScale < kMinScale) {
+            if (currentScale > 1e-9) scaleFactor = kMinScale / currentScale;
+            else return;
+        } else if (nextScale > kMaxScale) {
+            if (currentScale > 1e-9) scaleFactor = kMaxScale / currentScale;
+            else return;
+        }
         scale(scaleFactor, scaleFactor);
         notifyZoomChanged();
     } else {
@@ -206,7 +233,6 @@ void FootprintEditorView::wheelEvent(QWheelEvent* event) {
 }
 
 void FootprintEditorView::drawBackground(QPainter* painter, const QRectF& rect) {
-    Q_UNUSED(rect);
     PCBTheme* theme = ThemeManager::theme();
     const QColor canvasColor = theme ? theme->canvasBackground() : QColor(14, 15, 17);
     const QColor minorGridColor = theme ? theme->gridSecondary() : QColor(40, 42, 48);
@@ -214,37 +240,48 @@ void FootprintEditorView::drawBackground(QPainter* painter, const QRectF& rect) 
     const QColor originColor = theme ? theme->accentColor() : QColor(0, 200, 255, 160);
 
     painter->fillRect(rect, canvasColor);
+
+    if (m_gridSize <= 1e-6) return;
     
     // Draw major and minor grid lines
-    qreal fineGrid = m_gridSize;
-    qreal majorGrid = m_gridSize * 10;
-    
-    qreal startX = std::floor(rect.left() / fineGrid) * fineGrid;
-    qreal startY = std::floor(rect.top() / fineGrid) * fineGrid;
-    
-    QPen minorPen(minorGridColor, 0.0);
-    QPen majorPen(majorGridColor, 0.0);
-    minorPen.setCosmetic(true);
-    majorPen.setCosmetic(true);
+    const qreal fineGrid = m_gridSize;
+    const qreal majorGrid = m_gridSize * 10.0;
+    const qreal m11 = std::abs(transform().m11());
+    const bool drawMinor = (fineGrid * m11 >= 4.0);
+    const bool drawMajor = (majorGrid * m11 >= 4.0);
+    const qreal step = drawMinor ? fineGrid : majorGrid;
 
-    // Draw horizontal grid lines
-    for (qreal y = startY; y < rect.bottom(); y += fineGrid) {
-        if (qFuzzyIsNull(std::fmod(std::abs(y), majorGrid))) {
-            painter->setPen(majorPen);
-        } else {
-            painter->setPen(minorPen);
+    if (drawMajor) {
+        const qreal startX = std::floor(rect.left() / step) * step;
+        const qreal startY = std::floor(rect.top() / step) * step;
+        
+        QPen minorPen(minorGridColor, 0.0);
+        QPen majorPen(majorGridColor, 0.0);
+        minorPen.setCosmetic(true);
+        majorPen.setCosmetic(true);
+
+        const qreal tol = fineGrid * 0.25;
+        // Draw horizontal grid lines
+        for (qreal y = startY; y < rect.bottom(); y += step) {
+            const qreal rem = std::fmod(std::abs(y), majorGrid);
+            if (!drawMinor || rem < tol || std::abs(rem - majorGrid) < tol) {
+                painter->setPen(majorPen);
+            } else {
+                painter->setPen(minorPen);
+            }
+            painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
         }
-        painter->drawLine(QLineF(rect.left(), y, rect.right(), y));
-    }
-    
-    // Draw vertical grid lines
-    for (qreal x = startX; x < rect.right(); x += fineGrid) {
-        if (qFuzzyIsNull(std::fmod(std::abs(x), majorGrid))) {
-            painter->setPen(majorPen);
-        } else {
-            painter->setPen(minorPen);
+        
+        // Draw vertical grid lines
+        for (qreal x = startX; x < rect.right(); x += step) {
+            const qreal rem = std::fmod(std::abs(x), majorGrid);
+            if (!drawMinor || rem < tol || std::abs(rem - majorGrid) < tol) {
+                painter->setPen(majorPen);
+            } else {
+                painter->setPen(minorPen);
+            }
+            painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
         }
-        painter->drawLine(QLineF(x, rect.top(), x, rect.bottom()));
     }
 
     // Draw Origin Crosshair

@@ -1027,21 +1027,36 @@ std::vector<MeasResult> SimMeasEvaluator::evaluate(
                 }
             } else {
                 double delta = 1e-9;
+                double xMin = 0.0, xMax = 0.0;
+                bool haveBounds = false;
                 for (const auto& wf : results.waveforms) {
                     if (wf.xData.size() >= 2) {
-                        const double span = std::abs(wf.xData.back() - wf.xData.front());
+                        const double a = wf.xData.front();
+                        const double b = wf.xData.back();
+                        xMin = std::min(a, b);
+                        xMax = std::max(a, b);
+                        haveBounds = true;
+                        const double span = xMax - xMin;
                         if (span > 0.0) {
                             delta = std::clamp(span * 1e-5, 1e-12, 1e-3);
                             break;
                         }
                     }
                 }
+                double tLeft = sampleTime - delta;
+                double tRight = sampleTime + delta;
+                if (haveBounds) {
+                    if (tLeft < xMin) tLeft = xMin;
+                    if (tRight > xMax) tRight = xMax;
+                }
+                const double h = tRight - tLeft;
                 double left = 0.0, right = 0.0;
-                if (!evaluateExpression(results, stmt.expr, sampleTime - delta, true, 0, priorMeasurements, left) ||
-                    !evaluateExpression(results, stmt.expr, sampleTime + delta, true, 0, priorMeasurements, right)) {
+                if (h <= 0.0 ||
+                    !evaluateExpression(results, stmt.expr, tLeft, true, 0, priorMeasurements, left) ||
+                    !evaluateExpression(results, stmt.expr, tRight, true, 0, priorMeasurements, right)) {
                     mr.error = "Could not evaluate DERIV expression";
                 } else {
-                    mr.value = (right - left) / (2.0 * delta);
+                    mr.value = (right - left) / h;
                     mr.valid = true;
                     priorMeasurements[mr.name] = mr.value;
                 }
@@ -1195,17 +1210,18 @@ std::vector<MeasResult> SimMeasEvaluator::evaluate(
                 break;
             }
             case MeasFunction::FREQ: {
-                if (view.xData.size() < 2 || view.yData.empty()) {
+                const size_t n = std::min(view.xData.size(), view.yData.size());
+                if (n < 2) {
                     mr.error = "Insufficient data for FREQ";
                     break;
                 }
                 // Estimate frequency by counting zero crossings (rising)
                 double midY = evalAVG(view);
                 int crossings = 0;
-                for (size_t i = 1; i < view.yData.size(); ++i) {
+                for (size_t i = 1; i < n; ++i) {
                     if (view.yData[i - 1] < midY && view.yData[i] >= midY) crossings++;
                 }
-                double totalTime = view.xData.back() - view.xData.front();
+                double totalTime = view.xData[n - 1] - view.xData.front();
                 if (totalTime > 0 && crossings > 0) {
                     mr.value = static_cast<double>(crossings) / totalTime;
                     mr.valid = true;
@@ -1215,14 +1231,15 @@ std::vector<MeasResult> SimMeasEvaluator::evaluate(
                 break;
             }
             case MeasFunction::PERIOD: {
-                if (view.xData.size() < 2 || view.yData.empty()) {
+                const size_t n = std::min(view.xData.size(), view.yData.size());
+                if (n < 2) {
                     mr.error = "Insufficient data for PERIOD";
                     break;
                 }
                 double midY = evalAVG(view);
                 double firstCross = 0.0, secondCross = 0.0;
                 int found = 0;
-                for (size_t i = 1; i < view.yData.size(); ++i) {
+                for (size_t i = 1; i < n; ++i) {
                     if (view.yData[i - 1] < midY && view.yData[i] >= midY) {
                         double t = interpolateX(view.xData, view.yData, static_cast<int>(i), midY);
                         if (found == 0) firstCross = t;
@@ -1239,18 +1256,19 @@ std::vector<MeasResult> SimMeasEvaluator::evaluate(
                 break;
             }
             case MeasFunction::DUTY: {
-                if (view.xData.size() < 2 || view.yData.empty()) {
+                const size_t n = std::min(view.xData.size(), view.yData.size());
+                if (n < 2) {
                     mr.error = "Insufficient data for DUTY";
                     break;
                 }
                 double midY = evalAVG(view);
                 double highTime = 0.0;
-                for (size_t i = 1; i < view.yData.size(); ++i) {
+                for (size_t i = 1; i < n; ++i) {
                     if (view.yData[i] >= midY) {
                         highTime += view.xData[i] - view.xData[i - 1];
                     }
                 }
-                double totalTime = view.xData.back() - view.xData.front();
+                double totalTime = view.xData[n - 1] - view.xData.front();
                 if (totalTime > 0) {
                     mr.value = highTime / totalTime;
                     mr.valid = true;

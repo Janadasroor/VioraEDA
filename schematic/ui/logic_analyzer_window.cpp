@@ -85,8 +85,6 @@ LogicAnalyzerWindow::LogicAnalyzerWindow(const QString& title, QWidget* parent)
     connect(zoomOut, &QPushButton::clicked, m_la, &LogicAnalyzerWidget::zoomOutX);
     connect(zoomFit, &QPushButton::clicked, m_la, &LogicAnalyzerWidget::autoScale);
 
-    sideLayout->addWidget(zoomBox);
-
     QGroupBox* decodeBox = new QGroupBox("DECODERS");
     QVBoxLayout* dl = new QVBoxLayout(decodeBox);
     
@@ -155,7 +153,7 @@ void LogicAnalyzerWindow::updateData(const SimResults& results) {
             QJsonArray xArray;
             QJsonArray yArray;
             
-            size_t total = wave.xData.size();
+            size_t total = std::min(wave.xData.size(), wave.yData.size());
             size_t step = (total > 500) ? total / 500 : 1;
 
             for (size_t i = 0; i < total; i += step) {
@@ -180,16 +178,15 @@ void LogicAnalyzerWindow::updateData(const SimResults& results) {
     remoteData["traces"] = remoteTraces;
     remoteData["timebase"] = m_timeDivSpin->value();
     
-    static qint64 lastBroadcast = 0;
     qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (now - lastBroadcast > 50) { 
+    if (now - m_lastBroadcast > 50) { 
         QUuid uid = QUuid::fromString(m_id);
         if (uid.isNull()) uid = QUuid::createUuidV5(QUuid(), m_id.toUtf8());
         
 #ifdef VIOSPICE_HAS_REMOTE_DISPLAY
         RemoteDisplayServer::instance().broadcastUpdate("logicanalyzer", uid, remoteData);
 #endif
-        lastBroadcast = now;
+        m_lastBroadcast = now;
     }
 }
 

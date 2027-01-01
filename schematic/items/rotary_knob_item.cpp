@@ -46,7 +46,8 @@ void RotaryKnobItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, Q
     // Dial Indicator (Neon Green)
     painter->save();
     // Map current value (min..max) to angle (-135 to 135 degrees)
-    double ratio = (m_current - m_min) / (m_max - m_min);
+    const double range = m_max - m_min;
+    double ratio = (std::abs(range) > 1e-12) ? ((m_current - m_min) / range) : 0.5;
     double drawAngle = -135.0 + ratio * 270.0;
     painter->rotate(drawAngle);
     
@@ -135,6 +136,8 @@ bool RotaryKnobItem::fromJson(const QJsonObject& json) {
 
 SchematicItem* RotaryKnobItem::clone() const {
     auto* item = new RotaryKnobItem(pos());
+    const QUuid freshId = item->id();
     item->fromJson(toJson());
+    item->setId(freshId);
     return item;
 }

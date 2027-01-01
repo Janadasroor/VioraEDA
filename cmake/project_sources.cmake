@@ -543,7 +543,6 @@ list(APPEND SCHEMATIC_SOURCES
     ui/waveform_expression_dialog.h
     schematic/ui/simulation/simulation_setup_dialog.cpp
     schematic/ui/simulation/simulation_setup_dialog.h
-    schematic/ui/virtual_instruments.cpp
     schematic/ui/logic_analyzer_window.cpp
     schematic/ui/logic_analyzer_window.h
     schematic/ui/oscilloscope_window.cpp

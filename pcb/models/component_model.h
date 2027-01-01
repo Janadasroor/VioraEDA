@@ -37,6 +37,9 @@ public:
         qDeleteAll(m_pads);
     }
 
+    ComponentModel(const ComponentModel&) = delete;
+    ComponentModel& operator=(const ComponentModel&) = delete;
+
     // Data Accessors
     QUuid id() const { return m_id; }
     void setId(const QUuid& id) { m_id = id; }

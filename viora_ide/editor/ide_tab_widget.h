@@ -24,7 +24,7 @@ public:
     IdeEditor* openFile(const QString& filePath);
     bool saveCurrentFile();
     bool saveFileAs(int index);
-    void closeTab(int index);
+    bool closeTab(int index);
     void closeAllTabs();
     void closeOtherTabs(int keepIndex);
     void reopenClosedTab();

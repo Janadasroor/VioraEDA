@@ -51,7 +51,7 @@ void PCBLengthTuningTool::mousePressEvent(QMouseEvent* event) {
 
     if (m_targetTrace) {
         m_isActive = true;
-        if (!m_previewPath) {
+        if (!m_previewPath && view()->scene()) {
             m_previewPath = new QGraphicsPathItem();
             PCBTheme* theme = ThemeManager::theme();
             const QColor previewCol = (theme && theme->type() == PCBTheme::Light) ? QColor(217, 119, 6) : QColor(255, 215, 40);
@@ -70,7 +70,7 @@ void PCBLengthTuningTool::mousePressEvent(QMouseEvent* event) {
 }
 
 void PCBLengthTuningTool::mouseMoveEvent(QMouseEvent* event) {
-    if (m_isActive && m_targetTrace) {
+    if (m_isActive && m_targetTrace && view()) {
         QPointF scenePos = view()->mapToScene(event->pos());
         updateMeanderPreview(scenePos);
     }
@@ -79,6 +79,18 @@ void PCBLengthTuningTool::mouseMoveEvent(QMouseEvent* event) {
 
 void PCBLengthTuningTool::mouseReleaseEvent(QMouseEvent* event) {
     if (m_isActive && m_targetTrace && view() && view()->scene()) {
+        QGraphicsScene* scene = view()->scene();
+        if (m_targetTrace->scene() != scene) {
+            m_isActive = false;
+            m_targetTrace = nullptr;
+            if (m_previewPath) {
+                if (m_previewPath->scene()) m_previewPath->scene()->removeItem(m_previewPath);
+                delete m_previewPath;
+                m_previewPath = nullptr;
+            }
+            event->accept();
+            return;
+        }
         const QPointF start = m_targetTrace->mapToScene(m_targetTrace->startPoint());
         const QPointF end = m_targetTrace->mapToScene(m_targetTrace->endPoint());
         const QList<QPointF> points = generateMeanderPoints(start, end, m_targetLength);
@@ -98,14 +110,14 @@ void PCBLengthTuningTool::mouseReleaseEvent(QMouseEvent* event) {
                 QList<PCBItem*> original;
                 original.append(m_targetTrace);
                 view()->undoStack()->beginMacro("Length Tune Trace");
-                view()->undoStack()->push(new PCBRemoveItemCommand(view()->scene(), original));
-                view()->undoStack()->push(new PCBAddItemsCommand(view()->scene(), replacementSegments));
+                view()->undoStack()->push(new PCBRemoveItemCommand(scene, original));
+                view()->undoStack()->push(new PCBAddItemsCommand(scene, replacementSegments));
                 view()->undoStack()->endMacro();
             } else {
-                view()->scene()->removeItem(m_targetTrace);
+                scene->removeItem(m_targetTrace);
                 delete m_targetTrace;
                 for (PCBItem* seg : replacementSegments) {
-                    view()->scene()->addItem(seg);
+                    scene->addItem(seg);
                 }
             }
         } else {
@@ -114,7 +126,9 @@ void PCBLengthTuningTool::mouseReleaseEvent(QMouseEvent* event) {
 
         m_isActive = false;
         if (m_previewPath) {
-            view()->scene()->removeItem(m_previewPath);
+            if (m_previewPath->scene() == scene) {
+                scene->removeItem(m_previewPath);
+            }
             delete m_previewPath;
             m_previewPath = nullptr;
         }
@@ -178,7 +192,7 @@ QList<QPointF> PCBLengthTuningTool::generateMeanderPoints(QPointF start, QPointF
     points.append(start);
     QLineF baseLine(start, end);
     double currentLen = baseLine.length();
-    if (currentLen >= targetLen) {
+    if (currentLen <= 1e-6 || currentLen >= targetLen) {
         points.append(end);
         return points;
     }

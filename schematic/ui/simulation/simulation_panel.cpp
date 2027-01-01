@@ -137,8 +137,8 @@ SimulationPanel::SimulationPanel(QGraphicsScene* scene, NetManager* netManager, 
 SimulationPanel::~SimulationPanel() {
     if (g_liveStreamOwner == this) {
         g_liveStreamOwner.clear();
+        SimManager::instance().stopRealTime();
     }
-    SimManager::instance().stopRealTime();
     // Explicitly disconnect to avoid signals hitting a partially destroyed objective or another instance
     SimManager::instance().disconnect(this);
 }
@@ -970,11 +970,10 @@ void SimulationPanel::beginNetlistRun() {
 void SimulationPanel::clearAllProbes(ProbeClearScope scope) {    if (!m_signalList) return;
     const int count = m_signalList->count();
     m_signalList->clear();
-    for (auto* s : m_realTimeSeries) delete s;
-    m_realTimeSeries.clear();
     if (m_chart) {
         m_chart->removeAllSeries();
     }
+    clearRealTimeSeries();
     if (m_spectrumChart) {
         m_spectrumChart->removeAllSeries();
     }
@@ -1179,8 +1178,7 @@ void SimulationPanel::clearResults() {
     m_previousResults = SimResults();
     m_hasLastResults = false;
     m_hasPreviousResults = false;
-    for (auto* s : m_realTimeSeries) delete s;
-    m_realTimeSeries.clear();
+    clearRealTimeSeries();
     m_realTimePointCounter = 0;
     m_signalCache.clear();
     m_signalCacheOrder.clear();
@@ -1231,8 +1229,7 @@ void SimulationPanel::setTargetScene(QGraphicsScene* scene, NetManager* netManag
         if (m_spectrumChart) m_spectrumChart->removeAllSeries();
         m_previousResults = SimResults();
         m_hasPreviousResults = false;
-        for (auto* s : m_realTimeSeries) delete s;
-        m_realTimeSeries.clear();
+        clearRealTimeSeries();
         m_realTimePointCounter = 0;
         if (m_timelineSlider) m_timelineSlider->setValue(0);
         if (m_timelineLabel) m_timelineLabel->setText("t = 0");
@@ -2133,52 +2130,53 @@ void SimulationPanel::onRunSimulation() {
     const QJsonObject snapshot = SchematicFileIO::serializeSceneToJson(m_scene, "A4");
 
     const quint64 runRequestSerial = ++m_runRequestSerial;
+    QPointer<SimulationPanel> self(this);
     auto* watcher = new QFutureWatcher<SimBuildResult>(this);
-    connect(watcher, &QFutureWatcher<SimBuildResult>::finished, this, [this, watcher, runRequestSerial, idx, tStop, tStep, fStart, fStop, pts, ptsText, steadyEnabled, steadyTolText, steadyDelayText, rfPort1Text, rfPort2Text, rfZ0]() {
+    connect(watcher, &QFutureWatcher<SimBuildResult>::finished, this, [self, watcher, runRequestSerial, idx, tStop, tStep, fStart, fStop, pts, ptsText, steadyEnabled, steadyTolText, steadyDelayText, rfPort1Text, rfPort2Text, rfZ0]() {
         const SimBuildResult result = watcher->result();
         watcher->deleteLater();
+        if (!self) return;
 
-        if (runRequestSerial != m_runRequestSerial) {
-            m_buildInProgress = false;
+        if (runRequestSerial != self->m_runRequestSerial) {
+            self->m_buildInProgress = false;
             return;
         }
 
-        m_buildInProgress = false;
+        self->m_buildInProgress = false;
 
         if (!result.ok) {
             const QString msg = "Simulation build failed: " + result.error;
-            m_logOutput->append(msg);
-            appendIssueItem(msg);
-            clearResults(); // Ensure stale data is cleared if build fails
-            setSimStatus("ERROR", "#ef4444");
+            if (self->m_logOutput) self->m_logOutput->append(msg);
+            self->appendIssueItem(msg);
+            self->clearResults(); // Ensure stale data is cleared if build fails
+            self->setSimStatus("ERROR", "#ef4444");
             return;
         }
 
         for (const QString& msg : result.diagnostics) {
             const QString line = QString("[Preflight] %1").arg(msg);
-            m_logOutput->append(line);
-            appendIssueItem(line);
+            if (self->m_logOutput) self->m_logOutput->append(line);
+            self->appendIssueItem(line);
         }
 
-        m_currentNetlist = result.netlist;
-        for (const auto& sig : m_currentNetlist.autoProbes()) {
-            addProbe(QString::fromStdString(sig));
+        self->m_currentNetlist = result.netlist;
+        for (const auto& sig : self->m_currentNetlist.autoProbes()) {
+            self->addProbe(QString::fromStdString(sig));
         }
 
-        if (m_waveformViewer) {
-            m_waveformViewer->endBatchUpdate();
-            m_waveformViewer->updatePlot(true);
+        if (self->m_waveformViewer) {
+            self->m_waveformViewer->endBatchUpdate();
+            self->m_waveformViewer->updatePlot(true);
         }
 
         // Initialize real-time series tracking if needed
-        for (auto* s : m_realTimeSeries) delete s;
-        m_realTimeSeries.clear();
-        m_realTimePointCounter = 0;
+        self->clearRealTimeSeries();
+        self->m_realTimePointCounter = 0;
 
-        if (m_logOutput) {
-            m_logOutput->append("\n--- Generated Netlist ---");
-            m_logOutput->append(result.netlistText);
-            m_logOutput->append("-------------------------\n");
+        if (self->m_logOutput) {
+            self->m_logOutput->append("\n--- Generated Netlist ---");
+            self->m_logOutput->append(result.netlistText);
+            self->m_logOutput->append("-------------------------\n");
         }
 
         SimAnalysisConfig config;
@@ -2188,16 +2186,16 @@ void SimulationPanel::onRunSimulation() {
             config.tStop = (tStop > 0.0) ? tStop : 10e-3;
             config.tStep = tStep;
             config.transientStopAtSteadyState = steadyEnabled;
-            config.transientSteadyStateTol = steadyTolText.isEmpty() ? 0.0 : parseValue(steadyTolText, 0.0);
-            config.transientSteadyStateDelay = steadyDelayText.isEmpty() ? 0.0 : parseValue(steadyDelayText, 0.0);
+            config.transientSteadyStateTol = steadyTolText.isEmpty() ? 0.0 : self->parseValue(steadyTolText, 0.0);
+            config.transientSteadyStateDelay = steadyDelayText.isEmpty() ? 0.0 : self->parseValue(steadyDelayText, 0.0);
             break;
         case 1: // Transient
             config.type = SimAnalysisType::Transient;
             config.tStop = (tStop > 0.0) ? tStop : 10e-3;
             config.tStep = tStep;
             config.transientStopAtSteadyState = steadyEnabled;
-            config.transientSteadyStateTol = steadyTolText.isEmpty() ? 0.0 : parseValue(steadyTolText, 0.0);
-            config.transientSteadyStateDelay = steadyDelayText.isEmpty() ? 0.0 : parseValue(steadyDelayText, 0.0);
+            config.transientSteadyStateTol = steadyTolText.isEmpty() ? 0.0 : self->parseValue(steadyTolText, 0.0);
+            config.transientSteadyStateDelay = steadyDelayText.isEmpty() ? 0.0 : self->parseValue(steadyDelayText, 0.0);
             break;
         case 2: // DC OP
             config.type = SimAnalysisType::OP;
@@ -2207,11 +2205,11 @@ void SimulationPanel::onRunSimulation() {
             config.dcSource = rfPort1Text.toStdString();
             config.dcStart = fStart;
             config.dcStop = fStop;
-            config.dcStep = parseValue(ptsText, 0.1);
+            config.dcStep = self->parseValue(ptsText, 0.1);
             break;
         case 4: // AC Sweep
             config.type = SimAnalysisType::AC;
-            if (m_acSweepType) config.acSweepType = static_cast<SimAcSweepType>(m_acSweepType->currentIndex());
+            if (self->m_acSweepType) config.acSweepType = static_cast<SimAcSweepType>(self->m_acSweepType->currentIndex());
             config.fStart = fStart;
             config.fStop = fStop;
             config.fPoints = pts;
@@ -2219,7 +2217,7 @@ void SimulationPanel::onRunSimulation() {
             break;
         case 5: // RF S-Parameter
             config.type = SimAnalysisType::SParameter;
-            if (m_acSweepType) config.acSweepType = static_cast<SimAcSweepType>(m_acSweepType->currentIndex());
+            if (self->m_acSweepType) config.acSweepType = static_cast<SimAcSweepType>(self->m_acSweepType->currentIndex());
             config.fStart = fStart;
             config.fStop = fStop;
             config.fPoints = pts;
@@ -2262,28 +2260,30 @@ void SimulationPanel::onRunSimulation() {
                 issues.append(issue);
             }
 
-            PreSimulationValidationDialog dlg(this);
+            PreSimulationValidationDialog dlg(self.data());
             dlg.addIssues(issues);
 
             // Block and show dialog
             if (dlg.hasErrors()) {
                 // Has errors - user cannot proceed
                 dlg.exec();
-                m_logOutput->append("Simulation aborted due to preflight errors");
-                setSimStatus("ERROR", "#ef4444");
+                if (!self) return;
+                if (self->m_logOutput) self->m_logOutput->append("Simulation aborted due to preflight errors");
+                self->setSimStatus("ERROR", "#ef4444");
                 return;
             }
 
             // Has warnings/info - allow user to proceed or abort
             dlg.exec();
+            if (!self) return;
             if (!dlg.shouldProceed()) {
-                m_logOutput->append("Simulation aborted by user");
-                setSimStatus("IDLE", "#64748b");
+                if (self->m_logOutput) self->m_logOutput->append("Simulation aborted by user");
+                self->setSimStatus("IDLE", "#64748b");
                 return;
             }
         }
 
-        SimManager::instance().compileFluxScripts(m_scene);
+        SimManager::instance().compileFluxScripts(self->m_scene);
         SimManager::instance().runNgspiceSimulation(result.netlistText, config);
     });
 
@@ -2461,11 +2461,11 @@ void SimulationPanel::appendIssueItem(const QString& msg) {
 }
 
 void SimulationPanel::onSimulationFinished() {
-    m_logOutput->append("\nSimulation finished (Ngspice).");
+    if (m_logOutput) m_logOutput->append("\nSimulation finished.");
     
     if (!m_lastNetlistPath.isEmpty()) {
-        QString rawPath = m_lastNetlistPath;
-        rawPath.replace(".cir", ".raw");
+        const QFileInfo fi(m_lastNetlistPath);
+        const QString rawPath = fi.absolutePath() + "/" + fi.completeBaseName() + ".raw";
         plotResultsFromRaw(rawPath);
     }
 }
@@ -2803,6 +2803,18 @@ void SimulationPanel::evaluateMeasStatements(const SimResults& results) {
 
 
 
+void SimulationPanel::clearRealTimeSeries() {
+    for (auto it = m_realTimeSeries.begin(); it != m_realTimeSeries.end(); ++it) {
+        QLineSeries* series = it.value().data();
+        if (!series) continue;
+        if (m_chart && m_chart->series().contains(series)) {
+            m_chart->removeSeries(series);
+        }
+        delete series;
+    }
+    m_realTimeSeries.clear();
+}
+
 void SimulationPanel::updateChartRealTime(const QString& name, double t, double value) {
     if (!m_chart) return;
     
@@ -2962,8 +2974,10 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
         return;
     }
 
-    // Throttle full chart rebuild to every 10 batches during live streaming
-    const bool doFullUpdate = (m_liveBatchCount % 10 == 0);
+    // Throttle full M4/stats rebuild to ~1 Hz (every 30 batches at 30 FPS);
+    // incremental batched appendPoints() handles smooth frame-by-frame updates.
+    const bool doFullUpdate = (m_liveBatchCount % 30 == 0);
+    const bool standardChartVisible = !m_viewTabs || m_viewTabs->currentWidget() == m_plotView;
 
     // 1. Update Probes / Schematic Labels (Live)
     const bool shouldEmitLiveSnapshot =
@@ -3014,11 +3028,6 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
     }
 
     // 2. Update Waveform Viewer and Scope Chart
-    // Cache the set of signals we actually care about to avoid O(N*M) lookups in the loop
-    QStringList probedAliases;
-    if (!m_currentlyHoveredNet.isEmpty()) {
-        probedAliases = waveformNetAliases(m_currentlyHoveredNet);
-    }
 
     for (int i = 0; i < names.size(); ++i) {
         if (i >= static_cast<int>(values[0].size())) break;
@@ -3063,6 +3072,8 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
             const bool isNewKey = !m_signalCache.contains(cacheKey);
             CachedSignal& cs = m_signalCache[cacheKey];
             if (isNewKey) m_signalCacheOrder.append(cacheKey);
+            cs.time.reserve(cs.time.size() + static_cast<int>(times.size()));
+            cs.values.reserve(cs.values.size() + static_cast<int>(times.size()));
             for (size_t j = 0; j < times.size(); ++j) {
                 cs.time.append(times[j]);
                 cs.values.append(signalValues[j]);
@@ -3084,8 +3095,8 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
         m_waveformViewer->appendPoints(uiName, times, signalValues);
         // m_waveformViewer->setSignalChecked(uiName, isChecked); // Removed: Toggling the checkbox in the sidebar now handles this explicitly via signal-slot
 
-        // Update preview chart
-        if (m_chart && isChecked && !isTime) {
+        // Update preview chart only when the legacy Scope tab is visible
+        if (m_chart && standardChartVisible && isChecked && !isTime) {
             QLineSeries* series = m_realTimeSeries.value(uiName, nullptr);
             if (!series) {
                 auto axesX = m_chart->axes(Qt::Horizontal);
@@ -3121,9 +3132,16 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
                 // Update axes
                 double lastT = times.empty() ? 0.0 : times.back();
                 double maxVal = -1e9, minVal = 1e9;
-                for(double v : signalValues) {
-                    if (v > maxVal) maxVal = v;
-                    if (v < minVal) minVal = v;
+                bool haveFiniteVal = false;
+                for (double v : signalValues) {
+                    if (!std::isfinite(v)) continue;
+                    if (!haveFiniteVal) {
+                        maxVal = minVal = v;
+                        haveFiniteVal = true;
+                    } else {
+                        if (v > maxVal) maxVal = v;
+                        if (v < minVal) minVal = v;
+                    }
                 }
 
                 auto axesX = m_chart->axes(Qt::Horizontal);
@@ -3131,9 +3149,12 @@ void SimulationPanel::onRealTimeDataBatchReceived(const std::vector<double>& tim
                 if (!axesX.isEmpty() && !axesY.isEmpty()) {
                     auto* ax = qobject_cast<QValueAxis*>(axesX[0]);
                     auto* ay = qobject_cast<QValueAxis*>(axesY[0]);
-                    if (lastT > ax->max()) ax->setMax(lastT * 1.1);
-                    if (maxVal > ay->max()) ay->setMax(maxVal > 0 ? maxVal * 1.2 : maxVal * 0.8);
-                    if (minVal < ay->min()) ay->setMin(minVal < 0 ? minVal * 1.2 : minVal * 0.8);
+                    if (!ax || !ay) continue;
+                    if (std::isfinite(lastT) && lastT > ax->max()) ax->setMax(lastT * 1.1);
+                    if (haveFiniteVal) {
+                        if (maxVal > ay->max()) ay->setMax(maxVal > 0 ? maxVal * 1.2 : maxVal * 0.8);
+                        if (minVal < ay->min()) ay->setMin(minVal < 0 ? minVal * 1.2 : minVal * 0.8);
+                    }
                 }
             }
         }

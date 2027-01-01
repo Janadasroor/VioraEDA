@@ -191,24 +191,42 @@ void FileTreePanel::onCustomContextMenu(const QPoint& pos) {
         menu.addSeparator();
     }
 
+    auto isValidEntryName = [](const QString& rawName) -> bool {
+        const QString name = rawName.trimmed();
+        return !name.isEmpty() && name != "." && name != ".." &&
+               !name.contains('/') && !name.contains('\\');
+    };
+
     // New File / New Folder
-    menu.addAction("New File...", [this, parentDir]() {
+    menu.addAction("New File...", [this, parentDir, isValidEntryName]() {
         bool ok;
-        QString name = QInputDialog::getText(this, "New File", "File name:", QLineEdit::Normal, "", &ok);
-        if (ok && !name.isEmpty()) {
-            QFile file(QDir(parentDir).filePath(name));
-            if (file.open(QIODevice::WriteOnly)) {
-                file.close();
-                emit newFileRequested(parentDir);
-            }
+        QString name = QInputDialog::getText(this, "New File", "File name:", QLineEdit::Normal, "", &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        if (!isValidEntryName(name)) {
+            QMessageBox::warning(this, "Invalid Name", "File name cannot contain path separators or '..'.");
+            return;
+        }
+        QString filePath = QDir(parentDir).filePath(name);
+        if (QFileInfo::exists(filePath)) {
+            QMessageBox::warning(this, "File Exists", QString("'%1' already exists.").arg(name));
+            return;
+        }
+        QFile file(filePath);
+        if (file.open(QIODevice::NewOnly | QIODevice::WriteOnly)) {
+            file.close();
+            emit newFileRequested(parentDir);
         }
     });
 
-    menu.addAction("New Folder...", [this, parentDir]() {
+    menu.addAction("New Folder...", [this, parentDir, isValidEntryName]() {
         bool ok;
-        QString name = QInputDialog::getText(this, "New Folder", "Folder name:", QLineEdit::Normal, "", &ok);
-        if (ok && !name.isEmpty()) {
-            QDir(parentDir).mkdir(name);
+        QString name = QInputDialog::getText(this, "New Folder", "Folder name:", QLineEdit::Normal, "", &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        if (!isValidEntryName(name)) {
+            QMessageBox::warning(this, "Invalid Name", "Folder name cannot contain path separators or '..'.");
+            return;
+        }
+        if (QDir(parentDir).mkdir(name)) {
             emit newFolderRequested(parentDir);
         }
     });
@@ -217,15 +235,18 @@ void FileTreePanel::onCustomContextMenu(const QPoint& pos) {
     if (hasTarget) {
         menu.addSeparator();
 
-        menu.addAction("Rename...", [this, targetPath]() {
+        menu.addAction("Rename...", [this, targetPath, isValidEntryName]() {
             bool ok;
             QString name = QInputDialog::getText(this, "Rename", "New name:",
-                QLineEdit::Normal, QFileInfo(targetPath).fileName(), &ok);
-            if (ok && !name.isEmpty()) {
-                QString newPath = QFileInfo(targetPath).absoluteDir().filePath(name);
-                if (QFile::rename(targetPath, newPath)) {
-                    emit fileRenamed(targetPath, newPath);
-                }
+                QLineEdit::Normal, QFileInfo(targetPath).fileName(), &ok).trimmed();
+            if (!ok || name.isEmpty()) return;
+            if (!isValidEntryName(name)) {
+                QMessageBox::warning(this, "Invalid Name", "Name cannot contain path separators or '..'.");
+                return;
+            }
+            QString newPath = QFileInfo(targetPath).absoluteDir().filePath(name);
+            if (QFile::rename(targetPath, newPath)) {
+                emit fileRenamed(targetPath, newPath);
             }
         });
 
@@ -255,14 +276,24 @@ void FileTreePanel::onCustomContextMenu(const QPoint& pos) {
 
 void FileTreePanel::onFilterChanged(const QString& text) {
     QModelIndex rootIdx = m_tree->rootIndex();
-    int rowCount = m_model->rowCount(m_proxyModel->mapToSource(rootIdx));
-    for (int r = 0; r < rowCount; ++r) {
-        QModelIndex sourceIdx = m_model->index(r, 0, m_proxyModel->mapToSource(rootIdx));
-        QModelIndex proxyIdx = m_proxyModel->mapFromSource(sourceIdx);
-        QString name = m_model->data(sourceIdx).toString();
-        bool hidden = !text.isEmpty() && !name.contains(text, Qt::CaseInsensitive);
-        m_tree->setRowHidden(proxyIdx.row(), rootIdx, hidden);
-    }
+    auto filterNode = [&](auto&& self, const QModelIndex& proxyParent) -> bool {
+        QModelIndex sourceParent = m_proxyModel->mapToSource(proxyParent);
+        int rowCount = m_model->rowCount(sourceParent);
+        bool anyVisible = false;
+        for (int r = 0; r < rowCount; ++r) {
+            QModelIndex sourceIdx = m_model->index(r, 0, sourceParent);
+            QModelIndex proxyIdx = m_proxyModel->mapFromSource(sourceIdx);
+            if (!proxyIdx.isValid()) continue;
+            QString name = m_model->data(sourceIdx).toString();
+            bool selfMatches = text.isEmpty() || name.contains(text, Qt::CaseInsensitive);
+            bool childMatches = m_model->hasChildren(sourceIdx) && self(self, proxyIdx);
+            bool visible = selfMatches || childMatches;
+            m_tree->setRowHidden(proxyIdx.row(), proxyParent, !visible);
+            if (visible) anyVisible = true;
+        }
+        return anyVisible;
+    };
+    filterNode(filterNode, rootIdx);
 }
 
 void FileTreePanel::refreshTree() {

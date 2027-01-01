@@ -99,13 +99,13 @@ QString enrichNgspiceFailureMessage(const QString& baseMessage, const QStringLis
         joined.contains("unable to find definition of model", Qt::CaseInsensitive) &&
         joined.contains(QRegularExpression("\\bota\\b", QRegularExpression::CaseInsensitiveOption));
     if (sawOtaFailure) {
-        hints << "This library uses LTspice's built-in OTA A-device syntax. Your ngspice build includes XSPICE code models, but the ngspice source tree does not provide an OTA code model, so these macromodels cannot run without translation.";
+        hints << "This library uses legacy SPICE built-in OTA A-device syntax. Your ngspice build includes XSPICE code models, but the ngspice source tree does not provide an OTA code model, so these macromodels cannot run without translation.";
     }
 
     if (joined.contains("no such function 'uplim'", Qt::CaseInsensitive) ||
         joined.contains("no such function 'dnlim'", Qt::CaseInsensitive) ||
         joined.contains("can't find model 'noiseless'", Qt::CaseInsensitive)) {
-        hints << "The failing library still contains LTspice-specific syntax such as uplim/dnlim or noiseless. Import and run the model through VioSpice's sanitized include path rather than including the raw LTspice file directly.";
+        hints << "The failing library still contains legacy SPICE-specific syntax such as uplim/dnlim or noiseless. Import and run the model through VioSpice's sanitized include path rather than including the raw LTspice file directly.";
     }
 
     if (!hints.isEmpty()) {
@@ -127,7 +127,7 @@ QString detectUnsupportedOtaModelUsage(const QString& netlistText) {
     };
 
     if (hasUnsupportedOta(netlistText)) {
-        return QStringLiteral("The generated netlist uses LTspice OTA A-device syntax, which this ngspice backend does not support directly.");
+        return QStringLiteral("The generated netlist uses legacy SPICE OTA A-device syntax, which this ngspice backend does not support directly.");
     }
 
     QSet<QString> scanned;
@@ -148,7 +148,7 @@ QString detectUnsupportedOtaModelUsage(const QString& netlistText) {
         file.close();
 
         if (hasUnsupportedOta(content)) {
-            return QString("The included model library %1 uses LTspice OTA A-device syntax, which this ngspice backend does not support directly. Import it through a translated model path or use a non-OTA variant.")
+            return QString("The included model library %1 uses legacy SPICE OTA A-device syntax, which this ngspice backend does not support directly. Import it through a translated model path or use a non-OTA variant.")
                 .arg(includePath);
         }
     }
@@ -795,8 +795,9 @@ static void ensureSpiceinitCodemodels() {
 #endif
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile f(path);
-    if (!f.open(QIODevice::ReadWrite | QIODevice::Append))
+    if (!f.open(QIODevice::ReadWrite))
         return;
+    f.seek(0);
     QString content = QString::fromUtf8(f.readAll());
     QString cm_dir = QString(VIOSPICE_CM_DIR);
     QStringList exts = { "analog", "digital", "spice2poly", "tlines", "xtradev", "xtraevt", "viospice" };
@@ -810,6 +811,7 @@ static void ensureSpiceinitCodemodels() {
     }
     if (toAppend.isEmpty())
         return;
+    f.seek(f.size());
     f.write(QString("\n* Auto-added by viospice\n%1\n").arg(toAppend.join("\n")).toUtf8());
 }
 
@@ -883,6 +885,7 @@ void SimManager::connectEngineSignals(SimulationManager* liveSim) {
         // would mix two different circuits.
         if (engine()->currentGeneration() != m_activeCoreGen) return;
         if (!m_ngspiceProcess && (!m_sharedNetlistPath.isEmpty() || m_control || m_stopRequested || !m_activeStepLabel.isEmpty() || !m_pendingStepRuns.isEmpty())) {
+            m_rawResultsReceivedForRun = true;
             parseRawResultsFile(rawPath, m_activeNetlistText, m_lastConfig.type);
         }
     });
@@ -891,8 +894,12 @@ void SimManager::connectEngineSignals(SimulationManager* liveSim) {
         // must not drive this bridge run's teardown.
         if (engine()->currentGeneration() != m_activeCoreGen) return;
         if (!m_resultsPending) {
+            const bool noRawResults = !m_rawResultsReceivedForRun;
             cleanupSimulation();
             emitStoppedOnce();
+            if (noRawResults) {
+                Q_EMIT simulationFinished(SimResults());
+            }
         }
     });
 }
@@ -1087,10 +1094,14 @@ void SimManager::runNgspiceSimulation(const QString& netlist, const SimAnalysisC
         return;
     }
 
-    if (config.type == SimAnalysisType::Transient) {
+    if (config.type == SimAnalysisType::Transient || config.type == SimAnalysisType::RealTime) {
         m_activeNetlistText = netlist;
+        m_rtCurrentTime = 0.0;
         m_control = new SimControl();
-        if (!startSharedSimulation(netlist, "Starting ngspice shared transient simulation...")) {
+        const QString msg = (config.type == SimAnalysisType::RealTime)
+            ? QStringLiteral("Starting ngspice shared real-time simulation...")
+            : QStringLiteral("Starting ngspice shared transient simulation...");
+        if (!startSharedSimulation(netlist, msg)) {
             return;
         }
         return;
@@ -1358,9 +1369,9 @@ void SimManager::cleanupSimulation() {
         engine()->stopSimulation();
         SimControl* ctrl = m_control;
         m_control = nullptr;
-        // Delay deletion to ensure any pending signals/threads are done
-        QTimer::singleShot(200, [ctrl]() {
-            if (ctrl) delete ctrl;
+        // Bind timer to SimManager lifetime; clean up only after engine stops.
+        QTimer::singleShot(200, this, [ctrl]() {
+            delete ctrl;
         });
     }
     if (m_pendingStepRuns.isEmpty()) {
@@ -1606,6 +1617,7 @@ bool SimManager::startSharedSimulation(const QString& netlistContent, const QStr
     m_sharedNetlistPath = tempFile->fileName();
     tempFile->deleteLater();
 
+    m_rawResultsReceivedForRun = false;
     Q_EMIT logMessage(startMessage);
     engine()->runSimulation(m_sharedNetlistPath, m_control);
     // runSimulation bumped the core generation: capture it so the completion

@@ -57,6 +57,7 @@ void PCBImageItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* opti
 
 QJsonObject PCBImageItem::toJson() const {
     QJsonObject json = PCBItem::toJson();
+    json["type"] = "Image";
     json["widthMm"] = m_sizeMm.width();
     json["heightMm"] = m_sizeMm.height();
     json["rotation"] = rotation();
@@ -75,6 +76,7 @@ QJsonObject PCBImageItem::toJson() const {
 }
 
 bool PCBImageItem::fromJson(const QJsonObject& json) {
+    prepareGeometryChange();
     PCBItem::fromJson(json);
     m_sizeMm.setWidth(json["widthMm"].toDouble(m_sizeMm.width()));
     m_sizeMm.setHeight(json["heightMm"].toDouble(m_sizeMm.height()));
@@ -96,6 +98,7 @@ bool PCBImageItem::fromJson(const QJsonObject& json) {
 PCBItem* PCBImageItem::clone() const {
     PCBImageItem* item = new PCBImageItem(m_image, m_sizeMm);
     item->fromJson(toJson());
+    item->setId(QUuid::createUuid());
     return item;
 }
 

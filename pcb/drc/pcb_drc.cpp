@@ -25,10 +25,19 @@
 
 namespace {
 int copperLayerOrderIndex(int layerId) {
-    if (layerId == PCBLayerManager::TopCopper) return 0;
-    if (layerId >= 101 && layerId <= 130) return layerId - 100;
-    if (layerId == PCBLayerManager::BottomCopper) return 1000;
-    return -1;
+    QList<int> order;
+    order.append(PCBLayerManager::TopCopper);
+    const auto allLayers = PCBLayerManager::instance().layers();
+    QList<int> innerLayers;
+    for (const PCBLayer& l : allLayers) {
+        if (l.id() >= 101 && l.id() <= 130) {
+            innerLayers.append(l.id());
+        }
+    }
+    std::sort(innerLayers.begin(), innerLayers.end());
+    order.append(innerLayers);
+    order.append(PCBLayerManager::BottomCopper);
+    return order.indexOf(layerId);
 }
 
 template <typename T>
@@ -367,33 +376,6 @@ void PCBDRC::checkClearances(QGraphicsScene* scene) {
                 bool isShort = p1.intersects(p2);
                 
                 if (isShort) {
-                    std::cerr << "!!! SHORT CIRCUIT DETECTED: net1=" << item1->netName().toStdString() 
-                              << " (" << item1->itemTypeName().toStdString() << " layer=" << item1->layer() << ")"
-                              << " net2=" << item2->netName().toStdString()
-                              << " (" << item2->itemTypeName().toStdString() << " layer=" << item2->layer() << ")"
-                              << " at position=" << violationPos.x() << "," << violationPos.y() << std::endl;
-                    if (auto* trace1 = dynamic_cast<TraceItem*>(item1)) {
-                        std::cerr << "  Trace1 start=(" << trace1->startPoint().x() << "," << trace1->startPoint().y() 
-                                  << ") end=(" << trace1->endPoint().x() << "," << trace1->endPoint().y() << ")" << std::endl;
-                    }
-                    if (auto* trace2 = dynamic_cast<TraceItem*>(item2)) {
-                        std::cerr << "  Trace2 start=(" << trace2->startPoint().x() << "," << trace2->startPoint().y() 
-                                  << ") end=(" << trace2->endPoint().x() << "," << trace2->endPoint().y() << ")" << std::endl;
-                    }
-                    if (auto* pad1 = dynamic_cast<PadItem*>(item1)) {
-                        auto* comp1 = dynamic_cast<ComponentItem*>(pad1->parentItem());
-                        std::cerr << "  Pad1 component=" << (comp1 ? comp1->name().toStdString() : "")
-                                  << " num=" << (pad1->model() ? pad1->model()->number().toStdString() : "") << " sceneBoundingRect=(" << pad1->sceneBoundingRect().x()
-                                  << "," << pad1->sceneBoundingRect().y() << "," << pad1->sceneBoundingRect().width()
-                                  << "," << pad1->sceneBoundingRect().height() << ")" << std::endl;
-                    }
-                    if (auto* pad2 = dynamic_cast<PadItem*>(item2)) {
-                        auto* comp2 = dynamic_cast<ComponentItem*>(pad2->parentItem());
-                        std::cerr << "  Pad2 component=" << (comp2 ? comp2->name().toStdString() : "")
-                                  << " num=" << (pad2->model() ? pad2->model()->number().toStdString() : "") << " sceneBoundingRect=(" << pad2->sceneBoundingRect().x()
-                                  << "," << pad2->sceneBoundingRect().y() << "," << pad2->sceneBoundingRect().width()
-                                  << "," << pad2->sceneBoundingRect().height() << ")" << std::endl;
-                    }
                     addViolation(DRCViolation(
                         DRCViolation::ShortCircuit,
                         DRCViolation::Error,
@@ -683,7 +665,7 @@ void PCBDRC::checkUnconnectedNets(QGraphicsScene* scene) {
                 const bool layerMatch = (g.pads[i]->layer() == pour->layer()) || (g.pads[i]->drillSize() > 0.001);
                 if (layerMatch) {
                     const QPointF lp = pour->mapFromScene(padPos[i]);
-                    const double hitRad = std::max(0.25, padRad[i] + pour->clearance() + 0.1);
+                    const double hitRad = std::max(0.05, padRad[i]);
                     const QRectF hitBox(lp.x() - hitRad, lp.y() - hitRad, hitRad * 2.0, hitRad * 2.0);
                     if (pourShape.contains(lp) || pourShape.intersects(hitBox)) {
                         unite(i, offPour + p);
@@ -777,7 +759,7 @@ void PCBDRC::checkDrillSizes(QGraphicsScene* scene) {
                 const int a = copperLayerOrderIndex(via->startLayer());
                 const int b = copperLayerOrderIndex(via->endLayer());
                 const int delta = std::abs(a - b);
-                if (delta != 1) {
+                if (a < 0 || b < 0 || delta != 1) {
                     addViolation(DRCViolation(
                         DRCViolation::ClearanceViolation,
                         DRCViolation::Error,
@@ -1548,6 +1530,9 @@ void PCBDRC::checkViaInPad(QGraphicsScene* scene) {
 
             // Only check if they are on the same net (otherwise it's a short circuit, handled elsewhere)
             if (via->netName() != pad->netName()) continue;
+
+            // Blind/buried vias that do not reach this SMD pad's layer do not intersect it
+            if (pad->drillSize() <= 0.001 && !via->spansLayer(pad->layer())) continue;
 
             // Check if via center is inside pad
             QPainterPath padPath = pad->sceneTransform().map(pad->shape());

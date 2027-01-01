@@ -11,12 +11,15 @@
 #include "../layers/pcb_layer.h"
 #include <QGraphicsScene>
 #include <QFile>
+#include <QSaveFile>
 #include <QDir>
 #include <QDateTime>
 #include <QTextStream>
 #include <QtMath>
 #include <QSet>
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 // ============================================================================
 // Main export entry point
@@ -54,6 +57,11 @@ NCDrillExporter::DrillExportResult NCDrillExporter::exportDrills(QGraphicsScene*
     QMap<double, int> pthTools;
     QMap<double, int> npthTools;
 
+    auto quantizeDrill = [](double d) -> double {
+        if (!std::isfinite(d) || d <= 0.001) return 0.0;
+        return std::round(d * 10000.0) / 10000.0; // 0.1 um resolution
+    };
+
     if (options.separatePTH) {
         npthHoles = collectHoles(scene, false);
         pthTools = collectToolTable(scene, true);
@@ -62,7 +70,8 @@ NCDrillExporter::DrillExportResult NCDrillExporter::exportDrills(QGraphicsScene*
         // Merge non-plated holes into the single combined drill file
         pthHoles.append(collectHoles(scene, false));
         QSet<double> allSizes;
-        for (const DrillHole& h : pthHoles) {
+        for (DrillHole& h : pthHoles) {
+            h.diameter = quantizeDrill(h.diameter);
             if (h.diameter > 0.001) allSizes.insert(h.diameter);
         }
         QList<double> sortedSizes = allSizes.values();
@@ -79,9 +88,9 @@ NCDrillExporter::DrillExportResult NCDrillExporter::exportDrills(QGraphicsScene*
         });
     }
 
-    // Write PTH file
+    // Write PTH file atomically
     {
-        QFile pthFile(result.pthFilePath);
+        QSaveFile pthFile(result.pthFilePath);
         if (!pthFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
             result.error = "Cannot open PTH file: " + result.pthFilePath;
             return result;
@@ -95,17 +104,22 @@ NCDrillExporter::DrillExportResult NCDrillExporter::exportDrills(QGraphicsScene*
             for (auto it = pthTools.begin(); it != pthTools.end(); ++it) {
                 double sizeMm = it.key();
                 int toolCode = it.value();
-                double displaySize = (options.unit == Inches) ? sizeMm * 0.0393701 : sizeMm;
+                double displaySize = (options.unit == Inches) ? (sizeMm / 25.4) : sizeMm;
                 QString unitStr = (options.unit == Inches) ? "in" : "mm";
                 out << "; T" << toolCode << " = " << QString::number(displaySize, 'f', 3) << " " << unitStr << "\n";
             }
         }
         writeFooter(out, options);
+        out.flush();
+        if (out.status() != QTextStream::Ok || !pthFile.commit()) {
+            result.error = "Failed to write PTH file: " + result.pthFilePath;
+            return result;
+        }
     }
 
-    // Write NPTH file (if separate and has holes)
+    // Write NPTH file (if separate and has holes) atomically
     if (!npthTools.isEmpty() && !npthHoles.isEmpty()) {
-        QFile npthFile(result.npthFilePath);
+        QSaveFile npthFile(result.npthFilePath);
         if (!npthFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
             result.error = "Cannot open NPTH file: " + result.npthFilePath;
             return result;
@@ -119,12 +133,17 @@ NCDrillExporter::DrillExportResult NCDrillExporter::exportDrills(QGraphicsScene*
             for (auto it = npthTools.begin(); it != npthTools.end(); ++it) {
                 double sizeMm = it.key();
                 int toolCode = it.value();
-                double displaySize = (options.unit == Inches) ? sizeMm * 0.0393701 : sizeMm;
+                double displaySize = (options.unit == Inches) ? (sizeMm / 25.4) : sizeMm;
                 QString unitStr = (options.unit == Inches) ? "in" : "mm";
                 out << "; T" << toolCode << " = " << QString::number(displaySize, 'f', 3) << " " << unitStr << "\n";
             }
         }
         writeFooter(out, options);
+        out.flush();
+        if (out.status() != QTextStream::Ok || !npthFile.commit()) {
+            result.error = "Failed to write NPTH file: " + result.npthFilePath;
+            return result;
+        }
     }
 
     // Compute statistics
@@ -209,8 +228,8 @@ QMap<double, int> NCDrillExporter::collectToolTable(QGraphicsScene* scene, bool 
         }
 
         const bool isPlated = isItemPlated(item);
-        if (drill > 0.001 && isPlated == plated) {
-            uniqueSizes.insert(drill);
+        if (std::isfinite(drill) && drill > 0.001 && isPlated == plated) {
+            uniqueSizes.insert(std::round(drill * 10000.0) / 10000.0);
         }
     }
 
@@ -348,10 +367,13 @@ QList<NCDrillExporter::DrillHole> NCDrillExporter::collectHoles(QGraphicsScene* 
 // ============================================================================
 
 QString NCDrillExporter::formatCoordinate(double value, const DrillOptions& options) {
+    if (!std::isfinite(value)) {
+        return QStringLiteral("0");
+    }
     // Convert to target unit
     double coord = value;
     if (options.unit == Inches) {
-        coord = value * 0.0393701; // mm to inches
+        coord = value / 25.4; // mm to inches
     }
 
     const int integerDigits = qMax(1, options.integerDigits);
@@ -360,7 +382,12 @@ QString NCDrillExporter::formatCoordinate(double value, const DrillOptions& opti
 
     const bool isNegative = coord < 0.0;
     const double scale = qPow(10.0, decimalDigits);
-    const long long scaled = static_cast<long long>(std::llround(qAbs(coord) * scale));
+    const double rawScaled = qAbs(coord) * scale;
+    constexpr double kMaxScaled = 9.0e15;
+    if (!std::isfinite(rawScaled) || rawScaled > kMaxScaled) {
+        return QStringLiteral("0");
+    }
+    const long long scaled = static_cast<long long>(std::llround(rawScaled));
 
     QString result = QString("%1").arg(scaled, totalDigits, 10, QChar('0'));
     if (options.zeroSuppression == LeadingZeros) {
@@ -450,7 +477,7 @@ void NCDrillExporter::writeToolTable(QTextStream& out, const QMap<double, int>& 
         // Convert to display unit
         double displaySize = sizeMm;
         if (options.unit == Inches) {
-            displaySize = sizeMm * 0.0393701;
+            displaySize = sizeMm / 25.4;
         }
 
         // T{code}C{diameter} - Circular hole (must appear inside M48..% header)

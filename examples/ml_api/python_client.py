@@ -4,13 +4,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
+from pathlib import Path
 import time
 import urllib.error
 import urllib.request
 
 
-BASE_URL = "http://localhost:8790"
-API_KEY = "your-secret-key"
+BASE_URL = os.environ.get("VIOSPICE_ML_API_URL", "http://localhost:8790")
+API_KEY = os.environ.get("VIOSPICE_ML_API_KEY", "")
 
 
 def request_json(method: str, path: str, payload=None):
@@ -43,9 +45,10 @@ def main():
     health = request_json("GET", "/api/ml/health")
     print("health:", json.dumps(health, indent=2))
 
+    repo_root = Path(__file__).resolve().parents[2]
     payload = {
-        "template_schematic_path": "/home/jnd/qt_projects/viospice/templates/circuits/basics/voltage_divider.sch",
-        "output_path": "/tmp/viospice-datasets/voltage_divider.jsonl",
+        "template_schematic_path": str(repo_root / "templates" / "circuits" / "basics" / "voltage_divider.sch"),
+        "output_path": os.environ.get("VIOSPICE_ML_OUTPUT_PATH", "/tmp/viospice-datasets/voltage_divider.jsonl"),
         "concurrency": 4,
         "sampling": {"mode": "random", "sample_count": 8, "seed": 42},
         "split_ratios": {"train": 0.75, "val": 0.125, "test": 0.125},

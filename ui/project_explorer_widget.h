@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QStack>
 #include <QHash>
+#include <QTemporaryDir>
 
 #include "source_control_manager.h"
 
@@ -67,6 +68,7 @@ private:
     QStringList m_workspaceFolders;
     QStack<DeletedEntry> m_deleteHistory;
     QHash<QString, QString> m_gitStatusMap;
+    QTemporaryDir m_tempDir;
 };
 
 #endif // PROJECT_EXPLORER_WIDGET_H

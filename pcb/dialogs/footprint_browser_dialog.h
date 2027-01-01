@@ -35,7 +35,14 @@ private Q_SLOTS:
 private:
     void setupUI();
     void performSearch(const QString& query);
+    void clearPreview();
     void updatePreview();
+    FootprintDefinition loadEntry(int row) const;
+
+    struct FootprintEntry {
+        QString libraryName;
+        QString footprintName;
+    };
 
     QLineEdit* m_searchBox;
     QTreeWidget* m_librariesTree;
@@ -50,7 +57,7 @@ private:
     QDialogButtonBox* m_buttonBox;
 
     FootprintDefinition m_selectedFootprint;
-    QList<FootprintDefinition> m_searchResults;
+    QList<FootprintEntry> m_searchResults;
 };
 
 #endif // FOOTPRINT_BROWSER_DIALOG_H

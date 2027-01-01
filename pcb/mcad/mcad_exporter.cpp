@@ -11,6 +11,7 @@
 #include "../items/trace_item.h"
 #include <QGraphicsScene>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QTextStream>
 #include <QDateTime>
@@ -78,11 +79,16 @@ bool MCADExporter::exportSTEPWireframe(QGraphicsScene* scene, const QString& fil
         return false;
     }
 
-    QFile file(filePath);
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         if (error) *error = "Unable to open file for writing";
         return false;
     }
+
+    auto stepEscape = [](QString s) -> QString {
+        s.replace('\'', "''");
+        return s;
+    };
 
     QTextStream out(&file);
     const QRectF bb = computeBoardBounds(scene);
@@ -92,16 +98,16 @@ bool MCADExporter::exportSTEPWireframe(QGraphicsScene* scene, const QString& fil
     out << "ISO-10303-21;\n";
     out << "HEADER;\n";
     out << "FILE_DESCRIPTION(('Viora EDA STEP wireframe export'),'2;1');\n";
-    out << "FILE_NAME('" << QFileInfo(filePath).fileName() << "','" << ts << "',('Viora EDA'),('Viora EDA'),'Viora EDA','Viora EDA','');\n";
+    out << "FILE_NAME('" << stepEscape(QFileInfo(filePath).fileName()) << "','" << ts << "',('Viora EDA'),('Viora EDA'),'Viora EDA','Viora EDA','');\n";
     out << "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n";
     out << "ENDSEC;\n";
     out << "DATA;\n";
 
     int id = 1;
-    out << "#" << id++ << "=CARTESIAN_POINT('BOARD_LL',(" << f6(bb.left()) << "," << f6(bb.top()) << ",0.0));\n";
-    out << "#" << id++ << "=CARTESIAN_POINT('BOARD_LR',(" << f6(bb.right()) << "," << f6(bb.top()) << ",0.0));\n";
-    out << "#" << id++ << "=CARTESIAN_POINT('BOARD_UR',(" << f6(bb.right()) << "," << f6(bb.bottom()) << ",0.0));\n";
-    out << "#" << id++ << "=CARTESIAN_POINT('BOARD_UL',(" << f6(bb.left()) << "," << f6(bb.bottom()) << ",0.0));\n";
+    out << "#" << id++ << "=CARTESIAN_POINT('BOARD_LL',(" << f6(bb.left()) << "," << f6(-bb.bottom()) << ",0.0));\n";
+    out << "#" << id++ << "=CARTESIAN_POINT('BOARD_LR',(" << f6(bb.right()) << "," << f6(-bb.bottom()) << ",0.0));\n";
+    out << "#" << id++ << "=CARTESIAN_POINT('BOARD_UR',(" << f6(bb.right()) << "," << f6(-bb.top()) << ",0.0));\n";
+    out << "#" << id++ << "=CARTESIAN_POINT('BOARD_UL',(" << f6(bb.left()) << "," << f6(-bb.top()) << ",0.0));\n";
     out << "#" << id++ << "=POLYLINE('BOARD_OUTLINE',(#1,#2,#3,#4,#1));\n";
 
     int compCount = 0;
@@ -116,15 +122,20 @@ bool MCADExporter::exportSTEPWireframe(QGraphicsScene* scene, const QString& fil
         const int p2 = id++;
         const int p3 = id++;
         const int p4 = id++;
-        out << "#" << p1 << "=CARTESIAN_POINT('" << base << "_LL',(" << f6(r.left()) << "," << f6(r.top()) << ",0.0));\n";
-        out << "#" << p2 << "=CARTESIAN_POINT('" << base << "_LR',(" << f6(r.right()) << "," << f6(r.top()) << ",0.0));\n";
-        out << "#" << p3 << "=CARTESIAN_POINT('" << base << "_UR',(" << f6(r.right()) << "," << f6(r.bottom()) << ",0.0));\n";
-        out << "#" << p4 << "=CARTESIAN_POINT('" << base << "_UL',(" << f6(r.left()) << "," << f6(r.bottom()) << ",0.0));\n";
+        out << "#" << p1 << "=CARTESIAN_POINT('" << base << "_LL',(" << f6(r.left()) << "," << f6(-r.bottom()) << ",0.0));\n";
+        out << "#" << p2 << "=CARTESIAN_POINT('" << base << "_LR',(" << f6(r.right()) << "," << f6(-r.bottom()) << ",0.0));\n";
+        out << "#" << p3 << "=CARTESIAN_POINT('" << base << "_UR',(" << f6(r.right()) << "," << f6(-r.top()) << ",0.0));\n";
+        out << "#" << p4 << "=CARTESIAN_POINT('" << base << "_UL',(" << f6(r.left()) << "," << f6(-r.top()) << ",0.0));\n";
         out << "#" << id++ << "=POLYLINE('" << base << "',(#" << p1 << ",#" << p2 << ",#" << p3 << ",#" << p4 << ",#" << p1 << "));\n";
     }
 
     out << "ENDSEC;\n";
     out << "END-ISO-10303-21;\n";
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit()) {
+        if (error) *error = "Failed to commit STEP wireframe file";
+        return false;
+    }
     return true;
 }
 

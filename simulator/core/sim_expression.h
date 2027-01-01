@@ -77,16 +77,25 @@ public:
                 if (token.value == "+") stack[top] = a + b;
                 else if (token.value == "-") stack[top] = a - b;
                 else if (token.value == "*") stack[top] = a * b;
-                else if (token.value == "/") stack[top] = (b != 0 ? a / b : 0);
-                else if (token.value == "^") stack[top] = std::pow(a, b);
+                else if (token.value == "/") stack[top] = (std::abs(b) > 0.0 ? a / b : 0.0);
+                else if (token.value == "^") {
+                    if (a < 0.0 && std::floor(b) != b) stack[top] = 0.0;
+                    else {
+                        double r = std::pow(a, b);
+                        stack[top] = std::isfinite(r) ? r : 0.0;
+                    }
+                }
             } else if (token.type == ExprTokenType::Function) {
                 if (top < 0) continue;
                 double a = stack[top];
                 if (token.value == "sin") stack[top] = std::sin(a);
                 else if (token.value == "cos") stack[top] = std::cos(a);
-                else if (token.value == "exp") stack[top] = std::exp(a);
-                else if (token.value == "log") stack[top] = std::log(a);
-                else if (token.value == "sqrt") stack[top] = std::sqrt(a);
+                else if (token.value == "exp") {
+                    double r = std::exp(a);
+                    stack[top] = std::isfinite(r) ? r : 0.0;
+                }
+                else if (token.value == "log") stack[top] = (a > 0.0 ? std::log(a) : 0.0);
+                else if (token.value == "sqrt") stack[top] = (a >= 0.0 ? std::sqrt(a) : 0.0);
                 else if (token.value == "abs") stack[top] = std::abs(a);
             }
         }
@@ -170,7 +179,14 @@ private:
 
             if (std::isdigit(static_cast<unsigned char>(c)) || c == '.') {
                 std::string num;
-                while (i < s.length() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '.')) num += s[i++];
+                int dotCount = 0;
+                while (i < s.length() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '.')) {
+                    if (s[i] == '.') ++dotCount;
+                    num += s[i++];
+                }
+                if (dotCount > 1 || num == ".") {
+                    return {}; // Invalid numeric literal
+                }
                 // Handle scientific notation exponent (e.g. 1e-3, 2.5E+6)
                 if (i < s.length() && (s[i] == 'e' || s[i] == 'E')) {
                     size_t expPos = i + 1;
@@ -198,6 +214,7 @@ private:
                             else if (s[i] == ')') --depth;
                             name += s[i++];
                         } while (i < s.length() && depth > 0);
+                        if (depth != 0) return {}; // Unclosed parenthesis in variable reference
                     }
                     tokens.push_back({ ExprTokenType::Variable, name });
                 }
@@ -234,8 +251,8 @@ private:
         auto precedence = [](const std::string& op) {
             if (op == "+" || op == "-") return 1;
             if (op == "*" || op == "/") return 2;
-            if (op == "^") return 3;
-            if (op == "u-") return 4;
+            if (op == "u-") return 3;
+            if (op == "^") return 4;
             return 0;
         };
         auto isRightAssociative = [](const std::string& op) {
@@ -267,7 +284,10 @@ private:
                     output.push_back(operators.top());
                     operators.pop();
                 }
-                if (!operators.empty()) operators.pop(); // Remove '('
+                if (operators.empty()) {
+                    return {}; // Unmatched ')'
+                }
+                operators.pop(); // Remove '('
                 if (!operators.empty() && operators.top().type == ExprTokenType::Function) {
                     output.push_back(operators.top());
                     operators.pop();
@@ -275,6 +295,9 @@ private:
             }
         }
         while (!operators.empty()) {
+            if (operators.top().type == ExprTokenType::OpenParen) {
+                return {}; // Unmatched '('
+            }
             output.push_back(operators.top());
             operators.pop();
         }

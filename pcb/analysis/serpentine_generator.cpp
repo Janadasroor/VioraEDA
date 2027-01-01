@@ -126,7 +126,7 @@ SerpentineGenerator::SerpentineResult SerpentineGenerator::generateSerpentine(co
 
     // Split and update the original trace segment to remove the straight middle section
     if (longestSeg.traceItem) {
-        QPointF serpEnd = result.newTraces.last()->endPoint();
+        QPointF serpEnd = result.newTraces.last()->mapToScene(result.newTraces.last()->endPoint());
         m_scene->removeItem(longestSeg.traceItem);
         delete longestSeg.traceItem;
 
@@ -172,13 +172,15 @@ SerpentineGenerator::TraceSegmentInfo SerpentineGenerator::findLongestSegment(co
         if (auto* trace = dynamic_cast<TraceItem*>(item)) {
             if (trace->netName() != netName) continue;
 
-            double len = QLineF(trace->startPoint(), trace->endPoint()).length();
+            const QPointF s = trace->mapToScene(trace->startPoint());
+            const QPointF e = trace->mapToScene(trace->endPoint());
+            double len = QLineF(s, e).length();
             if (len > longest.length) {
-                longest.start = trace->startPoint();
-                longest.end = trace->endPoint();
+                longest.start = s;
+                longest.end = e;
                 longest.length = len;
                 longest.layer = trace->layer();
-                longest.angle = QLineF(trace->startPoint(), trace->endPoint()).angle();
+                longest.angle = QLineF(s, e).angle();
                 longest.traceItem = trace;
             }
         }
@@ -232,7 +234,7 @@ bool SerpentineGenerator::hasClearanceViolation(QPointF pos, double clearance, c
         if (auto* trace = dynamic_cast<TraceItem*>(item)) {
             if (trace->netName() == excludeNet) continue;
             // Check distance to trace
-            QLineF toTrace(trace->startPoint(), trace->endPoint());
+            QLineF toTrace(trace->mapToScene(trace->startPoint()), trace->mapToScene(trace->endPoint()));
             QPointF closest = toTrace.pointAt(0.5); // Simplified - should compute actual closest point
             if (QLineF(pos, closest).length() < clearance) return true;
         }
@@ -242,7 +244,7 @@ bool SerpentineGenerator::hasClearanceViolation(QPointF pos, double clearance, c
         }
         if (auto* via = dynamic_cast<ViaItem*>(item)) {
             if (via->netName() == excludeNet) continue;
-            if (QLineF(pos, via->pos()).length() < clearance) return true;
+            if (QLineF(pos, via->scenePos()).length() < clearance) return true;
         }
     }
 
@@ -279,6 +281,7 @@ QList<TraceItem*> SerpentineGenerator::createSerpentineChain(QPointF start, QPoi
                 // Can't place bump here - skip
                 continue;
             }
+            goingOut = !goingOut;
         }
 
         // Segment 1: Perpendicular out
