@@ -651,7 +651,16 @@ FootprintLibrary* FootprintLibraryManager::createLibrary(const QString& name) {
     if (!dir.exists()) dir.mkpath(".");
     
     addLibrary(libPath);
-    return findLibrary(safeName);
+    if (FootprintLibrary* existing = findLibrary(safeName)) {
+        return existing;
+    }
+    const QString cleanTarget = QDir::cleanPath(QFileInfo(libPath).absoluteFilePath());
+    {
+        QWriteLocker locker(&m_lock);
+        FootprintLibrary* lib = new FootprintLibrary(safeName, cleanTarget);
+        m_libraries.append(lib);
+        return lib;
+    }
 }
 
 FootprintLibrary* FootprintLibraryManager::findLibrary(const QString& name) {
