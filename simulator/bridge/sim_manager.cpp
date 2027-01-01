@@ -1092,10 +1092,14 @@ void SimManager::runNgspiceSimulation(const QString& netlist, const SimAnalysisC
         return;
     }
 
-    if (config.type == SimAnalysisType::Transient) {
+    if (config.type == SimAnalysisType::Transient || config.type == SimAnalysisType::RealTime) {
         m_activeNetlistText = netlist;
+        m_rtCurrentTime = 0.0;
         m_control = new SimControl();
-        if (!startSharedSimulation(netlist, "Starting ngspice shared transient simulation...")) {
+        const QString msg = (config.type == SimAnalysisType::RealTime)
+            ? QStringLiteral("Starting ngspice shared real-time simulation...")
+            : QStringLiteral("Starting ngspice shared transient simulation...");
+        if (!startSharedSimulation(netlist, msg)) {
             return;
         }
         return;

@@ -11,7 +11,10 @@
  *  4. SimManager::stopAll() while paused emits simulationPaused(false).
  */
 
-#include <QCoreApplication>
+#include <QApplication>
+#include <QGraphicsScene>
+#include <QTemporaryDir>
+#include <cmath>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -22,6 +25,9 @@
 #include "simulation_manager.h"
 #include "simulator/bridge/sim_manager.h"
 #include "simulator/core/sim_results.h"
+#include "schematic/ui/simulation/simulation_panel.h"
+#include "schematic/analysis/net_manager.h"
+#include "ui/waveform_viewer.h"
 
 static void pumpMs(int ms) {
     QEventLoop loop;
@@ -50,7 +56,7 @@ static bool waitUntil(const std::function<bool()>& pred, int timeoutMs) {
 }
 
 int main(int argc, char** argv) {
-    QCoreApplication app(argc, argv);
+    QApplication app(argc, argv);
 
     auto& sim = SimulationManager::instance();
     if (!sim.isAvailable()) {
@@ -207,6 +213,125 @@ int main(int argc, char** argv) {
         if (!waitUntil([&]() { return !bridge.isRunning(); }, 10000)) {
             fprintf(stderr, "PHASE-3: bridge.stopAll() while Halted left bridge running\n");
             ok = false;
+        }
+    }
+
+    // 4. Full Real-Time (SimAnalysisType::RealTime) E2E through SimManager -> SimulationPanel -> WaveformViewer:
+    //    - Streams live dual-unit probes V(2) (V) and I(V1) (A) into WaveformViewer
+    //    - Live-alters R1 from 1k -> 2k mid-stream and verifies V(2) shifts from ~5.0V to ~3.33V
+    //    - Verifies rtMaxTime auto-pause triggers cleanly and clearResults() + rapid re-run is crash-free
+    {
+        QTemporaryDir tmpDir;
+        QGraphicsScene rtScene;
+        NetManager rtNetMgr;
+        SimulationPanel panel(&rtScene, &rtNetMgr, tmpDir.path());
+        panel.show();
+        pumpMs(100);
+        panel.addProbe("V(2)");
+        panel.addProbe("I(V1)");
+
+        auto* viewer = panel.findChild<WaveformViewer*>();
+        if (!viewer) {
+            fprintf(stderr, "PHASE-4: missing WaveformViewer child in SimulationPanel\n");
+            ok = false;
+        } else {
+            double v2BeforeAlter = -1.0;
+            double v2AfterAlter = -1.0;
+            bool altered = false;
+            int rtBatches = 0;
+
+            auto rtConn = QObject::connect(
+                &bridge, &SimManager::realTimeDataBatchReceived, &app,
+                [&](const std::vector<double>& times,
+                    const std::vector<std::vector<double>>& values,
+                    const QStringList& names) {
+                    if (times.empty() || values.empty()) return;
+                    ++rtBatches;
+                    int v2Idx = -1;
+                    for (int i = 0; i < names.size(); ++i) {
+                        const QString n = names.at(i).trimmed().toLower();
+                        if (n == "v(2)" || n == "2") { v2Idx = i; break; }
+                    }
+                    if (v2Idx >= 0 && v2Idx < static_cast<int>(values.back().size())) {
+                        const double vNow = values.back()[static_cast<size_t>(v2Idx)];
+                        if (!altered && times.back() >= 0.002) {
+                            v2BeforeAlter = vNow;
+                        } else if (altered) {
+                            v2AfterAlter = vNow;
+                        }
+                    }
+                });
+
+            SimAnalysisConfig rtCfg;
+            rtCfg.type = SimAnalysisType::RealTime;
+            rtCfg.tStep = 5e-6;
+            rtCfg.tStop = 100e-3;
+            rtCfg.rtMaxTime = 0.015; // 15ms auto-pause (~3000 steps -> ~3s)
+            const QString rtNetlist =
+                "RealTime divider E2E\n"
+                "V1 1 0 DC 10\n"
+                "R1 1 2 1k\n"
+                "R2 2 0 1k\n"
+                "C1 2 0 0.1u\n"
+                ".tran 5u 100m\n"
+                ".end\n";
+
+            bridge.runNgspiceSimulation(rtNetlist, rtCfg);
+            if (!waitState(sim, SimulationState::Running, 10000)) {
+                fprintf(stderr, "PHASE-4: RealTime run failed to enter Running\n");
+                ok = false;
+            } else {
+                // Wait for steady-state ~5.0V before live alter
+                waitUntil([&]() { return v2BeforeAlter > 0.0; }, 5000);
+                // Live-alter R1 to 2k -> steady-state V(2) = 10 * 1k/(2k+1k) = 3.333V
+                altered = true;
+                sim.queueParameterUpdate("R1", 2000.0);
+                // Wait for rtMaxTime (0.04s) auto-pause to stop the run automatically
+                if (!waitUntil([&]() { return !bridge.isRunning(); }, 10000)) {
+                    fprintf(stderr, "PHASE-4: rtMaxTime auto-pause did not stop RealTime run\n");
+                    bridge.stopAll();
+                    ok = false;
+                }
+                pumpMs(150);
+
+                const auto exported = viewer->exportSignals();
+                int v2Pts = 0, iV1Pts = 0;
+                for (const auto& s : exported) {
+                    if (s.name.compare("V(2)", Qt::CaseInsensitive) == 0) v2Pts = s.time.size();
+                    if (s.name.compare("I(V1)", Qt::CaseInsensitive) == 0) iV1Pts = s.time.size();
+                }
+                fprintf(stderr, "PHASE-4: rtBatches=%d v2Before=%.3fV v2After=%.3fV viewerPts(V2=%d, IV1=%d)\n",
+                        rtBatches, v2BeforeAlter, v2AfterAlter, v2Pts, iV1Pts);
+
+                if (rtBatches < 1 || v2Pts < 5) {
+                    fprintf(stderr, "PHASE-4: WaveformViewer did not receive live points\n");
+                    ok = false;
+                }
+                if (std::fabs(v2BeforeAlter - 5.0) > 0.25) {
+                    fprintf(stderr, "PHASE-4: expected V(2) ~5.0V before alter, got %.3fV\n", v2BeforeAlter);
+                    ok = false;
+                }
+                if (std::fabs(v2AfterAlter - 3.333) > 0.25) {
+                    fprintf(stderr, "PHASE-4: expected V(2) ~3.333V after live R1=2k alter, got %.3fV\n", v2AfterAlter);
+                    ok = false;
+                }
+
+                // Stress clearResults() + immediate second RealTime run + stopAll()
+                panel.clearResults();
+                bridge.runNgspiceSimulation(rtNetlist, rtCfg);
+                if (!waitState(sim, SimulationState::Running, 10000)) {
+                    fprintf(stderr, "PHASE-4: second RealTime run after clearResults() failed to start\n");
+                    ok = false;
+                } else {
+                    pumpMs(150);
+                    bridge.stopAll();
+                    if (!waitUntil([&]() { return !bridge.isRunning(); }, 10000)) {
+                        fprintf(stderr, "PHASE-4: stopAll() on second RealTime run failed\n");
+                        ok = false;
+                    }
+                }
+            }
+            QObject::disconnect(rtConn);
         }
     }
 
