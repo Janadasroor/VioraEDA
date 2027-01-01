@@ -148,6 +148,14 @@ void FindReplaceDialog::searchInFile(const QString& filePath, const QString& ter
     if (!file.open(QIODevice::ReadOnly)) return;
 
     Qt::CaseSensitivity cs = m_matchCase->isChecked() ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const bool wholeWord = m_wholeWord && m_wholeWord->isChecked();
+    QRegularExpression wholeWordRe;
+    if (wholeWord) {
+        wholeWordRe = QRegularExpression(
+            "\\b" + QRegularExpression::escape(term) + "\\b",
+            cs == Qt::CaseInsensitive ? QRegularExpression::CaseInsensitiveOption : QRegularExpression::NoPatternOption
+        );
+    }
 
     QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
     QJsonArray items = root["items"].toArray();
@@ -157,7 +165,8 @@ void FindReplaceDialog::searchInFile(const QString& filePath, const QString& ter
         QUuid id = QUuid::fromString(obj["id"].toString());
         
         auto check = [&](const QString& val, const QString& context, const QString& label) {
-            if (val.contains(term, cs)) {
+            const bool matched = wholeWord ? wholeWordRe.match(val).hasMatch() : val.contains(term, cs);
+            if (matched) {
                 EditorSearchResult res;
                 res.label = label;
                 res.value = val;
@@ -182,6 +191,7 @@ void FindReplaceDialog::searchInFile(const QString& filePath, const QString& ter
 }
 
 void FindReplaceDialog::onResultDoubleClicked(QListWidgetItem* item) {
+    if (!item) return;
     int idx = item->data(Qt::UserRole).toInt();
     if (idx >= 0 && idx < m_results.size()) {
         Q_EMIT navigateToResult(m_results[idx]);

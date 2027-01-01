@@ -508,6 +508,9 @@ SpiceNetlistGenerator::GeneratedNetlist SpiceNetlistGenerator::generate(QGraphic
                         hasExplicitSaveDirective = hasExplicitSaveDirective || summary.hasExplicitSaveDirective;
                         hasNetDirective = hasNetDirective || summary.hasNetDirective;
                         isSParameterDirective = isSParameterDirective || summary.isSParameter;
+                        if (params.type == OP && isSParameterDirective) {
+                            const_cast<SimulationParams&>(params).type = SParameter;
+                        }
 
                         const QStringList cmdLines = SpiceCompatRewriter::collapseSpiceContinuationLines(cmd);
                         int subcktDepth = 0;

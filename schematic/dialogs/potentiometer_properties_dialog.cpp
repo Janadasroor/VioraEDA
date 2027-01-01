@@ -117,12 +117,18 @@ void PotentiometerPropertiesDialog::loadValues() {
 
     const auto pe = m_item->paramExpressions();
     
-    double pos = pe.value("pot.position", "0.5").toDouble();
+    bool posOk = false;
+    double pos = pe.value("pot.position", "0.5").toDouble(&posOk);
+    if (!posOk || !std::isfinite(pos)) pos = 0.5;
+    pos = qBound(0.0, pos, 1.0);
     m_wiperSpin->setValue(pos);
     m_wiperSlider->setValue(static_cast<int>(pos * 1000));
 
     m_logCheck->setChecked(pe.value("pot.log", "false") == "true");
-    m_logMultSpin->setValue(pe.value("pot.log_multiplier", "1.0").toDouble());
+    bool multOk = false;
+    double logMult = pe.value("pot.log_multiplier", "1.0").toDouble(&multOk);
+    if (!multOk || !std::isfinite(logMult) || logMult <= 0.0) logMult = 1.0;
+    m_logMultSpin->setValue(logMult);
 }
 
 void PotentiometerPropertiesDialog::onSliderChanged(int value) {

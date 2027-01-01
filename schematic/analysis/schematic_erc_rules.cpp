@@ -15,12 +15,18 @@ SchematicERCRules::SchematicERCRules() {
 }
 
 SchematicERCRules::RuleResult SchematicERCRules::getRule(SchematicItem::PinElectricalType t1, SchematicItem::PinElectricalType t2) const {
-    return m_matrix[static_cast<int>(t1)][static_cast<int>(t2)];
+    const int i = static_cast<int>(t1);
+    const int j = static_cast<int>(t2);
+    if (i < 0 || i >= 12 || j < 0 || j >= 12) return OK;
+    return m_matrix[i][j];
 }
 
 void SchematicERCRules::setRule(SchematicItem::PinElectricalType t1, SchematicItem::PinElectricalType t2, RuleResult result) {
-    m_matrix[static_cast<int>(t1)][static_cast<int>(t2)] = result;
-    m_matrix[static_cast<int>(t2)][static_cast<int>(t1)] = result; // Symmetric
+    const int i = static_cast<int>(t1);
+    const int j = static_cast<int>(t2);
+    if (i < 0 || i >= 12 || j < 0 || j >= 12) return;
+    m_matrix[i][j] = result;
+    m_matrix[j][i] = result; // Symmetric
 }
 
 QJsonObject SchematicERCRules::toJson() const {
@@ -42,7 +48,12 @@ void SchematicERCRules::fromJson(const QJsonObject& json) {
     for (int i = 0; i < 12 && i < rows.size(); ++i) {
         QJsonArray col = rows[i].toArray();
         for (int j = 0; j < 12 && j < col.size(); ++j) {
-            m_matrix[i][j] = static_cast<RuleResult>(col[j].toInt());
+            const int v = col[j].toInt(static_cast<int>(OK));
+            if (v >= static_cast<int>(OK) && v <= static_cast<int>(Error)) {
+                m_matrix[i][j] = static_cast<RuleResult>(v);
+            } else {
+                m_matrix[i][j] = OK;
+            }
         }
     }
 }

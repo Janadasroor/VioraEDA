@@ -14,6 +14,9 @@
 #include <QThread>
 #include <QElapsedTimer>
 #include <QCryptographicHash>
+#include <QPointer>
+#include <QTimer>
+#include <algorithm>
 #include "../items/schematic_item.h"
 #include "net_manager.h"
 #include "schematic_erc_advanced.h"
@@ -118,17 +121,32 @@ void DesignRuleEngine::runAsync(QGraphicsScene* scene, NetManager* netManager) {
 
     Q_EMIT executionStarted();
 
-    m_future = QtConcurrent::run([this, scene, netManager]() {
-        executeRules(scene, netManager);
+    // QGraphicsScene and NetManager are GUI-thread-only objects. Execute via
+    // queued invocation on this object's thread (GUI thread) instead of accessing
+    // them from QtConcurrent worker threads.
+    QPointer<DesignRuleEngine> self(this);
+    QTimer::singleShot(0, this, [self, scene, netManager]() {
+        if (!self || self->m_cancelled) return;
+        self->executeRules(scene, netManager);
+        if (!self) return;
+        self->m_running = false;
+        if (self->m_cancelled) return;
+        self->sortViolations(self->m_violations);
+        Q_EMIT self->executionFinished(self->m_violations);
     });
-
-    m_watcher->setFuture(m_future);
 }
 
 void DesignRuleEngine::cancel() {
     m_cancelled = true;
     if (m_watcher) {
         m_watcher->cancel();
+        if (m_watcher->isRunning()) {
+            m_watcher->waitForFinished();
+        }
+    }
+    if (m_future.isRunning()) {
+        m_future.cancel();
+        m_future.waitForFinished();
     }
     m_running = false;
     Q_EMIT executionCancelled();
@@ -156,77 +174,35 @@ void DesignRuleEngine::executeRules(QGraphicsScene* scene, NetManager* netManage
 
     totalRules = enabledRules.count();
 
-    if (m_config.parallelExecution && m_config.threadCount > 1) {
-        // Parallel execution
-        QList<QFuture<QList<DesignRuleViolation>>> futures;
-        
-        for (auto* rule : enabledRules) {
-            if (m_cancelled) break;
+    // Evaluate rules sequentially on the caller (GUI) thread because rules inspect
+    // QGraphicsScene/NetManager directly, which are not thread-safe.
+    for (auto* rule : enabledRules) {
+        if (m_cancelled) break;
 
-            RuleProgress progress;
-            progress.currentRule = rulesCompleted++;
-            progress.totalRules = totalRules;
-            progress.currentRuleName = rule->name();
-            progress.percentComplete = (rulesCompleted * 100) / totalRules;
-            Q_EMIT progressUpdated(progress);
+        RuleProgress progress;
+        progress.currentRule = rulesCompleted++;
+        progress.totalRules = totalRules;
+        progress.currentRuleName = rule->name();
+        progress.percentComplete = totalRules > 0 ? (rulesCompleted * 100) / totalRules : 100;
+        Q_EMIT progressUpdated(progress);
 
-            auto future = QtConcurrent::run(m_threadPool, [this, rule, scene, netManager]() {
-                if (m_cancelled) return QList<DesignRuleViolation>();
-                return evaluateRule(rule, scene, netManager);
-            });
-            futures.append(future);
-        }
-
-        // Collect results
-        for (auto& future : futures) {
-            if (m_cancelled) break;
-            
-            auto violations = future.result();
-            {
-                QMutexLocker locker(&m_violationsMutex);
-                if (!violations.isEmpty()) {
-                    m_violations.append(violations);
-                    m_stats.violationsFound += violations.count();
-                }
-                m_stats.rulesEvaluated++;
-            }
+        auto violations = evaluateRule(rule, scene, netManager);
+        {
+            QMutexLocker locker(&m_violationsMutex);
             if (!violations.isEmpty()) {
-                Q_EMIT batchViolationsFound(violations);
+                m_violations.append(violations);
+                m_stats.violationsFound += violations.count();
             }
+            m_stats.rulesEvaluated++;
+        }
+        if (!violations.isEmpty()) {
+            Q_EMIT batchViolationsFound(violations);
         }
 
-        m_stats.threadsUsed = m_config.threadCount;
-
-    } else {
-        // Sequential execution
-        for (auto* rule : enabledRules) {
-            if (m_cancelled) break;
-
-            RuleProgress progress;
-            progress.currentRule = rulesCompleted++;
-            progress.totalRules = totalRules;
-            progress.currentRuleName = rule->name();
-            progress.percentComplete = (rulesCompleted * 100) / totalRules;
-            Q_EMIT progressUpdated(progress);
-
-            auto violations = evaluateRule(rule, scene, netManager);
-            {
-                QMutexLocker locker(&m_violationsMutex);
-                if (!violations.isEmpty()) {
-                    m_violations.append(violations);
-                    m_stats.violationsFound += violations.count();
-                }
-                m_stats.rulesEvaluated++;
-            }
-            if (!violations.isEmpty()) {
-                Q_EMIT batchViolationsFound(violations);
-            }
-
-            Q_EMIT ruleEvaluated(rule->name(), violations.count());
-        }
-
-        m_stats.threadsUsed = 1;
+        Q_EMIT ruleEvaluated(rule->name(), violations.count());
     }
+
+    m_stats.threadsUsed = 1;
 
     // Run ERC checks
     if (!m_cancelled) {
@@ -380,12 +356,31 @@ QList<DesignRuleViolation> DesignRuleEngine::evaluateCustomRule(
 }
 
 QString DesignRuleEngine::getCacheKey(DesignRule* rule, QGraphicsScene* scene) {
-    // Create unique key based on rule ID and scene content hash
+    // Create unique key based on rule ID and deterministic scene content hash
     QByteArray data;
     data.append(rule->id().toByteArray());
-    data.append(QByteArray::number(scene->itemsBoundingRect().width()));
-    data.append(QByteArray::number(scene->itemsBoundingRect().height()));
-    data.append(QByteArray::number(scene->items().count()));
+    const QList<QGraphicsItem*> allItems = scene ? scene->items() : QList<QGraphicsItem*>();
+    data.append(QByteArray::number(allItems.count()));
+
+    QStringList itemSnapshots;
+    itemSnapshots.reserve(allItems.size());
+    for (QGraphicsItem* gi : allItems) {
+        if (auto* si = dynamic_cast<SchematicItem*>(gi)) {
+            const QPointF p = si->scenePos();
+            itemSnapshots.append(QString("%1|%2|%3|%4,%5|%6")
+                .arg(si->id().toString(QUuid::WithoutBraces),
+                     si->reference(),
+                     si->value(),
+                     QString::number(p.x(), 'f', 2),
+                     QString::number(p.y(), 'f', 2),
+                     si->property("footprint").toString()));
+        }
+    }
+    std::sort(itemSnapshots.begin(), itemSnapshots.end());
+    for (const QString& snap : itemSnapshots) {
+        data.append(snap.toUtf8());
+        data.append('\n');
+    }
 
     QString hash = QString::fromLatin1(
         QCryptographicHash::hash(data, QCryptographicHash::Md5).toHex()

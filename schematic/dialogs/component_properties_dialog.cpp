@@ -228,15 +228,17 @@ void ComponentPropertiesDialog::loadFromItem() {
     }));
     
     // Exclude flags
-    auto getCommonBool = [&](auto getter) -> bool {
-        if (m_items.isEmpty()) return false;
+    auto getCommonCheckState = [&](auto getter) -> Qt::CheckState {
+        if (m_items.isEmpty()) return Qt::Unchecked;
         bool val = getter(m_items.first());
         for (int i = 1; i < m_items.size(); ++i) {
-            if (getter(m_items[i]) != val) return false; // Indeterminate or mixed
+            if (getter(m_items[i]) != val) return Qt::PartiallyChecked;
         }
-        return val;
+        return val ? Qt::Checked : Qt::Unchecked;
     };
-    m_excludeSimCheck->setChecked(getCommonBool([](SchematicItem* it){ return it->excludeFromSimulation(); }));
+    const Qt::CheckState excludeState = getCommonCheckState([](SchematicItem* it){ return it->excludeFromSimulation(); });
+    m_excludeSimCheck->setTristate(excludeState == Qt::PartiallyChecked);
+    m_excludeSimCheck->setCheckState(excludeState);
 
     // Check for existing SPICE mapping
     QString symName = getCommonValue([](SchematicItem* it){ return it->name(); });

@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -224,13 +225,17 @@ void SchematicAnnotator::annotateProject(const QString& rootFilePath, const QStr
             if (item["type"].toString() == "Sheet") {
                 QString subFile = item["fileName"].toString();
                 if (!subFile.isEmpty()) {
+                    const QString rootCanon = QFileInfo(projectDir).canonicalFilePath();
                     QString fullSubPath = subFile;
                     if (QFileInfo(subFile).isRelative()) {
                         fullSubPath = projectDir + "/" + subFile;
                     }
-                    if (!allFiles.contains(fullSubPath) && QFile::exists(fullSubPath)) {
-                        allFiles.append(fullSubPath);
-                        queue.append(fullSubPath);
+                    const QString canonSub = QFileInfo(fullSubPath).canonicalFilePath();
+                    if (!canonSub.isEmpty() &&
+                        (rootCanon.isEmpty() || canonSub.startsWith(rootCanon + QDir::separator()) || canonSub == rootCanon) &&
+                        !allFiles.contains(canonSub)) {
+                        allFiles.append(canonSub);
+                        queue.append(canonSub);
                     }
                 }
             }
@@ -280,7 +285,9 @@ void SchematicAnnotator::annotateProject(const QString& rootFilePath, const QStr
             // Filter non-components
             if (type == "Wire" || type == "Bus" || type == "Junction" || type == "Text" || type == "Net Label") continue;
             if (type == "HierarchicalPort" || type == "Sheet") continue;
-            if (type == "GND" || type == "VCC" || type == "VDD") continue;
+            if (type == "GND" || type == "VCC" || type == "VDD" ||
+                type == "VSS" || type == "VEE" || type == "VBAT" ||
+                type == "Power" || type == "NoConnect") continue;
 
             // Determine prefix
             QString prefix = "U";
@@ -365,12 +372,12 @@ void SchematicAnnotator::annotateProject(const QString& rootFilePath, const QStr
         }
     }
 
-    // 5. Commit changes to disk
+    // 5. Commit changes to disk atomically
     for (auto it = fileRoots.begin(); it != fileRoots.end(); ++it) {
-        QFile file(it.key());
+        QSaveFile file(it.key());
         if (file.open(QIODevice::WriteOnly)) {
             file.write(QJsonDocument(it.value()).toJson());
-            file.close();
+            file.commit();
         }
     }
 }

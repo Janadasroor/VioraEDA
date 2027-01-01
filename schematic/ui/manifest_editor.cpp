@@ -180,7 +180,7 @@ void ManifestEditor::parseMenuEntries(const QJsonObject& obj) {
             QJsonObject entry = val.toObject();
             QString path = entry["path"].toString();
             QString action = entry["action"].toString();
-            m_menuList->addItem(QString("%s → %s").arg(path, action));
+            m_menuList->addItem(QString("%1 → %2").arg(path, action));
         }
     }
 }
@@ -193,7 +193,7 @@ void ManifestEditor::parseContexts(const QJsonObject& obj) {
             QJsonObject entry = val.toObject();
             QString type = entry["componentType"].toString();
             QString action = entry["action"].toString();
-            m_contextList->addItem(QString("%s → %s").arg(type, action));
+            m_contextList->addItem(QString("%1 → %2").arg(type, action));
         }
     }
 }
@@ -202,7 +202,7 @@ void ManifestEditor::onAddMenuEntry() {
     QString path = m_menuPathEdit->text().trimmed();
     QString action = m_menuActionEdit->text().trimmed();
     if (path.isEmpty() || action.isEmpty()) return;
-    m_menuList->addItem(QString("%s → %s").arg(path, action));
+    m_menuList->addItem(QString("%1 → %2").arg(path, action));
     m_menuPathEdit->clear();
     m_menuActionEdit->clear();
     onTextChanged();
@@ -220,7 +220,7 @@ void ManifestEditor::onAddContext() {
     QString type = m_contextTypeEdit->text().trimmed();
     QString action = m_contextActionEdit->text().trimmed();
     if (type.isEmpty() || action.isEmpty()) return;
-    m_contextList->addItem(QString("%s → %s").arg(type, action));
+    m_contextList->addItem(QString("%1 → %2").arg(type, action));
     m_contextTypeEdit->clear();
     m_contextActionEdit->clear();
     onTextChanged();

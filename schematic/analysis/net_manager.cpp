@@ -181,13 +181,25 @@ void NetManager::updateNets(QGraphicsScene* scene) {
 
     auto getNodeId = [&](const QPointF& p) -> int {
         // Use grid-snapped coordinates for spatial hashing (5.0 unit threshold)
-        int gx = qRound(p.x() / 5.0);
-        int gy = qRound(p.y() / 5.0);
-        QString key = QString("%1,%2").arg(gx).arg(gy);
-        
-        auto it = spatialHash.find(key);
-        if (it != spatialHash.end()) return *it;
+        // and probe the 3x3 neighborhood so points near a bucket boundary still merge.
+        constexpr double kThreshold = 5.0;
+        const int gx = qRound(p.x() / kThreshold);
+        const int gy = qRound(p.y() / kThreshold);
 
+        for (int dx = -1; dx <= 1; ++dx) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                const QString nKey = QString("%1,%2").arg(gx + dx).arg(gy + dy);
+                auto it = spatialHash.find(nKey);
+                if (it != spatialHash.end()) {
+                    const QPointF& existing = nodes[*it].pos;
+                    if (QLineF(p, existing).length() <= kThreshold) {
+                        return *it;
+                    }
+                }
+            }
+        }
+
+        const QString key = QString("%1,%2").arg(gx).arg(gy);
         int id = nodes.size();
         nodes.append({p, id});
         spatialHash[key] = id;

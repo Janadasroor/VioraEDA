@@ -184,10 +184,10 @@ QList<DesignRuleViolation> SchematicERCAdvanced::checkOutputConflicts(
                     pinType == SchematicItem::PowerOutputPin ||
                     pinType == SchematicItem::OpenCollectorPin ||
                     pinType == SchematicItem::OpenEmitterPin) {
-                    
-                    // For now, just track all outputs - proper net checking needs connectivity analysis
-                    QString netName = comp->reference() + "_pin_" + QString::number(i);
-                    outputPinsByNet[netName].append(comp);
+                    const QString netName = netManager->findNetAtPoint(comp->mapToScene(connectionPoints[i]));
+                    if (!netName.isEmpty()) {
+                        outputPinsByNet[netName].append(comp);
+                    }
                 }
             }
         }
@@ -673,6 +673,29 @@ bool SchematicERCAdvanced::hasDecouplingCapacitor(
 
         for (auto* item : itemsOnNet) {
             if (item == ic) continue;
+            auto parseCapValue = [](const QString& valStr) -> double {
+                QString num;
+                for (QChar ch : valStr) {
+                    if (ch.isDigit() || ch == '.' || ch == 'e' || ch == 'E' || ch == '+' || ch == '-') {
+                        num.append(ch);
+                    } else if (!ch.isSpace()) {
+                        break;
+                    }
+                }
+                if (num.isEmpty()) return 0.0;
+                bool ok = false;
+                double capVal = num.toDouble(&ok);
+                if (!ok || !std::isfinite(capVal)) return 0.0;
+                const QString upper = valStr.toUpper();
+                if (upper.contains("MEGA") || upper.contains("MEG")) capVal *= 1e6;
+                else if (upper.contains('G')) capVal *= 1e9;
+                else if (upper.contains('K')) capVal *= 1e3;
+                else if (upper.contains('N') || upper.contains("NANO")) capVal *= 1e-9;
+                else if (upper.contains('P') || upper.contains("PICO")) capVal *= 1e-12;
+                else if (upper.contains('U') || upper.contains("MICRO") || upper.contains(QChar(0x00B5))) capVal *= 1e-6;
+                else if (upper.contains('M')) capVal *= 1e-3;
+                return capVal;
+            };
             // Check if item is a capacitor
             if (dynamic_cast<CapacitorItem*>(item)) {
                 QString valStr = item->property("value").toString();
@@ -681,26 +704,7 @@ bool SchematicERCAdvanced::hasDecouplingCapacitor(
                         valStr = si->value();
                     }
                 }
-                // Parse capacitance: strip units, compare in Farads
-                double capVal = 0;
-                QString num;
-                for (QChar ch : valStr) {
-                    if (ch.isDigit() || ch == '.' || ch == 'e' || ch == 'E' || ch == '+' || ch == '-') {
-                        num.append(ch);
-                    } else {
-                        break;
-                    }
-                }
-                if (!num.isEmpty()) {
-                    capVal = num.toDouble();
-                    QString upper = valStr.toUpper();
-                    if (upper.contains('N') || upper.contains("NANO")) capVal *= 1e-9;
-                    else if (upper.contains('P') || upper.contains("PICO")) capVal *= 1e-12;
-                    else if (upper.contains('U') || upper.contains("MICRO") || upper.contains(QChar(0x00B5))) capVal *= 1e-6;
-                    else if (upper.contains('M') && !upper.contains("MEGA")) capVal *= 1e-3;
-                    else if (upper.contains("MEGA") || upper.contains("MEG")) capVal *= 1e6;
-                }
-                if (capVal >= minCapacitance) {
+                if (parseCapValue(valStr) >= minCapacitance) {
                     hasCapOnNet = true;
                     break;
                 }
@@ -708,27 +712,7 @@ bool SchematicERCAdvanced::hasDecouplingCapacitor(
             // Also check generic components with CapacitorType
             if (auto* si = dynamic_cast<SchematicItem*>(item)) {
                 if (si->itemType() == SchematicItem::CapacitorType) {
-                    QString valStr = si->value();
-                    // Parse similarly (simplified)
-                    double capVal = 0;
-                    QString num;
-                    for (QChar ch : valStr) {
-                        if (ch.isDigit() || ch == '.' || ch == 'e' || ch == 'E' || ch == '+' || ch == '-') {
-                            num.append(ch);
-                        } else {
-                            break;
-                        }
-                    }
-                    if (!num.isEmpty()) {
-                        capVal = num.toDouble();
-                        QString upper = valStr.toUpper();
-                        if (upper.contains('N') || upper.contains("NANO")) capVal *= 1e-9;
-                        else if (upper.contains('P') || upper.contains("PICO")) capVal *= 1e-12;
-                        else if (upper.contains('U') || upper.contains("MICRO") || upper.contains(QChar(0x00B5))) capVal *= 1e-6;
-                        else if (upper.contains('M') && !upper.contains("MEGA")) capVal *= 1e-3;
-                        else if (upper.contains("MEGA") || upper.contains("MEG")) capVal *= 1e6;
-                    }
-                    if (capVal >= minCapacitance) {
+                    if (parseCapValue(si->value()) >= minCapacitance) {
                         hasCapOnNet = true;
                         break;
                     }
