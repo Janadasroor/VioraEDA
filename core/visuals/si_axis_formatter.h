@@ -14,11 +14,15 @@ class SiAxisFormatter : public QValueAxis {
 public:
     explicit SiAxisFormatter(QObject* parent = nullptr) : QValueAxis(parent) {
         connect(this, &QValueAxis::rangeChanged, this, &SiAxisFormatter::updateLabels);
-        connect(this, &QValueAxis::tickCountChanged, this, &SiAxisFormatter::updateLabels);
+        connect(this, &QValueAxis::tickCountChanged, this, [this](int) {
+            updateLabels(min(), max());
+        });
     }
 
 private Q_SLOTS:
     void updateLabels(double min, double max) {
+        Q_UNUSED(min);
+        Q_UNUSED(max);
         // Unfortunately, QValueAxis doesn't allow custom formatting directly via API.
         // We must override the axis behavior or use a workaround.
         // Given project constraints, we will leave the standard axis and provide a 

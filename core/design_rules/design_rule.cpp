@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QFile>
+#include <QSaveFile>
 #include <QDir>
 #include <QStandardPaths>
 
@@ -171,13 +172,22 @@ void DesignRule::fromJson(const QJsonObject& json) {
         m_description = json["description"].toString();
     }
     if (json.contains("category")) {
-        m_category = static_cast<RuleCategory>(json["category"].toInt());
+        const int v = json["category"].toInt();
+        if (v >= static_cast<int>(RuleCategory::ERC) && v <= static_cast<int>(RuleCategory::Assembly)) {
+            m_category = static_cast<RuleCategory>(v);
+        }
     }
     if (json.contains("scope")) {
-        m_scope = static_cast<RuleScope>(json["scope"].toInt());
+        const int v = json["scope"].toInt();
+        if (v >= static_cast<int>(RuleScope::Global) && v <= static_cast<int>(RuleScope::Component)) {
+            m_scope = static_cast<RuleScope>(v);
+        }
     }
     if (json.contains("defaultSeverity")) {
-        m_defaultSeverity = static_cast<RuleSeverity>(json["defaultSeverity"].toInt());
+        const int v = json["defaultSeverity"].toInt();
+        if (v >= static_cast<int>(RuleSeverity::Info) && v <= static_cast<int>(RuleSeverity::Critical)) {
+            m_defaultSeverity = static_cast<RuleSeverity>(v);
+        }
     }
     if (json.contains("enabled")) {
         m_enabled = json["enabled"].toBool();
@@ -195,6 +205,7 @@ void DesignRule::fromJson(const QJsonObject& json) {
 
     // Deserialize parameters
     if (json.contains("parameters")) {
+        m_parameters.clear();
         QJsonObject paramsObj = json["parameters"].toObject();
         for (auto it = paramsObj.begin(); it != paramsObj.end(); ++it) {
             m_parameters[it.key()] = it.value().toVariant();
@@ -340,14 +351,18 @@ void DesignRuleSet::fromJson(const QJsonObject& json) {
 }
 
 bool DesignRuleSet::saveToFile(const QString& filePath) const {
-    QFile file(filePath);
+    if (filePath.isEmpty()) return false;
+    const QByteArray payload = QJsonDocument(toJson()).toJson();
+
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly)) {
         return false;
     }
 
-    QJsonDocument doc(toJson());
-    file.write(doc.toJson());
-    file.close();
+    if (file.write(payload) != payload.size() || !file.commit()) {
+        file.cancelWriting();
+        return false;
+    }
     return true;
 }
 

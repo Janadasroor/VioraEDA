@@ -5,6 +5,7 @@
 
 #include "semantic_merge_engine.h"
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QFileInfo>
 #include <QDebug>
@@ -30,24 +31,27 @@ MergeResult SemanticMergeEngine::merge(const QJsonObject& base,
             case ChangeType::Added: result.addedCount++; break;
             case ChangeType::Removed: result.removedCount++; break;
             case ChangeType::Modified: 
-                if (!change.resolved) result.modifiedCount++;
+                result.modifiedCount++;
                 break;
-            case ChangeType::Conflict: result.conflictCount++; break;
+            case ChangeType::Conflict:
+                if (change.resolved) {
+                    if (!change.path.isEmpty() && !change.path.contains('.') && !change.path.contains('[')) {
+                        if (change.mergedValue.isValid()) {
+                            result.mergedDocument[change.path] = QJsonValue::fromVariant(change.mergedValue);
+                        } else {
+                            result.mergedDocument.remove(change.path);
+                        }
+                    }
+                    result.modifiedCount++;
+                } else {
+                    result.conflictCount++;
+                }
+                break;
             default: break;
         }
     }
     
     result.hasConflicts = result.conflictCount > 0;
-    
-    // Auto-apply resolved conflicts to merged document
-    if (result.hasConflicts) {
-        for (auto& change : result.changes) {
-            if (change.type == ChangeType::Conflict && change.resolved) {
-                // The merged document already has the resolved value from mergeObjects
-            }
-        }
-    }
-    
     result.autoMergedCount = result.addedCount + result.removedCount + result.modifiedCount;
     
     return result;
@@ -58,23 +62,33 @@ bool SemanticMergeEngine::mergeFiles(const QString& basePath,
                                       const QString& theirsPath,
                                       const QString& outputPath,
                                       QString* errorMessage) {
-    auto loadJson = [](const QString& path) -> QJsonObject {
+    auto loadJson = [](const QString& path, bool allowMissing, QString* errOut) -> QJsonObject {
+        if (!QFileInfo::exists(path)) {
+            if (allowMissing) return QJsonObject();
+            if (errOut) *errOut = "File not found: " + path;
+            return QJsonObject();
+        }
         QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) return QJsonObject();
+        if (!file.open(QIODevice::ReadOnly)) {
+            if (errOut) *errOut = "Cannot open file: " + path;
+            return QJsonObject();
+        }
         QJsonParseError err;
         QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
-        if (err.error != QJsonParseError::NoError || !doc.isObject()) return QJsonObject();
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+            if (errOut) *errOut = "Invalid JSON object in: " + path + " (" + err.errorString() + ")";
+            return QJsonObject();
+        }
         return doc.object();
     };
     
-    QJsonObject base = loadJson(basePath);
-    QJsonObject ours = loadJson(oursPath);
-    QJsonObject theirs = loadJson(theirsPath);
-    
-    if (base.isEmpty() && ours.isEmpty() && theirs.isEmpty()) {
-        if (errorMessage) *errorMessage = "Failed to load JSON files";
-        return false;
-    }
+    QString loadErr;
+    QJsonObject base = loadJson(basePath, true, &loadErr);
+    if (!loadErr.isEmpty()) { if (errorMessage) *errorMessage = loadErr; return false; }
+    QJsonObject ours = loadJson(oursPath, false, &loadErr);
+    if (!loadErr.isEmpty()) { if (errorMessage) *errorMessage = loadErr; return false; }
+    QJsonObject theirs = loadJson(theirsPath, false, &loadErr);
+    if (!loadErr.isEmpty()) { if (errorMessage) *errorMessage = loadErr; return false; }
     
     MergeResult result = merge(base, ours, theirs);
     
@@ -83,14 +97,18 @@ bool SemanticMergeEngine::mergeFiles(const QString& basePath,
         return false;
     }
     
-    QFile outFile(outputPath);
+    QSaveFile outFile(outputPath);
     if (!outFile.open(QIODevice::WriteOnly)) {
         if (errorMessage) *errorMessage = "Cannot write output file: " + outputPath;
         return false;
     }
     
-    QJsonDocument doc(result.mergedDocument);
-    outFile.write(doc.toJson(QJsonDocument::Indented));
+    const QByteArray payload = QJsonDocument(result.mergedDocument).toJson(QJsonDocument::Indented);
+    if (outFile.write(payload) != payload.size() || !outFile.commit()) {
+        outFile.cancelWriting();
+        if (errorMessage) *errorMessage = "Failed to commit output file: " + outputPath;
+        return false;
+    }
     
     return true;
 }
@@ -159,7 +177,13 @@ void SemanticMergeEngine::trackChange(ChangeType type,
             // Don't include in merged
             break;
         case ChangeType::Modified:
-            if (oursVal != theirsVal) {
+            if (mergedVal.isValid()) {
+                change.mergedValue = mergedVal;
+            } else if (baseVal == oursVal) {
+                change.mergedValue = theirsVal;
+            } else if (baseVal == theirsVal) {
+                change.mergedValue = oursVal;
+            } else if (oursVal != theirsVal) {
                 // Both changed differently - CONFLICT
                 change.type = ChangeType::Conflict;
                 change.mergedValue = oursVal; // Default to ours
@@ -168,7 +192,7 @@ void SemanticMergeEngine::trackChange(ChangeType type,
             }
             break;
         case ChangeType::Conflict:
-            change.mergedValue = oursVal; // Default to ours until resolved
+            change.mergedValue = mergedVal.isValid() ? mergedVal : oursVal; // Default to ours until resolved
             break;
     }
     
@@ -224,7 +248,7 @@ void SemanticMergeEngine::mergeObjects(const QJsonObject& base,
                     result[key] = obj;
                 } else {
                     result[key] = theirsJson;
-                    trackChange(ChangeType::Modified, fullPath, objId, baseVal, oursVal, theirsVal, oursVal, changes);
+                    trackChange(ChangeType::Modified, fullPath, objId, baseVal, oursVal, theirsVal, theirsVal, changes);
                 }
             } else if (baseJson == theirsJson && baseJson != oursJson) {
                 // Only ours changed
@@ -335,11 +359,19 @@ void SemanticMergeEngine::mergeArrays(const QJsonArray& base,
     for (auto it = oursMap.begin(); it != oursMap.end(); ++it) allIds.insert(it.key());
     for (auto it = theirsMap.begin(); it != theirsMap.end(); ++it) allIds.insert(it.key());
     
-    // Track order from base
+    // Track order from base using deduplicated map keys
     QStringList baseOrder;
+    QSet<QString> seenBaseKeys;
     for (int i = 0; i < base.size(); ++i) {
         if (base[i].isObject()) {
-            baseOrder.append(getObjectId(base[i].toObject()));
+            QString id = getObjectId(base[i].toObject());
+            if (!id.isEmpty()) {
+                if (seenBaseKeys.contains(id)) {
+                    id = id + "_" + QString::number(i);
+                }
+                seenBaseKeys.insert(id);
+                baseOrder.append(id);
+            }
         }
     }
     
@@ -368,28 +400,17 @@ void SemanticMergeEngine::mergeArrays(const QJsonArray& base,
                 result.append(theirsMap[id]);
             }
             // else: we removed, they didn't modify - skip (deleted)
-        } else if (!inBase && inOurs && inTheirs) {
-            // Added by both (shouldn't happen often for arrays)
-            if (oursMap[id] == theirsMap[id]) {
-                result.append(oursMap[id]);
-            } else {
-                result.append(oursMap[id]); // Default to ours
-            }
-        } else if (!inBase && inOurs && !inTheirs) {
-            result.append(oursMap[id]);
-        } else if (!inBase && !inOurs && inTheirs) {
-            result.append(theirsMap[id]);
         }
     }
     
-    // Add new items from ours (not in base)
+    // Add new items from ours (not in base) — including items added by both with same ID
     for (auto it = oursMap.begin(); it != oursMap.end(); ++it) {
-        if (!baseMap.contains(it.key()) && !theirsMap.contains(it.key())) {
+        if (!baseMap.contains(it.key())) {
             result.append(it.value());
         }
     }
     
-    // Add new items from theirs (not in base)
+    // Add new items unique to theirs (not in base and not already added from ours)
     for (auto it = theirsMap.begin(); it != theirsMap.end(); ++it) {
         if (!baseMap.contains(it.key()) && !oursMap.contains(it.key())) {
             result.append(it.value());

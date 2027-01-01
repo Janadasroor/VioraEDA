@@ -39,6 +39,7 @@ private:
     ThemeManager();
 
     PCBTheme* m_theme;
+    QList<PCBTheme*> m_retiredThemes;
     QMap<void*, std::function<void()>> m_themeCallbacks;
 };
 

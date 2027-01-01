@@ -13,6 +13,8 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QDebug>
+#include <QSet>
+#include <QPointer>
 #include <QMenu>
 #include <QTimer>
 #include "../../project/config_manager.h"
@@ -188,26 +190,23 @@ void ExtensionManager::reloadAll() {
 void ExtensionManager::watchDirectories() {
     if (!m_fileWatcher) {
         m_fileWatcher = new QFileSystemWatcher(this);
-        connect(m_fileWatcher, &QFileSystemWatcher::fileChanged, this, [this](const QString& path) {
-            if (!m_watcherEnabled) return;
-            // Debounce: wait 300ms before reloading to avoid partial writes
-            static QTimer* debounce = nullptr;
-            if (!debounce) {
-                debounce = new QTimer(this);
-                debounce->setSingleShot(true);
-                connect(debounce, &QTimer::timeout, this, [this]() {
-                    // Find which extension owns the changed file and reload it
-                    for (const auto& ext : m_extensions) {
-                        QString manifestPath = ext.dirPath + "/manifest.json";
-                        QString mainPath = ext.dirPath + "/" + ext.manifest.mainFile;
-                        if (m_fileWatcher->files().contains(manifestPath) ||
-                            m_fileWatcher->files().contains(mainPath)) {
-                            reloadExtension(ext.manifest.id);
-                            break;
-                        }
-                    }
-                });
+        auto pendingPaths = std::make_shared<QSet<QString>>();
+        auto* debounce = new QTimer(m_fileWatcher);
+        debounce->setSingleShot(true);
+        connect(debounce, &QTimer::timeout, this, [this, pendingPaths]() {
+            const QSet<QString> changed = *pendingPaths;
+            pendingPaths->clear();
+            for (const auto& ext : m_extensions) {
+                const QString manifestPath = ext.dirPath + "/manifest.json";
+                const QString mainPath = ext.dirPath + "/" + ext.manifest.mainFile;
+                if (changed.contains(manifestPath) || changed.contains(mainPath)) {
+                    reloadExtension(ext.manifest.id);
+                }
             }
+        });
+        connect(m_fileWatcher, &QFileSystemWatcher::fileChanged, this, [this, pendingPaths, debounce](const QString& path) {
+            if (!m_watcherEnabled) return;
+            pendingPaths->insert(path);
             debounce->start(300);
         });
     }

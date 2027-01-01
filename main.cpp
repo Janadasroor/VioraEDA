@@ -61,6 +61,8 @@
 
 #ifndef _WIN32
 #include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
 #else
 #include <windows.h>
 #include <shlobj.h>
@@ -74,8 +76,13 @@ extern void shutdownEmbeddedPython();
 static int sigFd[2] = {-1, -1};
 
 static void sigIntHandler(int) {
-    char c = 1;
-    if (sigFd[1] != -1) write(sigFd[1], &c, sizeof(c));
+    const int savedErrno = errno;
+    const char c = 1;
+    if (sigFd[1] != -1) {
+        ssize_t written = ::write(sigFd[1], &c, sizeof(c));
+        (void)written;
+    }
+    errno = savedErrno;
 }
 #else
 static QApplication* g_app = nullptr;
@@ -289,8 +296,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    // Enable ASan-friendly exit behavior
-    qputenv("ASAN_OPTIONS", "detect_leaks=1");
+    // Do not force ASAN_OPTIONS in production startup; honor caller environment.
 
 #if defined(_WIN32) || defined(_WIN64)
     if (GetSystemMetrics(SM_REMOTESESSION) != 0) {
@@ -371,8 +377,18 @@ int main(int argc, char *argv[])
     }
 
     QLocalServer* server = new QLocalServer(&a);
-    QLocalServer::removeServer(serverName);
-    server->listen(serverName);
+    {
+        QLocalSocket probe;
+        probe.connectToServer(serverName);
+        if (!probe.waitForConnected(150)) {
+            QLocalServer::removeServer(serverName);
+        } else {
+            probe.disconnectFromServer();
+        }
+    }
+    if (!server->listen(serverName)) {
+        qWarning() << "[Startup] Failed to listen on local server" << serverName << ":" << server->errorString();
+    }
 
     // Connect Library Progress Signals to Splash Screen
     QObject::connect(&FootprintLibraryManager::instance(), &FootprintLibraryManager::progressUpdated,
@@ -647,15 +663,26 @@ int main(int argc, char *argv[])
 
     // Graceful Ctrl+C handling
 #ifndef _WIN32
-    // POSIX: pipe signal to event loop via QSocketNotifier
+    // POSIX: non-blocking close-on-exec self-pipe to event loop via QSocketNotifier
     if (pipe(sigFd) == 0) {
+        for (int i = 0; i < 2; ++i) {
+            int flags = fcntl(sigFd[i], F_GETFL, 0);
+            if (flags != -1) fcntl(sigFd[i], F_SETFL, flags | O_NONBLOCK);
+            int fdFlags = fcntl(sigFd[i], F_GETFD, 0);
+            if (fdFlags != -1) fcntl(sigFd[i], F_SETFD, fdFlags | FD_CLOEXEC);
+        }
         auto *sn = new QSocketNotifier(sigFd[0], QSocketNotifier::Read, &a);
-        QObject::connect(sn, &QSocketNotifier::activated, &a, [&a]() {
-            char tmp;
-            read(sigFd[0], &tmp, sizeof(tmp));
+        QObject::connect(sn, &QSocketNotifier::activated, &a, [&a, sn]() {
+            sn->setEnabled(false);
+            char tmp[16];
+            while (::read(sigFd[0], tmp, sizeof(tmp)) > 0) {}
             a.quit();
         });
-        signal(SIGINT, sigIntHandler);
+        struct sigaction sa{};
+        sa.sa_handler = sigIntHandler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        sigaction(SIGINT, &sa, nullptr);
     }
 #else
     // Windows: use SetConsoleCtrlHandler
@@ -694,5 +721,9 @@ int main(int argc, char *argv[])
 
     SchematicToolRegistryBuiltIn::cleanup();
     shutdownEmbeddedPython();
+#ifndef _WIN32
+    if (sigFd[0] != -1) { ::close(sigFd[0]); sigFd[0] = -1; }
+    if (sigFd[1] != -1) { ::close(sigFd[1]); sigFd[1] = -1; }
+#endif
     return exitCode;
 }

@@ -9,6 +9,10 @@
 
 #include <QJsonArray>
 #include <QFileInfo>
+#include <QDir>
+#include <QSaveFile>
+#include <QRandomGenerator>
+#include <QUrlQuery>
 #include <QApplication>
 #include <QDebug>
 #include <QTimer>
@@ -31,24 +35,115 @@ WsServer::~WsServer()
     stop();
 }
 
-void WsServer::start()
+void WsServer::initAuthToken()
 {
-    if (!m_server->listen(QHostAddress::Any, m_port)) {
-        qWarning() << "[WsServer] Failed to listen on port" << m_port << ":" << m_server->errorString();
+    const QByteArray envToken = qgetenv("VIOSPICE_WS_TOKEN").trimmed();
+    if (!envToken.isEmpty()) {
+        m_authToken = QString::fromUtf8(envToken);
         return;
     }
-    qDebug() << "[WsServer] Listening on port" << m_port;
+    QByteArray raw(32, Qt::Uninitialized);
+    for (int i = 0; i < raw.size(); i += 4) {
+        const quint32 r = QRandomGenerator::system()->generate();
+        raw[i] = static_cast<char>((r >> 24) & 0xFF);
+        raw[i + 1] = static_cast<char>((r >> 16) & 0xFF);
+        raw[i + 2] = static_cast<char>((r >> 8) & 0xFF);
+        raw[i + 3] = static_cast<char>(r & 0xFF);
+    }
+    m_authToken = QString::fromLatin1(raw.toHex());
+}
+
+bool WsServer::verifyAuthToken(QWebSocket* socket) const
+{
+    if (!socket || m_authToken.isEmpty()) return false;
+    QByteArray provided;
+    const QUrlQuery query(socket->requestUrl());
+    if (query.hasQueryItem(QStringLiteral("token"))) {
+        provided = query.queryItemValue(QStringLiteral("token")).toUtf8();
+    } else {
+        const QByteArray authHeader = socket->request().rawHeader("Authorization").trimmed();
+        if (authHeader.startsWith("Bearer ") || authHeader.startsWith("bearer ")) {
+            provided = authHeader.mid(7).trimmed();
+        }
+    }
+    const QByteArray expected = m_authToken.toUtf8();
+    if (provided.size() != expected.size()) return false;
+    unsigned char diff = 0;
+    for (int i = 0; i < expected.size(); ++i) {
+        diff |= static_cast<unsigned char>(provided[i] ^ expected[i]);
+    }
+    return diff == 0;
+}
+
+bool WsServer::isPathWithinAllowedRoots(const QString& requestedPath, QString* canonicalOut) const
+{
+    if (requestedPath.isEmpty() || requestedPath.contains(QChar('\0'))) return false;
+    QFileInfo reqInfo(requestedPath);
+    QString canonicalTarget = reqInfo.canonicalFilePath();
+    if (canonicalTarget.isEmpty()) {
+        const QString parentCanon = QFileInfo(reqInfo.absolutePath()).canonicalFilePath();
+        if (parentCanon.isEmpty()) return false;
+        canonicalTarget = QDir::cleanPath(QDir(parentCanon).filePath(reqInfo.fileName()));
+    }
+
+    QStringList allowedRoots;
+    const QString cwdCanon = QFileInfo(QDir::currentPath()).canonicalFilePath();
+    if (!cwdCanon.isEmpty()) allowedRoots.append(cwdCanon);
+
+    if (!m_state.currentFile.isEmpty()) {
+        const QString curDir = QFileInfo(m_state.currentFile).absolutePath();
+        const QString curCanon = QFileInfo(curDir).canonicalFilePath();
+        if (!curCanon.isEmpty() && !allowedRoots.contains(curCanon)) {
+            allowedRoots.append(curCanon);
+        }
+    }
+
+    for (const auto& ed : m_state.openEditors) {
+        if (ed.filePath.isEmpty()) continue;
+        const QString edDir = QFileInfo(ed.filePath).absolutePath();
+        const QString edCanon = QFileInfo(edDir).canonicalFilePath();
+        if (!edCanon.isEmpty() && !allowedRoots.contains(edCanon)) {
+            allowedRoots.append(edCanon);
+        }
+    }
+
+    for (const QString& root : allowedRoots) {
+        const QString cleanRoot = QDir::cleanPath(root);
+        if (canonicalTarget == cleanRoot || canonicalTarget.startsWith(cleanRoot + QLatin1Char('/'))) {
+            if (canonicalOut) *canonicalOut = canonicalTarget;
+            return true;
+        }
+    }
+    return false;
+}
+
+void WsServer::start()
+{
+    initAuthToken();
+    if (!m_server->listen(QHostAddress::LocalHost, m_port)) {
+        qWarning() << "[WsServer] Failed to listen on 127.0.0.1:" << m_port << ":" << m_server->errorString();
+        return;
+    }
+    qDebug() << "[WsServer] Listening on 127.0.0.1:" << m_port;
 }
 
 void WsServer::stop()
 {
     m_server->close();
-    for (auto* c : m_clients) {
-        c->socket->close();
+    QList<WsClient*> clientsToClose;
+    {
+        QMutexLocker lock(&m_mutex);
+        clientsToClose = m_clients;
+        m_clients.clear();
+        m_subscribers.clear();
+    }
+    for (auto* c : clientsToClose) {
+        if (c->socket) {
+            c->socket->disconnect(this);
+            c->socket->close();
+        }
         delete c;
     }
-    m_clients.clear();
-    m_subscribers.clear();
 }
 
 bool WsServer::isRunning() const
@@ -81,71 +176,82 @@ void WsServer::onNewConnection()
     QWebSocket* socket = m_server->nextPendingConnection();
     if (!socket) return;
 
+    if (!verifyAuthToken(socket)) {
+        qWarning() << "[WsServer] Rejecting unauthorized WebSocket connection from" << socket->peerAddress().toString();
+        socket->close(QWebSocketProtocol::CloseCodePolicyViolated, QStringLiteral("Unauthorized"));
+        socket->deleteLater();
+        return;
+    }
+
     auto* client = new WsClient();
     client->socket = socket;
 
     connect(socket, &QWebSocket::textMessageReceived, this, &WsServer::onTextMessageReceived);
     connect(socket, &QWebSocket::disconnected, this, &WsServer::onSocketDisconnected);
 
-    QMutexLocker lock(&m_mutex);
-    m_clients.append(client);
+    int total = 0;
+    {
+        QMutexLocker lock(&m_mutex);
+        m_clients.append(client);
+        total = m_clients.size();
+    }
 
-    qDebug() << "[WsServer] WebSocket client connected. Total:" << m_clients.size();
+    qDebug() << "[WsServer] WebSocket client connected. Total:" << total;
     emit clientConnected();
 }
 
 void WsServer::onTextMessageReceived(const QString& message)
 {
-    auto* socket = qobject_cast<QWebSocket*>(sender());
+    QPointer<QWebSocket> socket = qobject_cast<QWebSocket*>(sender());
     if (!socket) return;
-
-    WsClient* client = nullptr;
-    {
-        QMutexLocker lock(&m_mutex);
-        for (auto* c : m_clients) {
-            if (c->socket == socket) {
-                client = c;
-                break;
-            }
-        }
-    }
 
     // Parse JSON-RPC
     QJsonParseError err;
     QJsonDocument doc = QJsonDocument::fromJson(message.toUtf8(), &err);
     if (err.error != QJsonParseError::NoError) {
-        sendToClient(client, makeError(-1, -32700, "Parse error: " + err.errorString()));
+        QJsonObject errObj = makeError(-1, -32700, "Parse error: " + err.errorString());
+        if (socket && socket->state() == QAbstractSocket::ConnectedState) {
+            socket->sendTextMessage(QJsonDocument(errObj).toJson(QJsonDocument::Compact));
+        }
         return;
     }
 
     QJsonObject request = doc.object();
-    QJsonObject response = handleRequest(request);
-    if (!response.isEmpty() && client) {
-        // Send response
+    QJsonObject response = handleRequest(request, socket.data());
+    if (!response.isEmpty() && socket && socket->state() == QAbstractSocket::ConnectedState) {
         socket->sendTextMessage(QJsonDocument(response).toJson(QJsonDocument::Compact));
     }
 }
 
 void WsServer::onSocketDisconnected()
 {
-    auto* socket = qobject_cast<QWebSocket*>(sender());
+    QPointer<QWebSocket> socket = qobject_cast<QWebSocket*>(sender());
     if (!socket) return;
 
-    QMutexLocker lock(&m_mutex);
-    for (int i = m_clients.size() - 1; i >= 0; --i) {
-        if (m_clients[i]->socket == socket) {
-            m_subscribers.removeAll(m_clients[i]);
-            delete m_clients[i];
-            m_clients.removeAt(i);
+    int total = 0;
+    bool removed = false;
+    {
+        QMutexLocker lock(&m_mutex);
+        for (int i = m_clients.size() - 1; i >= 0; --i) {
+            if (m_clients[i]->socket == socket) {
+                m_subscribers.removeAll(m_clients[i]);
+                delete m_clients[i];
+                m_clients.removeAt(i);
+                removed = true;
+            }
         }
+        total = m_clients.size();
     }
-    qDebug() << "[WsServer] Client disconnected. Total:" << m_clients.size();
-    emit clientDisconnected();
+    if (removed) {
+        qDebug() << "[WsServer] Client disconnected. Total:" << total;
+        emit clientDisconnected();
+    }
+    if (socket) socket->deleteLater();
 }
 
 // ── JSON-RPC dispatch ──────────────────────────────────────────────
 
-QJsonObject WsServer::handleRequest(const QJsonObject& request)
+QJsonObject WsServer::handleRequest(const QJsonObject& request, QWebSocket* senderSocket)
 {
     QString jsonrpc = request["jsonrpc"].toString();
     if (jsonrpc != "2.0") {
@@ -167,7 +273,7 @@ QJsonObject WsServer::handleRequest(const QJsonObject& request)
         params = request["params"].toObject();
     }
 
-    QJsonObject result = handleMethod(method, params);
+    QJsonObject result = handleMethod(method, params, senderSocket);
 
     if (hasId && !result.isEmpty()) {
         int id = idVal.isDouble() ? idVal.toInt() : 0;
@@ -177,27 +283,39 @@ QJsonObject WsServer::handleRequest(const QJsonObject& request)
     return {};
 }
 
-QJsonObject WsServer::handleMethod(const QString& method, const QJsonObject& params)
+QJsonObject WsServer::handleMethod(const QString& method, const QJsonObject& params, QWebSocket* senderSocket)
 {
-    QMutexLocker lock(&m_mutex);
-    auto* sender = qobject_cast<QWebSocket*>(QObject::sender());
-    WsClient* client = nullptr;
-    for (auto* c : m_clients) { if (c->socket == sender) { client = c; break; } }
-
     if (method == "state.get") {
+        QMutexLocker lock(&m_mutex);
         return stateGet();
     } else if (method == "client.identify") {
         QString name = params["name"].toString();
-        if (client) {
-            client->name = name;
+        bool identified = false;
+        {
+            QMutexLocker lock(&m_mutex);
+            for (auto* c : m_clients) {
+                if (c->socket == senderSocket) {
+                    c->name = name;
+                    identified = true;
+                    break;
+                }
+            }
+        }
+        if (identified) {
             qDebug() << "[WsServer] Client identified as:" << name;
-            emit clientConnected(); // Re-emit so UI can update with name
+            emit clientConnected(); // Re-emit outside lock so UI can update with name
         }
         return {{"status", "identified"}, {"name", name}};
     } else if (method == "events.subscribe") {
+        QMutexLocker lock(&m_mutex);
+        WsClient* client = nullptr;
+        for (auto* c : m_clients) { if (c->socket == senderSocket) { client = c; break; } }
         eventsSubscribe(client);
         return {{"status", "subscribed"}};
     } else if (method == "events.unsubscribe") {
+        QMutexLocker lock(&m_mutex);
+        WsClient* client = nullptr;
+        for (auto* c : m_clients) { if (c->socket == senderSocket) { client = c; break; } }
         eventsUnsubscribe(client);
         return {{"status", "unsubscribed"}};
     } else if (method == "command.execute") {
@@ -344,17 +462,27 @@ QJsonObject WsServer::commandExecute(const QJsonObject& params)
             return makeError(0, -32602, "No active " + (type.isEmpty() ? "editor" : type) + " file found");
         }
 
-        QFile file(filePath);
+        QString canonicalPath;
+        bool allowed = false;
+        {
+            QMutexLocker lock(&m_mutex);
+            allowed = isPathWithinAllowedRoots(filePath, &canonicalPath);
+        }
+        if (!allowed) {
+            return makeError(0, -32602, "Access denied: path is outside allowed project roots");
+        }
+
+        QFile file(canonicalPath);
         if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            return makeError(0, -32603, "Cannot read file: " + filePath);
+            return makeError(0, -32603, "Cannot read file: " + canonicalPath);
         }
 
         QString content = QString::fromUtf8(file.readAll());
         file.close();
 
-        QFileInfo fi(filePath);
+        QFileInfo fi(canonicalPath);
         return {
-            {"path", filePath},
+            {"path", canonicalPath},
             {"fileName", fi.fileName()},
             {"size", content.size()},
             {"content", content}
@@ -370,25 +498,39 @@ QJsonObject WsServer::commandExecute(const QJsonObject& params)
             return makeError(0, -32602, "path and content are required");
         }
 
-        QFile file(filePath);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            return makeError(0, -32603, "Cannot write file: " + filePath);
+        QString canonicalPath;
+        bool allowed = false;
+        {
+            QMutexLocker lock(&m_mutex);
+            allowed = isPathWithinAllowedRoots(filePath, &canonicalPath);
+        }
+        if (!allowed) {
+            return makeError(0, -32602, "Access denied: path is outside allowed project roots");
         }
 
-        file.write(content.toUtf8());
-        file.close();
+        QSaveFile file(canonicalPath);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            return makeError(0, -32603, "Cannot write file: " + canonicalPath);
+        }
 
-        QFileInfo fi(filePath);
-        emit remoteFileUpdated(filePath, content);
+        const QByteArray payload = content.toUtf8();
+        if (file.write(payload) != payload.size() || !file.commit()) {
+            file.cancelWriting();
+            return makeError(0, -32603, "Failed to commit file write: " + canonicalPath);
+        }
+
+        QFileInfo fi(canonicalPath);
+        // Emit and broadcast outside m_mutex to avoid self-deadlock
+        emit remoteFileUpdated(canonicalPath, content);
         broadcastEvent("file.updated", {
-            {"path", filePath},
+            {"path", canonicalPath},
             {"fileName", fi.fileName()},
             {"size", content.size()}
         });
 
         return {
             {"status", "ok"},
-            {"path", filePath},
+            {"path", canonicalPath},
             {"fileName", fi.fileName()},
             {"size", content.size()}
         };
@@ -401,16 +543,25 @@ QJsonObject WsServer::commandExecute(const QJsonObject& params)
 
 void WsServer::broadcastEvent(const QString& eventName, const QJsonObject& data)
 {
-    QMutexLocker lock(&m_mutex);
     QJsonObject notification = makeNotification("events.push", {
         {"event", eventName},
         {"data", data}
     });
-    QString json = QJsonDocument(notification).toJson(QJsonDocument::Compact);
+    const QString json = QJsonDocument(notification).toJson(QJsonDocument::Compact);
 
-    for (auto* sub : m_subscribers) {
-        if (sub && sub->socket && sub->socket->state() == QAbstractSocket::ConnectedState) {
-            sub->socket->sendTextMessage(json);
+    QList<QPointer<QWebSocket>> sockets;
+    {
+        QMutexLocker lock(&m_mutex);
+        for (auto* sub : m_subscribers) {
+            if (sub && sub->socket) {
+                sockets.append(sub->socket);
+            }
+        }
+    }
+
+    for (const auto& sock : sockets) {
+        if (sock && sock->state() == QAbstractSocket::ConnectedState) {
+            sock->sendTextMessage(json);
         }
     }
 }

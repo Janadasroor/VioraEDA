@@ -447,7 +447,7 @@ QString PCBTheme::widgetStylesheet() const {
      .arg(indicatorDisabledBg)            // 20
      .arg(indicatorDisabledBorder)        // 21
      .arg(itemSelected)                   // 22
-      .arg(isDark ? "#ffffff" : "#334155")  // 23
+      .arg(isDark ? accentText : "#334155") // 23
       .arg(indicatorCheckedBg);              // 24
 }
 
@@ -558,7 +558,7 @@ void PCBTheme::applyToWidget(QWidget* widget) const {
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);
     palette.setColor(QPalette::Highlight, m_accentColor);
-    palette.setColor(QPalette::HighlightedText, Qt::white);
+    palette.setColor(QPalette::HighlightedText, (m_type == Engineering) ? QColor("#0b1120") : QColor(Qt::white));
     
     // Explicitly set disabled colors to muted grey
     QColor disabledColor = (m_type == Light) ? QColor(148, 163, 184) : QColor(113, 113, 122);
@@ -587,7 +587,7 @@ void PCBTheme::applyToApplication() const {
     palette.setColor(QPalette::Base, inputBgColor);
     palette.setColor(QPalette::Text, (m_type == Light) ? QColor(30, 41, 59) : m_textColor);
     palette.setColor(QPalette::Highlight, m_accentColor);
-    palette.setColor(QPalette::HighlightedText, Qt::white);
+    palette.setColor(QPalette::HighlightedText, (m_type == Engineering) ? QColor("#0b1120") : QColor(Qt::white));
     
     // Explicitly set disabled colors to muted grey
     QColor disabledColor = (m_type == Light) ? QColor(148, 163, 184) : QColor(113, 113, 122);

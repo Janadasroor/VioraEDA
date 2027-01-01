@@ -71,10 +71,10 @@ void ExtensionSandbox::setPermissions(const QString& extensionId, const QSet<Per
 }
 
 bool ExtensionSandbox::hasPermission(Permission perm) const {
-    if (m_currentExtensionId.isEmpty()) return true; // No sandbox if no extension
+    if (m_currentExtensionId.isEmpty()) return false;
 
     auto it = m_extensionPermissions.find(m_currentExtensionId);
-    if (it == m_extensionPermissions.end()) return true; // No permissions set = unrestricted
+    if (it == m_extensionPermissions.end()) return false;
 
     return it.value().contains(perm);
 }

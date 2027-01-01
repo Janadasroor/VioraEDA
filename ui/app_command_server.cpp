@@ -20,6 +20,11 @@
 #include <QFileInfo>
 #include <QByteArray>
 #include <QRegularExpression>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 UICommandServer::UICommandServer(QObject* parent)
     : QObject(parent)
@@ -52,14 +57,26 @@ void UICommandServer::initAuthToken() {
     m_authToken = QString::fromLatin1(raw.toHex());
     qputenv("VIOSPICE_UI_TOKEN", m_authToken.toUtf8());
 
-    QString path = tokenFilePath();
+    const QString path = tokenFilePath();
     QDir().mkpath(QFileInfo(path).absolutePath());
+    const QByteArray tokenBytes = m_authToken.toUtf8();
+#ifndef _WIN32
+    const QByteArray pathBytes = QFile::encodeName(path);
+    const int fd = ::open(pathBytes.constData(), O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    if (fd >= 0) {
+        ::fchmod(fd, S_IRUSR | S_IWUSR);
+        ssize_t written = ::write(fd, tokenBytes.constData(), static_cast<size_t>(tokenBytes.size()));
+        (void)written;
+        ::close(fd);
+    }
+#else
     QFile file(path);
     if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        file.write(m_authToken.toUtf8());
+        file.write(tokenBytes);
         file.close();
     }
+#endif
 }
 
 void UICommandServer::removeAuthTokenFile() {

@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QList>
 #include <QMutex>
+#include <QPointer>
 #include <QWidget>
 
 /**
@@ -79,6 +80,7 @@ public:
     void stop();
     bool isRunning() const;
     quint16 port() const { return m_port; }
+    QString authToken() const { return m_authToken; }
 
     /** Global singleton accessor. Returns nullptr if not started. */
     static WsServer* instance();
@@ -110,14 +112,19 @@ private Q_SLOTS:
 
 private:
     struct WsClient {
-        QWebSocket* socket;
+        QPointer<QWebSocket> socket;
         QString name;
         bool subscribed = false;
     };
 
+    // Security helpers
+    void initAuthToken();
+    bool verifyAuthToken(QWebSocket* socket) const;
+    bool isPathWithinAllowedRoots(const QString& requestedPath, QString* canonicalOut = nullptr) const;
+
     // JSON-RPC dispatch
-    QJsonObject handleRequest(const QJsonObject& request);
-    QJsonObject handleMethod(const QString& method, const QJsonObject& params);
+    QJsonObject handleRequest(const QJsonObject& request, QWebSocket* senderSocket);
+    QJsonObject handleMethod(const QString& method, const QJsonObject& params, QWebSocket* senderSocket);
 
     // Method implementations
     QJsonObject stateGet();
@@ -138,6 +145,7 @@ private:
     QMutex m_mutex;
 
     quint16 m_port;
+    QString m_authToken;
     AppState m_state;                    // current app state
 
     static WsServer* s_instance;

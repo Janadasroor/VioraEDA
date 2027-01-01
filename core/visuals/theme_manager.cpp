@@ -89,6 +89,8 @@ ThemeManager::ThemeManager()
 
 ThemeManager::~ThemeManager() {
     delete m_theme;
+    qDeleteAll(m_retiredThemes);
+    m_retiredThemes.clear();
 }
 
 bool ThemeManager::eventFilter(QObject* watched, QEvent* event) {
@@ -104,7 +106,9 @@ bool ThemeManager::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void ThemeManager::setTheme(PCBTheme::ThemeType type) {
-    delete m_theme;
+    if (m_theme) {
+        m_retiredThemes.append(m_theme);
+    }
     m_theme = new PCBTheme(type);
 
     ConfigManager::instance().setCurrentTheme(themeNameFromType(type));
@@ -135,7 +139,9 @@ void ThemeManager::setTheme(PCBTheme::ThemeType type) {
 
 void ThemeManager::setTheme(PCBTheme* theme) {
     if (theme == m_theme) return;
-    delete m_theme;
+    if (m_theme) {
+        m_retiredThemes.append(m_theme);
+    }
     m_theme = theme;
 
     if (m_theme) {
