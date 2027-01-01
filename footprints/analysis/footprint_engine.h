@@ -57,6 +57,8 @@ private:
     static void checkMetadata(const Model::FootprintDefinition& footprint, QList<FootprintViolation>& violations);
     static void checkPads(const Model::FootprintDefinition& footprint, QList<FootprintViolation>& violations);
     static void checkPhysicalRules(const Model::FootprintDefinition& footprint, QList<FootprintViolation>& violations);
+    static void checkSilkscreenOverPads(const Model::FootprintDefinition& footprint, QList<FootprintViolation>& violations);
+    static void checkAnnotations(const Model::FootprintDefinition& footprint, QList<FootprintViolation>& violations);
 };
 
 } // namespace Analysis

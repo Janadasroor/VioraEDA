@@ -1134,19 +1134,53 @@ void FootprintEditor::onPolarGridTool() {
 void FootprintEditor::onRunDRC() {
     QList<FootprintViolation> violations = FootprintEngine::checkFootprint(m_footprint);
 
+    int criticalCount = 0;
+    int errorCount = 0;
+    int warningCount = 0;
+    int infoCount = 0;
+
+    auto styleForSeverity = [](FootprintViolation::Severity sev, QString& prefix, QString& icon, QString& color) {
+        switch (sev) {
+            case FootprintViolation::Critical:
+                prefix = "CRIT";
+                icon = "🛑 ";
+                color = "#ef4444";
+                break;
+            case FootprintViolation::Error:
+                prefix = "ERROR";
+                icon = "❌ ";
+                color = "#f87171";
+                break;
+            case FootprintViolation::Warning:
+                prefix = "WARN";
+                icon = "⚠️ ";
+                color = "#fbbf24";
+                break;
+            case FootprintViolation::Info:
+            default:
+                prefix = "INFO";
+                icon = "ℹ️ ";
+                color = "#60a5fa";
+                break;
+        }
+    };
+
     if (m_ruleList) {
         m_ruleList->clear();
         if (violations.isEmpty()) {
             QListWidgetItem* okItem = new QListWidgetItem("No issues found. Footprint passes the current rule checks.");
             okItem->setForeground(QBrush(QColor("#34d399")));
+            okItem->setData(Qt::UserRole, -1);
             m_ruleList->addItem(okItem);
         } else {
             for (const auto& v : violations) {
-                const bool isError = (v.severity == FootprintViolation::Error || v.severity == FootprintViolation::Critical);
-                QListWidgetItem* item = new QListWidgetItem(QString("%1 %2: %3")
-                                                            .arg(isError ? "ERROR" : "WARN")
-                                                            .arg(v.severityString(), v.message));
-                item->setForeground(QBrush(QColor(isError ? "#f87171" : "#fbbf24")));
+                QString prefix, icon, color;
+                styleForSeverity(v.severity, prefix, icon, color);
+                QListWidgetItem* item = new QListWidgetItem(QString("[%1] %2: %3")
+                                                            .arg(prefix, v.severityString(), v.message));
+                item->setForeground(QBrush(QColor(color)));
+                item->setData(Qt::UserRole, v.primitiveIndex);
+                item->setData(Qt::UserRole + 1, v.location);
                 m_ruleList->addItem(item);
             }
         }
@@ -1155,45 +1189,49 @@ void FootprintEditor::onRunDRC() {
     if (m_bottomTabWidget && m_ruleList) {
         m_bottomTabWidget->setCurrentWidget(m_ruleList);
     }
-    if (m_statusLabel) {
-        m_statusLabel->setText(violations.isEmpty()
-                               ? "Rule check passed with no issues."
-                               : QString("Rule check found %1 issue(s).").arg(violations.size()));
-    }
 
     if (violations.isEmpty()) {
+        if (m_statusLabel) {
+            m_statusLabel->setText("Rule check passed with no issues.");
+        }
         QMessageBox::information(this, "Footprint Rule Check", "✅ No issues found. Your footprint follows all design rules.");
         return;
     }
 
     QString report = "<h3>Footprint Design Rule Check Results</h3><ul>";
-    int errorCount = 0;
-    int warningCount = 0;
 
     for (const auto& v : violations) {
-        QString icon = "⚠️ ";
-        QString color = "#fbbf24";
-        
-        if (v.severity == FootprintViolation::Error || v.severity == FootprintViolation::Critical) {
-            icon = "❌ ";
-            color = "#f87171";
-            errorCount++;
-        } else {
-            warningCount++;
+        QString prefix, icon, color;
+        styleForSeverity(v.severity, prefix, icon, color);
+        switch (v.severity) {
+            case FootprintViolation::Critical: criticalCount++; break;
+            case FootprintViolation::Error: errorCount++; break;
+            case FootprintViolation::Warning: warningCount++; break;
+            case FootprintViolation::Info:
+            default: infoCount++; break;
         }
 
         report += QString("<li><span style='color:%1;'>%2 <b>%3:</b> %4</span></li>")
                     .arg(color, icon, v.severityString().toHtmlEscaped(), v.message.toHtmlEscaped());
     }
     report += "</ul>";
-    report += QString("<p><b>Total: %1 Errors, %2 Warnings</b></p>").arg(errorCount).arg(warningCount);
+    const QString summary = QString("%1 Critical, %2 Errors, %3 Warnings, %4 Info")
+                                .arg(criticalCount)
+                                .arg(errorCount)
+                                .arg(warningCount)
+                                .arg(infoCount);
+    report += QString("<p><b>Total: %1</b></p>").arg(summary);
+
+    if (m_statusLabel) {
+        m_statusLabel->setText(QString("Rule check: %1.").arg(summary));
+    }
 
     QMessageBox msgBox(this);
     msgBox.setWindowTitle("Footprint Rule Check");
     msgBox.setTextFormat(Qt::RichText);
     msgBox.setText(report);
     msgBox.setStandardButtons(QMessageBox::Ok);
-    msgBox.setIcon(errorCount > 0 ? QMessageBox::Warning : QMessageBox::Information);
+    msgBox.setIcon((criticalCount > 0 || errorCount > 0) ? QMessageBox::Warning : QMessageBox::Information);
     msgBox.exec();
 }
 

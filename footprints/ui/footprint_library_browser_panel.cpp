@@ -17,6 +17,8 @@ FootprintLibraryBrowserPanel::FootprintLibraryBrowserPanel(QWidget* parent)
 {
     setupUI();
     populateLibraryTree();
+    connect(&FootprintLibraryManager::instance(), &FootprintLibraryManager::loadingFinished,
+            this, &FootprintLibraryBrowserPanel::populateLibraryTree);
 }
 
 void FootprintLibraryBrowserPanel::setupUI() {
@@ -46,6 +48,9 @@ void FootprintLibraryBrowserPanel::populateLibraryTree() {
     QIcon fpIcon(":/icons/component_file.svg");
 
     for (FootprintLibrary* lib : FootprintLibraryManager::instance().libraries()) {
+        if (!lib) continue;
+        if (lib->name() == "__FootprintPreview__") continue;
+
         QTreeWidgetItem* libItem = new QTreeWidgetItem(m_libraryTree);
         libItem->setText(0, lib->name());
         libItem->setIcon(0, libIcon); 
@@ -65,6 +70,10 @@ void FootprintLibraryBrowserPanel::populateLibraryTree() {
         if (lib->name() == "User Library" || footprints.size() < 10) {
             libItem->setExpanded(true);
         }
+    }
+
+    if (m_libSearchEdit && !m_libSearchEdit->text().trimmed().isEmpty()) {
+        onLibSearchChanged(m_libSearchEdit->text());
     }
 }
 
@@ -98,10 +107,20 @@ void FootprintLibraryBrowserPanel::onLibSearchChanged(const QString& text) {
 
 void FootprintLibraryBrowserPanel::onItemDoubleClicked(QTreeWidgetItem* item, int column) {
     Q_UNUSED(column);
+    if (!item) return;
     if (item->data(0, Qt::UserRole).toString() != "Footprint") return;
     
-    QString name = item->text(0);
-    FootprintDefinition def = FootprintLibraryManager::instance().findFootprint(name);
+    const QString name = item->text(0);
+    const QString libName = item->data(0, Qt::UserRole + 1).toString();
+    FootprintDefinition def;
+    if (!libName.isEmpty()) {
+        if (FootprintLibrary* lib = FootprintLibraryManager::instance().findLibrary(libName)) {
+            def = lib->getFootprint(name);
+        }
+    }
+    if (!def.isValid()) {
+        def = FootprintLibraryManager::instance().findFootprint(name);
+    }
     
     if (def.isValid()) {
         emit footprintSelected(def);

@@ -487,6 +487,22 @@ void FootprintEditor::setupUI() {
     m_codePreview->setReadOnly(true);
     m_codePreview->setFont(QFont("Monospace", 9));
     m_ruleList = new QListWidget(bottomConsole);
+    auto navigateToViolation = [this](QListWidgetItem* item) {
+        if (!item) return;
+        const int idx = item->data(Qt::UserRole).toInt();
+        const QPointF loc = item->data(Qt::UserRole + 1).toPointF();
+        if (idx >= 0 && idx < m_drawnItems.size() && m_scene) {
+            m_scene->clearSelection();
+            if (QGraphicsItem* gi = m_drawnItems[idx]) {
+                gi->setSelected(true);
+            }
+        }
+        if (m_view && (idx >= 0 || !loc.isNull())) {
+            m_view->centerOn(loc);
+        }
+    };
+    connect(m_ruleList, &QListWidget::itemClicked, this, navigateToViolation);
+    connect(m_ruleList, &QListWidget::itemDoubleClicked, this, navigateToViolation);
     m_bottomTabWidget->addTab(m_codePreview, "JSON Source");
     m_bottomTabWidget->addTab(m_ruleList, "Rule Checker");
     m_bottomTabWidget->setVisible(false);

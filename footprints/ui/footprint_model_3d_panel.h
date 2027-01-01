@@ -13,6 +13,7 @@
 #include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QPointer>
+#include "../models/footprint_definition.h"
 
 class FootprintEditor;
 class QGraphicsScene;
@@ -33,8 +34,12 @@ public slots:
 
 private:
     void setupUI();
+    void commitModelsChange(const QList<Flux::Model::Footprint3DModel>& newModels, const QString& label);
+    Flux::Model::Footprint3DModel readModelFromFields(const Flux::Model::Footprint3DModel& fallback) const;
+    bool modelsEqual(const Flux::Model::Footprint3DModel& a, const Flux::Model::Footprint3DModel& b) const;
 
     FootprintEditor* m_editor;
+    int m_currentModelIndex = 0;
 
     // 3D Model Settings (moved from FootprintEditor)
     QComboBox* m_modelSelector = nullptr;

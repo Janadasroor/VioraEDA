@@ -75,12 +75,22 @@ void FootprintBrowserDialog::setupUI() {
 
     auto libs = FootprintLibraryManager::instance().libraries();
     for (FootprintLibrary* lib : libs) {
+        if (!lib) continue;
+        if (lib->name() == "__FootprintPreview__") continue;
         new QTreeWidgetItem(lib->isBuiltIn() ? builtInRoot : userRoot, QStringList() << lib->name());
     }
 
     m_resultsList = new QListWidget(this);
     connect(m_resultsList, &QListWidget::itemClicked, this, &FootprintBrowserDialog::onResultSelected);
-    connect(m_resultsList, &QListWidget::itemDoubleClicked, this, &QDialog::accept);
+    connect(m_resultsList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* current, QListWidgetItem*) {
+        onResultSelected(current);
+    });
+    connect(m_resultsList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        onResultSelected(item);
+        if (m_selectedFootprint.isValid()) {
+            accept();
+        }
+    });
 
     // Preview Panel
     QWidget* previewPanel = new QWidget(this);
@@ -121,25 +131,50 @@ void FootprintBrowserDialog::setupUI() {
     m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     m_buttonBox->button(QDialogButtonBox::Ok)->setText("OK");
     m_buttonBox->button(QDialogButtonBox::Ok)->setStyleSheet(PcbDialogStyle::primaryButtonStyle(theme));
-    connect(m_buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(m_buttonBox, &QDialogButtonBox::accepted, this, [this]() {
+        if (!m_selectedFootprint.isValid() && m_resultsList) {
+            onResultSelected(m_resultsList->currentItem());
+        }
+        accept();
+    });
     connect(m_buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     mainLayout->addWidget(m_buttonBox);
+}
+
+void FootprintBrowserDialog::clearPreview() {
+    m_selectedFootprint = FootprintDefinition();
+    if (m_previewTitle) m_previewTitle->setText("Select a Footprint");
+    if (m_previewDesc) m_previewDesc->setText("View details and footprint preview here.");
+    if (m_previewStats) m_previewStats->clear();
+    if (m_previewView) m_previewView->clear();
+}
+
+FootprintDefinition FootprintBrowserDialog::loadEntry(int row) const {
+    if (row < 0 || row >= m_searchResults.size()) return FootprintDefinition();
+    const FootprintEntry& entry = m_searchResults[row];
+    if (FootprintLibrary* lib = FootprintLibraryManager::instance().findLibrary(entry.libraryName)) {
+        return lib->getFootprint(entry.footprintName);
+    }
+    return FootprintLibraryManager::instance().findFootprint(entry.footprintName);
 }
 
 void FootprintBrowserDialog::performSearch(const QString& query) {
     m_resultsList->clear();
     m_searchResults.clear();
+    clearPreview();
 
+    const QString trimmed = query.trimmed();
     auto libs = FootprintLibraryManager::instance().libraries();
     for (FootprintLibrary* lib : libs) {
+        if (!lib) continue;
+        if (lib->name() == "__FootprintPreview__") continue;
         for (const QString& name : lib->getFootprintNames()) {
-            if (query.isEmpty() || name.contains(query, Qt::CaseInsensitive)) {
-                FootprintDefinition fp = lib->getFootprint(name);
-                m_searchResults.append(fp);
+            if (trimmed.isEmpty() || name.contains(trimmed, Qt::CaseInsensitive)) {
+                m_searchResults.append({lib->name(), name});
 
                 QListWidgetItem* item = new QListWidgetItem(m_resultsList);
-                item->setText(fp.name());
-                item->setToolTip(fp.description());
+                item->setText(name);
+                item->setToolTip(QString("%1 — %2").arg(lib->name(), name));
             }
         }
     }
@@ -150,32 +185,45 @@ void FootprintBrowserDialog::onSearch() {
 }
 
 void FootprintBrowserDialog::onCategorySelected(QTreeWidgetItem* item, int) {
+    if (!item) return;
     if (item->childCount() > 0) return; // Root items
 
     m_resultsList->clear();
     m_searchResults.clear();
+    clearPreview();
 
     FootprintLibrary* lib = FootprintLibraryManager::instance().findLibrary(item->text(0));
-    if (lib) {
-        for (const QString& name : lib->getFootprintNames()) {
-            FootprintDefinition fp = lib->getFootprint(name);
-            m_searchResults.append(fp);
+    if (!lib) return;
+    if (lib->name() == "__FootprintPreview__") return;
 
-            QListWidgetItem* item = new QListWidgetItem(m_resultsList);
-            item->setText(fp.name());
-        }
+    for (const QString& name : lib->getFootprintNames()) {
+        m_searchResults.append({lib->name(), name});
+
+        QListWidgetItem* listItem = new QListWidgetItem(m_resultsList);
+        listItem->setText(name);
+        listItem->setToolTip(QString("%1 — %2").arg(lib->name(), name));
     }
 }
 
 void FootprintBrowserDialog::onResultSelected(QListWidgetItem* item) {
-    int row = m_resultsList->row(item);
+    if (!item) {
+        clearPreview();
+        return;
+    }
+    const int row = m_resultsList->row(item);
     if (row >= 0 && row < m_searchResults.size()) {
-        m_selectedFootprint = m_searchResults[row];
+        m_selectedFootprint = loadEntry(row);
         updatePreview();
+    } else {
+        clearPreview();
     }
 }
 
 void FootprintBrowserDialog::updatePreview() {
+    if (!m_selectedFootprint.isValid()) {
+        clearPreview();
+        return;
+    }
     if (m_previewTitle) {
         m_previewTitle->setText(m_selectedFootprint.name());
     }
@@ -186,9 +234,7 @@ void FootprintBrowserDialog::updatePreview() {
         m_previewStats->setText(QString("%1 primitives • %2 pads").arg(m_selectedFootprint.primitives().size()).arg(m_selectedFootprint.padPositions().size()));
     }
 
-    if (m_previewView && m_selectedFootprint.isValid()) {
+    if (m_previewView) {
         m_previewView->setFootprint(m_selectedFootprint);
-    } else if (m_previewView) {
-        m_previewView->clear();
     }
 }
