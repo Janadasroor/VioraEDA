@@ -7,6 +7,7 @@
 #include "common.h"
 #include "../command_registry.h"
 #include <QDirIterator>
+#include <QSaveFile>
 
 // Schematic Includes
 #include "flux/schematic/analysis/schematic_annotator.h"
@@ -292,7 +293,15 @@ public:
         if (rect.isEmpty()) rect = QRectF(-50, -50, 100, 100);
         rect.adjust(-10, -10, 10, 10); // Adding margin
 
-        QImage image(rect.size().toSize() * 4, QImage::Format_ARGB32); // 4x scale for high res
+        const QSizeF rawSize = rect.size() * 4.0;
+        constexpr int kMaxRenderDim = 8192;
+        const int imgW = qBound(1, static_cast<int>(std::ceil(rawSize.width())), kMaxRenderDim);
+        const int imgH = qBound(1, static_cast<int>(std::ceil(rawSize.height())), kMaxRenderDim);
+        QImage image(imgW, imgH, QImage::Format_ARGB32); // 4x scale capped to 8192x8192
+        if (image.isNull()) {
+            std::cerr << "Failed to allocate render image (" << imgW << "x" << imgH << ")." << std::endl;
+            return 1;
+        }
         image.fill(QColor(20, 20, 25)); // Dark board color
         
         QPainter painter(&image);
@@ -315,7 +324,9 @@ class AuditCommand : public CLICommand {
 public:
     QString name() const override { return "audit"; }
     QString description() const override { return "Audit project directory for errors and compliance issues."; }
-    void setupParser(QCommandLineParser& parser) override {}
+    void setupParser(QCommandLineParser& parser) override {
+        parser.addOption(QCommandLineOption({"o", "out"}, "Write health report JSON to this path.", "path"));
+    }
     QJsonObject inputSchema() const override {
         return QJsonObject{{"args", QJsonArray{"project_path"}}};
     }
@@ -324,11 +335,11 @@ public:
     }
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         if (args.isEmpty()) {
-            std::cerr << "Usage: viora audit <file.sch|file.pcb|project_dir>" << std::endl;
+            std::cerr << "Usage: viora audit <file.sch|file.pcb|project_dir> [--out <report.json>] [--json]" << std::endl;
             return 1;
         }
         const QString filePath = args.at(0);
-        if (!g_quiet) std::cout << "Project Doctor (Audit) starting on: " << filePath.toStdString() << "..." << std::endl;
+        if (!g_quiet && !parser.isSet("json")) std::cout << "Project Doctor (Audit) starting on: " << filePath.toStdString() << "..." << std::endl;
         
         QJsonObject report;
         report["project_path"] = filePath;
@@ -417,15 +428,28 @@ public:
         report["overall_status"] = (pcbFiles.size() + schFiles.size() > 0) ? "Audit Complete" : "No files found";
 
         QJsonDocument doc(sortJsonValue(report).toObject());
-        QDir().mkpath("docs/reports");
-        QString reportPath = "docs/reports/project_health_report.json";
-        QFile file(reportPath);
-        if (file.open(QFile::WriteOnly)) {
-            file.write(doc.toJson());
-            file.close();
-            if (!g_quiet) std::cout << "Project health report generated: " << reportPath.toStdString() << std::endl;
-        } else {
-            std::cerr << "Failed to save health report." << std::endl;
+        if (parser.isSet("json") && !parser.isSet("out")) {
+            std::cout << doc.toJson(QJsonDocument::Compact).toStdString() << std::endl;
+            return 0;
+        }
+        const QString reportPath = parser.isSet("out")
+            ? parser.value("out").trimmed()
+            : QStringLiteral("docs/reports/project_health_report.json");
+        const QString parentDir = QFileInfo(reportPath).absolutePath();
+        if (!QDir().mkpath(parentDir)) {
+            std::cerr << "Failed to create report directory: " << parentDir.toStdString() << std::endl;
+            return 1;
+        }
+        QSaveFile file(reportPath);
+        const QByteArray bytes = doc.toJson();
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+            std::cerr << "Failed to save health report: " << file.errorString().toStdString() << std::endl;
+            return 1;
+        }
+        if (parser.isSet("json")) {
+            std::cout << doc.toJson(QJsonDocument::Compact).toStdString() << std::endl;
+        } else if (!g_quiet) {
+            std::cout << "Project health report generated: " << reportPath.toStdString() << std::endl;
         }
         return 0;
     }
@@ -465,7 +489,7 @@ public:
             SchematicAnnotator::annotate(&scene, false);
             if (!g_quiet) std::cout << "  - Reference annotation completed." << std::endl;
 
-            // 2. Remove duplicate/redundant wires
+            // 2. Remove duplicate/redundant wires (including reversed endpoints)
             QList<WireItem*> wires;
             for (auto* item : scene.items()) {
                 if (auto* w = dynamic_cast<WireItem*>(item)) wires.append(w);
@@ -473,8 +497,11 @@ public:
 
             for (int i = 0; i < wires.size(); ++i) {
                 for (int j = i + 1; j < wires.size(); ++j) {
-                    if (wires[i]->startPoint() == wires[j]->startPoint() && 
-                        wires[i]->endPoint() == wires[j]->endPoint()) {
+                    const bool sameDir = (wires[i]->startPoint() == wires[j]->startPoint() &&
+                                          wires[i]->endPoint() == wires[j]->endPoint());
+                    const bool revDir = (wires[i]->startPoint() == wires[j]->endPoint() &&
+                                         wires[i]->endPoint() == wires[j]->startPoint());
+                    if (sameDir || revDir) {
                         scene.removeItem(wires[j]);
                         delete wires[j];
                         wires.removeAt(j);

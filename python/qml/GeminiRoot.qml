@@ -33,7 +33,7 @@ Rectangle {
         spacing: 8
         clip: true
         
-        model: (geminiBridge && geminiBridge.messages) ? geminiBridge.messages : []
+        model: (typeof geminiBridge !== "undefined" && geminiBridge && geminiBridge.messages) ? geminiBridge.messages : []
         
         delegate: ChatCard {
             width: chatListView.width
@@ -77,8 +77,12 @@ Rectangle {
     // Floating Composer (as designed in Composer.qml)
     Composer {
         id: composer
-        onSendMessage: (msg) => geminiBridge.sendMessage(msg)
-        onStopRun: geminiBridge.stopRun()
+        onSendMessage: (msg) => {
+            if (typeof geminiBridge !== "undefined" && geminiBridge) geminiBridge.sendMessage(msg)
+        }
+        onStopRun: {
+            if (typeof geminiBridge !== "undefined" && geminiBridge) geminiBridge.stopRun()
+        }
     }
 
     // Tool Activity Dashboard (Overlay)

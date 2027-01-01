@@ -55,24 +55,23 @@ class _SimulationAPI:
     @staticmethod
     def get_signal(name: str) -> Optional[Any]:
         """Get a waveform signal by name from the last simulation."""
-        from vspice._core import SimResults
         # Try to fetch from project context via UI proxy
         try:
             from vspice.ui import get_proxy
             proxy = get_proxy()
             if proxy and proxy.is_connected():
                 result = proxy.run_python_code(
-                    f"__vspice_last_results__.get('{name}', None)"
+                    f"__vspice_last_results__.get({name!r}, None)"
                 )
                 return result.get("output", "")
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).debug("get_signal(%r) failed: %s", name, exc)
         return None
 
     @staticmethod
     def list_signals() -> List[str]:
         """List all available signal names from the last simulation."""
-        from vspice._core import SimResults
         try:
             from vspice.ui import get_proxy
             proxy = get_proxy()
@@ -82,8 +81,9 @@ class _SimulationAPI:
                 )
                 import ast
                 return ast.literal_eval(result.get("output", "[]"))
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).debug("list_signals() failed: %s", exc)
         return []
 
     @staticmethod

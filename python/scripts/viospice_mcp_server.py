@@ -173,7 +173,7 @@ def viora_list_examples() -> dict:
 @mcp.tool()
 def viora_get_api_docs(topic: str = "all") -> dict:
     """Get detailed documentation for VioSpice APIs (FluxScript, Extension, or MCP)."""
-    docs_path = Path("docs")
+    docs_path = ROOT / "docs"
     files = {
         "flux": "FLUXSCRIPT.md",
         "extension": "EXTENSION_API.md",

@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QSaveFile>
 #include <iostream>
 
 namespace {
@@ -126,7 +127,10 @@ public:
 
     int execute(const QStringList& args, const QCommandLineParser& parser) override {
         const QString outDir = QDir(parser.value("out").trimmed()).absolutePath();
-        QDir().mkpath(outDir);
+        if (!QDir().mkpath(outDir)) {
+            std::cerr << "Error: Failed to create output directory: " << outDir.toStdString() << std::endl;
+            return 1;
+        }
 
         const QString tmpl = parser.value("template").trimmed();
         const QString spec = parser.value("spec").trimmed();
@@ -137,9 +141,16 @@ public:
             return 1;
         }
 
-        const QString baseName = !tmpl.isEmpty() ? tmpl
-                               : !spec.isEmpty() ? QFileInfo(spec).completeBaseName()
-                                                 : QFileInfo(schematicPath).completeBaseName();
+        const QString rawBaseName = !tmpl.isEmpty() ? tmpl
+                                  : !spec.isEmpty() ? QFileInfo(spec).completeBaseName()
+                                                    : QFileInfo(schematicPath).completeBaseName();
+        QString baseName = QFileInfo(rawBaseName).fileName();
+        baseName.replace("..", "_");
+        baseName.replace('/', '_');
+        baseName.replace('\\', '_');
+        if (baseName.isEmpty() || baseName == "." || baseName == "_") {
+            baseName = "design";
+        }
 
         QJsonArray stages;
         bool allOk = true;
@@ -191,18 +202,22 @@ public:
             const QString bomPath = QDir(outDir).filePath(baseName + "_bom.json");
             const auto r = runSelfViora({"schematic-bom", schematicPath, "--json"});
             QJsonObject det;
-            if (r.exitCode == 0) {
-                QFile f(bomPath);
-                if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                    f.write(r.stdOut.toUtf8());
-                    f.close();
+            bool bomOk = (r.exitCode == 0);
+            if (bomOk) {
+                QSaveFile f(bomPath);
+                const QByteArray bytes = r.stdOut.toUtf8();
+                if (!f.open(QIODevice::WriteOnly | QIODevice::Text) ||
+                    f.write(bytes) != bytes.size() || !f.commit()) {
+                    bomOk = false;
+                    det["error"] = "Failed to write BOM file: " + f.errorString();
+                } else {
+                    det["file"] = bomPath;
+                    det["componentCount"] = extractLastJsonObj(r.stdOut).value("components").toArray().size();
                 }
-                det["file"] = bomPath;
-                det["componentCount"] = extractLastJsonObj(r.stdOut).value("components").toArray().size();
             } else {
                 det["stderr"] = r.stdErr.trimmed();
             }
-            recordStage("schematic-bom", r.exitCode == 0, r.elapsedMs, det);
+            recordStage("schematic-bom", bomOk, r.elapsedMs, det);
         }
 
         // Stage 3: Schematic ERC
@@ -210,8 +225,7 @@ public:
             const auto r = runSelfViora({"erc", schematicPath, "--json"});
             QJsonObject det = extractLastJsonObj(r.stdOut);
             det["exitCode"] = r.exitCode;
-            // ERC may return non-zero on warnings; report violations without aborting flow
-            recordStage("schematic-erc", true, r.elapsedMs, det);
+            recordStage("schematic-erc", r.exitCode == 0, r.elapsedMs, det);
         }
 
         // Stage 4: SPICE Simulation + Waveform Stats
@@ -280,7 +294,7 @@ public:
                 const auto r = runSelfViora({"pcb-drc", pcbPath, "--json"});
                 QJsonObject det = extractLastJsonObj(r.stdOut);
                 det["exitCode"] = r.exitCode;
-                recordStage("pcb-drc", true, r.elapsedMs, det);
+                recordStage("pcb-drc", r.exitCode == 0, r.elapsedMs, det);
             }
 
             // 8. pcb-render
@@ -296,13 +310,16 @@ public:
             if (!parser.isSet("skip-export")) {
                 const QString fmt = parser.value("export-format").trimmed().toLower();
                 const QString expOut = QDir(outDir).filePath("export_" + fmt);
-                QDir().mkpath(expOut);
-                const auto r = runSelfViora({"pcb-export", pcbPath, "-f", fmt, "-o", expOut, "--json"});
-                QJsonObject det = extractLastJsonObj(r.stdOut);
-                det["format"] = fmt;
-                det["output"] = expOut;
-                if (r.exitCode != 0) det["stderr"] = r.stdErr.trimmed();
-                recordStage("pcb-export", r.exitCode == 0, r.elapsedMs, det);
+                if (!QDir().mkpath(expOut)) {
+                    recordStage("pcb-export", false, 0, QJsonObject{{"error", "Failed to create export directory: " + expOut}});
+                } else {
+                    const auto r = runSelfViora({"pcb-export", pcbPath, "-f", fmt, "-o", expOut, "--json"});
+                    QJsonObject det = extractLastJsonObj(r.stdOut);
+                    det["format"] = fmt;
+                    det["output"] = expOut;
+                    if (r.exitCode != 0) det["stderr"] = r.stdErr.trimmed();
+                    recordStage("pcb-export", r.exitCode == 0, r.elapsedMs, det);
+                }
             }
         }
 

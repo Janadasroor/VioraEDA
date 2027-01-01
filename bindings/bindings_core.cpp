@@ -135,7 +135,8 @@ Returns (value: float, ok: bool).
                   }
               }
               char buf[64];
-              snprintf(buf, sizeof(buf), "%.6g", abs_val / chosen_scale);
+              const int clamped_prec = std::max(1, std::min(precision, 15));
+              snprintf(buf, sizeof(buf), "%.*g", clamped_prec, abs_val / chosen_scale);
               // Strip trailing zeros
               std::string out(buf);
               if (out.find('.') != std::string::npos) {
@@ -504,6 +505,7 @@ Returns (value: float, ok: bool).
         .def_prop_rw("analysis",
             [](SimNetlist& n) -> const SimAnalysisConfig& { return n.analysis(); },
             [](SimNetlist& n, const SimAnalysisConfig& v) { n.setAnalysis(v); },
+            nb::rv_policy::reference_internal,
             "Simulation analysis configuration.")
         .def_prop_rw("components",
             [](const SimNetlist& n) -> nb::object { return nb::cast(n.components()); },
@@ -765,14 +767,61 @@ Returns (ok: bool, diagnostics: list[SimParseDiagnostic]).
               fs::path tmp_dir = fs::temp_directory_path(ec);
               if (ec) { tmp_dir = "."; }
               
+              fs::path tmpfile;
+#ifdef _WIN32
               static std::atomic<int> counter{0};
-              std::string filename = "vspice_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++) + ".cir";
-              fs::path tmpfile = tmp_dir / filename;
-
-              std::ofstream ofs(tmpfile);
-              if (!ofs) { result["ok"] = false; result["error"] = "Failed to create temp file: " + tmpfile.string(); return result; }
-              ofs << netlist_text;
-              ofs.close();
+              bool created_tmp = false;
+              for (int attempt = 0; attempt < 16 && !created_tmp; ++attempt) {
+                  std::string filename = "vspice_" + std::to_string(GetCurrentProcessId()) + "_" +
+                                         std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++) + ".cir";
+                  fs::path candidate = tmp_dir / filename;
+                  HANDLE h = CreateFileA(candidate.string().c_str(), GENERIC_WRITE, 0, nullptr,
+                                         CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+                  if (h != INVALID_HANDLE_VALUE) {
+                      DWORD written = 0;
+                      BOOL wok = WriteFile(h, netlist_text.data(), static_cast<DWORD>(netlist_text.size()), &written, nullptr);
+                      CloseHandle(h);
+                      if (!wok || written != netlist_text.size()) {
+                          fs::remove(candidate, ec);
+                          result["ok"] = false;
+                          result["error"] = "Failed to write temp file: " + candidate.string();
+                          return result;
+                      }
+                      tmpfile = candidate;
+                      created_tmp = true;
+                  }
+              }
+              if (!created_tmp) {
+                  result["ok"] = false;
+                  result["error"] = "Failed to create unique temp file";
+                  return result;
+              }
+#else
+              std::string tmpl_str = (tmp_dir / "vspice_XXXXXX.cir").string();
+              int tfd = ::mkstemps(tmpl_str.data(), 4);
+              if (tfd < 0) {
+                  result["ok"] = false;
+                  result["error"] = "Failed to create temp file: " + tmpl_str;
+                  return result;
+              }
+              size_t total_written = 0;
+              while (total_written < netlist_text.size()) {
+                  ssize_t w = ::write(tfd, netlist_text.data() + total_written, netlist_text.size() - total_written);
+                  if (w < 0) {
+                      if (errno == EINTR) continue;
+                      break;
+                  }
+                  total_written += static_cast<size_t>(w);
+              }
+              ::close(tfd);
+              tmpfile = tmpl_str;
+              if (total_written != netlist_text.size()) {
+                  fs::remove(tmpfile, ec);
+                  result["ok"] = false;
+                  result["error"] = "Failed to write temp file: " + tmpfile.string();
+                  return result;
+              }
+#endif
 
               // Derive raw file path
               fs::path raw_path = tmpfile;
@@ -930,41 +979,54 @@ Returns (ok: bool, diagnostics: list[SimParseDiagnostic]).
                   result["error"] = "Failed to start viora process";
                   return result;
               }
+              constexpr size_t kMaxSimOutputBytes = 4 * 1024 * 1024;
+              bool output_truncated = false;
+              auto append_output = [&](const char* data, size_t n) {
+                  if (output.size() < kMaxSimOutputBytes) {
+                      const size_t avail = kMaxSimOutputBytes - output.size();
+                      output.append(data, std::min(n, avail));
+                      if (n > avail) output_truncated = true;
+                  } else {
+                      output_truncated = true;
+                  }
+              };
               auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(effective_timeout);
               char buf[4096];
-              while (true) {
-                  DWORD avail = 0;
-                  if (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
-                      DWORD bytesRead = 0;
-                      if (ReadFile(hReadPipe, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
-                          buf[bytesRead] = '\0';
-                          output += buf;
-                      }
-                  } else {
-                      DWORD waitRes = WaitForSingleObject(pi.hProcess, 50);
-                      if (waitRes == WAIT_OBJECT_0) {
-                          while (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
-                              DWORD bytesRead = 0;
-                              if (ReadFile(hReadPipe, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
-                                  buf[bytesRead] = '\0';
-                                  output += buf;
-                              } else break;
+              {
+                  nb::gil_scoped_release gil_release;
+                  while (true) {
+                      DWORD avail = 0;
+                      if (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                          DWORD bytesRead = 0;
+                          if (ReadFile(hReadPipe, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
+                              append_output(buf, bytesRead);
                           }
-                          break;
-                      }
-                      if (std::chrono::steady_clock::now() >= deadline) {
-                          timed_out = true;
-                          TerminateProcess(pi.hProcess, 1);
-                          WaitForSingleObject(pi.hProcess, 2000);
-                          break;
+                      } else {
+                          DWORD waitRes = WaitForSingleObject(pi.hProcess, 50);
+                          if (waitRes == WAIT_OBJECT_0) {
+                              while (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                                  DWORD bytesRead = 0;
+                                  if (ReadFile(hReadPipe, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
+                                      append_output(buf, bytesRead);
+                                  } else break;
+                              }
+                              break;
+                          }
+                          if (std::chrono::steady_clock::now() >= deadline) {
+                              timed_out = true;
+                              TerminateProcess(pi.hProcess, 1);
+                              WaitForSingleObject(pi.hProcess, 2000);
+                              break;
+                          }
                       }
                   }
+                  DWORD exitCode = 1;
+                  if (GetExitCodeProcess(pi.hProcess, &exitCode)) rc = static_cast<int>(exitCode);
+                  CloseHandle(hReadPipe);
+                  CloseHandle(pi.hProcess);
+                  CloseHandle(pi.hThread);
               }
-              DWORD exitCode = 1;
-              if (GetExitCodeProcess(pi.hProcess, &exitCode)) rc = static_cast<int>(exitCode);
-              CloseHandle(hReadPipe);
-              CloseHandle(pi.hProcess);
-              CloseHandle(pi.hThread);
+              if (output_truncated) output += "\n...[output truncated]";
 #else
               // POSIX: use pipe+fork+execvp — no shell involved, with poll() timeout
               int pipefd[2];
@@ -999,42 +1061,54 @@ Returns (ok: bool, diagnostics: list[SimParseDiagnostic]).
                   _exit(127); // exec failed
               }
 
-              // Parent: read output from pipe with deadline
+              // Parent: read output from pipe with deadline (GIL released)
               ::close(pipefd[1]);
               int flags = ::fcntl(pipefd[0], F_GETFL, 0);
               if (flags >= 0) ::fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
 
+              constexpr size_t kMaxSimOutputBytes = 4 * 1024 * 1024;
+              bool output_truncated = false;
               auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(effective_timeout);
               char buf[4096];
-              while (true) {
-                  auto now = std::chrono::steady_clock::now();
-                  if (now >= deadline) {
-                      timed_out = true;
-                      ::kill(pid, SIGKILL);
-                      break;
-                  }
-                  auto remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
-                  struct pollfd pfd{};
-                  pfd.fd = pipefd[0];
-                  pfd.events = POLLIN;
-                  int pr = ::poll(&pfd, 1, static_cast<int>(std::min<long long>(remaining_ms, 250)));
-                  if (pr > 0) {
-                      ssize_t n = ::read(pipefd[0], buf, sizeof(buf) - 1);
-                      if (n > 0) {
-                          buf[n] = '\0';
-                          output += buf;
-                      } else if (n == 0) {
-                          break; // EOF
+              {
+                  nb::gil_scoped_release gil_release;
+                  while (true) {
+                      auto now = std::chrono::steady_clock::now();
+                      if (now >= deadline) {
+                          timed_out = true;
+                          ::kill(pid, SIGKILL);
+                          break;
                       }
-                  } else if (pr < 0 && errno != EINTR) {
-                      break;
+                      auto remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+                      struct pollfd pfd{};
+                      pfd.fd = pipefd[0];
+                      pfd.events = POLLIN;
+                      int pr = ::poll(&pfd, 1, static_cast<int>(std::min<long long>(remaining_ms, 250)));
+                      if (pr > 0) {
+                          ssize_t n = ::read(pipefd[0], buf, sizeof(buf) - 1);
+                          if (n > 0) {
+                              const size_t got = static_cast<size_t>(n);
+                              if (output.size() < kMaxSimOutputBytes) {
+                                  const size_t avail = kMaxSimOutputBytes - output.size();
+                                  output.append(buf, std::min(got, avail));
+                                  if (got > avail) output_truncated = true;
+                              } else {
+                                  output_truncated = true;
+                              }
+                          } else if (n == 0) {
+                              break; // EOF
+                          }
+                      } else if (pr < 0 && errno != EINTR) {
+                          break;
+                      }
                   }
-              }
-              ::close(pipefd[0]);
+                  ::close(pipefd[0]);
 
-              int status = 0;
-              waitpid(pid, &status, 0);
-              rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+                  int status = 0;
+                  waitpid(pid, &status, 0);
+                  rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+              }
+              if (output_truncated) output += "\n...[output truncated]";
 #endif
               if (timed_out) {
                   fs::remove(tmpfile, ec);
@@ -1087,14 +1161,33 @@ This shells out to the 'viora' binary, runs the simulation, and parses the resul
     // Callback Bridge — C++ can invoke Python functions
     // -----------------------------------------------------------------------
 
-    // Global callback registry
+    // Global callback registry (cleared via atexit before Py_Finalize completes)
     static std::map<std::string, nb::callable> g_callbacks;
     static std::mutex g_cb_mutex;
+    nb::module_::import_("atexit").attr("register")(nb::cpp_function([]() {
+        std::map<std::string, nb::callable> local;
+        {
+            std::lock_guard<std::mutex> lock(g_cb_mutex);
+            local.swap(g_callbacks);
+        }
+        // Destroy Python callables after releasing g_cb_mutex while GIL is alive.
+        local.clear();
+    }));
 
     m.def("register_callback",
           [](const std::string& name, nb::callable callback) {
-              std::lock_guard<std::mutex> lock(g_cb_mutex);
-              g_callbacks[name] = std::move(callback);
+              nb::callable displaced;
+              {
+                  std::lock_guard<std::mutex> lock(g_cb_mutex);
+                  auto it = g_callbacks.find(name);
+                  if (it != g_callbacks.end()) {
+                      displaced = std::move(it->second);
+                      it->second = std::move(callback);
+                  } else {
+                      g_callbacks.emplace(name, std::move(callback));
+                  }
+              }
+              // displaced destroyed here outside g_cb_mutex
           },
           nb::arg("name"), nb::arg("callback"),
           R"(Register a Python callable by name.
@@ -1108,8 +1201,16 @@ Example:
 
     m.def("unregister_callback",
           [](const std::string& name) {
-              std::lock_guard<std::mutex> lock(g_cb_mutex);
-              g_callbacks.erase(name);
+              nb::callable displaced;
+              {
+                  std::lock_guard<std::mutex> lock(g_cb_mutex);
+                  auto it = g_callbacks.find(name);
+                  if (it != g_callbacks.end()) {
+                      displaced = std::move(it->second);
+                      g_callbacks.erase(it);
+                  }
+              }
+              // displaced destroyed here outside g_cb_mutex
           },
           nb::arg("name"),
           "Remove a previously registered callback.");

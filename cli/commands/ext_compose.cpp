@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -116,7 +117,7 @@ public:
         composedManifest["version"] = "1.0.0";
         composedManifest["author"] = "Composed from: " + sourceIds.join(", ");
         composedManifest["description"] = "Composed from " + QString::number(sourceIds.size()) + " extension(s)";
-        composedManifest["main"] = "main.flux";
+        composedManifest["main"] = "main.py";
 
         QJsonObject hooks;
         hooks["onActivate"] = "init";
@@ -148,27 +149,37 @@ public:
         }
         composedManifest["dependencies"] = depObj;
 
-        // Write manifest
-        QFile manifestFile(outputDir + "/manifest.json");
-        manifestFile.open(QIODevice::WriteOnly);
-        manifestFile.write(QJsonDocument(composedManifest).toJson(QJsonDocument::Indented));
+        auto writeAtomic = [](const QString& path, const QByteArray& bytes) -> bool {
+            QSaveFile f(path);
+            if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
+                std::cerr << "Error: Failed to write " << path.toStdString()
+                          << ": " << f.errorString().toStdString() << std::endl;
+                return false;
+            }
+            return true;
+        };
 
-        // Generate composed main.flux
+        // Write manifest
+        if (!writeAtomic(outputDir + "/manifest.json", QJsonDocument(composedManifest).toJson(QJsonDocument::Indented))) {
+            return 1;
+        }
+
+        // Generate composed main.py
         QString composedCode = generateComposedCode(sourceIds, manifests, sourceDirs);
-        QFile mainFile(outputDir + "/main.flux");
-        mainFile.open(QIODevice::WriteOnly);
-        mainFile.write(composedCode.toUtf8());
+        if (!writeAtomic(outputDir + "/main.py", composedCode.toUtf8())) {
+            return 1;
+        }
 
         // Write config.json
         QJsonObject config;
         config["composedFrom"] = QJsonArray::fromStringList(sourceIds);
-        QFile configFile(outputDir + "/config.json");
-        configFile.open(QIODevice::WriteOnly);
-        configFile.write(QJsonDocument(config).toJson(QJsonDocument::Indented));
+        if (!writeAtomic(outputDir + "/config.json", QJsonDocument(config).toJson(QJsonDocument::Indented))) {
+            return 1;
+        }
 
         std::cout << "\nComposed extension created at " << outputDir.toStdString() << "\n";
         std::cout << "  manifest.json - Combined metadata\n";
-        std::cout << "  main.flux     - Merged source code\n";
+        std::cout << "  main.py       - Merged source code\n";
         std::cout << "  config.json   - Composition metadata\n";
         std::cout << "\nRun: viora ext-run " << outputDir.toStdString() << "\n";
 

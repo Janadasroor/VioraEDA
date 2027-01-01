@@ -467,23 +467,32 @@ public:
             return 1;
         }
 
-        if (!g_quiet) std::cout << "Running ERC on " << filePath.toStdString() << "..." << std::endl;
+        const bool jsonOut = parser.isSet("json");
+        if (!g_quiet && !jsonOut) std::cout << "Running ERC on " << filePath.toStdString() << "..." << std::endl;
         auto violations = SchematicERC::run(&scene, QFileInfo(filePath).absolutePath());
 
-        if (parser.isSet("json")) {
+        auto severityLabel = [](ERCViolation::Severity s) -> QString {
+            if (s == ERCViolation::Critical) return "Critical";
+            if (s == ERCViolation::Error) return "Error";
+            return "Warning";
+        };
+        auto isFailure = [](ERCViolation::Severity s) -> bool {
+            return s == ERCViolation::Error || s == ERCViolation::Critical;
+        };
+
+        if (jsonOut) {
             QJsonObject out;
             QJsonArray arr;
             int errCount = 0;
             int warnCount = 0;
             for (const auto& v : violations) {
                 QJsonObject item;
-                QString sev = (v.severity == ERCViolation::Error) ? "Error" : "Warning";
-                item["severity"] = sev;
+                item["severity"] = severityLabel(v.severity);
                 item["message"] = v.message;
                 item["x"] = v.position.x();
                 item["y"] = v.position.y();
                 arr.append(item);
-                if (v.severity == ERCViolation::Error) ++errCount;
+                if (isFailure(v.severity)) ++errCount;
                 else ++warnCount;
             }
             out["ok"] = (errCount == 0);
@@ -501,10 +510,9 @@ public:
             if (!g_quiet) std::cout << "ERC found " << violations.size() << " issues:" << std::endl;
             int errCount = 0;
             for (const auto& v : violations) {
-                QString sev = (v.severity == ERCViolation::Error) ? "Error" : "Warning";
-                if (!g_quiet) std::cout << "  [" << sev.toStdString() << "] " << v.message.toStdString()
+                if (!g_quiet) std::cout << "  [" << severityLabel(v.severity).toStdString() << "] " << v.message.toStdString()
                                         << " at (" << v.position.x() << ", " << v.position.y() << ")" << std::endl;
-                if (v.severity == ERCViolation::Error) ++errCount;
+                if (isFailure(v.severity)) ++errCount;
             }
             return errCount > 0 ? 1 : 0;
         }

@@ -104,7 +104,7 @@ Rectangle {
                         
                         Text {
                             anchors.centerIn: parent
-                            text: modelData.status.toUpperCase()
+                            text: (modelData && modelData.status ? String(modelData.status) : "unknown").toUpperCase()
                             color: parent.border.color
                             font.pixelSize: 9
                             font.bold: true
