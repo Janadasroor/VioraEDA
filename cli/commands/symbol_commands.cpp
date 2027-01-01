@@ -247,12 +247,14 @@ bool renderSymbolToPng(const SymbolDefinition& inputSymbol, const QString& outPa
             if (prim.data.contains("style")) {
                 pen.setStyle(parseLineStyle(prim.data.value("style").toString()));
             }
-            if (prim.data.contains("width")) {
-                pen.setWidthF(prim.data.value("width").toDouble(1.5));
+            if (prim.data.contains("strokeWidth")) {
+                pen.setWidthF(prim.data.value("strokeWidth").toDouble(1.5));
+            } else if (prim.data.contains("lineWidth")) {
+                pen.setWidthF(prim.data.value("lineWidth").toDouble(1.5));
             }
             painter.setPen(pen);
             if (prim.data.value("fill").toBool(false)) {
-                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(40, 40, 45))));
+                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(36, 44, 58))));
             } else {
                 painter.setBrush(Qt::NoBrush);
             }
@@ -305,36 +307,58 @@ bool renderSymbolToPng(const SymbolDefinition& inputSymbol, const QString& outPa
             }
             painter.setPen(pen);
             if (prim.data.value("fill").toBool(false)) {
-                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(40, 40, 45))));
+                painter.setBrush(QBrush(parseColorOrDefault(prim.data, "fillColor", QColor(36, 44, 58))));
             } else {
                 painter.setBrush(Qt::NoBrush);
             }
             QPolygonF poly;
             QJsonArray pts = prim.data.value("points").toArray();
             for (const auto& pt : pts) {
-                poly << QPointF(pt.toObject().value("x").toDouble(), pt.toObject().value("y").toDouble());
+                if (pt.isArray()) {
+                    const QJsonArray a = pt.toArray();
+                    if (a.size() >= 2) poly << QPointF(a.at(0).toDouble(), a.at(1).toDouble());
+                } else {
+                    poly << QPointF(pt.toObject().value("x").toDouble(), pt.toObject().value("y").toDouble());
+                }
             }
             painter.drawPolygon(poly);
             break;
         }
+        case SymbolPrimitive::Bezier: {
+            QPen pen = linePen;
+            pen.setColor(parseColorOrDefault(prim.data, "color", QColor(56, 189, 248)));
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            QPainterPath path(QPointF(prim.data.value("x1").toDouble(), prim.data.value("y1").toDouble()));
+            path.cubicTo(
+                QPointF(prim.data.value("x2").toDouble(), prim.data.value("y2").toDouble()),
+                QPointF(prim.data.value("x3").toDouble(), prim.data.value("y3").toDouble()),
+                QPointF(prim.data.value("x4").toDouble(), prim.data.value("y4").toDouble()));
+            painter.drawPath(path);
+            break;
+        }
         case SymbolPrimitive::Text: {
             QPen pen = linePen;
-            pen.setColor(parseColorOrDefault(prim.data, "color", QColor(180, 180, 190)));
+            pen.setColor(parseColorOrDefault(prim.data, "color", QColor(203, 213, 225)));
             painter.setPen(pen);
-            QFont font("Outfit", prim.data.value("fontSize").toDouble(8));
+            QFont font("DejaVu Sans", qMax(4, qRound(prim.data.value("fontSize").toDouble(prim.data.value("size").toDouble(7.0)))));
+            font.setBold(true);
             painter.setFont(font);
             painter.drawText(QPointF(prim.data["x"].toDouble(), prim.data["y"].toDouble()),
                              prim.data.value("text").toString());
             break;
         }
         case SymbolPrimitive::Pin: {
-            // Draw pin line
-            QPen pen(QColor(100, 150, 255), 1.25);
+            QPen pen(QColor(96, 165, 250), 1.35);
             painter.setPen(pen);
             qreal px = prim.data.value("x").toDouble();
             qreal py = prim.data.value("y").toDouble();
             qreal len = prim.data.value("length").toDouble(15.0);
             QString orient = prim.data.value("orientation").toString("Right");
+            QString pinName = prim.data.value("name").toString();
+            const QJsonValue numVal = prim.data.value("number");
+            QString pinNum = numVal.isString() ? numVal.toString() : numVal.toVariant().toString();
+            QString pinShape = prim.data.value("pinShape").toString("Line");
             QPointF p1(px, py);
             QPointF p2 = p1;
             if (orient == "Right") p2.rx() += len;
@@ -342,6 +366,52 @@ bool renderSymbolToPng(const SymbolDefinition& inputSymbol, const QString& outPa
             else if (orient == "Up") p2.ry() -= len;
             else if (orient == "Down") p2.ry() += len;
             painter.drawLine(p1, p2);
+
+            // Connection endpoint dot
+            painter.setBrush(QColor(52, 211, 153));
+            painter.setPen(Qt::NoPen);
+            painter.drawEllipse(p1, 1.6, 1.6);
+
+            // Pin shape indicator (Clock chevron / Inverted bubble)
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            if (pinShape == "Clock" || pinShape == "InvertedClock") {
+                const qreal dir = (orient == "Left") ? -1.0 : 1.0;
+                QPolygonF chev;
+                chev << QPointF(p2.x(), p2.y() - 3.0)
+                     << QPointF(p2.x() + dir * 4.5, p2.y())
+                     << QPointF(p2.x(), p2.y() + 3.0);
+                painter.drawPolyline(chev);
+            }
+            if (pinShape == "Inverted" || pinShape == "InvertedClock") {
+                const qreal dir = (orient == "Left") ? 1.0 : -1.0;
+                painter.setBrush(QColor(30, 30, 30));
+                painter.drawEllipse(QPointF(p2.x() + dir * 2.2, p2.y()), 2.2, 2.2);
+            }
+
+            // Pin name & alphanumeric number labels
+            QFont nameFont("DejaVu Sans", 5);
+            nameFont.setPointSizeF(5.5);
+            painter.setFont(nameFont);
+            painter.setPen(QColor(226, 232, 240));
+            const qreal namePad = (pinShape == "Clock" || pinShape == "InvertedClock") ? 6.5 : 3.5;
+            if (orient == "Right") {
+                painter.drawText(QRectF(p2.x() + namePad, p2.y() - 6.0, 62.0, 12.0), Qt::AlignVCenter | Qt::AlignLeft, pinName);
+                painter.setPen(QColor(148, 163, 184));
+                painter.drawText(QRectF(p1.x() + 1.0, p1.y() - 9.5, len - 2.0, 8.5), Qt::AlignBottom | Qt::AlignHCenter, pinNum);
+            } else if (orient == "Left") {
+                painter.drawText(QRectF(p2.x() - 62.0 - namePad, p2.y() - 6.0, 62.0, 12.0), Qt::AlignVCenter | Qt::AlignRight, pinName);
+                painter.setPen(QColor(148, 163, 184));
+                painter.drawText(QRectF(p2.x() + 1.0, p1.y() - 9.5, len - 2.0, 8.5), Qt::AlignBottom | Qt::AlignHCenter, pinNum);
+            } else if (orient == "Down") {
+                painter.drawText(QRectF(p2.x() - 25.0, p2.y() + 2.0, 50.0, 10.0), Qt::AlignTop | Qt::AlignHCenter, pinName);
+                painter.setPen(QColor(148, 163, 184));
+                painter.drawText(QRectF(p1.x() + 2.0, p1.y(), 20.0, len), Qt::AlignVCenter | Qt::AlignLeft, pinNum);
+            } else if (orient == "Up") {
+                painter.drawText(QRectF(p2.x() - 25.0, p2.y() - 12.0, 50.0, 10.0), Qt::AlignBottom | Qt::AlignHCenter, pinName);
+                painter.setPen(QColor(148, 163, 184));
+                painter.drawText(QRectF(p1.x() + 2.0, p2.y(), 20.0, len), Qt::AlignVCenter | Qt::AlignLeft, pinNum);
+            }
             break;
         }
         default:
