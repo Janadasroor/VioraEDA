@@ -171,6 +171,9 @@ void SymbolLibraryBrowserPanel::populateLibraryTree() {
         m_countBadge->setText(QString("%1 symbol%2").arg(totalSymbols).arg(totalSymbols == 1 ? "" : "s"));
     }
     if (m_allExpanded) m_libraryTree->expandAll();
+    if (m_libSearchEdit && !m_libSearchEdit->text().trimmed().isEmpty()) {
+        onLibSearchChanged(m_libSearchEdit->text());
+    }
 }
 
 void SymbolLibraryBrowserPanel::onLibSearchChanged(const QString& text) {
@@ -215,7 +218,7 @@ void SymbolLibraryBrowserPanel::onCloneSymbol(QTreeWidgetItem* item, int column)
     SymbolDefinition* source = lib->findSymbol(symName);
     if (!source) return;
 
-    if (m_editor->m_canvas && !m_editor->m_canvas->m_drawnItems.isEmpty() && m_editor->m_undoStack && !m_editor->m_undoStack->isClean()) {
+    if (m_editor && m_editor->m_undoStack && !m_editor->m_undoStack->isClean()) {
         if (QMessageBox::question(this, "Load Symbol",
                 "Current symbol has unsaved changes. Discard and load selected symbol?")
                 != QMessageBox::Yes)
@@ -305,8 +308,7 @@ void SymbolLibraryBrowserPanel::onLibraryContextMenu(const QPoint& pos) {
     if (!def) return;
 
     auto confirmDiscard = [this]() -> bool {
-        if (m_editor && m_editor->m_canvas && !m_editor->m_canvas->m_drawnItems.isEmpty() &&
-            m_editor->m_undoStack && !m_editor->m_undoStack->isClean()) {
+        if (m_editor && m_editor->m_undoStack && !m_editor->m_undoStack->isClean()) {
             return QMessageBox::question(this, "Load Symbol",
                 "Current symbol has unsaved changes. Discard and load selected symbol?") == QMessageBox::Yes;
         }
@@ -342,7 +344,10 @@ void SymbolLibraryBrowserPanel::onLibraryContextMenu(const QPoint& pos) {
         if (QMessageBox::question(this, "Delete Symbol", 
             QString("Are you sure you want to delete '%1' from library '%2'?").arg(symbolName, libName)) == QMessageBox::Yes) {
             lib->removeSymbol(symbolName);
-            lib->save();
+            if (!lib->save()) {
+                QMessageBox::warning(this, "Delete Symbol",
+                    QString("Symbol '%1' was removed in memory, but saving library '%2' failed.").arg(symbolName, libName));
+            }
             populateLibraryTree();
         }
     }

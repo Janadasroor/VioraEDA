@@ -316,6 +316,12 @@ void PinArrayDialog::applyTheme() {
 
 void PinArrayDialog::applyPreset(const QString& pattern, int count, int startIdx, int idxStep,
                                  const QString& side, const QString& elecType) {
+    QSignalBlocker b1(m_patternEdit);
+    QSignalBlocker b2(m_countSpin);
+    QSignalBlocker b3(m_startIdxSpin);
+    QSignalBlocker b4(m_idxStepSpin);
+    QSignalBlocker b5(m_sideCombo);
+    QSignalBlocker b6(m_elecTypeCombo);
     m_patternEdit->setText(pattern);
     m_countSpin->setValue(count);
     m_startIdxSpin->setValue(startIdx);

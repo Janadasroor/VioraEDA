@@ -1160,8 +1160,7 @@ void SymbolEditor::onAIDatasheetImport() {
             for (const auto& pin : pins) {
                 m_symbol.addPrimitive(pin);
             }
-            // Mark as modified and refresh preview/view
-            applySymbolDefinition(m_symbol);
+            // Mark as modified and refresh preview/view via undo command
             m_undoStack->push(new UpdateSymbolCommand(this, oldDef, m_symbol, tr("AI Pin Generation")));
         }
     }
@@ -1356,6 +1355,8 @@ void SymbolEditor::setupUI() {
             this, &SymbolEditor::onImportKicadSymbol);
     connect(m_wizardPanel, &SymbolWizardPanel::importLtspiceSymbolRequested,
             this, &SymbolEditor::onImportLtspiceSymbol);
+    connect(m_wizardPanel, &SymbolWizardPanel::saveCurrentAsTemplateRequested,
+            this, &SymbolEditor::onWizardSaveTemplate);
 
     tabifyDockWidget(libDock, wizDock);
     libDock->raise();
@@ -3431,12 +3432,25 @@ void SymbolEditor::onPinTable() {
         SymbolDefinition newDef = oldDef;
         auto res = dlg.results();
         
+        auto applyPinNumber = [](SymbolPrimitive& p, const QVariant& numVar) {
+            const QString numStr = numVar.toString().trimmed();
+            bool isInt = false;
+            const int intVal = numStr.toInt(&isInt);
+            if (isInt && QString::number(intVal) == numStr) {
+                p.data["number"] = intVal;
+                p.data["num"] = intVal;
+            } else {
+                p.data["number"] = numStr;
+                p.data["num"] = numStr;
+            }
+        };
+
         if (res.size() == pinIndices.size()) {
             // Update in-place
             for (int i = 0; i < pinIndices.size(); ++i) {
                 int idx = pinIndices[i];
                 newDef.primitives()[idx].data["name"] = res[i]["name"].toString();
-                newDef.primitives()[idx].data["number"] = res[i]["number"].toInt();
+                applyPinNumber(newDef.primitives()[idx], res[i]["number"]);
                 newDef.primitives()[idx].data["orientation"] = res[i]["orientation"].toString();
                 newDef.primitives()[idx].data["electricalType"] = res[i]["electricalType"].toString();
                 newDef.primitives()[idx].data["visible"] = res[i]["visible"].toBool();
@@ -3456,7 +3470,8 @@ void SymbolEditor::onPinTable() {
             for (int i = 0; i < res.size(); ++i) {
                 // Heuristic: vertical stack for new pins
                 QPointF pos(0, i * 15.0);
-                SymbolPrimitive p = SymbolPrimitive::createPin(pos, res[i]["number"].toInt(), res[i]["name"].toString());
+                SymbolPrimitive p = SymbolPrimitive::createPin(pos, 0, res[i]["name"].toString());
+                applyPinNumber(p, res[i]["number"]);
                 p.data["orientation"] = res[i]["orientation"].toString();
                 p.data["electricalType"] = res[i]["electricalType"].toString();
                 p.data["visible"] = res[i]["visible"].toBool();

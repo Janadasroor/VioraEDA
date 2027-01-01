@@ -28,6 +28,10 @@ private slots:
     void testPinArrayGeneratorAndMultiUnitSwitcher();
     void testPinAwareAlignAndDistribute();
     void testComplexMultiUnitBgaSymbolFullWorkflow();
+    void testNoDuplicateActionShortcuts();
+    void testMultiUnitPrimitiveIndexMapping();
+    void testAlphanumericPinTableSurvival();
+    void testWizardQuadTenPinsAndDualOddPins();
 };
 
 #endif // TEST_SYMBOL_EDITOR_E2E_H

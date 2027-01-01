@@ -9,6 +9,7 @@
 #include "theme_manager.h"
 
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -390,10 +391,14 @@ void ensureProjectWizardTemplatesFile(const QString& projectKey) {
     root["version"] = 1;
     root["templates"] = arr;
 
-    QFile out(path);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) return;
-    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    out.close();
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (out.write(payload) != payload.size()) {
+        out.cancelWriting();
+        return;
+    }
+    out.commit();
 }
 
 QList<WizardTemplateDef> wizardTemplateDefsForProject(const QString& projectKey) {
@@ -493,13 +498,21 @@ bool upsertWizardTemplate(const QString& projectKey, const WizardTemplateDef& tp
     root["templates"] = arr;
 
     QDir().mkpath(QFileInfo(path).absolutePath());
-    QFile out(path);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
         if (errorOut) *errorOut = QString("Failed to write template file:\n%1").arg(path);
         return false;
     }
-    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    out.close();
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (out.write(payload) != payload.size()) {
+        out.cancelWriting();
+        if (errorOut) *errorOut = QString("Failed to write complete template file:\n%1").arg(path);
+        return false;
+    }
+    if (!out.commit()) {
+        if (errorOut) *errorOut = QString("Failed to commit template file:\n%1").arg(path);
+        return false;
+    }
     return true;
 }
 
@@ -576,41 +589,50 @@ SymbolDefinition buildIcTemplateSymbol(const WizardTemplateDef& tpl,
     const qreal width = tpl.width > 0.0 ? tpl.width : 50.0;
 
     if (!quad) {
-        const int half = qMax(1, pins / 2);
-        const qreal bodyHeight = qMax(2.0 * pitch, half * pitch + pitch);
+        const int leftCount = (pins + 1) / 2;
+        const int rightCount = pins / 2;
+        const qreal bodyHeight = qMax(2.0 * pitch, leftCount * pitch + pitch);
         def.addPrimitive(SymbolPrimitive::createRect(QRectF(-width / 2.0, -bodyHeight / 2.0, width, bodyHeight), false));
 
-        for (int i = 0; i < half; ++i) {
+        for (int i = 0; i < leftCount; ++i) {
             const qreal y = -bodyHeight / 2.0 + pitch + i * pitch;
             def.addPrimitive(SymbolPrimitive::createPin(QPointF(-width / 2.0 - 15.0, y), i + 1, QString::number(i + 1), "Right", 15.0));
         }
-        for (int i = 0; i < half; ++i) {
+        for (int i = 0; i < rightCount; ++i) {
             const qreal y = bodyHeight / 2.0 - pitch - i * pitch;
-            const int n = half + i + 1;
+            const int n = leftCount + i + 1;
             def.addPrimitive(SymbolPrimitive::createPin(QPointF(width / 2.0 + 15.0, y), n, QString::number(n), "Left", 15.0));
         }
     } else {
-        const int perSide = qMax(1, pins / 4);
-        const qreal side = qMax(2.0 * pitch, perSide * pitch + pitch);
+        const int base = pins / 4;
+        const int rem = pins % 4;
+        const int sideCounts[4] = {
+            base + (rem > 0 ? 1 : 0),
+            base + (rem > 1 ? 1 : 0),
+            base + (rem > 2 ? 1 : 0),
+            base
+        };
+        const int maxSide = qMax(1, qMax(qMax(sideCounts[0], sideCounts[1]), qMax(sideCounts[2], sideCounts[3])));
+        const qreal side = qMax(2.0 * pitch, maxSide * pitch + pitch);
         def.addPrimitive(SymbolPrimitive::createRect(QRectF(-side / 2.0, -side / 2.0, side, side), false));
 
         int pinNum = 1;
-        for (int i = 0; i < perSide; ++i) {
+        for (int i = 0; i < sideCounts[0]; ++i) {
             const qreal y = -side / 2.0 + pitch + i * pitch;
             def.addPrimitive(SymbolPrimitive::createPin(QPointF(-side / 2.0 - 15.0, y), pinNum, QString::number(pinNum), "Right", 15.0));
             ++pinNum;
         }
-        for (int i = 0; i < perSide; ++i) {
+        for (int i = 0; i < sideCounts[1]; ++i) {
             const qreal x = -side / 2.0 + pitch + i * pitch;
             def.addPrimitive(SymbolPrimitive::createPin(QPointF(x, side / 2.0 + 15.0), pinNum, QString::number(pinNum), "Up", 15.0));
             ++pinNum;
         }
-        for (int i = 0; i < perSide; ++i) {
+        for (int i = 0; i < sideCounts[2]; ++i) {
             const qreal y = side / 2.0 - pitch - i * pitch;
             def.addPrimitive(SymbolPrimitive::createPin(QPointF(side / 2.0 + 15.0, y), pinNum, QString::number(pinNum), "Left", 15.0));
             ++pinNum;
         }
-        for (int i = 0; i < perSide; ++i) {
+        for (int i = 0; i < sideCounts[3]; ++i) {
             const qreal x = side / 2.0 - pitch - i * pitch;
             def.addPrimitive(SymbolPrimitive::createPin(QPointF(x, -side / 2.0 - 15.0), pinNum, QString::number(pinNum), "Down", 15.0));
             ++pinNum;
@@ -808,6 +830,14 @@ void SymbolWizardPanel::setupUI() {
 
     connect(m_wizardTemplateCombo, qOverload<int>(&QComboBox::currentIndexChanged),
             this, [this](int) { onWizardApplyTemplate(); });
+    connect(m_wizardStyleCombo, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, [this](int) { updateWizardTemplatePreview(); });
+    connect(m_pinCountSpin, qOverload<int>(&QSpinBox::valueChanged),
+            this, [this](int) { updateWizardTemplatePreview(); });
+    connect(m_pinSpacingSpin, qOverload<double>(&QDoubleSpinBox::valueChanged),
+            this, [this](double) { updateWizardTemplatePreview(); });
+    connect(m_bodyWidthSpin, qOverload<double>(&QDoubleSpinBox::valueChanged),
+            this, [this](double) { updateWizardTemplatePreview(); });
 
     applyTheme();
 }
@@ -1030,6 +1060,12 @@ void SymbolWizardPanel::updateWizardTemplatePreview() {
         previewDef = SymbolDefinition::fromJson(tpl->symbolJson);
     } else {
         WizardTemplateDef previewTpl = *tpl;
+        if (m_wizardStyleCombo) {
+            previewTpl.kind = m_wizardStyleCombo->currentText().startsWith("Quad") ? "ic_quad" : "ic_dual";
+        }
+        if (m_pinCountSpin) previewTpl.pins = m_pinCountSpin->value();
+        if (m_pinSpacingSpin) previewTpl.pitch = m_pinSpacingSpin->value();
+        if (m_bodyWidthSpin) previewTpl.width = m_bodyWidthSpin->value();
         if (previewTpl.pitch < 20.0) previewTpl.pitch = 20.0;
         if (previewTpl.width < 68.0) previewTpl.width = 68.0;
         previewDef = buildIcTemplateSymbol(previewTpl,
@@ -1038,11 +1074,13 @@ void SymbolWizardPanel::updateWizardTemplatePreview() {
                                            tpl->defaultCategory.isEmpty() ? "IC" : tpl->defaultCategory);
     }
 
-    for (const SymbolPrimitive& prim : previewDef.primitives()) {
-        if (QGraphicsItem* item = m_canvas->buildVisual(prim, -1)) {
-            item->setFlag(QGraphicsItem::ItemIsSelectable, false);
-            item->setFlag(QGraphicsItem::ItemIsMovable, false);
-            m_wizardPreviewScene->addItem(item);
+    if (m_canvas) {
+        for (const SymbolPrimitive& prim : previewDef.primitives()) {
+            if (QGraphicsItem* item = m_canvas->buildVisual(prim, -1)) {
+                item->setFlag(QGraphicsItem::ItemIsSelectable, false);
+                item->setFlag(QGraphicsItem::ItemIsMovable, false);
+                m_wizardPreviewScene->addItem(item);
+            }
         }
     }
 
@@ -1082,60 +1120,64 @@ void SymbolWizardPanel::onWizardGenerate() {
     const QString style = m_wizardStyleCombo->currentText();
 
     if (style.startsWith("Dual")) {
-        const int   half    = pins / 2;
-        const qreal bHeight = qMax(2.0 * pitch, half * pitch + pitch);
+        const int   leftCount  = (pins + 1) / 2;
+        const int   rightCount = pins / 2;
+        const qreal bHeight    = qMax(2.0 * pitch, leftCount * pitch + pitch);
 
         newDef.addPrimitive(SymbolPrimitive::createRect(
             QRectF(-bW/2, -bHeight/2, bW, bHeight), false));
 
-        for (int i = 0; i < half; ++i) {
+        for (int i = 0; i < leftCount; ++i) {
             qreal y = -bHeight/2 + pitch + i * pitch;
             newDef.addPrimitive(SymbolPrimitive::createPin(
                 QPointF(-bW/2 - 15, y), i + 1, QString::number(i + 1), "Right", 15));
         }
-        for (int i = 0; i < half; ++i) {
+        for (int i = 0; i < rightCount; ++i) {
             qreal y = bHeight/2 - pitch - i * pitch;
             newDef.addPrimitive(SymbolPrimitive::createPin(
-                QPointF(bW/2 + 15, y), half + i + 1,
-                QString::number(half + i + 1), "Left", 15));
-        }
-        if (pins % 2 != 0) {
-            newDef.addPrimitive(SymbolPrimitive::createPin(
-                QPointF(-bW/2 - 15, bHeight/2 - pitch - half * pitch),
-                pins, QString::number(pins), "Right", 15));
+                QPointF(bW/2 + 15, y), leftCount + i + 1,
+                QString::number(leftCount + i + 1), "Left", 15));
         }
     } else {
-        // Quad
-        const int   perSide = qMax(1, pins / 4);
-        const qreal side    = qMax(2.0 * pitch, perSide * pitch + pitch);
+        // Quad: distribute remainder pins across sides instead of dropping pins % 4
+        const int base = pins / 4;
+        const int rem  = pins % 4;
+        const int sideCounts[4] = {
+            base + (rem > 0 ? 1 : 0),
+            base + (rem > 1 ? 1 : 0),
+            base + (rem > 2 ? 1 : 0),
+            base
+        };
+        const int   maxSide = qMax(1, qMax(qMax(sideCounts[0], sideCounts[1]), qMax(sideCounts[2], sideCounts[3])));
+        const qreal side    = qMax(2.0 * pitch, maxSide * pitch + pitch);
 
         newDef.addPrimitive(SymbolPrimitive::createRect(
             QRectF(-side/2, -side/2, side, side), false));
 
         int pinNum = 1;
         // Left
-        for (int i = 0; i < perSide; ++i) {
+        for (int i = 0; i < sideCounts[0]; ++i) {
             qreal y = -side/2 + pitch + i * pitch;
             newDef.addPrimitive(SymbolPrimitive::createPin(
                 QPointF(-side/2 - 15, y), pinNum, QString::number(pinNum), "Right", 15));
             ++pinNum;
         }
         // Bottom
-        for (int i = 0; i < perSide; ++i) {
+        for (int i = 0; i < sideCounts[1]; ++i) {
             qreal x = -side/2 + pitch + i * pitch;
             newDef.addPrimitive(SymbolPrimitive::createPin(
                 QPointF(x, side/2 + 15), pinNum, QString::number(pinNum), "Up", 15));
             ++pinNum;
         }
         // Right
-        for (int i = 0; i < perSide; ++i) {
+        for (int i = 0; i < sideCounts[2]; ++i) {
             qreal y = side/2 - pitch - i * pitch;
             newDef.addPrimitive(SymbolPrimitive::createPin(
                 QPointF(side/2 + 15, y), pinNum, QString::number(pinNum), "Left", 15));
             ++pinNum;
         }
         // Top
-        for (int i = 0; i < perSide; ++i) {
+        for (int i = 0; i < sideCounts[3]; ++i) {
             qreal x = side/2 - pitch - i * pitch;
             newDef.addPrimitive(SymbolPrimitive::createPin(
                 QPointF(x, -side/2 - 15), pinNum, QString::number(pinNum), "Down", 15));

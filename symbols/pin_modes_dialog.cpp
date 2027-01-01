@@ -10,6 +10,8 @@
 #include <QHeaderView>
 #include <QComboBox>
 #include <QPushButton>
+#include <QSet>
+#include <algorithm>
 
 PinModesDialog::PinModesDialog(const QJsonArray& modes, QWidget* parent) : QDialog(parent) {
     setWindowTitle("Edit Pin Modes / Alternates");
@@ -44,8 +46,19 @@ PinModesDialog::PinModesDialog(const QJsonArray& modes, QWidget* parent) : QDial
 
     connect(addBtn, &QPushButton::clicked, this, [this](){ addModeRow(); });
     connect(delBtn, &QPushButton::clicked, this, [this](){
-        const int row = m_table->currentRow();
-        if (row >= 0) m_table->removeRow(row);
+        QList<int> rows;
+        for (const QModelIndex& idx : m_table->selectionModel()->selectedRows()) {
+            rows.append(idx.row());
+        }
+        if (rows.isEmpty()) {
+            const int row = m_table->currentRow();
+            if (row >= 0) rows.append(row);
+        }
+        std::sort(rows.begin(), rows.end(), std::greater<int>());
+        rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+        for (int row : rows) {
+            if (row >= 0 && row < m_table->rowCount()) m_table->removeRow(row);
+        }
     });
     connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
@@ -67,11 +80,17 @@ PinModesDialog::PinModesDialog(const QJsonArray& modes, QWidget* parent) : QDial
 
 QJsonArray PinModesDialog::results() const {
     QJsonArray arr;
+    QSet<QString> seenNames;
     for (int i = 0; i < m_table->rowCount(); ++i) {
+        auto* item = m_table->item(i, 0);
+        const QString name = item ? item->text().trimmed() : QString();
+        if (name.isEmpty()) continue;
+        const QString key = name.toLower();
+        if (seenNames.contains(key)) continue;
+        seenNames.insert(key);
+
         QJsonObject obj;
-        if (auto* item = m_table->item(i, 0)) {
-            obj["name"] = item->text();
-        }
+        obj["name"] = name;
         auto* combo = qobject_cast<QComboBox*>(m_table->cellWidget(i, 1));
         obj["type"] = combo ? combo->currentText() : "Passive";
         arr.append(obj);

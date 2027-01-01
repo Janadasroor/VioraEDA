@@ -16,7 +16,11 @@
 #include "symbols/symbol_editor_view.h"
 #include "symbols/editor/symbol_canvas.h"
 #include "symbols/editor/symbol_properties_panel.h"
+#include "symbols/editor/symbol_wizard_panel.h"
 #include "symbols/pin_table_dialog.h"
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QMap>
 #include "symbols/analysis/symbol_engine.h"
 #include "symbols/kicad_symbol_exporter.h"
 #include "symbols/kicad_symbol_importer.h"
@@ -657,6 +661,142 @@ void TestSymbolEditorE2E::testComplexMultiUnitBgaSymbolFullWorkflow() {
     QVERIFY(re.pinPrimitive("C1") != nullptr);
     QVERIFY(re.pinPrimitive("D8") != nullptr);
     QVERIFY(re.pinPrimitive("E6") != nullptr);
+}
+
+void TestSymbolEditorE2E::testNoDuplicateActionShortcuts() {
+    SymbolEditor editor;
+    QMap<QString, QString> seenShortcuts;
+    for (QAction* act : editor.findChildren<QAction*>()) {
+        if (!act) continue;
+        for (const QKeySequence& seq : act->shortcuts()) {
+            const QString key = seq.toString(QKeySequence::PortableText);
+            if (key.isEmpty()) continue;
+            const QString label = act->text().isEmpty() ? act->objectName() : act->text();
+            QVERIFY2(!seenShortcuts.contains(key),
+                     qPrintable(QString("Duplicate shortcut '%1' between '%2' and '%3'")
+                                .arg(key, seenShortcuts.value(key), label)));
+            seenShortcuts.insert(key, label);
+        }
+    }
+}
+
+void TestSymbolEditorE2E::testMultiUnitPrimitiveIndexMapping() {
+    SymbolDefinition def("MultiUnitMap");
+    def.setUnitCount(2);
+
+    SymbolPrimitive pUnit1 = SymbolPrimitive::createPin(QPointF(-30, 0), 1, "U1_IN", "Right");
+    pUnit1.setUnit(1);
+    def.addPrimitive(pUnit1);
+
+    SymbolPrimitive pUnit2 = SymbolPrimitive::createPin(QPointF(-30, 0), 2, "U2_IN", "Right");
+    pUnit2.setUnit(2);
+    def.addPrimitive(pUnit2);
+
+    SymbolEditor editor(def);
+    auto* unitCombo = editor.findChild<QComboBox*>("hudUnitCombo");
+    QVERIFY(unitCombo != nullptr);
+    unitCombo->setCurrentIndex(2); // Unit B (unit == 2)
+
+    auto* canvas = editor.findChild<SymbolCanvas*>();
+    QVERIFY(canvas != nullptr);
+    QVERIFY(canvas->scene() != nullptr);
+
+    int mappedIdx = -1;
+    for (QGraphicsItem* item : canvas->scene()->items()) {
+        if (!item || item->parentItem()) continue;
+        if (item->flags().testFlag(QGraphicsItem::ItemIsSelectable) && !item->data(0).isValid()) {
+            mappedIdx = canvas->primitiveIndex(item);
+            break;
+        }
+    }
+    QCOMPARE(mappedIdx, 1); // Must map to Unit 2 pin at index 1, not Unit 1 pin at index 0
+}
+
+void TestSymbolEditorE2E::testAlphanumericPinTableSurvival() {
+    QList<SymbolPrimitive> pins;
+    SymbolPrimitive pA1 = SymbolPrimitive::createPin(QPointF(-30, -15), 0, "VCC", "Right");
+    pA1.data["number"] = "A1";
+    pA1.data["num"] = "A1";
+    pins.append(pA1);
+
+    SymbolPrimitive pB2 = SymbolPrimitive::createPin(QPointF(-30, 15), 0, "GND", "Right");
+    pB2.data["number"] = "B2";
+    pB2.data["num"] = "B2";
+    pins.append(pB2);
+
+    PinTableDialog dlg(pins);
+    const auto res = dlg.results();
+    QCOMPARE(res.size(), 2);
+    QCOMPARE(res[0].value("number").toString(), QString("A1"));
+    QCOMPARE(res[1].value("number").toString(), QString("B2"));
+}
+
+void TestSymbolEditorE2E::testWizardQuadTenPinsAndDualOddPins() {
+    SymbolEditor editor;
+    auto* wizardPtr = editor.findChild<SymbolWizardPanel*>();
+    QVERIFY(wizardPtr != nullptr);
+    SymbolWizardPanel& wizard = *wizardPtr;
+
+    // Pick the style combo containing "Quad (QFP/QFN)"
+    QComboBox* foundStyle = nullptr;
+    for (QComboBox* cb : wizard.findChildren<QComboBox*>()) {
+        if (cb->findText("Quad (QFP/QFN)") >= 0) {
+            foundStyle = cb;
+            break;
+        }
+    }
+    QVERIFY(foundStyle != nullptr);
+
+    // Find pin count spinbox (range includes 10 and 5)
+    QSpinBox* pinSpin = nullptr;
+    for (QSpinBox* sb : wizard.findChildren<QSpinBox*>()) {
+        if (sb->maximum() >= 10 && sb->minimum() <= 5) {
+            pinSpin = sb;
+            break;
+        }
+    }
+    QVERIFY(pinSpin != nullptr);
+
+    QObject::disconnect(&wizard, &SymbolWizardPanel::symbolGenerated, &editor, nullptr);
+    QSignalSpy genSpy(&wizard, &SymbolWizardPanel::symbolGenerated);
+
+    // Quad with 10 pins must emit all 10 pins (not 8)
+    foundStyle->setCurrentText("Quad (QFP/QFN)");
+    pinSpin->setValue(10);
+    QVERIFY(QMetaObject::invokeMethod(&wizard, "onWizardGenerate", Qt::DirectConnection));
+    QCOMPARE(genSpy.count(), 1);
+    const SymbolDefinition quadDef = qvariant_cast<SymbolDefinition>(genSpy.takeFirst().at(0));
+    int quadPins = 0;
+    for (const auto& pr : quadDef.primitives()) {
+        if (pr.type == SymbolPrimitive::Pin) ++quadPins;
+    }
+    QCOMPARE(quadPins, 10);
+
+    // Dual with 5 pins must keep all 5 pins strictly inside body vertical bounds
+    foundStyle->setCurrentText("Dual (DIP/SOIC)");
+    pinSpin->setValue(5);
+    QVERIFY(QMetaObject::invokeMethod(&wizard, "onWizardGenerate", Qt::DirectConnection));
+    QCOMPARE(genSpy.count(), 1);
+    const SymbolDefinition dualDef = qvariant_cast<SymbolDefinition>(genSpy.takeFirst().at(0));
+    QRectF bodyRect;
+    int dualPins = 0;
+    for (const auto& pr : dualDef.primitives()) {
+        if (pr.type == SymbolPrimitive::Rect) {
+            bodyRect = QRectF(pr.data["x"].toDouble(), pr.data["y"].toDouble(),
+                              pr.data["w"].toDouble(), pr.data["h"].toDouble());
+        } else if (pr.type == SymbolPrimitive::Pin) {
+            ++dualPins;
+        }
+    }
+    QCOMPARE(dualPins, 5);
+    QVERIFY(bodyRect.isValid());
+    for (const auto& pr : dualDef.primitives()) {
+        if (pr.type != SymbolPrimitive::Pin) continue;
+        const qreal py = pr.data["y"].toDouble();
+        QVERIFY2(py > bodyRect.top() && py < bodyRect.bottom(),
+                 qPrintable(QString("Dual odd pin y=%1 outside body [%2, %3]")
+                            .arg(py).arg(bodyRect.top()).arg(bodyRect.bottom())));
+    }
 }
 
 QTEST_MAIN(TestSymbolEditorE2E)
