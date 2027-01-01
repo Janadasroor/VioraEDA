@@ -110,6 +110,7 @@ QJsonObject PCBShapeItem::toJson() const {
 }
 
 bool PCBShapeItem::fromJson(const QJsonObject& json) {
+    prepareGeometryChange();
     PCBItem::fromJson(json);
     m_kind = kindFromString(json.value("shapeKind").toString());
     m_sizeMm.setWidth(std::max(0.2, json.value("widthMm").toDouble(m_sizeMm.width())));
@@ -124,6 +125,7 @@ bool PCBShapeItem::fromJson(const QJsonObject& json) {
 PCBItem* PCBShapeItem::clone() const {
     PCBShapeItem* item = new PCBShapeItem(m_kind, m_sizeMm);
     item->fromJson(toJson());
+    item->setId(QUuid::createUuid());
     return item;
 }
 

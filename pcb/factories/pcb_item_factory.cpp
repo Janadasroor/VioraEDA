@@ -37,11 +37,14 @@ PCBItem* PCBItemFactory::createItem(const QString& typeName, QPointF pos,
         if (properties.contains("name")) {
             item->setName(properties["name"].toString());
         }
-        if (properties.contains("layer")) {
+        if (properties.contains("layer") && !properties.contains("startLayer")) {
             item->setLayer(properties["layer"].toInt());
         }
         if (properties.contains("id")) {
-            item->setId(QUuid(properties["id"].toString()));
+            const QUuid id(properties["id"].toString());
+            if (!id.isNull()) {
+                item->setId(id);
+            }
         }
     }
     return item;

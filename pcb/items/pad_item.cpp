@@ -93,8 +93,8 @@ PadItem::PadItem(QPointF pos, double diameter, QGraphicsItem *parent)
     m_model->setSize(QSizeF(diameter, diameter));
     
     PCBTheme* theme = ThemeManager::theme();
-    m_brush = QBrush(theme->padFill());
-    m_pen = QPen(theme->padStroke(), 0.1);
+    m_brush = QBrush(theme ? theme->padFill() : QColor(200, 120, 80));
+    m_pen = QPen(theme ? theme->padStroke() : QColor(120, 70, 40), 0.1);
     m_pen.setCosmetic(true);
     setPos(pos);
     setCacheMode(QGraphicsItem::DeviceCoordinateCache);
@@ -106,8 +106,8 @@ PadItem::PadItem(PadModel* model, QGraphicsItem *parent)
     , m_ownsModel(false) {
     
     PCBTheme* theme = ThemeManager::theme();
-    m_brush = QBrush(theme->padFill());
-    m_pen = QPen(theme->padStroke(), 0.1);
+    m_brush = QBrush(theme ? theme->padFill() : QColor(200, 120, 80));
+    m_pen = QPen(theme ? theme->padStroke() : QColor(120, 70, 40), 0.1);
     m_pen.setCosmetic(true);
     setPos(model->pos());
     setRotation(model->rotation());
@@ -180,17 +180,20 @@ static QRectF getCustomPrimitivesBoundingRect(const QJsonArray& customPrims) {
             qreal y = data.value("y").toDouble();
             qreal w = data.value("width").toDouble();
             qreal h = data.value("height").toDouble();
-            primRect = QRectF(x, y, w, h);
+            qreal lw = std::max(0.0, data.value("lineWidth").toDouble(0.0));
+            primRect = QRectF(x, y, w, h).normalized().adjusted(-lw/2, -lw/2, lw/2, lw/2);
         } else if (type == "circle") {
             qreal cx = data.value("cx").toDouble();
             qreal cy = data.value("cy").toDouble();
             qreal r = data.value("radius").toDouble();
-            primRect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0);
+            qreal lw = std::max(0.0, data.value("lineWidth").toDouble(0.0));
+            primRect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0).adjusted(-lw/2, -lw/2, lw/2, lw/2);
         } else if (type == "arc") {
             qreal cx = data.value("cx").toDouble();
             qreal cy = data.value("cy").toDouble();
             qreal r = data.value("radius").toDouble();
-            primRect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0);
+            qreal lw = std::max(0.0, data.value("lineWidth").toDouble(0.0));
+            primRect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0).adjusted(-lw/2, -lw/2, lw/2, lw/2);
         } else if (type == "polygon") {
             QJsonArray pts = data.value("points").toArray();
             if (!pts.isEmpty()) {
@@ -200,6 +203,8 @@ static QRectF getCustomPrimitivesBoundingRect(const QJsonArray& customPrims) {
                     QJsonObject pt = v.toObject();
                     primRect = primRect.united(QRectF(pt["x"].toDouble(), pt["y"].toDouble(), 0, 0));
                 }
+                qreal lw = std::max(0.0, data.value("lineWidth").toDouble(0.0));
+                primRect.adjust(-lw/2, -lw/2, lw/2, lw/2);
             }
         }
         if (primRect.isValid()) {
@@ -388,6 +393,7 @@ bool PadItem::fromJson(const QJsonObject& json) {
         return false;
     }
 
+    prepareGeometryChange();
     PCBItem::fromJson(json);
     m_model->fromJson(json);
 

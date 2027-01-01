@@ -18,33 +18,41 @@ PCBPadTool::PCBPadTool(QObject* parent)
     , m_previewPad(nullptr) {
 }
 
+PCBPadTool::~PCBPadTool() {
+    clearPreview();
+}
+
+void PCBPadTool::clearPreview() {
+    if (m_previewPad) {
+        if (m_previewScene && m_previewPad->scene() == m_previewScene) {
+            m_previewScene->removeItem(m_previewPad);
+        }
+        delete m_previewPad;
+        m_previewPad = nullptr;
+    }
+    m_previewScene = nullptr;
+}
+
 QCursor PCBPadTool::cursor() const {
     return QCursor(Qt::CrossCursor);
 }
 
 void PCBPadTool::activate(PCBView* view) {
+    clearPreview();
     PCBTool::activate(view);
     updatePreview();
 }
 
 void PCBPadTool::deactivate() {
-    if (m_previewPad && view() && view()->scene()) {
-        view()->scene()->removeItem(m_previewPad);
-        delete m_previewPad;
-        m_previewPad = nullptr;
-    }
+    clearPreview();
     PCBTool::deactivate();
 }
 
 void PCBPadTool::updatePreview() {
+    clearPreview();
     if (!view() || !view()->scene()) return;
 
-    if (m_previewPad) {
-        view()->scene()->removeItem(m_previewPad);
-        delete m_previewPad;
-        m_previewPad = nullptr;
-    }
-
+    QGraphicsScene* scene = view()->scene();
     auto& factory = PCBItemFactory::instance();
     m_previewPad = factory.createItem("Pad", QPointF(0, 0));
     if (m_previewPad) {
@@ -52,7 +60,14 @@ void PCBPadTool::updatePreview() {
         m_previewPad->setZValue(1000);
         m_previewPad->setFlag(QGraphicsItem::ItemIsSelectable, false);
         m_previewPad->setFlag(QGraphicsItem::ItemIsMovable, false);
-        view()->scene()->addItem(m_previewPad);
+        scene->addItem(m_previewPad);
+        m_previewScene = scene;
+        connect(scene, &QObject::destroyed, this, [this, scene]() {
+            if (m_previewScene == scene) {
+                m_previewPad = nullptr;
+                m_previewScene = nullptr;
+            }
+        });
 
         QPoint localPos = view()->mapFromGlobal(QCursor::pos());
         QPointF scenePos = view()->mapToScene(localPos);

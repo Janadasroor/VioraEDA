@@ -189,10 +189,7 @@ void PCBTraceTool::activate(PCBView* view) {
 }
 
 void PCBTraceTool::deactivate() {
-    if (m_isRouting) {
-        finishTrace();
-    }
-    cancelTrace(); 
+    cancelTrace();
     PCBTool::deactivate();
 }
 
@@ -1271,11 +1268,26 @@ void PCBTraceTool::undoLastSegment() {
 void PCBTraceTool::cancelTrace() {
     revertShovedItems();
     if (view() && view()->scene()) {
+        QGraphicsScene* scene = view()->scene();
         for (PCBItem* item : m_currentTraceItems) {
-            view()->scene()->removeItem(item);
-            delete item;
+            if (item && item->scene() == scene) {
+                scene->removeItem(item);
+                delete item;
+            }
         }
         cleanupPreview();
+    } else {
+        m_netHighlights.clear();
+        m_guideLines.clear();
+        m_drcMarkers.clear();
+        m_previewLine = nullptr;
+        m_previewLine2 = nullptr;
+        m_clearanceHalo = nullptr;
+        m_clearanceHalo2 = nullptr;
+        m_siRadarBg = nullptr;
+        m_siRadarText = nullptr;
+        m_targetNet.clear();
+        m_guideTargets.clear();
     }
     m_currentTraceItems.clear();
     m_isRouting = false;

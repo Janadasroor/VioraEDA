@@ -130,7 +130,7 @@ void MainWindow::applyTheme() {
     mwStudioCss.replace("@border", borderCss).replace("@accent", accentCss)
                .replace("@dockTitleBg", dockTitleBgCss).replace("@muted", mutedCss)
                .replace("@panelBg", panelBgCss).replace("@fg", fgCss).replace("@dockHoverBg", dockHoverBgCss);
-    setStyleSheet(styleSheet() + QStringLiteral("\n") + mwStudioCss);
+    setStyleSheet(theme->widgetStylesheet() + QStringLiteral("\n") + mwStudioCss);
 
     QString tbComboExtra = QStringLiteral(
         "QToolBar QLabel { background: transparent; color: @muted; font-size: 11px; font-weight: 600; }"

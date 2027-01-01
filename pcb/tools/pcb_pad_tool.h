@@ -15,6 +15,7 @@ class PCBPadTool : public PCBTool {
 
 public:
     PCBPadTool(QObject* parent = nullptr);
+    ~PCBPadTool() override;
 
     // PCBTool interface
     QString tooltip() const override { return "Place pads"; }
@@ -29,8 +30,10 @@ public:
 
 private:
     void updatePreview();
+    void clearPreview();
 
     PCBItem* m_previewPad;
+    class QGraphicsScene* m_previewScene = nullptr;
 };
 
 #endif // PCBPADTOOL_H

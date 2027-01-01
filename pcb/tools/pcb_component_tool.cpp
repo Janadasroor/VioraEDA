@@ -18,21 +18,33 @@ PCBComponentTool::PCBComponentTool(QObject* parent)
     , m_previewItem(nullptr) {
 }
 
+PCBComponentTool::~PCBComponentTool() {
+    clearPreview();
+}
+
+void PCBComponentTool::clearPreview() {
+    if (m_previewItem) {
+        if (m_previewScene && m_previewItem->scene() == m_previewScene) {
+            m_previewScene->removeItem(m_previewItem);
+        }
+        delete m_previewItem;
+        m_previewItem = nullptr;
+    }
+    m_previewScene = nullptr;
+}
+
 QCursor PCBComponentTool::cursor() const {
     return QCursor(Qt::CrossCursor);
 }
 
 void PCBComponentTool::activate(PCBView* view) {
+    clearPreview();
     PCBTool::activate(view);
     updatePreview();
 }
 
 void PCBComponentTool::deactivate() {
-    if (m_previewItem && view() && view()->scene()) {
-        view()->scene()->removeItem(m_previewItem);
-        delete m_previewItem;
-        m_previewItem = nullptr;
-    }
+    clearPreview();
     PCBTool::deactivate();
 }
 
@@ -43,14 +55,10 @@ void PCBComponentTool::setComponentType(const QString& type) {
 }
 
 void PCBComponentTool::updatePreview() {
+    clearPreview();
     if (!view() || !view()->scene()) return;
 
-    if (m_previewItem) {
-        view()->scene()->removeItem(m_previewItem);
-        delete m_previewItem;
-        m_previewItem = nullptr;
-    }
-
+    QGraphicsScene* scene = view()->scene();
     auto& factory = PCBItemFactory::instance();
     QJsonObject properties;
     properties["componentType"] = m_componentType;
@@ -62,7 +70,14 @@ void PCBComponentTool::updatePreview() {
         // Disable selection and interaction for preview item
         m_previewItem->setFlag(QGraphicsItem::ItemIsSelectable, false);
         m_previewItem->setFlag(QGraphicsItem::ItemIsMovable, false);
-        view()->scene()->addItem(m_previewItem);
+        scene->addItem(m_previewItem);
+        m_previewScene = scene;
+        connect(scene, &QObject::destroyed, this, [this, scene]() {
+            if (m_previewScene == scene) {
+                m_previewItem = nullptr;
+                m_previewScene = nullptr;
+            }
+        });
         
         // Move to current mouse position if possible
         QPoint localPos = view()->mapFromGlobal(QCursor::pos());

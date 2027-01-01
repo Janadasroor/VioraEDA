@@ -223,7 +223,11 @@ void MainWindow::onActiveLayerChanged(int layerId) {
         PCBLayer* l = PCBLayerManager::instance().layer(layerId);
         const QString colorStr = l ? l->color().name() : ((layerId == 0) ? "#ef4444" : "#3b82f6");
         PCBTheme* theme = ThemeManager::theme();
-        const QString hoverBg = (theme && theme->type() == PCBTheme::Light) ? "#e2e8f0" : "#2d2d30";
+        QString hoverBg = "#2d2d30";
+        if (theme) {
+            if (theme->type() == PCBTheme::Light) hoverBg = "#e2e8f0";
+            else if (theme->type() == PCBTheme::Engineering) hoverBg = "#2b394a";
+        }
         m_layerCombo->setStyleSheet(QString(
             "QComboBox { border: none; padding: 2px 10px; background: transparent; font-weight: 500; min-width: 140px; color: %1; }"
             "QComboBox:hover { background: %2; }"
@@ -679,6 +683,7 @@ void MainWindow::onDeleteSelection() {
     if (selected.isEmpty()) return;
 
     QSet<PCBItem*> itemsToDelete;
+    QSet<QGraphicsItem*> nonPcbToDelete;
     for (QGraphicsItem* it : selected) {
         PCBItem* pcbItem = nullptr;
         QGraphicsItem* current = it;
@@ -689,12 +694,29 @@ void MainWindow::onDeleteSelection() {
 
         if (pcbItem && !pcbItem->isLocked()) {
             itemsToDelete.insert(pcbItem);
-        } else if (!pcbItem) {
-            if (it->flags() & QGraphicsItem::ItemIsSelectable) {
-                m_scene->removeItem(it);
-                delete it;
-            }
+        } else if (!pcbItem && (it->flags() & QGraphicsItem::ItemIsSelectable)) {
+            nonPcbToDelete.insert(it);
         }
+    }
+
+    QList<QGraphicsItem*> finalNonPcbItems;
+    for (QGraphicsItem* it : nonPcbToDelete) {
+        bool parentInSet = false;
+        QGraphicsItem* p = it->parentItem();
+        while (p) {
+            if (nonPcbToDelete.contains(p)) {
+                parentInSet = true;
+                break;
+            }
+            p = p->parentItem();
+        }
+        if (!parentInSet) {
+            finalNonPcbItems.append(it);
+        }
+    }
+    for (QGraphicsItem* it : finalNonPcbItems) {
+        m_scene->removeItem(it);
+        delete it;
     }
 
     QList<PCBItem*> finalItems;
@@ -715,7 +737,10 @@ void MainWindow::onDeleteSelection() {
         }
     }
 
-    if (finalItems.isEmpty()) return;
+    if (finalItems.isEmpty()) {
+        if (m_view) m_view->update();
+        return;
+    }
 
     m_scene->clearSelection();
 
@@ -729,7 +754,7 @@ void MainWindow::onDeleteSelection() {
     }
 
     statusBar()->showMessage(QString("Deleted %1 item(s)").arg(finalItems.size()), 2000);
-    m_view->update();
+    if (m_view) m_view->update();
     if (m_propertyEditor) m_propertyEditor->clear();
 }
 
@@ -1016,7 +1041,6 @@ void MainWindow::onPaste() {
 
     QPointF pasteOffset(2.0, 2.0);
 
-    m_undoStack->beginMacro("Paste Items");
     QList<PCBItem*> pastedItems;
     int count = 0;
 
@@ -1026,13 +1050,22 @@ void MainWindow::onPaste() {
         if (item) {
             item->setId(QUuid::createUuid());
             item->setPos(item->pos() + pasteOffset);
-            
-            m_undoStack->push(new PCBAddItemCommand(m_scene, item));
             pastedItems.append(item);
             count++;
         }
     }
-    m_undoStack->endMacro();
+
+    if (!pastedItems.isEmpty()) {
+        if (m_undoStack) {
+            auto* cmd = new PCBAddItemsCommand(m_scene, pastedItems);
+            cmd->setText("Paste Items");
+            m_undoStack->push(cmd);
+        } else {
+            for (auto* item : pastedItems) {
+                m_scene->addItem(item);
+            }
+        }
+    }
 
     m_scene->clearSelection();
     for (auto* item : pastedItems) {
@@ -1062,7 +1095,6 @@ void MainWindow::onDuplicate() {
 
     QPointF pasteOffset(5.0, 5.0);
 
-    m_undoStack->beginMacro("Duplicate Items");
     QList<PCBItem*> duplicatedItems;
     for (const QJsonValue& val : itemsArray) {
         QJsonObject obj = val.toObject();
@@ -1070,11 +1102,21 @@ void MainWindow::onDuplicate() {
         if (item) {
             item->setId(QUuid::createUuid());
             item->setPos(item->pos() + pasteOffset);
-            m_undoStack->push(new PCBAddItemCommand(m_scene, item));
             duplicatedItems.append(item);
         }
     }
-    m_undoStack->endMacro();
+
+    if (!duplicatedItems.isEmpty()) {
+        if (m_undoStack) {
+            auto* cmd = new PCBAddItemsCommand(m_scene, duplicatedItems);
+            cmd->setText("Duplicate Items");
+            m_undoStack->push(cmd);
+        } else {
+            for (auto* item : duplicatedItems) {
+                m_scene->addItem(item);
+            }
+        }
+    }
 
     m_scene->clearSelection();
     for (auto* item : duplicatedItems) {

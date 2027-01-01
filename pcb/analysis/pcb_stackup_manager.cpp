@@ -14,7 +14,8 @@ PCBStackupManager::StackupInfo PCBStackupManager::createStandardStackup(int copp
 
     SubstrateLayer fMask{"Top Soldermask", "Soldermask", 0.015, 3.8, 0.0};
     SubstrateLayer fCu{"Top Copper", "Copper", 0.035, 1.0, 1.0};
-    SubstrateLayer core{"FR4 Core", "Core", boardThicknessMm - (0.035 * copperLayerCount) - 0.030, 4.5, 0.0};
+    const double coreThickness = std::max(0.05, boardThicknessMm - (0.035 * copperLayerCount) - 0.030);
+    SubstrateLayer core{"FR4 Core", "Core", coreThickness, 4.5, 0.0};
     SubstrateLayer bCu{"Bottom Copper", "Copper", 0.035, 1.0, 1.0};
     SubstrateLayer bMask{"Bottom Soldermask", "Soldermask", 0.015, 3.8, 0.0};
 
@@ -23,18 +24,25 @@ PCBStackupManager::StackupInfo PCBStackupManager::createStandardStackup(int copp
 }
 
 double PCBStackupManager::calculateMicrostripZ0(double traceWidthMm, double dielectricThicknessMm, double copperThicknessMm, double epsilonR) {
-    if (traceWidthMm <= 0.001 || dielectricThicknessMm <= 0.001) return 50.0;
+    if (!std::isfinite(traceWidthMm) || !std::isfinite(dielectricThicknessMm) ||
+        !std::isfinite(copperThicknessMm) || !std::isfinite(epsilonR) ||
+        traceWidthMm <= 0.001 || dielectricThicknessMm <= 0.001 || epsilonR <= 0.0) {
+        return 50.0;
+    }
     
     // IPC-2141 Microstrip Impedance Formula
     double w = traceWidthMm;
     double h = dielectricThicknessMm;
-    double t = copperThicknessMm;
+    double t = std::max(0.0, copperThicknessMm);
 
     double num = 5.98 * h;
     double den = (0.8 * w) + t;
-    if (den <= 1e-6) return 50.0;
+    if (den <= 1e-6 || num <= 1e-6) return 50.0;
+    const double ratio = num / den;
+    if (ratio <= 1e-6 || !std::isfinite(ratio)) return 50.0;
 
-    double z0 = (87.0 / std::sqrt(epsilonR + 1.41)) * std::log(num / den);
+    double z0 = (87.0 / std::sqrt(epsilonR + 1.41)) * std::log(ratio);
+    if (!std::isfinite(z0)) return 50.0;
     return std::max(10.0, std::min(300.0, z0));
 }
 

@@ -115,9 +115,14 @@ void PCBRemoveItemCommand::undo() {
         PCBItem* item = m_items[i];
         QGraphicsItem* parent = m_parents[i];
         if (item && m_scene) {
-            item->setParentItem(parent);
-            if (!parent && item->scene() != m_scene) {
-                m_scene->addItem(item);
+            const bool parentValid = (parent != nullptr) && (parent->scene() == m_scene);
+            if (parentValid) {
+                item->setParentItem(parent);
+            } else {
+                item->setParentItem(nullptr);
+                if (item->scene() != m_scene) {
+                    m_scene->addItem(item);
+                }
             }
         }
     }

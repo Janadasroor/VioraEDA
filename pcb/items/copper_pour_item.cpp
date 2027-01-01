@@ -301,8 +301,10 @@ void CopperPourItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* op
 void CopperPourItem::generateHatchPattern() {
     m_hatchPath = QPainterPath();
     QRectF rect = m_path.boundingRect();
-    double step = m_model->hatchWidth() * 3.0;
-    if (step <= 0) return;
+    const double rawStep = m_model->hatchWidth() * 3.0;
+    if (rawStep <= 0.0) return;
+    const double maxSpan = std::max(rect.width(), rect.height()) + rect.height();
+    const double step = std::max(rawStep, std::max(0.1, maxSpan / 1000.0));
     
     // Simple 45-degree hatching
     for (double x = rect.left() - rect.height(); x < rect.right(); x += step) {

@@ -170,6 +170,7 @@ bool TraceItem::fromJson(const QJsonObject& json) {
         return false;
     }
 
+    prepareGeometryChange();
     PCBItem::fromJson(json);
     m_model->fromJson(json);
 
