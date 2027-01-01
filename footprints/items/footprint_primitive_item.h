@@ -23,9 +23,10 @@ public:
     virtual ~FootprintPrimitiveItem() = default;
 
     const Model::FootprintPrimitive& model() const { return m_model; }
-    virtual void setModel(const Model::FootprintPrimitive& model) { 
-        m_model = model; 
-        update(); 
+    virtual void setModel(const Model::FootprintPrimitive& model) {
+        prepareGeometryChange();
+        m_model = model;
+        update();
     }
 
     int primitiveIndex() const { return data(1).toInt(); }
@@ -53,6 +54,7 @@ class FootprintRectItem : public FootprintPrimitiveItem {
 public:
     using FootprintPrimitiveItem::FootprintPrimitiveItem;
     QRectF boundingRect() const override;
+    QPainterPath shape() const override;
     void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
 };
 
@@ -60,6 +62,7 @@ class FootprintCircleItem : public FootprintPrimitiveItem {
 public:
     using FootprintPrimitiveItem::FootprintPrimitiveItem;
     QRectF boundingRect() const override;
+    QPainterPath shape() const override;
     void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
 };
 

@@ -558,11 +558,16 @@ void FootprintEditor::setupUI() {
 
     connect(m_view, &FootprintEditorView::drawingFinished, [this](QPointF start, QPointF end){
         if (m_currentTool == ZoomArea) {
-             QRectF rect(start, end);
-             m_view->fitInView(rect.normalized(), Qt::KeepAspectRatio);
-             m_view->notifyZoomChanged();
+             const QRectF rect = QRectF(start, end).normalized();
+             if (rect.width() > 1e-3 && rect.height() > 1e-3) {
+                 m_view->fitInView(rect, Qt::KeepAspectRatio);
+                 m_view->notifyZoomChanged();
+             }
              m_view->setCurrentTool(Select);
              m_currentTool = Select;
+             if (m_toolActions.contains("Select")) {
+                 m_toolActions["Select"]->setChecked(true);
+             }
              return;
         }
         
@@ -588,29 +593,6 @@ void FootprintEditor::setupUI() {
         // Find select action and check it
         if (m_toolActions.contains("Select")) {
              m_toolActions["Select"]->setChecked(true);
-        }
-    });
-
-    connect(m_view, &FootprintEditorView::lineDragged, [this](QPointF start, QPointF end){
-        if (m_currentTool == Select || m_currentTool == Pad || m_currentTool == Text ||
-            m_currentTool == Line || m_currentTool == Rect || m_currentTool == Circle) return;
-        
-        // Remove old preview
-        if (m_previewItem) {
-            m_scene->removeItem(m_previewItem);
-            delete m_previewItem;
-            m_previewItem = nullptr;
-        }
-        
-        QPen previewPen(Qt::yellow, 0, Qt::DashLine);
-        
-        if (m_currentTool == Line) {
-            m_previewItem = m_scene->addLine(QLineF(start, end), previewPen);
-        } else if (m_currentTool == Rect) {
-            m_previewItem = m_scene->addRect(QRectF(start, end).normalized(), previewPen);
-        } else if (m_currentTool == Circle) {
-            qreal r = QLineF(start, end).length();
-            m_previewItem = m_scene->addEllipse(start.x()-r, start.y()-r, r*2, r*2, previewPen);
         }
     });
     
@@ -1263,9 +1245,9 @@ void FootprintEditor::createPropertiesPanel() {
              else if (name == "Corner Radius") { prim.data["corner_radius"] = value.toDouble(); changed = true; }
              else if (name == "Trapezoid Delta X") { prim.data["trapezoid_delta_x"] = value.toDouble(); changed = true; }
              else if (name == "Drill Size") { prim.data["drill_size"] = value.toDouble(); changed = true; }
-             else if (name == "Clearance Override") { prim.data["net_clearance_override_enabled"] = (value.toString() == "True"); changed = true; }
+             else if (name == "Clearance Override") { prim.data["net_clearance_override_enabled"] = (value.typeId() == QMetaType::Bool ? value.toBool() : value.toString().compare("true", Qt::CaseInsensitive) == 0); changed = true; }
              else if (name == "Net Clearance") { prim.data["net_clearance"] = value.toDouble(); changed = true; }
-             else if (name == "Thermal Relief") { prim.data["thermal_relief_enabled"] = (value.toString() == "True"); changed = true; }
+             else if (name == "Thermal Relief") { prim.data["thermal_relief_enabled"] = (value.typeId() == QMetaType::Bool ? value.toBool() : value.toString().compare("true", Qt::CaseInsensitive) == 0); changed = true; }
              else if (name == "Thermal Spoke Width") { prim.data["thermal_spoke_width"] = value.toDouble(); changed = true; }
              else if (name == "Thermal Relief Gap") { prim.data["thermal_relief_gap"] = value.toDouble(); changed = true; }
              else if (name == "Thermal Spoke Count") { prim.data["thermal_spoke_count"] = value.toInt(); changed = true; }
@@ -1274,7 +1256,7 @@ void FootprintEditor::createPropertiesPanel() {
              else if (name == "Net Tie Group") { prim.data["net_tie_group"] = qMax(0, value.toInt()); changed = true; }
              else if (name == "Solder Mask Exp") { prim.data["solder_mask_expansion"] = value.toDouble(); changed = true; }
              else if (name == "Paste Mask Exp") { prim.data["paste_mask_expansion"] = value.toDouble(); changed = true; }
-             else if (name == "Plated") { prim.data["plated"] = (value.toString() == "True"); changed = true; }
+             else if (name == "Plated") { prim.data["plated"] = (value.typeId() == QMetaType::Bool ? value.toBool() : value.toString().compare("true", Qt::CaseInsensitive) == 0); changed = true; }
         } else if (prim.type == FootprintPrimitive::Text) {
              if (name == "Text") { prim.data["text"] = value.toString(); changed = true; }
              else if (name == "Height") { prim.data["height"] = value.toDouble(); changed = true; }
@@ -1286,6 +1268,7 @@ void FootprintEditor::createPropertiesPanel() {
              else if (name == "Y1") { prim.data["y1"] = value.toDouble(); changed = true; }
              else if (name == "X2") { prim.data["x2"] = value.toDouble(); changed = true; }
              else if (name == "Y2") { prim.data["y2"] = value.toDouble(); changed = true; }
+             else if (name == "Width" || name == "Line Width") { prim.data["width"] = value.toDouble(); changed = true; }
         } else if (prim.type == FootprintPrimitive::Rect) {
              if (name == "X") { prim.data["x"] = value.toDouble(); changed = true; }
              else if (name == "Y") { prim.data["y"] = value.toDouble(); changed = true; }
@@ -1416,18 +1399,45 @@ QGraphicsItem* FootprintEditor::buildVisual(const FootprintPrimitive& prim, int 
 
     if (visual) {
         visual->setPrimitiveIndex(index);
+        qreal z = 0.0;
+        switch (prim.layer) {
+            case FootprintPrimitive::Bottom_Courtyard:   z = 1.0; break;
+            case FootprintPrimitive::Bottom_Fabrication: z = 2.0; break;
+            case FootprintPrimitive::Bottom_Adhesive:    z = 3.0; break;
+            case FootprintPrimitive::Bottom_SolderPaste: z = 4.0; break;
+            case FootprintPrimitive::Bottom_SolderMask:  z = 5.0; break;
+            case FootprintPrimitive::Bottom_Copper:      z = 6.0; break;
+            case FootprintPrimitive::Bottom_Silkscreen:  z = 7.0; break;
+            case FootprintPrimitive::Inner_Copper_4:     z = 10.0; break;
+            case FootprintPrimitive::Inner_Copper_3:     z = 11.0; break;
+            case FootprintPrimitive::Inner_Copper_2:     z = 12.0; break;
+            case FootprintPrimitive::Inner_Copper_1:     z = 13.0; break;
+            case FootprintPrimitive::Top_Copper:         z = 20.0; break;
+            case FootprintPrimitive::Top_SolderMask:     z = 21.0; break;
+            case FootprintPrimitive::Top_SolderPaste:    z = 22.0; break;
+            case FootprintPrimitive::Top_Adhesive:       z = 23.0; break;
+            case FootprintPrimitive::Top_Silkscreen:     z = 24.0; break;
+            case FootprintPrimitive::Top_Fabrication:    z = 25.0; break;
+            case FootprintPrimitive::Top_Courtyard:      z = 26.0; break;
+        }
+        if (prim.type == FootprintPrimitive::Pad) z += 0.5;
+        else if (prim.type == FootprintPrimitive::Text) z += 0.8;
+        visual->setZValue(z);
     }
     return visual;
 }
 
 bool FootprintEditor::isLayerVisible(FootprintPrimitive::Layer layer) const {
-    Q_UNUSED(layer);
-    return true;
+    return m_visibleLayers.isEmpty() || m_visibleLayers.contains(int(layer));
 }
 
 void FootprintEditor::setLayerVisibility(FootprintPrimitive::Layer layer, bool visible) {
-    Q_UNUSED(layer);
-    Q_UNUSED(visible);
+    if (visible) {
+        m_visibleLayers.insert(int(layer));
+    } else {
+        m_visibleLayers.remove(int(layer));
+    }
+    updateSceneFromDefinition();
     refreshLayerChipStates();
 }
 
@@ -1441,6 +1451,10 @@ void FootprintEditor::isolateLayer(FootprintPrimitive::Layer layer) {
 }
 
 void FootprintEditor::restoreAllLayerVisibility() {
+    for (int layer = int(FootprintPrimitive::Top_Silkscreen); layer <= int(FootprintPrimitive::Inner_Copper_4); ++layer) {
+        m_visibleLayers.insert(layer);
+    }
+    updateSceneFromDefinition();
     refreshLayerChipStates();
 }
 

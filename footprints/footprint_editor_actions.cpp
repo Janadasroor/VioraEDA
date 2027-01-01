@@ -156,10 +156,12 @@ void rotatePrimitive90CW(FootprintPrimitive& prim, const QPointF& center) {
         return;
     }
 
-    if (prim.type == FootprintPrimitive::Pad && prim.data["shape"].toString() == "Custom") {
+    if (prim.type == FootprintPrimitive::Polygon ||
+        (prim.type == FootprintPrimitive::Pad && prim.data["shape"].toString() == "Custom")) {
         QJsonArray points = prim.data["points"].toArray();
         QJsonArray rotatedPoints;
         for (const QJsonValue& value : points) {
+            if (!value.isObject()) continue;
             const QJsonObject pointObj = value.toObject();
             const QPointF rotated = rotatePoint90CW(QPointF(pointObj["x"].toDouble(), pointObj["y"].toDouble()), center);
             QJsonObject newPoint;
@@ -168,6 +170,14 @@ void rotatePrimitive90CW(FootprintPrimitive& prim, const QPointF& center) {
             rotatedPoints.append(newPoint);
         }
         prim.data["points"] = rotatedPoints;
+        if (prim.type == FootprintPrimitive::Polygon) {
+            if (prim.data.contains("x") && prim.data.contains("y")) {
+                const QPointF p = rotatePoint90CW(QPointF(prim.data["x"].toDouble(), prim.data["y"].toDouble()), center);
+                prim.data["x"] = p.x();
+                prim.data["y"] = p.y();
+            }
+            return;
+        }
     }
 
     if (prim.data.contains("x") && prim.data.contains("y")) {
@@ -256,11 +266,18 @@ void mirrorPrimitiveInPlace(FootprintPrimitive& prim, qreal centerVal, bool mirr
         } else {
             prim.data["y"] = 2 * centerVal - prim.data["y"].toDouble();
         }
+        if (prim.data.contains("rotation")) {
+            prim.data["rotation"] = -prim.data["rotation"].toDouble();
+        }
     } else {
         if (mirrorHorizontally) {
             prim.data["x"] = 2 * centerVal - prim.data["x"].toDouble();
         } else {
             prim.data["y"] = 2 * centerVal - prim.data["y"].toDouble();
+        }
+        if ((prim.type == FootprintPrimitive::Pad || prim.type == FootprintPrimitive::Text) &&
+            prim.data.contains("rotation")) {
+            prim.data["rotation"] = -prim.data["rotation"].toDouble();
         }
     }
 }
@@ -810,11 +827,8 @@ void FootprintEditor::onFlipHorizontal() {
     QList<QGraphicsItem*> selected = m_scene->selectedItems();
     if (selected.isEmpty()) return;
     
-    QRectF bounds = m_scene->selectionArea().boundingRect();
-    if (bounds.isNull()) {
-        bounds = selected.first()->sceneBoundingRect();
-        for(auto item : selected) bounds = bounds.united(item->sceneBoundingRect());
-    }
+    QRectF bounds = selected.first()->sceneBoundingRect();
+    for (auto* item : selected) bounds = bounds.united(item->sceneBoundingRect());
     qreal centerX = bounds.center().x();
     
     FootprintDefinition oldDef = m_footprint;
@@ -832,11 +846,8 @@ void FootprintEditor::onFlipVertical() {
     QList<QGraphicsItem*> selected = m_scene->selectedItems();
     if (selected.isEmpty()) return;
     
-    QRectF bounds = m_scene->selectionArea().boundingRect();
-    if (bounds.isNull()) {
-        bounds = selected.first()->sceneBoundingRect();
-        for(auto item : selected) bounds = bounds.united(item->sceneBoundingRect());
-    }
+    QRectF bounds = selected.first()->sceneBoundingRect();
+    for (auto* item : selected) bounds = bounds.united(item->sceneBoundingRect());
     qreal centerY = bounds.center().y();
     
     FootprintDefinition oldDef = m_footprint;
@@ -889,6 +900,7 @@ void FootprintEditor::onCreateMirroredPair() {
 
     FootprintDefinition oldDef = m_footprint;
     FootprintDefinition newDef = oldDef;
+    const int padStep = m_padNumberStepSpin ? qMax(1, m_padNumberStepSpin->value()) : 1;
     int nextPadNumber = getNextPadNumber().toInt();
 
     for (auto* item : selected) {
@@ -897,7 +909,8 @@ void FootprintEditor::onCreateMirroredPair() {
         FootprintPrimitive mirrored = mirrorPrimitive(oldDef.primitives()[idx]);
 
         if (mirrored.type == FootprintPrimitive::Pad) {
-            mirrored.data["number"] = QString::number(nextPadNumber++);
+            mirrored.data["number"] = QString::number(nextPadNumber);
+            nextPadNumber += padStep;
         }
         newDef.addPrimitive(mirrored);
     }
@@ -1095,6 +1108,7 @@ void FootprintEditor::onPolarGridTool() {
 
     FootprintDefinition oldDef = m_footprint;
     FootprintDefinition newDef = oldDef;
+    const int padStep = m_padNumberStepSpin ? qMax(1, m_padNumberStepSpin->value()) : 1;
     int nextPadNumber = getNextPadNumber().toInt();
 
     for (int i = 0; i < count; ++i) {
@@ -1102,7 +1116,8 @@ void FootprintEditor::onPolarGridTool() {
         const qreal aRad = aDeg * M_PI / 180.0;
         const QPointF pos(cx + radius * std::cos(aRad), cy + radius * std::sin(aRad));
 
-        FootprintPrimitive prim = FootprintPrimitive::createPad(pos, QString::number(nextPadNumber++), shape, size);
+        FootprintPrimitive prim = FootprintPrimitive::createPad(pos, QString::number(nextPadNumber), shape, size);
+        nextPadNumber += padStep;
         prim.layer = m_activeLayer;
         applyPadToolbarDefaults(prim);
         prim.data["shape"] = shape;
@@ -1168,7 +1183,7 @@ void FootprintEditor::onRunDRC() {
         }
 
         report += QString("<li><span style='color:%1;'>%2 <b>%3:</b> %4</span></li>")
-                    .arg(color, icon, v.severityString(), v.message);
+                    .arg(color, icon, v.severityString().toHtmlEscaped(), v.message.toHtmlEscaped());
     }
     report += "</ul>";
     report += QString("<p><b>Total: %1 Errors, %2 Warnings</b></p>").arg(errorCount).arg(warningCount);
@@ -1703,12 +1718,13 @@ void FootprintEditor::openPadSettingsDialog() {
 
     auto* shapeCombo = new QComboBox(&dlg);
     shapeCombo->addItems({"Rect", "Round", "Oblong", "RoundedRect", "Trapezoid"});
-    shapeCombo->setCurrentText(m_padShapeCombo->currentText());
+    shapeCombo->setCurrentText(m_padShapeCombo ? m_padShapeCombo->currentText() : (m_currentPadShape.isEmpty() ? "Rect" : m_currentPadShape));
     form->addRow("Shape", shapeCombo);
 
     auto* padTypeCombo = new QComboBox(&dlg);
     padTypeCombo->addItems({"SMD", "Through-Hole"});
-    padTypeCombo->setCurrentText(m_padDrillSpin->value() > 0.0 ? "Through-Hole" : "SMD");
+    const double initialDrill = m_padDrillSpin ? m_padDrillSpin->value() : 0.0;
+    padTypeCombo->setCurrentText(initialDrill > 0.0 ? "Through-Hole" : "SMD");
     form->addRow("Pad Type", padTypeCombo);
 
     auto* widthSpin = new QDoubleSpinBox(&dlg);
@@ -1716,7 +1732,7 @@ void FootprintEditor::openPadSettingsDialog() {
     widthSpin->setRange(0.1, 50.0);
     widthSpin->setSingleStep(0.1);
     widthSpin->setSuffix(" mm");
-    widthSpin->setValue(m_padWidthSpin->value());
+    widthSpin->setValue(m_padWidthSpin ? m_padWidthSpin->value() : 1.5);
     form->addRow("Width", widthSpin);
 
     auto* heightSpin = new QDoubleSpinBox(&dlg);
@@ -1724,7 +1740,7 @@ void FootprintEditor::openPadSettingsDialog() {
     heightSpin->setRange(0.1, 50.0);
     heightSpin->setSingleStep(0.1);
     heightSpin->setSuffix(" mm");
-    heightSpin->setValue(m_padHeightSpin->value());
+    heightSpin->setValue(m_padHeightSpin ? m_padHeightSpin->value() : 1.5);
     form->addRow("Height", heightSpin);
 
     auto* drillSpin = new QDoubleSpinBox(&dlg);
@@ -1732,7 +1748,7 @@ void FootprintEditor::openPadSettingsDialog() {
     drillSpin->setRange(0.0, 20.0);
     drillSpin->setSingleStep(0.05);
     drillSpin->setSuffix(" mm");
-    drillSpin->setValue(m_padDrillSpin->value());
+    drillSpin->setValue(initialDrill);
     form->addRow("Drill", drillSpin);
 
     auto* layerCombo = new QComboBox(&dlg);
@@ -1763,11 +1779,11 @@ void FootprintEditor::openPadSettingsDialog() {
 
     auto* stepSpin = new QSpinBox(&dlg);
     stepSpin->setRange(1, 64);
-    stepSpin->setValue(m_padNumberStepSpin->value());
+    stepSpin->setValue(m_padNumberStepSpin ? m_padNumberStepSpin->value() : 1);
     form->addRow("Number Step", stepSpin);
 
     auto* applyToSelection = new QCheckBox("Apply to selected pads", &dlg);
-    applyToSelection->setChecked(!m_scene->selectedItems().isEmpty());
+    applyToSelection->setChecked(m_scene && !m_scene->selectedItems().isEmpty());
     layout->addWidget(applyToSelection);
 
     auto* snapToGrid = new QCheckBox("Snap to grid", &dlg);
@@ -1778,21 +1794,23 @@ void FootprintEditor::openPadSettingsDialog() {
     showCrosshair->setChecked(m_view && m_view->isCrosshairEnabled());
     layout->addWidget(showCrosshair);
 
-    auto updateDerivedState = [&]() {
+    auto updateDerivedState = [&](bool swapDefaultShape) {
         const bool throughHole = padTypeCombo->currentText() == "Through-Hole";
         const QSignalBlocker drillBlocker(drillSpin);
         const QSignalBlocker widthBlocker(widthSpin);
         const QSignalBlocker heightBlocker(heightSpin);
         const QSignalBlocker shapeBlocker(shapeCombo);
 
-        if (throughHole) {
-            if (drillSpin->value() <= 0.0) drillSpin->setValue(0.8);
-            if (widthSpin->value() < 1.8) widthSpin->setValue(1.8);
-            if (heightSpin->value() < 1.8) heightSpin->setValue(1.8);
-            if (shapeCombo->currentText() == "Rect") shapeCombo->setCurrentText("Round");
-        } else {
-            drillSpin->setValue(0.0);
-            if (shapeCombo->currentText() == "Round") shapeCombo->setCurrentText("Rect");
+        if (swapDefaultShape) {
+            if (throughHole) {
+                if (drillSpin->value() <= 0.0) drillSpin->setValue(0.8);
+                if (widthSpin->value() < 1.8) widthSpin->setValue(1.8);
+                if (heightSpin->value() < 1.8) heightSpin->setValue(1.8);
+                if (shapeCombo->currentText() == "Rect") shapeCombo->setCurrentText("Round");
+            } else {
+                drillSpin->setValue(0.0);
+                if (shapeCombo->currentText() == "Round") shapeCombo->setCurrentText("Rect");
+            }
         }
 
         const bool trapezoid = shapeCombo->currentText() == "Trapezoid";
@@ -1802,42 +1820,68 @@ void FootprintEditor::openPadSettingsDialog() {
         }
     };
 
-    QObject::connect(padTypeCombo, &QComboBox::currentTextChanged, &dlg, [&](const QString&) { updateDerivedState(); });
-    QObject::connect(shapeCombo, &QComboBox::currentTextChanged, &dlg, [&](const QString&) { updateDerivedState(); });
+    bool dirty = true;
+    auto markDirty = [&]() { dirty = true; };
+
+    QObject::connect(padTypeCombo, &QComboBox::currentTextChanged, &dlg, [&](const QString&) {
+        updateDerivedState(true);
+        markDirty();
+    });
+    QObject::connect(shapeCombo, &QComboBox::currentTextChanged, &dlg, [&](const QString&) {
+        updateDerivedState(false);
+        markDirty();
+    });
     QObject::connect(drillSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg, [&](double value) {
-        const QSignalBlocker typeBlocker(padTypeCombo);
-        padTypeCombo->setCurrentText(value > 0.0 ? "Through-Hole" : "SMD");
-        updateDerivedState();
+        const QString targetType = value > 0.0 ? "Through-Hole" : "SMD";
+        const bool typeChanged = (padTypeCombo->currentText() != targetType);
+        {
+            const QSignalBlocker typeBlocker(padTypeCombo);
+            padTypeCombo->setCurrentText(targetType);
+        }
+        updateDerivedState(typeChanged);
+        markDirty();
     });
     QObject::connect(widthSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg, [&](double) {
         if (shapeCombo->currentText() == "Trapezoid" && qFuzzyIsNull(trapezoidDeltaSpin->value())) {
             trapezoidDeltaSpin->setValue(widthSpin->value() * 0.35);
         }
+        markDirty();
     });
-    updateDerivedState();
+    QObject::connect(heightSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg, markDirty);
+    QObject::connect(layerCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg, markDirty);
+    QObject::connect(rotationSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg, markDirty);
+    QObject::connect(trapezoidDeltaSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg, markDirty);
+    QObject::connect(stepSpin, QOverload<int>::of(&QSpinBox::valueChanged), &dlg, markDirty);
+    QObject::connect(applyToSelection, &QCheckBox::toggled, &dlg, markDirty);
+    QObject::connect(snapToGrid, &QCheckBox::toggled, &dlg, markDirty);
+    QObject::connect(showCrosshair, &QCheckBox::toggled, &dlg, markDirty);
+    updateDerivedState(false);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     auto* applyButton = buttons->addButton("Apply", QDialogButtonBox::ApplyRole);
     layout->addWidget(buttons);
 
-    auto applyValues = [this, shapeCombo, widthSpin, heightSpin, drillSpin, layerCombo, rotationSpin, trapezoidDeltaSpin, stepSpin, applyToSelection, snapToGrid, showCrosshair]() {
-        {
+    auto applyValues = [this, &dirty, shapeCombo, widthSpin, heightSpin, drillSpin, layerCombo, rotationSpin, trapezoidDeltaSpin, stepSpin, applyToSelection, snapToGrid, showCrosshair]() {
+        if (!dirty) return;
+        dirty = false;
+
+        if (m_padShapeCombo) {
             const QSignalBlocker shapeBlocker(m_padShapeCombo);
             m_padShapeCombo->setCurrentText(shapeCombo->currentText());
         }
-        {
+        if (m_padWidthSpin) {
             const QSignalBlocker widthBlocker(m_padWidthSpin);
             m_padWidthSpin->setValue(widthSpin->value());
         }
-        {
+        if (m_padHeightSpin) {
             const QSignalBlocker heightBlocker(m_padHeightSpin);
             m_padHeightSpin->setValue(heightSpin->value());
         }
-        {
+        if (m_padDrillSpin) {
             const QSignalBlocker drillBlocker(m_padDrillSpin);
             m_padDrillSpin->setValue(drillSpin->value());
         }
-        {
+        if (m_padNumberStepSpin) {
             const QSignalBlocker stepBlocker(m_padNumberStepSpin);
             m_padNumberStepSpin->setValue(stepSpin->value());
         }

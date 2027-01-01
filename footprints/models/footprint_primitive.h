@@ -55,7 +55,7 @@ struct FootprintPrimitive {
         Inner_Copper_4
     };
     
-    Type type;
+    Type type = Line;
     Layer layer = Top_Silkscreen;
     QJsonObject data;  // Type-specific parameters
     

@@ -26,7 +26,7 @@ void AddFootprintPrimitiveCommand::redo() {
 }
 
 void AddFootprintPrimitiveCommand::undo() {
-    if (m_editor && m_insertedIndex != -1) {
+    if (m_editor && m_insertedIndex >= 0) {
         FootprintDefinition def = m_editor->footprintDefinition();
         if (m_insertedIndex < def.primitives().size()) {
             def.primitives().removeAt(m_insertedIndex);
@@ -44,14 +44,16 @@ RemoveFootprintPrimitiveCommand::RemoveFootprintPrimitiveCommand(QPointer<Footpr
     setText("Remove Primitive");
     if (m_editor) {
         FootprintDefinition def = m_editor->footprintDefinition();
-        if (index >= 0 && index < def.primitives().size()) {
-            m_prim = def.primitives().at(index);
+        if (m_index >= 0 && m_index < def.primitives().size()) {
+            m_prim = def.primitives().at(m_index);
+        } else {
+            m_index = -1;
         }
     }
 }
 
 void RemoveFootprintPrimitiveCommand::redo() {
-    if (m_editor && m_index != -1) {
+    if (m_editor && m_index >= 0) {
         FootprintDefinition def = m_editor->footprintDefinition();
         if (m_index < def.primitives().size()) {
             def.primitives().removeAt(m_index);
@@ -61,10 +63,12 @@ void RemoveFootprintPrimitiveCommand::redo() {
 }
 
 void RemoveFootprintPrimitiveCommand::undo() {
-    if (m_editor && m_index != -1) {
+    if (m_editor && m_index >= 0) {
         FootprintDefinition def = m_editor->footprintDefinition();
-        def.primitives().insert(m_index, m_prim);
-        m_editor->setFootprintDefinition(def);
+        if (m_index <= def.primitives().size()) {
+            def.primitives().insert(m_index, m_prim);
+            m_editor->setFootprintDefinition(def);
+        }
     }
 }
 
