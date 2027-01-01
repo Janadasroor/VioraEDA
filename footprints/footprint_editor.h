@@ -53,6 +53,7 @@ class FootprintModel3DPanel;
 class FootprintEditor : public QDialog {
     Q_OBJECT
     friend class FootprintModel3DPanel;
+    friend class TestFootprintEditorE2E;
 
 public:
     explicit FootprintEditor(QWidget* parent = nullptr);

@@ -41,6 +41,13 @@ if(VIOSPICE_ENABLE_TESTS)
         SOURCES test_symbol_editor_e2e.cpp test_symbol_editor_e2e.h ../resources/resources.qrc
         LINK_LIBS ${_VIO_TEST_DAG_LIBS}
     )
+    vioraeda_add_test(test_footprint_editor_e2e
+        SOURCES test_footprint_editor_e2e.cpp test_footprint_editor_e2e.h ../resources/resources.qrc
+        LINK_LIBS ${_VIO_TEST_DAG_LIBS}
+    )
+    if(BUILD_VIOSPICE_CLI)
+        target_compile_definitions(test_footprint_editor_e2e PRIVATE VIO_CMD_PATH=\"$<TARGET_FILE:viora>\")
+    endif()
     vioraeda_add_test(test_pcb_system
         SOURCES test_pcb_system.cpp test_pcb_system.h ../resources/resources.qrc
         LINK_LIBS ${_VIO_TEST_DAG_LIBS}
